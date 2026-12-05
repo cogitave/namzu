@@ -1,10 +1,11 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import type { ToolContext, ToolResult } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { defineTool } from '../defineTool.js'
-import { resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { resolveAllowedFile, resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { refuseSandboxHomePath } from '../posix-path.js'
 import { atomicWriteFile } from './atomic-write-file.js'
 import { clip } from './classifier-input.js'
 import { fingerprintContent, staleFileError } from './content-fingerprint.js'
@@ -12,6 +13,7 @@ import { withFileMutationLock } from './file-mutation-lock.js'
 import { fileWriteResult } from './file-write-result.js'
 import { jsonStringEscapes } from './json-string-hint.js'
 import { notebookRefusal } from './notebook-guard.js'
+import { readRegularFile } from './read-regular-file.js'
 import { staleBeforeReview } from './stale-before-review.js'
 
 const inputSchema = z
@@ -154,9 +156,12 @@ export const WriteFileTool = defineTool({
 		}
 		const valid = parsed.data
 		const content = valid.content ?? valid.newStr ?? ''
+		const allowed = await resolveAllowedFile(context, valid.path)
+		const sandbox = allowed === undefined ? context.sandbox : undefined
 		// The sandbox has its own root, so its path is checked as typed. The
 		// host path is checked below, once containment has resolved symlinks.
-		if (context.sandbox) {
+		if (sandbox) {
+			refuseSandboxHomePath(valid.path)
 			const notebook = notebookRefusal(valid.path, content)
 			if (notebook) return { success: false as const, output: '', error: notebook }
 		}
@@ -164,9 +169,8 @@ export const WriteFileTool = defineTool({
 		// own root and its own resolver; canonicalizing a sandbox-relative
 		// path against the HOST filesystem asks a question about the wrong
 		// machine and answers it with whatever happens to exist there.
-		const filePath = context.sandbox
-			? undefined
-			: await resolveWithinAnyReal(toolRoots(context), valid.path)
+		const filePath =
+			allowed ?? (sandbox ? undefined : await resolveWithinAnyReal(toolRoots(context), valid.path))
 		if (filePath !== undefined) {
 			const notebook = notebookRefusal(filePath, content)
 			if (notebook) return { success: false as const, output: '', error: notebook }
@@ -174,16 +178,16 @@ export const WriteFileTool = defineTool({
 		// The exists-check and the write are a check-then-act pair. Unlocked,
 		// two writers both see "absent", both skip the read-before-overwrite
 		// guard, and the second silently discards the first.
-		const lockKey = context.sandbox ? `sandbox:${valid.path}` : `local:${filePath as string}`
+		const lockKey = sandbox ? `sandbox:${valid.path}` : `local:${filePath as string}`
 
 		return withFileMutationLock(lockKey, async () => {
-			if (context.sandbox) {
+			if (sandbox) {
 				const current = await readSandboxFileIfPresent(context, valid.path)
 				if (current !== undefined && current !== null) {
 					const guard = enforceFreshOverwrite(context, valid.path, current.toString('utf-8'))
 					if (guard) return guard
 				}
-				await context.sandbox.writeFile(valid.path, content)
+				await sandbox.writeFile(valid.path, content)
 				// This write is now the runtime's newest observation. Recording only
 				// the boolean would leave an older content fingerprint in place and
 				// make the next same-run write refuse its own predecessor as drift.
@@ -229,12 +233,14 @@ async function refuseWriteBeforeReview(
 	// unread-file refusals are given when the call runs there, so a guest that is
 	// not admitted yet, or that holds a file the host has never seen, is not
 	// judged from a read made before anyone approved the call.
-	if (context.sandbox) return staleBeforeReview(context, input.path, 'write')
 	const tracker = context.fileReadTracker
 	if (!tracker) return undefined
 	let key: string
 	try {
-		key = await resolveWithinAnyReal(toolRoots(context), input.path)
+		const allowed = await resolveAllowedFile(context, input.path)
+		if (context.sandbox && allowed === undefined)
+			return staleBeforeReview(context, input.path, 'write')
+		key = allowed ?? (await resolveWithinAnyReal(toolRoots(context), input.path))
 		if ((await readHostFileIfPresent(key)) === undefined) return undefined
 	} catch {
 		return undefined
@@ -288,7 +294,7 @@ function enforceFreshOverwrite(
 
 async function readHostFileIfPresent(hostPath: string): Promise<string | undefined> {
 	try {
-		return await readFile(hostPath, 'utf-8')
+		return await readRegularFile(hostPath, 'Write')
 	} catch (error) {
 		if (isMissingFileError(error)) return undefined
 		throw error

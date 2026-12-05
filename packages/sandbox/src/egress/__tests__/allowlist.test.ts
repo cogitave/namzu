@@ -51,6 +51,19 @@ describe('a wildcard entry', () => {
 })
 
 describe('normalisation', () => {
+	it('matches Unicode and ASCII forms of an internationalized hostname', () => {
+		expect(isHostAllowed('xn--exmple-cua.com', ['exämple.com'])).toBe(true)
+		expect(isHostAllowed('exämple.com', ['xn--exmple-cua.com'])).toBe(true)
+		expect(isHostAllowed('api.xn--exmple-cua.com', ['.EXÄMPLE.com.'])).toBe(true)
+		expect(isHostAllowed('xn--exmple-cua.com', ['.exämple.com'])).toBe(true)
+		expect(isHostAllowed('otherxn--exmple-cua.com', ['.exämple.com'])).toBe(false)
+	})
+
+	it('does not interpret an entry as a URL', () => {
+		expect(isHostAllowed('xn--exmple-cua.com', ['exämple.com/path'])).toBe(false)
+		expect(isHostAllowed('xn--exmple-cua.com', ['exämple%2ecom'])).toBe(false)
+	})
+
 	it('ignores case, because DNS does', () => {
 		expect(isHostAllowed('API.Example.COM', ['api.example.com'])).toBe(true)
 	})

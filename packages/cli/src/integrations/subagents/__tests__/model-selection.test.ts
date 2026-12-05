@@ -149,6 +149,54 @@ describe('delegated model selection', () => {
 			await runtime.close()
 		}
 	})
+	it.each([
+		{ name: 'inherited model', effort: 'low', expectedModel: 'parent-model' },
+		{ name: 'explicit model', model: 'chosen-model', effort: 'low', expectedModel: 'chosen-model' },
+		{ name: 'unknown effort', effort: 'unknown', expectedModel: 'parent-model' },
+	])('resolves workflow effort with $name', async ({ model, effort, expectedModel }) => {
+		const cwd = mkdtempSync(join(tmpdir(), 'namzu-workflow-model-'))
+		dirs.push(cwd)
+		const parent = await subagentParentFixture(cwd)
+		const provider = new MockLLMProvider({ turns: [{ text: 'workflow answer' }] })
+		const resolveModel = vi.fn(async (request: { model: string; effort?: string }) => {
+			if (request.effort !== 'low') throw new Error('Unsupported effort')
+			return { provider: 'zen', model: request.model, effort: 'low' as const }
+		})
+		const runtime = await createSubagentRuntime({
+			cwd,
+			model: 'parent-model',
+			sessionProvider: 'zen',
+			resolveParent: parent.resolveParent,
+			buildTools: () => [],
+			buildProvider: () => provider,
+			resolveModel,
+		})
+		try {
+			const result = await runtime.launchWorkflowAgent({
+				turnId: parent.scope.turnId,
+				runId: 'workflow-run',
+				workflowName: 'Read files',
+				label: 'Read file',
+				prompt: 'Return the first line',
+				signal: new AbortController().signal,
+				model,
+				effort,
+			})
+			expect(resolveModel).toHaveBeenCalledWith(
+				{ model: expectedModel, effort, provider: model === undefined ? 'zen' : undefined },
+				expect.any(AbortSignal),
+			)
+			if (effort === 'low') {
+				expect(result).toMatchObject({ state: 'done', text: 'workflow answer' })
+				expect(provider.requests[0]).toMatchObject({ model: expectedModel, effort })
+			} else {
+				expect(result).toMatchObject({ state: 'error', error: 'Unsupported effort' })
+				expect(provider.requests).toHaveLength(0)
+			}
+		} finally {
+			await runtime.close()
+		}
+	})
 	it('rejects unavailable selections before creating a task', async () => {
 		const cwd = mkdtempSync(join(tmpdir(), 'namzu-invalid-model-'))
 		dirs.push(cwd)

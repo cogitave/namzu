@@ -23,6 +23,33 @@ it('offers Retry only for a host-supplied target and callable capability', () =>
 	)
 })
 
+it.each([
+	'openai — could not reach the provider: fetch failed',
+	'openai (HTTP 408) — could not reach the provider: Request timed out.',
+])('shows a visible and accessible retry action for %s', (raw) => {
+	const html = render({ failures: [describeFailure(raw)], retry, onRetry: () => {} })
+	expect(html).toContain('aria-label="Try again"')
+	expect(html).toContain('>Try again</button>')
+})
+
+it('explains what to do when a network failure has no retry target', () => {
+	const html = render({
+		failures: [describeFailure('openai — could not reach the provider: fetch failed')],
+	})
+	expect(html).not.toContain('>Try again</button>')
+	expect(html).toContain('The engine has no saved retry point for this reply.')
+	expect(html).toMatch(/send your message\s+again/)
+})
+
+it('shows the engine’s reason and a way forward when a network retry is refused', () => {
+	const cause = describeFailure('openai — could not reach the provider: fetch failed')
+	const blocked = describeBlockedRetry('This provider request has unresolved token usage.')
+	const html = render({ failures: combineStopped(cause, blocked) })
+	expect(html).not.toContain('aria-label="Try again"')
+	expect(html).toContain('this conversation has a limit')
+	expect(html).toContain('>Continue without this reply</button>')
+})
+
 it('says a failure in plain words with the original behind Details', () => {
 	const failure = describeFailure(
 		'openai (HTTP 502) — the provider failed to complete the request: 502 <html><body>502 Bad Gateway</body></html>',
@@ -159,5 +186,21 @@ it('never tells the person to send again when the reply cannot be repeated', () 
 		expect(one?.text, raw).not.toMatch(/send again|Try again|Your message is saved/i)
 		expect(one?.text, raw).toContain('can’t repeat this reply')
 		expect(one?.text, raw).not.toMatch(/\.\./)
+	}
+})
+
+it('gives a failed reply a visible Try again action and explains when it is unavailable', () => {
+	const failures = [describeFailure('TypeError: could not decode reply')]
+	const html = render({ failures, retrySavedMessage: true, onRetry: () => {} })
+	expect(html).toContain('this reply could not finish')
+	expect(html).toContain('>Try again</button>')
+	expect(html).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>Try again<\/button>/)
+	for (const reason of [
+		'Wait for this conversation’s active work to finish.',
+		'Reopen this conversation to try again.',
+	]) {
+		const unavailable = render({ failures, retrySavedMessage: true, retryUnavailable: reason })
+		expect(unavailable).toMatch(/<button[^>]*\sdisabled=""[^>]*>Try again<\/button>/)
+		expect(unavailable).toContain(reason)
 	}
 })

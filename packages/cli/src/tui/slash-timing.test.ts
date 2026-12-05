@@ -77,6 +77,7 @@ describe('which commands run while a reply is being written', () => {
 		'/undo',
 		'/review',
 		'/init',
+		'/İNİT',
 		'/export',
 		'/recap',
 		'/login',

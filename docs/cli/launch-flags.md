@@ -45,6 +45,20 @@ Four more options are per-run settings rather than a choice of provider, model o
 
 The same four flags exist on `namzu exec` and `namzu drain`, written after the command, where they apply to that run. Written before `exec`, `drain` or any other subcommand they are refused with exit status 64 and a line naming where they go, so a flag is never silently ignored.
 
+## Named configuration profiles
+
+Select an overlay declared under `profiles.<name>` with `namzu --profile <name>`.
+Namzu checks the name before running the command and exits 78 if no config file
+for the working directory declares it. Help and version output are available
+without reading the config files.
+
+Use `--profile work` with `mcp servers`, `hooks`, `config list`, `config get`,
+or `skills list` to inspect settings and inventory for that profile. Project
+hooks and skills retain their usual trust requirements. For a profile edit,
+edit its block in the declaring config file. Config writes, saved MCP entry
+and approval commands, `plugin list`, and shell completion refuse an explicit
+profile. Plugin settings belong outside the profile block.
+
 ## Shaping one launch
 
 These options change what one launch starts with. All are session-only: nothing is written to a settings file. Written before the command or after `namzu resume`; for headless work they go after `exec`, or anywhere after `-p` ([Print mode](print-mode.md)).
@@ -58,12 +72,14 @@ These options change what one launch starts with. All are session-only: nothing 
 | `--bare` | minimal start, see below |
 | `--teams` | lets the `Agent` tool start named teammates for this launch, see [Teammates](teams.md) |
 | `--debug-file <path>` | writes every log record to a file |
-| `--settings <file-or-json>` | adds one settings layer |
+| `--settings <file-or-json>` | adds a settings layer, repeatable |
 | `--mcp-config <file-or-json>`, `--strict-mcp-config` | adds tool servers, or uses only those |
 
 ### `--system-prompt`
 
 `--system-prompt "<text>"` or `--system-prompt @rules.md` (a file, relative to the folder you ran the command from; up to 100,000 characters) puts your text where Namzu's own system prompt text would be.
+
+In `namzu exec --system-prompt --bare "First message"`, the system prompt is the literal text `--bare` and the run prompt is `First message`.
 
 **Replaced:** Namzu's identity and working rules, the sections that teach tools (memory, questions, files, delegation, browser), the reply style and commit-text notes, and the environment block (folder, date, git facts).
 
@@ -73,7 +89,7 @@ These options change what one launch starts with. All are session-only: nothing 
 
 `--tools "read edit bash"` offers the model only those tools; names are the ones `--allowed-tools` takes (comma or space separated, built-in names in lower case, a tool server's tools by their exact `mcp__server__tool` name). `--tools ""` offers none, and `--tools default` offers all (the same as leaving the flag out).
 
-This removes unlisted tools and their prompt guidance. Leaving out `agent`, for example, removes the delegation advice. When a listed tool is deferred at the start of a turn, Namzu also offers `search_tools` to load matching tools from the list. A list containing only ready tools, such as `--tools "read"`, needs no discovery tool.
+This removes unlisted tools and their prompt guidance. Leaving out `agent`, for example, removes the delegation advice, and `--tools read` also omits shell advice, hand-back instructions and the skill listing. When a listed tool is deferred at the start of a turn, Namzu also offers `search_tools` to load matching tools from the list. A list containing only ready tools, such as `--tools "read"`, needs no discovery tool.
 
 Permission rules (`--allowed-tools`, `--disallowed-tools`, `permissions`) still decide the calls of the tools that remain. Put patterns such as `bash(git status*)` in `--allowed-tools`. Passing a pattern to `--tools` exits with status 64. An unknown tool name matches nothing.
 
@@ -83,7 +99,7 @@ Permission rules (`--allowed-tools`, `--disallowed-tools`, `permissions`) still 
 
 ### `--worktree`
 
-`-w` or `--worktree [name]` starts the session in the managed worktree called `name`, making it if it does not exist and reusing it if it does; with no name one is made up. Branch, base ref, sparse and linked folders follow the [worktree settings](worktrees.md#settings-for-worktrees), and the worktree is kept when you leave. Before the command only (not after `exec`). The interactive session needs a terminal. With `-p` or `exec` the one-shot run does the same: the worktree is made or reused, the turn runs with it as the working folder, and it is kept; where it stayed is written to stderr (`namzu: worktree <name> (<branch>) is kept at <path>`), so stdout stays the reply. In print mode a word after `-w` that does not start with `-` is read as the name, so write `-p "<prompt>" -w` or `--worktree=<name>` to keep the prompt unambiguous. It cannot be combined with `-c`, `-r`, `--from-pr` or `resume`, because a conversation is stored by the folder it ran in, and `drain` and other subcommands refuse it (exit 64); nothing is created when it is refused.
+`-w` or `--worktree [name]` starts the session in the managed worktree called `name`, making it if it does not exist and reusing it if it does; with no name a `work-<8 hex>` name is generated. Branch, base ref, sparse and linked folders follow the [worktree settings](worktrees.md#settings-for-worktrees), and the worktree is kept when you leave. The interactive session needs a terminal. With `-p` or `exec` the one-shot run does the same: the worktree is made or reused, the turn runs with it as the working folder, and it is kept; where it stayed is written to stderr (`namzu: worktree <name> (<branch>) is kept at <path>`), so stdout stays the reply. In print mode a word after `-w` that does not start with `-` is read as the name, so use `-w -p "<prompt>"` or `-p "<prompt>" -w` for a generated name, or `--worktree=<name>` to choose one. With `exec`, put an unnamed flag after the prompt (for example, `namzu exec "<prompt>" -w`). It cannot be combined with `-c`, `-r`, `--from-pr` or `resume`, because a conversation is stored by the folder it ran in, and `drain` and other subcommands refuse it (exit 64); nothing is created when it is refused.
 
 ### `--bare`
 
@@ -109,7 +125,7 @@ Skills you name yourself (`/skills`, `--skills`) and the built-in skills still w
 
 ### `--settings`
 
-`--settings team.json` or `--settings '{"effort": "high"}'` adds one settings layer from a JSON file or an inline JSON object, with the keys of the [configuration](config-command.md). Its place in the order is above your user file, the project files, a profile and the environment, below the command-line flags that name the same thing (`--effort`, `--permission-mode`, ...) and below the organisation-managed file, which always wins. A key Namzu does not know, a value of the wrong kind, text that is not JSON, or a file that cannot be read is one sentence on stderr and exit status 64. The layer is not saved and counts as your own word: a repository cannot supply it.
+`--settings team.json` or `--settings '{"effort": "high"}'` adds one settings layer from a JSON file or an inline JSON object, with the keys of the [configuration](config-command.md). Its place in the order is above your user file, the project files, a profile and the environment, below the command-line flags that name the same thing (`--effort`, `--permission-mode`, ...) and below the organisation-managed file, which always wins. A key Namzu does not know, a value of the wrong kind, text that is not JSON, or a file that cannot be read is one sentence on stderr and exit status 64. Repeat the flag to add multiple layers in command-line order. Later layers take precedence for settings they define, and permission rules from every layer are combined. These layers are launch-only operator settings.
 
 ### `--mcp-config` and `--strict-mcp-config`
 
@@ -155,6 +171,8 @@ An unknown provider, or one the session cannot start on, does not leave an unusa
 ## Environment markers
 
 The terminal app draws live in a terminal even when the shell exports `CI` or a similar marker; only its own drawing is affected, and the commands the agent runs still see the same variables. With output or input piped, the usual detection applies.
+
+An explicit conversation launch such as `namzu -c` or `namzu resume <conversation-id>` exits 1 when it has no terminal. Bare `namzu` prints the terminal requirement and exits 0. A launch that stops on a startup error exits 64 when you dismiss the error screen. The `resume` subcommand takes a full UUID and accepts uppercase letters.
 
 ## The desktop's terminal tabs
 

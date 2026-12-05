@@ -35,14 +35,16 @@ export const github = defineEgressProfile({
 - **`ports`** on a rule narrows that rule to those TCP ports. Absent means every
   port.
 
-`defineEgressProfile` lowercases hosts, drops a trailing dot, sorts ports and
-freezes the result. It refuses, with `SandboxEgressProfileError` naming the
+`defineEgressProfile` converts internationalized hostnames to their lowercase
+ASCII form, drops a trailing dot, sorts ports and freezes the result. A leading
+dot still covers the domain and its subdomains. The proxy matches Unicode and
+ASCII spellings of the same hostname. It refuses, with `SandboxEgressProfileError` naming the
 field (`code`, `path`):
 
 | Input | `code` |
 |---|---|
 | a name that is not a DNS-1123 label | `invalid-name` |
-| `*`, a glob, a scheme, a path, `host:port`, an IP literal, `.com` | `invalid-host` |
+| `*`, a glob, a scheme, a path, `host:port`, an IP literal, an invalid internationalized hostname, `.com` | `invalid-host` |
 | a port outside 1-65535, a non-integer, a repeated port, `ports: []` | `invalid-port` |
 | the same host twice (after normalisation) | `duplicate-host` |
 

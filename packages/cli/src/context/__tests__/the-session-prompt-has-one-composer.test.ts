@@ -68,17 +68,18 @@ describe('the session system prompt', () => {
 		expect(fromFacts()).not.toContain('agent_task_list')
 	})
 
+	it('omits both delegation doctrine and identity guidance when Agent is withheld', () => {
+		const restricted = fromFacts({ withheldTools: [AGENT_LAUNCH_TOOL] })
+		expect(restricted).not.toContain(NAMZU_DELEGATION_DOCTRINE)
+		expect(restricted).not.toContain(`\`${AGENT_LAUNCH_TOOL}\``)
+	})
+
 	// A section that names a tool a deferring session does not send ends with
 	// one line saying how to load it; that line goes with the deferral.
 	const withoutLoadNotes = (text: string) =>
 		text.replace(/\n[^\n]*are deferred: load [^\n]*before the first call\./g, '')
 
 	it.each([
-		[
-			'the Agent tool is withheld',
-			{ withheldTools: [AGENT_LAUNCH_TOOL] },
-			NAMZU_DELEGATION_DOCTRINE,
-		],
 		['nothing is deferred', { anyToolDeferred: false }, DEFERRED_TOOL_GUIDANCE],
 		[
 			'there are no conversation sessions',
@@ -215,6 +216,11 @@ describe('the session system prompt', () => {
 
 	it('uses the plan-mode doctrine when the session has no plan file', () => {
 		expect(compose({ permissionMode: 'plan' })).toContain(NAMZU_PLAN_MODE_DOCTRINE)
+	})
+
+	it('names the conversation host in the identity', () => {
+		expect(fromFacts({ hostName: 'Namzu Desktop' })).toContain('assistant in Namzu Desktop.')
+		expect(compose()).toContain('assistant in the Namzu CLI.')
 	})
 
 	it('offers delegation only with the Agent tool', () => {

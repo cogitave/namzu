@@ -158,7 +158,9 @@ describe('print mode final result', () => {
 			.trim()
 			.split(/\n(?=\{)/)
 			.map((report) => JSON.parse(report))
-		expect(reports).toMatchObject([{ suite: 'check', report: { passed: 1 } }, { run: {} }])
+		expect(reports).toMatchObject([
+			{ schemaVersion: 2, run: {}, suites: [{ suite: 'check', report: { passed: 1 } }] },
+		])
 	}, 60_000)
 
 	it('refuses a structured watch before starting and still answers help', async () => {

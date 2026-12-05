@@ -845,6 +845,7 @@ export type DesktopEvent = (
 			kind: 'prompt'
 			sessionId: string
 			prompt: string
+			repeatFailed?: true
 			attachments?: AttachmentView[]
 	  }
 	| {
@@ -889,6 +890,7 @@ export type DesktopEvent = (
 			sessionId: string
 			running: boolean
 			liveInputSupported?: boolean
+			retryLastTurnUnavailable?: string
 			queued: string[]
 			queuedItems?: QueuedMessageView[]
 			error?: string
@@ -1604,7 +1606,7 @@ export interface DesktopApi {
 	selectProvider(sessionId: string, provider: string, model?: string): Promise<void>
 	/** Make Auto (per-task model routing) what the conversation runs on; picking a model ends it. */
 	selectAuto?(sessionId: string): Promise<void>
-	pickAttachments(ownerId: string): Promise<AttachmentView[]>
+	pickAttachments(ownerId: string): Promise<AttachmentInput[]>
 	addAttachments(ownerId: string, files: AttachmentInput[]): Promise<AttachmentView[]>
 	attachments(ownerId: string): Promise<AttachmentView[]>
 	/** Whether a tab this window is closing holds anything unsent; `gone` when the window no longer has it. */
@@ -1618,6 +1620,7 @@ export interface DesktopApi {
 		prompt: string,
 		options?: DesktopSendOptions,
 	): Promise<'accepted' | 'queued'>
+	retryLastTurn?(id: string): Promise<void>
 	retryTurn?(
 		sessionId: string,
 		turnId: string,

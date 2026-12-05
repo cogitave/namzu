@@ -8,6 +8,7 @@ import {
 	useRef,
 	useState,
 } from 'react'
+import { ATTACHMENT_PICKER_HINT } from '../shared/attachment-limits.js'
 import type {
 	AttachmentView,
 	ComposerModelSettings,
@@ -788,6 +789,7 @@ export function Composer({
 					variant="ghost"
 					size="sm"
 					className="pal-composer-attach"
+					title={ATTACHMENT_PICKER_HINT}
 					aria-label="Attach files"
 					disabled={importDisabled}
 					onClick={() => {

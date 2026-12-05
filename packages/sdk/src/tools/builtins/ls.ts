@@ -5,7 +5,7 @@ import type { Sandbox } from '../../types/sandbox/index.js'
 import type { ToolResult } from '../../types/tool/index.js'
 import { defineTool } from '../defineTool.js'
 import { resolveWithinAny, toolRoots } from '../paths.js'
-import { relativePosix, resolveWithinPosix } from '../posix-path.js'
+import { refuseSandboxHomePath, relativePosix, resolveWithinPosix } from '../posix-path.js'
 
 const inputSchema = z.object({
 	path: z.string().default('.').describe('Directory path to list. Defaults to working directory.'),
@@ -134,6 +134,7 @@ async function listInSandbox(
 	input: { path: string; all: boolean; recursive: boolean; max_depth: number },
 	sandbox: Sandbox,
 ): Promise<ToolResult> {
+	refuseSandboxHomePath(input.path)
 	const root = resolveWithinPosix(sandbox.rootDir, input.path)
 	const entries = await sandbox.listFiles(root)
 

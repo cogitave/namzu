@@ -74,7 +74,8 @@ namzu worktree fork <conversation-id> investigation
 namzu worktree resume investigation
 ```
 
-`fork` first requires a nonempty conversation with no open turn. It creates a
+`fork` takes the full conversation UUID, accepts uppercase spelling, and
+requires a nonempty conversation with no open turn. It creates a
 worktree from the current checkout's HEAD, then copies the settled message
 history into a **new conversation in the new Project**. The original remains
 in the source Project and the two histories diverge. This copies conversation

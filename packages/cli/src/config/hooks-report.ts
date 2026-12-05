@@ -167,6 +167,7 @@ export interface SwitchSource {
 	/** For `launch`: the command-line flag that set it, such as `--bare`. */
 	readonly flag?: string
 	readonly profile?: string
+	readonly launchLayers?: readonly import('./load.js').LaunchSettingsLayer[]
 }
 
 export interface SwitchReport {
@@ -216,6 +217,7 @@ export interface DescribeFolderHooksOptions {
 	readonly home?: string
 	readonly env?: NodeJS.ProcessEnv
 	readonly profile?: string
+	readonly launchLayers?: readonly import('./load.js').LaunchSettingsLayer[]
 	readonly managedPath?: string
 	/** Whether the folder is trusted; absent, the trust store says. */
 	readonly trusted?: boolean
@@ -415,6 +417,7 @@ export async function describeFolderHooks(
 	const trusted = options.trusted ?? isTrusted(cwd, options.home)
 	const loadOptions = {
 		cwd,
+		...(options.launchLayers !== undefined ? { launchLayers: options.launchLayers } : {}),
 		...(options.home !== undefined ? { home: options.home } : {}),
 		...(options.env !== undefined ? { env: options.env } : {}),
 		...(options.profile !== undefined ? { profile: options.profile } : {}),

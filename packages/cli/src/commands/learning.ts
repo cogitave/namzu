@@ -13,13 +13,14 @@ import {
 	runStoredLearningCycle,
 	runStoredLearningFromObservations,
 } from '@namzu/sdk'
-import { Command } from 'commander'
+import { Command, CommanderError, InvalidArgumentError } from 'commander'
 import { EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
 import { openProjectGuidance } from '../integrations/learning/project-guidance.js'
 import { SESSION_AGENT_KEY } from '../integrations/learning/session-feed.js'
 import { sessionLearningStore } from '../integrations/learning/session-store.js'
 import {
 	type NamedLearningTarget,
+	assertTargetName,
 	createNamedTarget,
 	lookupNamedTarget,
 } from '../integrations/learning/target.js'
@@ -36,7 +37,7 @@ const preview = (value: string) => {
 }
 const integer = (value: string) => {
 	if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
-		throw new Error('Expected a nonnegative safe integer.')
+		throw new InvalidArgumentError('Expected a nonnegative safe whole number.')
 	return Number(value)
 }
 
@@ -155,7 +156,9 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 	try {
 		parser.parse(rawArgs.slice(1), { from: 'user' })
 	} catch (error) {
-		ctx.formatter.error({ message: String(error) })
+		if (error instanceof CommanderError && error.code === 'commander.helpDisplayed') return 0
+		const message = error instanceof Error ? error.message : String(error)
+		ctx.formatter.error({ message: message.replace(/^error:\s*/i, '') })
 		return EXIT_USAGE
 	}
 	const flags = parser.opts<{
@@ -171,6 +174,16 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 		before?: number
 		limit?: number
 	}>()
+	try {
+		assertTargetName(flags.agent)
+		const maxLimit = flags.events ? 256 : 100
+		if (flags.limit !== undefined && (flags.limit < 1 || flags.limit > maxLimit))
+			throw new InvalidArgumentError(`--limit must be from 1 to ${maxLimit}.`)
+		if (flags.before === 0) throw new InvalidArgumentError('--before must be greater than zero.')
+	} catch (error) {
+		ctx.formatter.error({ message: error instanceof Error ? error.message : String(error) })
+		return EXIT_USAGE
+	}
 	const target = resolveWorkingDirectory(flags.cwd ?? null)
 	if ('error' in target) {
 		ctx.formatter.error({ message: target.error })
@@ -204,8 +217,8 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 	try {
 		if (!execute && flags.sessions) {
 			if (parser.args[0] || flags.events || flags.before !== undefined || flags.observations)
-				throw new Error(
-					'--sessions uses --after and --limit, without a cycle ID, --events, --before or --observations.',
+				throw new InvalidArgumentError(
+					'--sessions lists conversation observations and accepts --after and --limit. To inspect a cycle, use namzu learning <cycle-id> --events.',
 				)
 			const store = await sessionLearningStore(target.cwd)
 			const observations = store
@@ -220,6 +233,22 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 			})
 			return 0
 		}
+		if (!execute) {
+			const id = parser.args[0]
+			if (flags.observations) {
+				if (id || flags.events || flags.before !== undefined)
+					throw new InvalidArgumentError(
+						'--observations uses --after and --limit, without a cycle ID, --events or --before.',
+					)
+			} else {
+				if ((flags.events || flags.after !== undefined) && !id)
+					throw new InvalidArgumentError('--events and --after require a cycle ID.')
+				if (flags.after !== undefined && !flags.events)
+					throw new InvalidArgumentError('--after requires --events.')
+				if (id && flags.before !== undefined)
+					throw new InvalidArgumentError('--before applies to the cycle list.')
+			}
+		}
 		const sessionSubject = execute && flags.sessions ? await openSessionSubject(target.cwd) : null
 		if (execute && flags.sessions && !sessionSubject) {
 			ctx.formatter.print({
@@ -228,25 +257,11 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 			})
 			return EXIT_USAGE
 		}
-		// An inspection never creates a target; a module run creates it once it is trusted and found.
-		const named =
-			sessionSubject || execute ? null : await lookupNamedTarget(target.cwd, flags.agent)
-		if (!execute && !named) {
-			ctx.formatter.print({
-				text: 'No learning experiments recorded.',
-				cycles: [],
-			})
-			return 0
-		}
 		if (!execute) {
-			if (!named) throw new Error('A learning target is required to inspect its experiments.')
+			const named = await lookupNamedTarget(target.cwd, flags.agent)
 			const id = parser.args[0]
 			if (flags.observations) {
-				if (id || flags.events || flags.before !== undefined)
-					throw new Error(
-						'--observations uses --after and --limit, without a cycle ID, --events or --before.',
-					)
-				const store = named.openStore(true)
+				const store = named?.openStore(true)
 				const observations = store
 					? await store.observations({ after: flags.after, limit: flags.limit })
 					: []
@@ -259,21 +274,24 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 				})
 				return 0
 			}
-			if ((flags.events || flags.after !== undefined) && !id)
-				throw new Error('--events and --after require a cycle ID.')
-			if (flags.after !== undefined && !flags.events) throw new Error('--after requires --events.')
-			if (id && flags.before !== undefined) throw new Error('--before applies to the cycle list.')
-			const store = named.openStore(true)
-			if (!store) {
-				ctx.formatter.print({
-					text: 'No learning experiments recorded.',
-					cycles: [],
-				})
-				return 0
-			}
+			const namedStore = named?.openStore(true)
+			const sessionStore =
+				parser.getOptionValueSource('agent') === 'default' || flags.agent === SESSION_AGENT_KEY
+					? await sessionLearningStore(target.cwd)
+					: null
+			const stores = [namedStore, sessionStore].filter((store) => store != null)
 			if (id) {
-				const cycle = await store.get(id)
-				if (!cycle) throw new Error('Learning cycle is not retained here.')
+				if (!stores.length) throw new Error('Learning cycle is not retained here.')
+				let match: { store: SqliteLearningStore; cycle: LearningCycleSummary } | undefined
+				for (const store of stores) {
+					const cycle = await store.get(id)
+					if (cycle) {
+						match = { store, cycle }
+						break
+					}
+				}
+				if (!match) throw new Error('Learning cycle is not retained here.')
+				const { store, cycle } = match
 				const artifacts = await store.artifacts(id)
 				const events = flags.events
 					? await store.events(id, { after: flags.after, limit: flags.limit })
@@ -291,10 +309,16 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 					...(events ? { events, nextAfter: events.at(-1)?.sequence ?? flags.after ?? 0 } : {}),
 				})
 			} else {
-				const cycles = await store.list({
-					before: flags.before,
-					limit: flags.limit,
-				})
+				const pages = await Promise.all(
+					stores.map((store) => store.list({ before: flags.before, limit: flags.limit })),
+				)
+				const ordered = pages
+					.flat()
+					.sort((a, b) => b.ordinal - a.ordinal || b.startedAt - a.startedAt)
+				// Ordinals are local to each journal. Keep a tied boundary together so
+				// the exclusive --before cursor can advance without skipping a cycle.
+				const cutoff = ordered[(flags.limit ?? 20) - 1]?.ordinal ?? 0
+				const cycles = ordered.filter((cycle) => cycle.ordinal >= cutoff)
 				ctx.formatter.print({
 					text: cycles.length
 						? cycles.map(learningSummary).join('\n\n')
@@ -319,10 +343,14 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 		if (trust.cwd !== directory) throw new Error('Execution directory changed its canonical path.')
 		const file = resolve(target.cwd, parser.args[0])
 		if (!file.endsWith('.learning.js') && !file.endsWith('.learning.mjs'))
-			throw new Error('Choose an explicit .learning.js or .learning.mjs host module.')
+			throw new InvalidArgumentError(
+				'Choose an explicit .learning.js or .learning.mjs host module.',
+			)
 		const entry = lstatSync(file)
 		if (!entry.isFile() || entry.isSymbolicLink())
-			throw new Error('Learning experiment must be a regular host module, without a symbolic link.')
+			throw new InvalidArgumentError(
+				'Learning experiment must be a regular host module, without a symbolic link.',
+			)
 		const subject = sessionSubject ?? namedSubject(await createNamedTarget(target.cwd, flags.agent))
 		if (!(await subject.guidance.read())) throw new Error('Learning guidance is unavailable.')
 		process.on('SIGINT', interrupt)
@@ -414,7 +442,7 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 		ctx.formatter.error({
 			message: error instanceof Error ? error.message : String(error),
 		})
-		return controller.signal.aborted ? 130 : 1
+		return error instanceof InvalidArgumentError ? EXIT_USAGE : controller.signal.aborted ? 130 : 1
 	} finally {
 		process.off('SIGINT', interrupt)
 		process.off('SIGTERM', interrupt)

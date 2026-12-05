@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { generateSessionId } from '@namzu/sdk'
+import { type AcpPermissionAsker, generateSessionId } from '@namzu/sdk'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { openSessions } from '../../integrations/sessions/store.js'
@@ -27,7 +27,7 @@ afterEach(() => {
 	removeTempDir(root)
 })
 
-function start(cwd: string, sessionId: string) {
+function start(cwd: string, sessionId: string, ask?: AcpPermissionAsker) {
 	const deps = {
 		probe: async () => ({
 			preferences: { version: 3, providers: [{ id: 'mock' }], subagents: { active: [] } },
@@ -45,7 +45,22 @@ function start(cwd: string, sessionId: string) {
 				errorHint: null,
 				mcpFailed: [],
 				close: async () => {},
-				send: async function* () {
+				send: async function* (
+					_messages: unknown,
+					hooks: { onPermission: (request: unknown) => Promise<unknown> },
+				) {
+					if (ask && options.cwd) {
+						await hooks.onPermission({
+							toolCalls: [
+								{
+									id: 'write-1',
+									name: 'write',
+									input: { path: join(options.cwd, 'new.txt'), content: 'Merhaba\n' },
+									isDestructive: true,
+								},
+							],
+						})
+					}
 					yield { kind: 'done', stopReason: 'end_turn' }
 				},
 				presenter: {
@@ -59,6 +74,7 @@ function start(cwd: string, sessionId: string) {
 	const runtime = createCliAcpRuntime(
 		{ config: {}, formatter: { name: 'text', print() {}, info() {}, error() {} } },
 		deps,
+		{ announce: () => {} },
 	)
 	return runtime.gateway.prompt({
 		sessionId,
@@ -67,7 +83,7 @@ function start(cwd: string, sessionId: string) {
 		history: [],
 		signal: new AbortController().signal,
 		onEvent() {},
-		ask: async () => ({ kind: 'approve' }),
+		ask: ask ?? (async () => ({ kind: 'approve' })),
 		filesystem: undefined,
 	})
 }
@@ -80,6 +96,7 @@ it('gives each no-project conversation its own folder and memory, and a project 
 	await start(chats, b)
 	await start(project, p)
 	const [first, second, inProject] = seen
+	expect(first?.hostName).toBe('Namzu Desktop')
 	expect(first?.memoryDirectory).toBeTruthy()
 	expect(first?.cwd).not.toBe(chats)
 	expect(first?.memoryDirectory).not.toBe(second?.memoryDirectory)
@@ -106,4 +123,13 @@ it('leaves a conversation that began before scoping on the shared chats folder',
 	await start(chats, id)
 	expect(seen[0]?.memoryDirectory).toBeUndefined()
 	expect(seen[0]?.cwd).toBe(chats)
+})
+
+it('previews a new file inside the private workspace of a no-project chat', async () => {
+	const ask = vi.fn<AcpPermissionAsker>(async () => ({ kind: 'approve' }))
+	await start(chats, generateSessionId(), ask)
+	expect(ask.mock.calls[0]?.[0].toolCalls[0]?.preview).toMatchObject({
+		before: null,
+		after: 'Merhaba\n',
+	})
 })

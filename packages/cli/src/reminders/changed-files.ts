@@ -1,7 +1,7 @@
 import { open, stat } from 'node:fs/promises'
 import { basename, isAbsolute, relative } from 'node:path'
 
-import type { FileReadTracker, Message } from '@namzu/sdk'
+import { type FileReadTracker, type Message, resolveWithinAnyReal } from '@namzu/sdk'
 import { structuredPatch } from 'diff'
 
 import { frameReminder } from './frame.js'
@@ -106,13 +106,15 @@ function notice(shown: string, snippet: string): string {
 }
 
 /** When each file was last compared, so a quiet file costs a stat and not a read. */
-const compared = new WeakMap<object, Map<string, number>>()
+const compared = new WeakMap<object, Map<string, { stamp: string; before: string }>>()
 /**
  * The body of each file as last accounted for: said once in a notice, or written
- * by this session's own shell. The same body is never said twice, whatever its
- * modification time does.
+ * by this session's own shell. A change from the same baseline is said once, regardless of modification time.
  */
-const acknowledged = new WeakMap<object, Map<string, string>>()
+const acknowledged = new WeakMap<
+	object,
+	Map<string, { before: string; after: string | undefined }>
+>()
 /** The shell calls already weighed, so each is attributed to one pass only. */
 const weighed = new WeakMap<object, Set<string>>()
 
@@ -222,7 +224,13 @@ function withoutProgramNames(command: string): string {
 }
 
 export interface ChangedFilesInput {
-	readonly tracker: Pick<FileReadTracker, 'fullBody' | 'fullBodyPaths' | 'recordDriftObserved'>
+	readonly tracker: Pick<FileReadTracker, 'fullBody' | 'fullBodyPaths' | 'recordDriftObserved'> &
+		Partial<Pick<FileReadTracker, 'hasRead'>>
+	readonly restoredBodies?: ReadonlyMap<string, string>
+	/** Roots shared with the tools, including a sandbox's mounted working directory. */
+	readonly roots?: readonly string[]
+	/** At turn entry, give one path-only notice and ask the model to re-read. */
+	readonly summary?: boolean
 	/** Paths in the notice are shown relative to this directory when they lie under it. */
 	readonly cwd: string
 	/**
@@ -233,7 +241,7 @@ export interface ChangedFilesInput {
 	readonly messages?: readonly Message[]
 }
 
-/** One reminder per fully read file whose content is no longer what the model read; empty when nothing moved. */
+/** Report observed files that changed, batched at turn entry and with diffs when available between requests. */
 export async function changedFileReminders(input: ChangedFilesInput): Promise<string[]> {
 	const { tracker } = input
 	if (!tracker.fullBodyPaths || !tracker.fullBody) return []
@@ -242,6 +250,7 @@ export async function changedFileReminders(input: ChangedFilesInput): Promise<st
 		seen = new Map()
 		compared.set(tracker, seen)
 	}
+	const firstPass = !acknowledged.has(tracker)
 	let said = acknowledged.get(tracker)
 	if (!said) {
 		said = new Map()
@@ -249,38 +258,86 @@ export async function changedFileReminders(input: ChangedFilesInput): Promise<st
 	}
 	const commands = newShellCommands(tracker, input.messages)
 	const out: string[] = []
+	const changed: string[] = []
+	const named = new Set<string>()
 	let shownChars = 0
-	for (const path of tracker.fullBodyPaths()) {
-		const before = tracker.fullBody(path)
-		if (before === undefined || !isAbsolute(path)) continue
+	const summary = (paths: readonly string[]) =>
+		frameReminder(
+			'changed-file',
+			`Files you read earlier changed outside this session: ${paths.join(', ')}. Re-read before relying on their content.`,
+		)
+	const keys = new Set([...tracker.fullBodyPaths(), ...(input.restoredBodies?.keys() ?? [])])
+	for (const key of keys) {
+		const live = tracker.fullBody(key)
+		const before = live ?? (tracker.hasRead?.(key) ? undefined : input.restoredBodies?.get(key))
+		if (before === undefined) continue
+		const path = input.roots
+			? await resolveWithinAnyReal(input.roots, key).catch(() => undefined)
+			: isAbsolute(key)
+				? key
+				: undefined
+		if (!path) continue
 		let after: string | undefined
 		try {
-			const { mtimeMs, size } = await stat(path)
-			if (seen.get(path) === mtimeMs) continue
-			seen.set(path, mtimeMs)
-			after = await comparisonBody(path, size)
-		} catch {
-			// A file that is gone or unreadable is the edit tool's to report.
+			const info = await stat(path)
+			if (!info.isFile()) continue
+			const stamp = `${info.dev}:${info.ino}:${info.mtimeMs}:${info.ctimeMs}:${info.size}`
+			const previous = seen.get(key)
+			if (previous?.stamp === stamp && previous.before === before) continue
+			after = await comparisonBody(path, info.size)
+			seen.set(key, { stamp, before })
+		} catch (error) {
+			seen.delete(key)
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') continue
+		}
+		if (
+			after === before ||
+			(live === undefined &&
+				before !== '' &&
+				after &&
+				after.replace(/\n$/, '') === before.replace(/\n$/, ''))
+		) {
+			said.delete(key)
 			continue
 		}
-		if (after === before) continue
-		if (after !== undefined && said.get(path) === after) continue
-		if (after !== undefined && commands.some((command) => namesFile(command, path, input.cwd))) {
-			// This session's own shell wrote it. The ledger still holds the old body,
-			// so the next edit is refused until a real read, as for any other change.
-			said.set(path, after)
-			tracker.recordDriftObserved?.(path)
+		const previousNotice = said.get(key)
+		if (previousNotice?.before === before && previousNotice.after === after) continue
+		if (
+			after !== undefined &&
+			!(input.summary && firstPass) &&
+			commands.some((command) => namesFile(command, path, input.cwd))
+		) {
+			// The ledger still holds the old body. A later mutation needs a real read.
+			said.set(key, { before, after })
+			tracker.recordDriftObserved?.(key)
 			continue
 		}
-		tracker.recordDriftObserved?.(path)
+		tracker.recordDriftObserved?.(key)
 		const rel = relative(input.cwd, path)
 		const shown = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? rel : path
+		if (input.summary) {
+			// Keep line breaks and reminder markup in a filename from becoming instructions.
+			const label = shown.replace(
+				/[<>\p{Cc}]/gu,
+				(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+			)
+			if (!named.has(label)) {
+				if (summary([...changed, label]).length > CHANGED_FILES_TOTAL_MAX_CHARS) {
+					seen.delete(key)
+					continue
+				}
+				named.add(label)
+				changed.push(label)
+			}
+			said.set(key, { before, after })
+			continue
+		}
 		const separator = out.length === 0 ? 0 : 1
 		const remaining = CHANGED_FILES_TOTAL_MAX_CHARS - shownChars - separator
 		const plain = frameReminder('changed-file', notice(shown, ''))
 		if (plain.length > remaining) {
 			// A withheld notice is still owed, even if the file never changes again.
-			seen.delete(path)
+			seen.delete(key)
 			continue
 		}
 		const overhead = frameReminder('changed-file', notice(shown, ' ')).length - 1
@@ -291,7 +348,7 @@ export async function changedFileReminders(input: ChangedFilesInput): Promise<st
 		const text = snippet === '' ? plain : frameReminder('changed-file', notice(shown, snippet))
 		shownChars += separator + text.length
 		out.push(text)
-		if (after !== undefined) said.set(path, after)
+		said.set(key, { before, after })
 	}
-	return out
+	return changed.length > 0 ? [summary(changed)] : out
 }

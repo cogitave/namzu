@@ -20,7 +20,7 @@
  * given, and how many times it is allowed to be rebuilt.
  */
 
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -62,13 +62,13 @@ const detected: DetectedProvider[] = [
 let cwd: string
 let requests: string[]
 
-function done(): Response {
+function done(text = 'Done.'): Response {
 	const chunk = {
 		id: 'chatcmpl-file-witness-fixture',
 		object: 'chat.completion.chunk',
 		created: 1,
 		model: 'deepseek-chat',
-		choices: [{ index: 0, delta: { content: 'Done.' }, finish_reason: 'stop' }],
+		choices: [{ index: 0, delta: { content: text }, finish_reason: 'stop' }],
 		usage: { prompt_tokens: 12, completion_tokens: 1, total_tokens: 13 },
 	}
 	return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
@@ -92,11 +92,11 @@ function wrote(callId: string, path: string, content: string): Message[] {
 	]
 }
 
-async function open(scope: SessionScope) {
+async function open(scope: SessionScope, sandboxed = false) {
 	const session = await createAgentSession(preferences, detected, {
 		cwd,
 		scope,
-		sandbox: { enabled: false },
+		sandbox: { enabled: sandboxed, workspace: 'working-directory' },
 		plugins: { enabled: false },
 		memory: { recall: false },
 		limits: { maxIterations: 2 },
@@ -136,7 +136,11 @@ beforeEach(async () => {
 		'fetch',
 		answerModelsListing(
 			vi.fn<typeof fetch>(async (_input, init) => {
-				requests.push(String(init?.body))
+				const request = String(init?.body)
+				if (request.includes('Do not answer the question or call tools')) {
+					return done('{"mode":"direct"}')
+				}
+				requests.push(request)
 				return done()
 			}),
 		),
@@ -151,6 +155,7 @@ afterEach(() => {
 
 describe('a conversation picked back up keeps the witnesses it earned', () => {
 	it('offers the restored body on the very first turn after a resume', async () => {
+		await writeFile(join(cwd, 'note.txt'), 'alpha\nbeta\n')
 		const scope: SessionScope = {
 			sessionId: generateSessionId(),
 			topicId: generateTopicId(),
@@ -176,6 +181,7 @@ describe('a conversation picked back up keeps the witnesses it earned', () => {
 	})
 
 	it('seeds once per conversation, so a later turn cannot roll the ledger back', async () => {
+		await writeFile(join(cwd, 'note.txt'), 'alpha\nbeta\n')
 		// The hazard the once-only rule exists for. By the second turn the
 		// history has moved on — here with a write this process never ran — and
 		// a ledger rebuilt from it every turn would adopt that call's body as
@@ -204,6 +210,8 @@ describe('a conversation picked back up keeps the witnesses it earned', () => {
 	})
 
 	it('gives a second conversation in the same process its own seeding', async () => {
+		await writeFile(join(cwd, 'first.txt'), 'first conversation\n')
+		await writeFile(join(cwd, 'second.txt'), 'second conversation\n')
 		// `/resume` mutates the session id on the scope object the session
 		// closed over, so both conversations are served by one map — and the
 		// second must be seeded from its own messages, never the first's.
@@ -228,3 +236,56 @@ describe('a conversation picked back up keeps the witnesses it earned', () => {
 		expect(evidenceIn(1)).not.toContain('first.txt')
 	})
 })
+
+it.each([false, true])(
+	'names an externally changed file in the first resumed request (sandbox %s)',
+	async (sandboxed) => {
+		const history = [
+			createUserMessage('Cancel the original order'),
+			createAssistantMessage('Checking stock', [
+				{
+					id: 'r1',
+					type: 'function',
+					function: { name: 'read', arguments: JSON.stringify({ path: 'products.csv' }) },
+				},
+			]),
+			createToolMessage('     1→product,stock\n     2→P2,0', 'r1'),
+			createAssistantMessage('Updating stock', [
+				{
+					id: 'e1',
+					type: 'function',
+					function: {
+						name: 'edit',
+						arguments: JSON.stringify({
+							path: 'products.csv',
+							old_string: 'P2,0',
+							new_string: 'P2,1',
+						}),
+					},
+				},
+			]),
+			createToolMessage('Edited products.csv: 1 replacement(s)', 'e1'),
+			createAssistantMessage('Stock is 1.'),
+			createUserMessage('Process the new orders'),
+		]
+		const scope: SessionScope = {
+			sessionId: generateSessionId(),
+			topicId: generateTopicId(),
+			projectId: generateProjectId(),
+			tenantId: generateTenantId(),
+		}
+		for (const stock of [1, 3]) {
+			await writeFile(join(cwd, 'products.csv'), `product,stock\nP2,${stock}\n`)
+			const session = await open(scope, sandboxed)
+			try {
+				await turn(session, history)
+			} finally {
+				await session.close()
+			}
+		}
+		expect(requests).toHaveLength(2)
+		const notice =
+			'Files you read earlier changed outside this session: products.csv. Re-read before relying on their content.'
+		expect(requests.map((request) => request.includes(notice))).toEqual([false, true])
+	},
+)

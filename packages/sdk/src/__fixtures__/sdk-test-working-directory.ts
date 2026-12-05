@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { isMainThread } from 'node:worker_threads'
 
-const TEST_ROOT_PREFIX = 'namzu-sdk-tests-'
+import { TEST_ROOT_PREFIX } from '../../../../scripts/test-scratch-root.mjs'
+
 const TEST_ROOT_ENV = 'NAMZU_SDK_TEST_ROOT'
 const WORKER_VERIFIED_ENV = 'NAMZU_SDK_TEST_WORKER_VERIFIED'
 

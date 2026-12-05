@@ -148,6 +148,7 @@ import {
 	type ReviewAnswer,
 	SCHEDULE_TOOL_NAME,
 	SESSION_GOAL_TOOL_NAMES,
+	SKILL_TOOL_NAME,
 	type SandboxProvider,
 	type ScreenConsentRecord,
 	SearchToolsTool,
@@ -231,6 +232,7 @@ import {
 	query,
 	readyWhen,
 	releasePreparedSummary,
+	replayFileComparisonBodies,
 	resolveContextWindow,
 	resumeSession,
 	screenshotLimitsForModel,
@@ -3065,6 +3067,7 @@ export interface AgentSessionOptions {
 	readonly ephemeral?: boolean
 	/** The session runs inside the desktop application, which shows written files in its Browser and Files panes. */
 	readonly desktop?: boolean
+	readonly hostName?: string
 	/**
 	 * Keep this conversation's failures and unrecovered stops as learning
 	 * observations in the project's own state directory. Default `false`; the
@@ -3532,7 +3535,13 @@ export async function createAgentSession(
 	// The operator's rules and the remembered answers; the in-sandbox shell
 	// allowance is added behind them once the sandbox below is resolved.
 	let sessionRules: readonly AuthorizationRule[] = [...(options.rules ?? []), sessionAllows.rule]
-	const fileObservations = new Map<SessionId, Promise<ReturnType<typeof createFileReadTracker>>>()
+	const fileObservations = new Map<
+		SessionId,
+		Promise<{
+			tracker: ReturnType<typeof createFileReadTracker>
+			restoredBodies: ReadonlyMap<string, string>
+		}>
+	>()
 	/**
 	 * This process's observation ledger for one conversation, seeded from that
 	 * conversation's own history the first time it is asked for.
@@ -3555,12 +3564,17 @@ export async function createAgentSession(
 		if (!seeded) {
 			seeded = (async () => {
 				const tracker = createFileReadTracker()
+				let restoredBodies: ReadonlyMap<string, string> = new Map()
 				try {
-					const report = await seedObservationLedger(prior, tracker, {
+					const context = {
 						workingDirectory: cwd,
 						...(directories.length > 0 ? { additionalDirectories: [...directories] } : {}),
 						sandboxed: sandbox.provider !== undefined,
-					})
+					}
+					const report = await seedObservationLedger(prior, tracker, context)
+					if (!sandbox.provider || sandboxWorkspace === 'working-directory') {
+						restoredBodies = await replayFileComparisonBodies(prior, context)
+					}
 					cliLogger().debug('file observation ledger rebuilt', {
 						'namzu.files.witnessed': report.pathsWitnessed,
 						'namzu.files.seen': report.pathsSeen,
@@ -3575,7 +3589,7 @@ export async function createAgentSession(
 						'namzu.files.error': error instanceof Error ? error.message : String(error),
 					})
 				}
-				return tracker
+				return { tracker, restoredBodies }
 			})()
 			fileObservations.set(id, seeded)
 		}
@@ -5233,6 +5247,7 @@ export async function createAgentSession(
 			...(options.askUser ? { backgroundByDefault: true } : {}),
 			worktreeStateRoot: paths.home,
 			model,
+			sessionProvider: primary.id,
 			tokenBudget: options.limits?.tokenBudget,
 			...(modelEnvironment.subagentModel
 				? {
@@ -6224,6 +6239,17 @@ export async function createAgentSession(
 	const hasSaveSkillTool = (options.extraTools ?? []).some(
 		(tool) => tool.name === SAVE_SKILL_TOOL_NAME,
 	)
+	const skillEnvironmentFacts = (skillOffered: boolean) =>
+		options.onlyTools === undefined || skillOffered
+			? {
+					skills: {
+						save: hasSaveSkillTool && toolOnOffer(options.onlyTools, SAVE_SKILL_TOOL_NAME),
+					},
+				}
+			: {}
+	const waitForJobOnOffer = toolOnOffer(options.onlyTools, 'wait_for_job')
+	const monitorOnOffer = toolOnOffer(options.onlyTools, 'monitor')
+
 	// What a hook's stdin says about the session: the newest turn's live mode,
 	// and the transcript of a durable session.
 	let readHookMode: (() => PermissionMode) | undefined
@@ -6940,6 +6966,7 @@ export async function createAgentSession(
 			const route = await pinnedResumeRoute(pinned, entry.sessionId, ownedSignal)
 			const resumeWebSearch = route ? routedWebSearch(route) : nativeWebSearch
 			const turnSkills = await turnSkillsFor(route?.model ?? model)
+			const skillOffered = liveManager().has(SKILL_TOOL_NAME)
 			// A turn parked on a question and resumed here belongs to a conversation
 			// whose skills had hooks: they are back before the parked call goes on.
 			await putSkillHooksBack(entry.sessionId, true)
@@ -6954,9 +6981,10 @@ export async function createAgentSession(
 				...scratchpadFact(paths, entry.sessionId),
 				boundary: boundaryFor(false),
 				...(wsl ? { wsl } : {}),
-				skills: { save: hasSaveSkillTool },
-				monitorOff: options.monitorTool === false,
-				singleShot: options.monitorTimeoutCapMs !== undefined,
+				...skillEnvironmentFacts(skillOffered),
+				monitorOff: waitForJobOnOffer && (options.monitorTool === false || !monitorOnOffer),
+				singleShot:
+					waitForJobOnOffer && monitorOnOffer && options.monitorTimeoutCapMs !== undefined,
 				...(computerUseOffered() ? { computerUseOffer: true, ...computerUseFailureFact() } : {}),
 			})
 			const resumePlanPath =
@@ -6966,6 +6994,7 @@ export async function createAgentSession(
 			const systemPrompt = composeSessionSystemPrompt(
 				sessionPromptInput(
 					{
+						hostName: options.hostName,
 						browserDesktopRouting: browserDesktopRouting(),
 						browserWebTask,
 						palBlock: palPromptBlock(),
@@ -6984,7 +7013,7 @@ export async function createAgentSession(
 						outputStyle: options.outputStyle,
 						attribution: options.attribution,
 						planPath: resumePlanPath,
-						skillsOverflowNote: turnSkills.overflowNote,
+						skillsOverflowNote: skillOffered ? turnSkills.overflowNote : undefined,
 					},
 					{
 						permissionMode: permissionMode ?? options.permissionMode ?? 'auto',
@@ -7046,9 +7075,7 @@ export async function createAgentSession(
 								),
 								{ unattendedSandboxEscape },
 								screenPolicyFor(() => liveManager()),
-								options.planApproval && !options.ephemeral
-									? isPlanFileWrite(paths.planFile({ sessionId: entry.sessionId }), cwd)
-									: undefined,
+								resumePlanPath ? isPlanFileWrite(resumePlanPath, cwd) : undefined,
 								reviewExtras(
 									onAutoModeLimit ? { onClassifierLimit: onAutoModeLimit } : undefined,
 									liveManager(),
@@ -7083,7 +7110,7 @@ export async function createAgentSession(
 					...(screensConfig !== undefined ? { toolResultGuardrails: screensConfig } : {}),
 					pluginManager: pluginRuntime?.manager,
 					...(turnSkills.registry ? { skillRegistry: turnSkills.registry } : {}),
-					...(turnSkills.manifest ? { skills: turnSkills.manifest } : {}),
+					...(skillOffered && turnSkills.manifest ? { skills: turnSkills.manifest } : {}),
 					taskStore: turnTaskStore,
 					...(isClaimableTaskStore(turnTaskStore) ? { taskMember: TEAM_LEAD_NAME } : {}),
 					...(webCapability ? { web: webCapability } : {}),
@@ -7179,6 +7206,7 @@ export async function createAgentSession(
 					announceApprovalPolicyChange: false,
 					workingDirectory: cwd,
 					...(directories.length > 0 ? { additionalDirectories: [...directories] } : {}),
+					...(resumePlanPath ? { allowedFiles: [resumePlanPath] } : {}),
 					...escalation,
 					// No `onPermission`: there is nobody at a drainer's terminal, so a
 					// prompt would block the pass forever on a turn nobody is watching.
@@ -7691,7 +7719,7 @@ export async function createAgentSession(
 		markFilesChanged: async (changed) => {
 			const seeded = fileObservations.get(scope.sessionId)
 			if (!seeded) return
-			const tracker = await seeded
+			const { tracker } = await seeded
 			for (const path of new Set(changed)) tracker.recordDriftObserved?.(path)
 		},
 		directories: sessionDirectories,
@@ -8399,6 +8427,7 @@ export async function createAgentSession(
 							autoRoute?.model ?? model,
 							workflowOffer ? [WORKFLOW_TOOL_NAME] : [],
 						)
+						const skillOffered = liveManager().has(SKILL_TOOL_NAME)
 						const turnProvider = autoRoute?.provider ?? providerForSession(turnScope.sessionId)
 						turnReadsImages = textOnlyModels.reads(turnProvider, autoRoute?.model ?? model)
 						turnModel = autoRoute?.model ?? model
@@ -8452,9 +8481,10 @@ export async function createAgentSession(
 								boundary: boundaryFor(opts?.onPermission !== undefined, undefined),
 								...(wsl ? { wsl } : {}),
 								...(options.desktop ? { host: 'desktop' as const } : {}),
-								skills: { save: hasSaveSkillTool },
-								monitorOff: options.monitorTool === false,
-								singleShot: options.monitorTimeoutCapMs !== undefined,
+								...skillEnvironmentFacts(skillOffered),
+								monitorOff: waitForJobOnOffer && (options.monitorTool === false || !monitorOnOffer),
+								singleShot:
+									waitForJobOnOffer && monitorOnOffer && options.monitorTimeoutCapMs !== undefined,
 								...(computerUseOffered()
 									? { computerUseOffer: true, ...computerUseFailureFact() }
 									: {}),
@@ -8515,9 +8545,7 @@ export async function createAgentSession(
 							? await turnSkills.registry.load(WORKFLOW_AUTHORING_SKILL)
 							: undefined
 						const workflowGuidance =
-							workflowOffer && toolOnOffer(options.onlyTools, 'skill')
-								? workflowSkill?.skill.body
-								: undefined
+							workflowOffer && skillOffered ? workflowSkill?.skill.body : undefined
 						if (workflowOffer && workflowHost) {
 							const workflowToolset = toolset('workflow', [
 								workflowGuidance !== undefined
@@ -8542,6 +8570,7 @@ export async function createAgentSession(
 						const systemPrompt = composeSessionSystemPrompt(
 							sessionPromptInput(
 								{
+									hostName: options.hostName,
 									browserDesktopRouting: browserDesktopRouting(),
 									browserWebTask,
 									palBlock: palPromptBlock(),
@@ -8690,10 +8719,14 @@ export async function createAgentSession(
 									model: autoRoute?.model ?? model,
 								}),
 								interactive: opts?.onPermission !== undefined,
-								skills: () => ({
-									described: turnSkills.manifest ?? [],
-									nameOnly: turnSkills.overflow,
-								}),
+								...(skillOffered
+									? {
+											skills: () => ({
+												described: turnSkills.manifest ?? [],
+												nameOnly: turnSkills.overflow,
+											}),
+										}
+									: {}),
 								mcpInstructions: () => ({
 									servers: mcpInstructionServers(),
 									frame: frameMcpInstructions,
@@ -8719,10 +8752,15 @@ export async function createAgentSession(
 											: {}),
 									}
 								: {}),
-							changedFiles: async () => ({
-								tracker: await observationsFor(turnScope.sessionId, messages),
-								cwd,
-							}),
+							...(!sandbox.provider || sandboxWorkspace === 'working-directory'
+								? {
+										changedFiles: async () => ({
+											...(await observationsFor(turnScope.sessionId, messages)),
+											cwd,
+											...(sandbox.provider ? { roots: [cwd, ...directories], summary: true } : {}),
+										}),
+									}
+								: {}),
 							...(options.reminders
 								? { tasks: () => turnTaskStore.list({ sessionId: turnScope.sessionId }) }
 								: {}),
@@ -8818,7 +8856,7 @@ export async function createAgentSession(
 							}
 							for await (const event of runTurn({
 								provider: textOnlyModels.informing(turnProvider),
-								fileReadTracker: await observationsFor(turnScope.sessionId, messages),
+								fileReadTracker: (await observationsFor(turnScope.sessionId, messages)).tracker,
 								compactionConfig: {
 									...compactionConfigFor(options.compaction),
 									...(opts?.clearStaleToolResults
@@ -8876,6 +8914,7 @@ export async function createAgentSession(
 								...(options.handBack === true ? { handBack: true } : {}),
 								workingDirectory: cwd,
 								...(roots.length > 0 ? { additionalDirectories: roots } : {}),
+								...(planPath ? { allowedFiles: [planPath] } : {}),
 								escalation,
 								limits: turnLimits,
 								sandboxWorkspace,
@@ -10047,6 +10086,8 @@ interface TurnParams {
 	readonly workingDirectory: string
 	/** See `QueryParams.additionalDirectories`. */
 	readonly additionalDirectories?: readonly string[]
+	/** See `QueryParams.allowedFiles`. */
+	readonly allowedFiles?: readonly string[]
 	/** See `QueryParams.outsideRootAccess` and `QueryParams.sandboxEscape`. */
 	readonly escalation?: {
 		readonly outsideRootAccess: 'refuse' | 'review'
@@ -10152,6 +10193,7 @@ async function* runTurn({
 	workingDirectory,
 	limits,
 	additionalDirectories,
+	allowedFiles,
 	escalation,
 	sandboxWorkspace,
 	rules,
@@ -10326,6 +10368,7 @@ async function* runTurn({
 			...(completionInbox ? { completionInbox } : {}),
 			workingDirectory,
 			...(additionalDirectories?.length ? { additionalDirectories } : {}),
+			...(allowedFiles?.length ? { allowedFiles } : {}),
 			...(escalation ?? {}),
 			// The exemption reads `tools` at decision time, so it sees the task
 			// tools `query()` registers deferred below and any tool server that

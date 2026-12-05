@@ -19,12 +19,12 @@ import type {
 import {
 	ProviderRequestError,
 	attributionHeaders,
-	isCallerAbortError,
 	isProviderRequestError,
 	providerVendorError,
 	toToolResultBlocks,
 } from '@namzu/sdk'
 import OpenAI from 'openai'
+import { _iterSSEMessages } from 'openai/core/streaming'
 import type {
 	ChatCompletionMessageParam,
 	ChatCompletionTool,
@@ -789,6 +789,7 @@ export class DeepSeekProvider implements LLMProvider {
 	}
 
 	async *chatStream(params: ChatCompletionParams): AsyncIterable<StreamChunk> {
+		params.signal?.throwIfAborted()
 		const model = this.resolveModel(params)
 		const providerRoute = resolveDeepSeekRoute(model, params.providerRoute)
 		assertSamplingUsable(params, this.samplingMode)
@@ -855,13 +856,34 @@ export class DeepSeekProvider implements LLMProvider {
 			...effortField,
 		} as typeof body
 
-		let stream: Awaited<ReturnType<typeof this.client.chat.completions.create>>
+		let stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>
 		try {
-			stream = await this.client.chat.completions.create(withThinking, {
+			const pending = this.client.chat.completions.create(withThinking, {
 				signal: params.signal,
 			})
+			if (typeof pending.withResponse === 'function') {
+				const { data, response } = await pending.withResponse()
+				const mediaType = response.headers
+					.get('content-type')
+					?.split(';', 1)[0]
+					?.trim()
+					.toLowerCase()
+				if (mediaType !== 'text/event-stream') {
+					void response.body?.cancel().catch(() => undefined)
+					throw new ProviderRequestError({
+						kind: 'bad_request',
+						providerId: 'deepseek',
+						shouldRetry: false,
+						detail: 'the endpoint did not return an event stream. Check the base URL or gateway',
+					})
+				}
+				// Read raw SSE events because the vendor JSON parser can log the frame.
+				stream = decodeJsonEventStream(_iterSSEMessages(response, data.controller), 'deepseek')
+			} else {
+				stream = await pending
+			}
 		} catch (err) {
-			if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
+			params.signal?.throwIfAborted()
 			if (isProviderRequestError(err)) throw err
 			throw providerVendorError({ providerId: 'deepseek', error: err })
 		}
@@ -879,8 +901,10 @@ export class DeepSeekProvider implements LLMProvider {
 		try {
 			for await (const chunk of stream) {
 				params.signal?.throwIfAborted()
+				if (!Array.isArray(chunk?.choices) && !chunk?.usage)
+					throw providerStreamError('deepseek', chunk)
 				try {
-					const choice = chunk.choices[0]
+					const choice = chunk.choices?.[0]
 					const delta = choice?.delta as
 						| {
 								content?: string | null
@@ -973,6 +997,7 @@ export class DeepSeekProvider implements LLMProvider {
 					})
 				}
 			}
+			params.signal?.throwIfAborted()
 			if (!finished) {
 				throw new ProviderRequestError({
 					kind: 'network',
@@ -989,7 +1014,7 @@ export class DeepSeekProvider implements LLMProvider {
 				}
 			}
 		} catch (err) {
-			if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
+			params.signal?.throwIfAborted()
 			if (isProviderRequestError(err)) throw err
 			throw providerVendorError({ providerId: 'deepseek', error: err })
 		}
@@ -1098,5 +1123,43 @@ export class DeepSeekProvider implements LLMProvider {
 		} catch {
 			return false
 		}
+	}
+}
+
+/** Classify an SSE error using structured fields without attaching its payload. */
+function providerStreamError(providerId: string, payload: unknown): ProviderRequestError {
+	const fields = payload as { code?: unknown; status?: unknown; type?: unknown } | null
+	const throttled = [fields?.code, fields?.status, fields?.type].some(
+		(value) =>
+			value === 429 ||
+			value === '429' ||
+			value === 'rate_limit_error' ||
+			value === 'rate_limit_exceeded',
+	)
+	return new ProviderRequestError({ kind: throttled ? 'throttle' : 'server', providerId })
+}
+
+/** Decode JSON SSE frames without logging parser errors or keeping the raw payload. */
+async function* decodeJsonEventStream<T>(
+	events: AsyncIterable<{ event: string | null; data: string }>,
+	providerId: string,
+): AsyncGenerator<T> {
+	for await (const { event, data } of events) {
+		if (data === '[DONE]') return
+		let parsed: unknown
+		try {
+			parsed = JSON.parse(data)
+		} catch {
+			throw new ProviderRequestError({
+				kind: 'server',
+				providerId,
+				detail: 'the provider stream returned malformed JSON',
+			})
+		}
+		const payload = parsed as { error?: unknown } | null
+		if (payload?.error || event === 'error') {
+			throw providerStreamError(providerId, payload?.error ?? payload)
+		}
+		yield parsed as T
 	}
 }

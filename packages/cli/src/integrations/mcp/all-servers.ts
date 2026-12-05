@@ -1,4 +1,4 @@
-import { loadConfig } from '../../config/load.js'
+import { type LoadConfigOptions, loadConfig } from '../../config/load.js'
 import type { PluginConfig } from '../../config/schema.js'
 import { resolveNamzuHome } from '../state/home.js'
 import {
@@ -21,9 +21,10 @@ import {
 export async function listAllMcpServers(options: {
 	readonly cwd: string
 	readonly live: LiveMcpStatus
+	readonly configOptions?: LoadConfigOptions
 	readonly plugins: PluginConfig | undefined
 }): Promise<McpServerListing> {
-	const base = listMcpServers({ cwd: options.cwd, live: options.live })
+	const base = listMcpServers(options)
 	const remote = await readFolderRemoteServers({ cwd: options.cwd, plugins: options.plugins })
 	if (remote.servers.length === 0) return base
 	const live: PluginRemoteLive = {

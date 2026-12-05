@@ -13,10 +13,27 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SubprocessComputerUseHost } from '../SubprocessComputerUseHost.js'
 import { Win32PowerShellAdapter } from '../adapters/win32-powershell.js'
 import type { WslProbes } from '../adapters/wsl.js'
+import { hasExecutable } from '../util/spawn.js'
+
+vi.mock(import('../util/spawn.js'), async (importOriginal) => {
+	const tools = await importOriginal()
+	return {
+		...tools,
+		hasExecutable: vi.fn(async (command: string) => {
+			if (command === 'swiftc') return false
+			if (command === 'screencapture' || command === 'osascript') return true
+			return tools.hasExecutable(command)
+		}),
+		runCommandOrThrow: async (...args: Parameters<typeof tools.runCommandOrThrow>) => {
+			if (args[0] === 'system_profiler') throw new Error('No test display')
+			return tools.runCommandOrThrow(...args)
+		},
+	}
+})
 
 interface Refused {
 	readonly api: string
@@ -110,8 +127,24 @@ describe('tests never reach the desktop', () => {
 	})
 
 	it('leave the default host unable to initialize, on this machine or any other', async () => {
-		const host = new SubprocessComputerUseHost()
+		const dir = await mkdtemp(join(tmpdir(), 'namzu-desktop-guard-'))
+		temps.push(dir)
+		const host = new SubprocessComputerUseHost({ env: { ...process.env, NAMZU_HOME: dir } })
 		await expect(host.initialize()).rejects.toThrow()
+		expect(host.capabilities.mouse).toBe(false)
+		expect(host.capabilities.keyboard).toBe(false)
+	})
+
+	it('leaves the macOS host unable to initialize without building a helper', async () => {
+		const dir = await mkdtemp(join(tmpdir(), 'namzu-desktop-guard-'))
+		temps.push(dir)
+		vi.mocked(hasExecutable).mockClear()
+		const host = new SubprocessComputerUseHost({
+			platform: 'darwin',
+			env: { NAMZU_HOME: dir },
+		})
+		await expect(host.initialize()).rejects.toThrow(/desktop did not answer/)
+		expect(hasExecutable).toHaveBeenCalledWith('swiftc')
 		expect(host.capabilities.mouse).toBe(false)
 		expect(host.capabilities.keyboard).toBe(false)
 	})

@@ -278,12 +278,18 @@ unsupported gateways and invalid options are refused. The bridge does not decide
 whether a durable failure is safe to retry; the host must revalidate the original
 checkpoint and authority before its runtime resumes it.
 
+A scoped extension can also call `ACPServer.runHostPrompt(sessionId, options, run)`.
+It takes the same execution slot and supplies the normal prompt context to the
+host callback. The prompt text is empty. The callback supplies its own trusted
+input and returns the normal prompt result.
+
 `namzu acp --desktop` advertises these extensions when both sides support them:
 
 | Method | Request and result |
 | --- | --- |
 | `namzu/sessions/retry-status` | `{sessionId}` returns `{retry?: {turnId, checkpointId, original?: {provider, model}}, notice?: string, closable?: true, unknownUsage?: number}`. Truly idle conversations return `{}`; an active turn without a safe Retry has a notice. A turn that was never paused or resumed and has no live writer lease, or whose lease is held by a process on this machine that no longer exists (its host is gone) is closed first, so it is never reported as a turn to wait for. `original` is the provider and model that stopped; a retry runs on the model the conversation has selected now. `closable` says the turn stopped on a provider failure and waits for no decision, so `namzu/sessions/abandon-paused` may close it before a new message. That method withdraws the closed turn's messages from the history the next turn carries, because its client puts the person's message back in its message box; a client that goes on with a different message sends `withdrawMessages: false` to keep them. |
 | `namzu/sessions/retry` | `{sessionId, turnId, checkpointId, options?}` returns `AcpSessionPromptResult` while streaming existing `session/update` notifications. Extra prompt/attachment fields are refused. |
+| `namzu/sessions/retry-last-turn` | `{sessionId, options?}` starts a fresh turn using the last failed turn’s saved input and returns `AcpSessionPromptResult`. The user message and attachments come from the owned session journal and are kept once in the transcript. Desktop history marks the new turn with `repeated: true` and anchors it to the original user message ID. |
 | `namzu/turns/undo-status`, `namzu/turns/undo-preview`, `namzu/turns/undo` | Per-reply file undo; see [Turn undo](../cli/turn-undo.md#acp-methods). |
 
 The CLI reads the strict project/tenant-owned journal, verifies the referenced

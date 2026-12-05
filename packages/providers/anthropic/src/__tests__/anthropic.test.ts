@@ -6,7 +6,7 @@ import {
 	toolset,
 } from '@namzu/sdk'
 import type { ChatCompletionParams, ComputerUseHost, LLMToolSchema } from '@namzu/sdk'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AnthropicProvider } from '../client.js'
 import { ANTHROPIC_CAPABILITIES, registerAnthropic } from '../index.js'
 
@@ -119,29 +119,55 @@ describe('@namzu/anthropic', () => {
 			expect(chunks.length).toBeGreaterThan(0)
 		})
 
-		it('supports an opt-in stream idle timeout for deployments that need it', async () => {
-			const provider = new AnthropicProvider({
-				apiKey: 'test-key',
-				model: 'claude-sonnet-4-5-20250929',
-				streamIdleTimeoutMs: 1,
-			})
-			;(provider as unknown as { client: unknown }).client = {
-				messages: {
-					create: async () => delayedAnthropicStream(20),
-				},
-			}
-
-			const drain = async () => {
-				for await (const _chunk of provider.chatStream({
-					model: 'claude-sonnet-4-5-20250929',
-					messages: [{ role: 'user', content: 'hello' }],
-					maxTokens: 100,
-				})) {
-					// Drain the stream.
+		it('reports an idle timeout while the stream read and cleanup are still pending', async () => {
+			vi.useFakeTimers()
+			try {
+				const provider = new AnthropicProvider({
+					apiKey: 'test-key',
+					streamIdleTimeoutMs: 2000,
+				})
+				const controller = new AbortController()
+				const stalled = (async function* () {
+					yield {
+						type: 'content_block_delta',
+						index: 0,
+						delta: { type: 'text_delta', text: 'partial answer' },
+					}
+					await new Promise<never>(() => {})
+				})()
+				const close = vi.spyOn(stalled, 'return')
+				;(provider as unknown as { client: unknown }).client = {
+					messages: { create: async () => Object.assign(stalled, { controller }) },
 				}
-			}
 
-			await expect(drain()).rejects.toThrow(/stream idle/)
+				const chunks = provider
+					.chatStream({
+						model: 'claude-sonnet-4-5-20250929',
+						messages: [{ role: 'user', content: 'hello' }],
+						maxTokens: 100,
+					})
+					[Symbol.asyncIterator]()
+				expect((await chunks.next()).value).toMatchObject({
+					delta: { content: 'partial answer' },
+				})
+
+				const onError = vi.fn()
+				void chunks.next().catch(onError)
+				await vi.advanceTimersByTimeAsync(1999)
+				expect(onError).not.toHaveBeenCalled()
+
+				await vi.advanceTimersByTimeAsync(1)
+				expect(onError).toHaveBeenCalledWith(
+					expect.objectContaining({
+						kind: 'network',
+						message: expect.stringContaining('stream idle for 2s'),
+					}),
+				)
+				expect(controller.signal.aborted).toBe(true)
+				expect(close).toHaveBeenCalledOnce()
+			} finally {
+				vi.useRealTimers()
+			}
 		})
 	})
 })

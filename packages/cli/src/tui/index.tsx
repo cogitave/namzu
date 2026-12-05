@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 import { render } from 'ink'
 import React from 'react'
 
+import { EXIT_OK, EXIT_USAGE } from '../exit-codes.js'
 import { holdSessionCheckout } from '../integrations/worktrees/managed.js'
 import { startupMark } from '../startup-record.js'
 import { type TerminationSignal, handleTerminationSignals } from '../termination.js'
@@ -58,7 +59,7 @@ const LEAVE_WORKSPACES_MS = 2000
 export async function launchTui(
 	ctx: TuiContext,
 	options: { readonly resumeCommand?: readonly [string, ...string[]] } = {},
-): Promise<void> {
+): Promise<typeof EXIT_OK | typeof EXIT_USAGE> {
 	const invocation: TuiResumeInvocation = {
 		cwd: resolve(ctx.cwd),
 		command: options.resumeCommand,
@@ -76,7 +77,7 @@ export async function launchTui(
 	// One start of the interactive terminal; the tips' cooldowns count these.
 	const tipHistory = fileTipHistory()
 	tipHistory.recordLaunch()
-	let exitSummary: TuiExitSummary | null = null
+	const exit: { summary: TuiExitSummary | null } = { summary: null }
 	// The default screen opens clean: the rows on screen move up into the scrollback and the banner
 	// starts on the top row, so an earlier run or the shell's output is not stacked under it. The
 	// scrollback is kept (never erased); a session run by the workspaces host starts where the host
@@ -323,7 +324,7 @@ export async function launchTui(
 		React.createElement(App, {
 			ctx,
 			onExitSummary: (summary: TuiExitSummary) => {
-				exitSummary = summary
+				exit.summary = summary
 			},
 			terminationExit,
 			repaint,
@@ -457,7 +458,8 @@ export async function launchTui(
 		logs.close()
 		// A hangup means the terminal is gone: nobody is there to read the
 		// handoff, and writing to it fails.
-		const summary = terminatedBy === 'SIGHUP' ? '' : formatTuiExitSummary(exitSummary, invocation)
+		const summary = terminatedBy === 'SIGHUP' ? '' : formatTuiExitSummary(exit.summary, invocation)
 		if (summary.length > 0) process.stdout.write(summary)
 	}
+	return exit.summary?.startupFailed ? EXIT_USAGE : EXIT_OK
 }

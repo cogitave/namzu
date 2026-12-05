@@ -1,5 +1,11 @@
 # @namzu/files
 
+## 1.1.4
+
+### Patch Changes
+
+- fd5d5e7: Fix path-based downloads for files registered with relative blob keys. Use an absolute download path under an allowed root to retrieve files from the authorized thread.
+
 ## 1.1.3
 
 ### Patch Changes

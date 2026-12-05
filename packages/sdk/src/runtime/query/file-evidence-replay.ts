@@ -6,6 +6,7 @@ import { ReadFileTool } from '../../tools/builtins/read-file.js'
 import {
 	LINE_NUMBER_WIDTH,
 	type ReadWindowRequest,
+	linePrefix,
 	renderNumberedRead,
 	resolveReadWindow,
 } from '../../tools/builtins/read-render.js'
@@ -498,6 +499,29 @@ export function replayObservationLedger(
 	keyOf: FileKeyResolver,
 	attributions: PathAttributions = createPathAttributions(),
 ): LedgerReplayReport {
+	const { claims, budget } = replayClaims(messages, keyOf, attributions, false)
+	return commit(tracker, claims, budget)
+}
+
+export function replayComparisonClaims(
+	messages: readonly Message[],
+	keyOf: FileKeyResolver,
+	attributions: PathAttributions,
+): ReadonlyMap<string, string> {
+	const { claims } = replayClaims(messages, keyOf, attributions, true)
+	const bodies = new Map<string, string>()
+	for (const [key, claim] of claims) {
+		if (claim.kind === 'content') bodies.set(key, claim.body)
+	}
+	return bodies
+}
+
+function replayClaims(
+	messages: readonly Message[],
+	keyOf: FileKeyResolver,
+	attributions: PathAttributions,
+	compareReads: boolean,
+): { claims: Map<string, Claim>; budget: ReplayBudget } {
 	const history = indexVisibleHistory(messages, keyOf)
 	const budget = createReplayBudget()
 	const claims = new Map<string, Claim>()
@@ -517,14 +541,15 @@ export function replayObservationLedger(
 			// be the one showing a body this walk is holding to be something else,
 			// and skipping the read past would keep a claim that very observation
 			// withdrew. Both get the same answer.
-			if (receipt === null) return commit(tracker, new Map(), budget)
+			if (receipt === null) return { claims: new Map(), budget }
 			const answered = receipt !== undefined && receipt.role === 'tool' && !receipt.isError
 			if (name === 'read') {
 				// A read that never came back, or came back refused, saw no body: it
 				// can neither confirm what this pass holds nor contradict it. And a
 				// read changes no file, so a claim left standing across one is still a
 				// claim about the same bytes.
-				if (answered) observeRead(history, call, claims, withBody, budget)
+				if (answered) observeRead(history, call, claims, withBody, budget, compareReads)
+				limitBodies(claims, withBody)
 				continue
 			}
 			// One id claimed by two calls hides which of them ran. On a path this
@@ -532,7 +557,7 @@ export function replayObservationLedger(
 			// have replaced a body claimed somewhere else in this walk, and there
 			// is no way to tell where — so the pass establishes nothing at all
 			// rather than carry a body something unseen may have moved past.
-			if (history.calls.get(call.id) === null) return commit(tracker, new Map(), budget)
+			if (history.calls.get(call.id) === null) return { claims: new Map(), budget }
 			// Attribution before outcome, for every mutation the walk reaches. A call
 			// the transcript never answered — the unknown-outcome result the kernel's
 			// own repair writes for one included — is precisely the call whose effect
@@ -546,28 +571,26 @@ export function replayObservationLedger(
 			// is still the one thing that stops the pass, because then there is no
 			// path to withdraw.
 			const key = mutatedKey(history, call, attributions)
-			if (key === undefined) return commit(tracker, new Map(), budget)
+			if (key === undefined) return { claims: new Map(), budget }
 			const claim: Claim = answered
 				? mutate(history, call, name, key, claims.get(key), budget)
 				: { kind: 'seen' }
 			claims.set(key, claim)
 			withBody.delete(key)
 			if (claim.kind === 'content') withBody.add(key)
-			// Oldest body first, matching what the projection keeps. An evicted
-			// path is one this pass stops vouching for: it was mutated here, and
-			// what it holds is past what the pass can carry, so it reaches the
-			// ledger as the nothing every unrebuilt path reaches it as.
-			if (withBody.size > MAX_WITNESSED_PATHS) {
-				const oldest = withBody.values().next().value as string
-				withBody.delete(oldest)
-				// Setting an existing key leaves it where it is, so the order the
-				// ledger is written in stays the order the calls arrived in.
-				claims.set(oldest, { kind: 'seen' })
-			}
+			limitBodies(claims, withBody)
 		}
 	}
 
-	return commit(tracker, claims, budget)
+	return { claims, budget }
+}
+
+/** Evict the oldest body while retaining its path attribution. */
+function limitBodies(claims: Map<string, Claim>, withBody: Set<string>): void {
+	if (withBody.size <= MAX_WITNESSED_PATHS) return
+	const oldest = withBody.values().next().value as string
+	withBody.delete(oldest)
+	claims.set(oldest, { kind: 'seen' })
 }
 
 /** Apply a walk's surviving claims to the ledger, in the order they were made. */
@@ -673,27 +696,39 @@ function observeRead(
 	claims: Map<string, Claim>,
 	withBody: Set<string>,
 	budget: ReplayBudget,
+	compareReads: boolean,
 ): void {
 	const read = readWindow(history, call)
 	if (!read) return
 	const claim = claims.get(read.key)
-	if (!claim || claim.kind !== 'content') return
+	if (!compareReads && (!claim || claim.kind !== 'content')) return
 	const shown = history.results.get(call.id)?.content
 	if (visibleCall(history, call.id, 'read') && typeof shown === 'string') {
 		// A whole-file rendering is the body plus a number on every line, so one
 		// shorter than the body it would render cannot be equal to it. The cheap
 		// half of the comparison, taken before anything is measured.
 		const units =
-			shown.length < claim.body.length ? undefined : wholeFileRenderUnits(claim.body, read.window)
+			claim?.kind === 'content' && shown.length >= claim.body.length
+				? wholeFileRenderUnits(claim.body, read.window)
+				: undefined
 		// The rendering is content this pass materialises, so it is charged like
 		// every other body — and charged for what it will actually come to,
 		// worked out from the body and the window while the string does not exist
 		// yet. Charging the RECEIPT's length was charging one number and building
 		// another: a receipt that had been rewritten short could have the pass
 		// build a rendering the ceiling had never been asked about.
-		if (units !== undefined && spend(budget, units)) {
+		if (claim?.kind === 'content' && units !== undefined && spend(budget, units)) {
 			const rendered = renderNumberedRead(claim.body, read.window)
 			if (!rendered.partial && rendered.output === shown) return
+		}
+		if (compareReads && spend(budget, shown.length)) {
+			const body = comparisonReadBody(shown, read.window)
+			if (body !== undefined) {
+				claims.set(read.key, { kind: 'content', body, steps: [] })
+				withBody.delete(read.key)
+				withBody.add(read.key)
+				return
+			}
 		}
 	}
 	claims.set(read.key, { kind: 'seen' })
@@ -703,6 +738,25 @@ function observeRead(
 	// holding one — the pass would then write fewer witnesses than the
 	// projection can emit, and the one it dropped was admissible.
 	withBody.delete(read.key)
+}
+
+/**
+ * Recover a comparison baseline from a complete, unmodified numbered receipt.
+ * Numbered reads omit the final newline. This approximation is only used to
+ * request a fresh read and must never establish a mutation witness.
+ */
+function comparisonReadBody(shown: string, window: ReadWindowRequest): string | undefined {
+	if (shown === 'Warning: the file exists but is empty.') return ''
+	const rows = shown.split('\n')
+	const lines: string[] = []
+	for (const [index, row] of rows.entries()) {
+		const prefix = linePrefix(index + 1)
+		if (!row.startsWith(prefix)) return undefined
+		lines.push(row.slice(prefix.length))
+	}
+	const body = `${lines.join('\n')}\n`
+	const rendered = renderNumberedRead(body, window)
+	return !rendered.partial && rendered.output === shown ? body : undefined
 }
 
 /**

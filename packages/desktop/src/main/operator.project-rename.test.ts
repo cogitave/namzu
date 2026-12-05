@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { DesktopEvent } from '../shared/protocol.js'
 import { Operator, folderHasNoWork } from './operator.js'
 import { PROJECT_NAME_LIMIT, ProjectNameStore, projectNameProblem } from './project-names.js'
+import { tmpRoot } from './test-temp-root.js'
 
 const owners: Operator[] = []
 const directories: string[] = []
@@ -14,15 +14,15 @@ afterEach(async () => {
 	await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
-const temp = async (prefix: string) => {
-	const path = await mkdtemp(join(tmpdir(), prefix))
+const temp = (prefix: string) => {
+	const path = tmpRoot(prefix)
 	directories.push(path)
 	return path
 }
 
 async function setup(names: ProjectNameStore, files: string[] = []) {
-	const root = await temp('namzu-rename-root-')
-	const path = await temp('namzu-rename-folder-')
+	const root = temp('namzu-rename-root-')
+	const path = temp('namzu-rename-folder-')
 	for (const file of files) await mkdir(join(path, file), { recursive: true })
 	const events: DesktopEvent[] = []
 	const owner = new Operator(
@@ -51,7 +51,7 @@ describe('project names', () => {
 		expect(projectNameProblem('Işık’s site')).toBeUndefined()
 	})
 	it('keeps names across a new store on the same file and clears one on request', async () => {
-		const root = await temp('namzu-names-')
+		const root = temp('namzu-names-')
 		const file = join(root, 'names.json')
 		const first = new ProjectNameStore(file)
 		first.set('/a', 'Alpha')
@@ -60,7 +60,7 @@ describe('project names', () => {
 		expect(new ProjectNameStore(file).get('/a')).toBeUndefined()
 	})
 	it('ignores a damaged file instead of failing to start', async () => {
-		const root = await temp('namzu-names-bad-')
+		const root = temp('namzu-names-bad-')
 		const file = join(root, 'names.json')
 		await writeFile(file, '{not json')
 		expect(new ProjectNameStore(file).get('/a')).toBeUndefined()
@@ -69,7 +69,7 @@ describe('project names', () => {
 
 describe('renameProject', () => {
 	it('changes the shown name only, tells the window, and survives a reopen', async () => {
-		const root = await temp('namzu-names-')
+		const root = temp('namzu-names-')
 		const names = new ProjectNameStore(join(root, 'names.json'))
 		const { owner, path, events } = await setup(names)
 		const project = await owner.openProject(path)
@@ -90,7 +90,7 @@ describe('renameProject', () => {
 		expect(names.get(path)).toBeUndefined()
 	})
 	it('refuses an unknown project and a bad name without changing anything', async () => {
-		const root = await temp('namzu-names-')
+		const root = temp('namzu-names-')
 		const names = new ProjectNameStore(join(root, 'names.json'))
 		const { owner, path } = await setup(names)
 		const project = await owner.openProject(path)
@@ -101,7 +101,7 @@ describe('renameProject', () => {
 		expect(owner.listProjects().find((item) => item.id === project.id)?.name).toBe(basename(path))
 	})
 	it('marks a folder with nothing the person made, and not one with files', async () => {
-		const root = await temp('namzu-names-')
+		const root = temp('namzu-names-')
 		const names = new ProjectNameStore(join(root, 'names.json'))
 		const empty = await setup(names, ['.git'])
 		expect((await empty.owner.openProject(empty.path)).emptyFolder).toBe(true)
@@ -112,7 +112,7 @@ describe('renameProject', () => {
 
 describe('folderHasNoWork', () => {
 	it('treats git and system files as nothing and a missing folder as not empty', async () => {
-		const path = await temp('namzu-empty-')
+		const path = temp('namzu-empty-')
 		expect(await folderHasNoWork(path)).toBe(true)
 		await writeFile(join(path, 'desktop.ini'), '')
 		expect(await folderHasNoWork(path)).toBe(true)

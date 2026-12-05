@@ -188,6 +188,17 @@ describe('through the gate every session builds', () => {
 		expect(result.reason).toContain('runs `namzu send`')
 	})
 
+	it('allows the peer channel through the Node entry point', () => {
+		expect(findSendInLine('node packages/cli/dist/bin.js peers send target hi')).toBeNull()
+	})
+
+	it('names the fallback rule when shell input contains a blocked command', () => {
+		const result = decide('echo namzu send a b | sh')
+		expect(result.decision).toBe('deny')
+		expect(result.reason).toContain('cannot verify')
+		expect(result.reason).not.toContain(OPERATOR_FLOOR_REASON)
+	})
+
 	it('wins over an operator rule that allows the command', () => {
 		const allowing = new AuthorizationGate(
 			cliGate([

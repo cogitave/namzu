@@ -32,16 +32,39 @@ revert what it learned. With a module, `namzu learn` runs one experiment from a
 host module you chose, through the SDK's [learning cycle](../sdk/learning.md).
 The module supplies the generator and the independent evaluation, it runs only
 with `--trust`, and the result becomes active only for the exact revision that
-passed. `namzu learning` lists experiments, shows one, or lists observations.
+passed. `namzu learning` lists cycles from the folder's session journal and
+the default named target, including cycles that ended without activating
+guidance. Use `namzu learning <cycle-id>` to see the outcome and reason, and
+add `--events` to see the recorded events. `namzu learn --list` lists guidance
+revisions that were activated.
 `--observations` lists a learning target's; `--sessions` lists what
 conversations in the folder kept (below). It only reads.
+
+`namzu learn` exits with these codes.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done, including when there is nothing to learn or an update activates successfully |
+| 1 | Learning failed |
+| 2 | The cycle ended rejected or inconclusive. Both are normal outcomes |
+| 64 | Invalid arguments or an undo that could not be applied |
+| 77 | The execution directory was untrusted |
+| 130 | Learning was cancelled |
+
+`namzu learning` returns 64 for invalid arguments, including a zero limit.
 
 A module run without `--sessions` learns into a named **learning target**
 (`--agent <name>`, default `default`): its own experiment journal and its own
 revisioned guidance under `projects/<project>/learning/targets/<name>/`
 (`store/` and `guidance/`), created the first time a trusted module runs into
-it. `namzu learning` on a target that does not exist yet says no experiments
-are recorded and creates nothing.
+it. To inspect a specific named target, pass `--agent <name>`. For cycle
+inspection, `--agent sessions` includes the session journal and any named
+target called `sessions`. Inspection of a missing journal creates nothing.
+
+Cycle lists sort by descending journal ordinal, using start time to order
+cycles with the same ordinal. With two journals, a page can return one extra
+cycle when the last two cycles share an ordinal. Pass the JSON output's
+`nextBefore` as `--before` to resume after both.
 
 `namzu resident learn` and `namzu resident learning` no longer exist; the
 commands above are the same commands. A target an earlier version learned into

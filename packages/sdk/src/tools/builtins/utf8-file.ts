@@ -9,9 +9,11 @@
  * no error to say so.
  *
  * These tools therefore read BYTES, ask whether they are UTF-8 text, and only
- * then decode. A body that does not round-trip exactly is refused with the
- * file named and a shell tool to convert it, which leaves the file untouched.
+ * then decode. A body that is not is refused with the file named and a shell
+ * tool to convert it, which leaves the file untouched.
  */
+
+import { decodeFileText } from './file-text.js'
 
 export type Utf8Text =
 	| { readonly ok: true; readonly text: string }
@@ -40,23 +42,21 @@ function startsWithWideBom(bytes: Buffer): boolean {
  * file, so a conversion that half-succeeds never replaces the original.
  */
 export function undecodableTextError(path: string, why: string): string {
-	return `${path} is not UTF-8 text (${why}), so rewriting it would change bytes that were never edited. The file was not changed. Identify the source encoding, then convert it with the \`bash\` tool (for example \`iconv -f UTF-16 -t UTF-8 source.txt > converted.txt\`) and edit the converted file.`
+	return `${path} is not UTF-8 text (binary or non-UTF-8 data: ${why}), so rewriting it would change bytes that were never edited. The file was not changed. Identify the source encoding, then convert it with the \`bash\` tool (for example \`iconv -f UTF-16 -t UTF-8 source.txt > converted.txt\`) and edit the converted file.`
 }
 
 /**
  * `bytes` as text, or the reason this tool must not rewrite them.
  *
  * Two things make a body unsafe to rewrite: it begins with a UTF-16/UTF-32
- * byte-order mark, or it contains a byte that is not part of a valid UTF-8
- * sequence. The re-encode comparison is the final check: valid-looking bytes
- * that still do not reproduce the file exactly are refused rather than written
- * back in a different spelling.
+ * byte-order mark, or the shared decoder (`decodeFileText`, fatal and BOM
+ * preserving) rejects it as not being UTF-8 at all.
  *
  * A NUL is deliberately NOT refused: it is valid UTF-8 and round-trips
  * unchanged, so an exact replacement next to one leaves it where it was, as it
  * did before this check existed. Nor can an unmarked UTF-16 body be told apart
- * when it happens to be valid UTF-8 throughout; the byte-order mark is the only
- * signal there.
+ * when every byte of it happens to be valid UTF-8; the byte-order mark is the
+ * only signal there.
  */
 export function decodeUtf8ForEdit(bytes: Buffer, path: string): Utf8Text {
 	if (startsWithWideBom(bytes)) {
@@ -65,21 +65,11 @@ export function decodeUtf8ForEdit(bytes: Buffer, path: string): Utf8Text {
 			error: undecodableTextError(path, 'it begins with a UTF-16 or UTF-32 byte-order mark'),
 		}
 	}
-	let text: string
-	try {
-		// `ignoreBOM: true` KEEPS a UTF-8 mark instead of stripping it, so the
-		// text the edit works on encodes back to the same bytes.
-		text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-	} catch {
+	const text = decodeFileText(bytes)
+	if (text === undefined) {
 		return {
 			ok: false,
 			error: undecodableTextError(path, 'it contains an invalid UTF-8 sequence'),
-		}
-	}
-	if (!Buffer.from(text, 'utf-8').equals(bytes)) {
-		return {
-			ok: false,
-			error: undecodableTextError(path, 'its bytes do not round-trip through UTF-8'),
 		}
 	}
 	return { ok: true, text }

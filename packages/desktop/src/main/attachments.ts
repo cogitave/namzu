@@ -2,14 +2,19 @@ import { randomUUID } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type { ImageAttachment } from '@namzu/sdk'
+import {
+	ATTACHMENT_COUNT_MESSAGE,
+	ATTACHMENT_TOTAL_MESSAGE,
+	MAX_ATTACHMENT_BYTES,
+	MAX_ATTACHMENT_COUNT,
+	MAX_TOTAL_TEXT_BYTES,
+	attachmentSizeError,
+	imageMediaType,
+} from '../shared/attachment-limits.js'
 import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { formatSize, shortFileName } from '../shared/format-size.js'
 import type { AttachmentInput, AttachmentView } from '../shared/protocol.js'
 
-export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024
-export const MAX_ATTACHMENT_COUNT = 8
-const MAX_TEXT_BYTES = 128 * 1024
-const MAX_TOTAL_TEXT_BYTES = 256 * 1024
 export interface AdmittedAttachment {
 	view: AttachmentView
 	image?: ImageAttachment
@@ -24,11 +29,6 @@ export interface AdmittedAttachment {
 const quoted = (name: string) => `“${shortFileName(name)}”`
 const NOT_ATTACHABLE = (name: string) =>
 	`${quoted(name)} can’t be attached. Namzu reads images and text files.`
-const TOO_BIG = (name: string, size: number) =>
-	`${quoted(name)} is ${formatSize(size)}. Choose a file under ${formatSize(MAX_ATTACHMENT_BYTES)}.`
-export const ATTACHMENT_COUNT_MESSAGE = `You can attach up to ${MAX_ATTACHMENT_COUNT} files to one message.`
-export const ATTACHMENT_TOTAL_MESSAGE = `Attachments can add up to ${formatSize(MAX_ATTACHMENT_BYTES)} per message. Remove a file or choose smaller ones.`
-
 export function admitAttachment(file: AttachmentInput): AdmittedAttachment {
 	if (!file || typeof file.name !== 'string' || !(file.bytes instanceof Uint8Array))
 		throw new ExpectedHostAnswer('Choose an image or a text file.')
@@ -40,20 +40,10 @@ export function admitAttachment(file: AttachmentInput): AdmittedAttachment {
 			.slice(0, 180) || 'Attached file'
 	if (!file.bytes.byteLength)
 		throw new ExpectedHostAnswer(`${quoted(name)} is empty. Choose another file.`)
-	if (file.bytes.byteLength > MAX_ATTACHMENT_BYTES)
-		throw new ExpectedHostAnswer(TOO_BIG(name, file.bytes.byteLength))
+	const mediaType = imageMediaType(file.bytes)
+	const sizeError = attachmentSizeError(name, file.bytes.byteLength, !!mediaType)
+	if (sizeError) throw new ExpectedHostAnswer(sizeError)
 	const bytes = Buffer.from(file.bytes)
-	let mediaType: string | undefined
-	if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
-		mediaType = 'image/png'
-	else if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) mediaType = 'image/jpeg'
-	else if (['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii')))
-		mediaType = 'image/gif'
-	else if (
-		bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
-		bytes.subarray(8, 12).toString('ascii') === 'WEBP'
-	)
-		mediaType = 'image/webp'
 	if (mediaType) {
 		const data = bytes.toString('base64')
 		return {
@@ -68,10 +58,6 @@ export function admitAttachment(file: AttachmentInput): AdmittedAttachment {
 			image: { type: 'image', data, mediaType },
 		}
 	}
-	if (bytes.byteLength > MAX_TEXT_BYTES)
-		throw new ExpectedHostAnswer(
-			`${quoted(name)} is ${formatSize(bytes.byteLength)}. Text files can be up to ${formatSize(MAX_TEXT_BYTES)}. Choose a smaller file.`,
-		)
 	let text: string
 	try {
 		text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -162,17 +148,34 @@ export async function readChosenFile(path: string): Promise<AttachmentInput> {
 		const info = await file.stat()
 		if (!info.isFile())
 			throw new ExpectedHostAnswer(`${quoted(basename(path))} isn’t a file. Choose a file.`)
-		if (info.size > MAX_ATTACHMENT_BYTES)
-			throw new ExpectedHostAnswer(TOO_BIG(basename(path), info.size))
-		const buffer = Buffer.alloc(MAX_ATTACHMENT_BYTES + 1)
+		const name = basename(path)
+		const header = Buffer.alloc(12)
+		const { bytesRead } = await file.read(header, 0, header.length, 0)
+		const sizeError = attachmentSizeError(
+			name,
+			info.size,
+			!!imageMediaType(header.subarray(0, bytesRead)),
+			true,
+		)
+		if (sizeError) throw new ExpectedHostAnswer(sizeError)
+
+		// Read at most one byte beyond the observed size so a file growing after
+		// stat cannot bypass the size check or cause an unbounded allocation.
+		const buffer = Buffer.alloc(info.size + 1)
 		let size = 0
 		while (size < buffer.length) {
-			const read = await file.read(buffer, size, buffer.length - size, null)
+			const read = await file.read(buffer, size, buffer.length - size, size)
 			if (!read.bytesRead) break
 			size += read.bytesRead
 		}
-		if (size > MAX_ATTACHMENT_BYTES) throw new ExpectedHostAnswer(TOO_BIG(basename(path), size))
-		return { name: basename(path), bytes: buffer.subarray(0, size) }
+		const bytes = buffer.subarray(0, size)
+		const image = !!imageMediaType(bytes)
+		const changedSizeError = attachmentSizeError(name, size, image, true)
+		if (changedSizeError) throw new ExpectedHostAnswer(changedSizeError)
+		if (size > info.size)
+			throw new ExpectedHostAnswer(`${quoted(name)} changed while reading. Choose it again.`)
+		if (!image) admitAttachment({ name, bytes })
+		return { name, bytes }
 	} finally {
 		await file.close()
 	}

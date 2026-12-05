@@ -1,20 +1,12 @@
-import {
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import * as filesystem from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { DesktopEvent, PalComputerStreamView, PalView } from '../shared/protocol.js'
 import type { PalStreamProxy } from './pal-stream-proxy.js'
 import type { RuntimeClient } from './rpc-client.js'
 import { SupersededConversationSettingsError } from './superseded-settings.js'
+import { tmpRoot } from './test-temp-root.js'
 
 vi.mock('node:fs/promises', { spy: true })
 
@@ -164,7 +156,7 @@ function fixture(
 	publish: (event: DesktopEvent) => void = () => {},
 	streamProxy?: Pick<PalStreamProxy, 'onClosed' | 'open' | 'close'>,
 ) {
-	const root = mkdtempSync(join(tmpdir(), 'namzu-desktop-pal-'))
+	const root = tmpRoot('namzu-desktop-pal-')
 	roots.push(root)
 	const workspace = join(root, 'control')
 	mkdirSync(workspace)
@@ -191,6 +183,7 @@ function fixture(
 	return { owner, workspace, pal: transport.pal }
 }
 afterEach(async () => {
+	vi.unstubAllEnvs()
 	vi.restoreAllMocks()
 	Object.defineProperty(process, 'platform', { value: nativePlatform })
 	transport.startHook = undefined
@@ -602,6 +595,25 @@ it('refuses a differently cased Windows directory that is a different object bef
 			),
 		),
 	).toBe(false)
+})
+
+it('opens a Pal whose fixture was allocated under a linked temp directory', async () => {
+	const root = tmpRoot('namzu-temp-link-')
+	roots.push(root)
+	const target = join(root, 'real')
+	const alias = join(root, 'alias')
+	mkdirSync(target)
+	symlinkSync(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
+	vi.stubEnv('TMPDIR', alias)
+	vi.stubEnv('TEMP', alias)
+
+	const { owner, workspace, pal } = fixture()
+	expect(workspace).toBe(realpathSync(workspace))
+	const aliasedWorkspace = join(alias, relative(target, workspace))
+	expect(realpathSync(aliasedWorkspace)).toBe(workspace)
+	await expect(owner.openPal(pal.id)).resolves.toMatchObject({
+		project: { path: workspace, palId: pal.id, status: 'ready' },
+	})
 })
 
 it('refuses a Pal control directory alias while ordinary folder opening still resolves it', async () => {

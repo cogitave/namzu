@@ -124,4 +124,5 @@ The operator application.
 * [Record your screen in Desktop](desktop-record-your-screen.md) - Windows only: a recording of pictures, the controls you use, ordinary text and optional voice kept in memory, the chooser and pill, the limits, the review sheet, how it becomes a message and a skill through the save card, the Privacy settings and the antivirus note.
 * [Extensions in Desktop](desktop-extensions.md) - Settings, Extensions: one row for each extension and its own screen, the notice screen, What is collected, the pages an extension draws in the main pane, where its tray mark belongs and the namzu/extensions methods.
 * [Releasing by hand](releasing.md) - `pnpm release local` and `pnpm release desktop`: the checks, the gate record, signing in to npm, dry runs, the Windows packaging step and the feed upload.
+* [macOS test coverage](macos-ci.md) - When the advisory workflow runs and how it isolates test state.
 * [Keyboard shortcuts file](keybindings.md) - Rebind or unbind terminal shortcuts in keybindings.json, with chords, reload on save, reserved keys, `/keybindings` and every action id.

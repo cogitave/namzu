@@ -72,6 +72,9 @@ export const SEND_FLOOR_REASON =
 export const OPERATOR_FLOOR_REASON =
 	"a command line a session runs may not run `namzu mcp approve` or `namzu acp --desktop`: approving a tool server or answering a consent is a person's answer at their own terminal, not a tool's. It holds in every permission mode, so rewording the command will not help"
 
+const UNREAD_COMMAND_REASON =
+	'the authorization gate cannot verify a command hidden in text passed to a shell or runner'
+
 const CLI_EXTENSIONS = /\.(?:exe|cmd|bat|ps1)$/
 const CLI_ENTRY = /^bin(?:\.[cm]?[jt]s)?$/
 
@@ -640,6 +643,23 @@ function runsUnreadText(
 			if (handed || hooks) return true
 		}
 	}
+	const [head, script, subcommand, action] = words
+	// A literal Node entry script receives the peer command as argv.
+	if (
+		command.assignments === 0 &&
+		head &&
+		!head.expands &&
+		/^(?:node|nodejs)$/.test(commandName(head.value)) &&
+		script &&
+		!script.expands &&
+		!script.value.startsWith('-') &&
+		CLI_ENTRY.test(commandName(script.value)) &&
+		subcommand?.value === 'peers' &&
+		!subcommand.expands &&
+		action?.value === 'send' &&
+		!action.expands
+	)
+		return false
 	const nested = nestedShellCommand(words)
 	if (nested !== null && 'payload' in nested) return false
 	// A program run by path, a recipe runner, or a file this same line wrote: what it runs is text the line wrote.
@@ -1016,7 +1036,7 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 		)
 		.join('')
 	const unread = unreadOperation(line, decoded) ?? unreadOperation(pieces)
-	return unread ? `it runs unread text naming the CLI and ${unread}` : null
+	return unread ? UNREAD_COMMAND_REASON : null
 }
 
 /** The gate rule. It only denies; a call it does not match is left to the rules after it. */
@@ -1032,9 +1052,7 @@ export function sendFloorRule(): AuthorizationRule {
 			return findSendInLine(line, call.commandDialect)
 		} catch {
 			// A line the reader fails on is a line it cannot vouch for.
-			return unreadOperation(line)
-				? 'the line cannot be read and names a command a session may not run'
-				: null
+			return unreadOperation(line) ? UNREAD_COMMAND_REASON : null
 		}
 	}
 	return {
@@ -1043,7 +1061,7 @@ export function sendFloorRule(): AuthorizationRule {
 		decide: (call) => (find(call) === null ? null : 'deny'),
 		describe: (call) => {
 			const why = find(call)
-			if (why === null) return null
+			if (why === null || why === UNREAD_COMMAND_REASON) return why
 			const reason = /mcp approve|acp --desktop/.test(why)
 				? OPERATOR_FLOOR_REASON
 				: SEND_FLOOR_REASON

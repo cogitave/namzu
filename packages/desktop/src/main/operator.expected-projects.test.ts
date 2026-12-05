@@ -1,11 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it } from 'vitest'
 import type { DesktopEvent } from '../shared/protocol.js'
 import { DesktopConversationStore } from './desktop-conversation-store.js'
 import { Operator } from './operator.js'
+import { tmpRoot } from './test-temp-root.js'
 
 const owners: Operator[] = []
 const directories: string[] = []
@@ -15,9 +14,9 @@ afterEach(async () => {
 })
 
 async function setup() {
-	const root = await mkdtemp(join(tmpdir(), 'namzu-expected-'))
-	const path = await mkdtemp(join(tmpdir(), 'namzu-expected-folder-'))
-	const palPath = await mkdtemp(join(tmpdir(), 'namzu-expected-pal-'))
+	const root = tmpRoot('namzu-expected-')
+	const path = tmpRoot('namzu-expected-folder-')
+	const palPath = tmpRoot('namzu-expected-pal-')
 	directories.push(root, path, palPath)
 	new DesktopConversationStore(root).write({
 		version: 1,
@@ -131,7 +130,7 @@ it('keeps a project whose folder is gone, marked as missing, instead of dropping
 
 it('gives a located folder the missing project\u2019s id, so its conversations come along', async () => {
 	const { owner, path } = await setup()
-	const moved = await mkdtemp(join(tmpdir(), 'namzu-expected-moved-'))
+	const moved = tmpRoot('namzu-expected-moved-')
 	directories.push(moved)
 	await rm(path, { recursive: true, force: true })
 	owner.expectProjects([path])
@@ -147,7 +146,7 @@ it('gives a located folder the missing project\u2019s id, so its conversations c
 
 it('ignores a relocation for a project that is not missing', async () => {
 	const { owner, path } = await setup()
-	const other = await mkdtemp(join(tmpdir(), 'namzu-expected-other-'))
+	const other = tmpRoot('namzu-expected-other-')
 	directories.push(other)
 	owner.expectRelocation(other, 'project')
 	expect((await owner.openProject(other)).id).not.toBe('project')

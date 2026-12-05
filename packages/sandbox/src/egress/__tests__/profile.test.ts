@@ -45,6 +45,8 @@ describe('defineEgressProfile — validation', () => {
 		['[::1]', 'an IPv6 literal'],
 		['.com', 'a whole top-level domain'],
 		['.', 'a bare dot'],
+		['a\u200db.com', 'an invalid internationalized hostname'],
+		['exämple.com/path', 'a path after an internationalized hostname'],
 		['', 'an empty host'],
 	])('refuses the host %j (%s), naming its path', (host) => {
 		const error = refusal(() =>
@@ -104,6 +106,12 @@ describe('defineEgressProfile — validation', () => {
 		expect(Object.isFrozen(profile.hosts)).toBe(true)
 		expect(Object.isFrozen(profile.hosts[0])).toBe(true)
 		expect(Object.isFrozen(profile.hosts[0]?.ports)).toBe(true)
+	})
+
+	it('canonicalizes internationalized domains and preserves the leading dot', () => {
+		const profile = defineEgressProfile({ name: 'idn', hosts: [{ host: '.Exämple.com.' }] })
+		expect(profile.hosts).toEqual([{ host: '.xn--exmple-cua.com' }])
+		expect(egressProfileCoversEntry(profile, '.api.exämple.com')).toBe(true)
 	})
 
 	it('accepts no hosts, which is no egress rather than any', () => {

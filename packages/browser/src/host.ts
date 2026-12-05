@@ -76,6 +76,7 @@ import {
 	msSinceLastChange,
 	valueFacts,
 } from './page-scripts.js'
+import { paneReusesTabs } from './pane-provider.js'
 import { BrowserSitePolicy, type BrowserSiteRules, DEFAULT_BROWSER_SITE_RULES } from './policy.js'
 import { type BrowserLease, DEFAULT_BROWSER_PROFILE } from './profiles.js'
 import {
@@ -681,9 +682,12 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		const url = tab.page.url()
 		const verdict = this.policy.landing(url)
 		if (verdict.allowed) return
-		this.notes.push(
-			`Tab ${tab.id} ended up on ${verdict.origin}: ${verdict.reason}. It was cleared to about:blank.`,
-		)
+		// An internal error page belongs to a failed load. Clear it without
+		// leaving a policy notice for the next successful call.
+		if (!url.startsWith('chrome-error:')) {
+			const note = `Tab ${tab.id} ended up on ${verdict.origin}: ${verdict.reason}. It was cleared to about:blank.`
+			if (!this.notes.includes(note)) this.notes.push(note)
+		}
 		const blank = tab.page
 			.goto('about:blank')
 			.catch(() => undefined)
@@ -733,6 +737,10 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		const context = await this.ensureContext()
 		const current = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined
 		if (current && !current.page.isClosed()) return current
+		if (paneReusesTabs(context))
+			throw new BrowserUnavailableError(
+				'The browser pane does not let the agent open tabs. Open a tab in the Browser pane first.',
+			)
 		const page = await this.openOwnPage(context)
 		const tab = this.adopt(page, false)
 		this.activeTabId = tab.id
@@ -1063,6 +1071,16 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			const level = this.policy.levelOf(verdict.origin)
 			if (level === 'deny') throw new BrowserSiteDeniedError(verdict.origin)
 			this.policy.approve(verdict.origin)
+		}
+		if (this.context && paneReusesTabs(this.context)) {
+			const matching =
+				tab.page.url() === verdict.url
+					? tab
+					: [...this.tabs.values()].find((t) => !t.page.isClosed() && t.page.url() === verdict.url)
+			if (matching) {
+				if (matching !== tab) await this.selectTab(matching)
+				return this.afterNavigation(matching)
+			}
 		}
 		await this.dismissPendingDialog(tab)
 		const checkpoint = await this.beginDocumentResponseChange(tab)
@@ -1487,20 +1505,24 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		return this.result({ page: await this.pageInfo(tab) })
 	}
 
+	private async selectTab(tab: Tab): Promise<void> {
+		this.activeTabId = tab.id
+		this.refs = new Map()
+		await tab.page.bringToFront().catch(() => undefined)
+	}
+
 	private async tabsCall(
 		action: Extract<BrowserObserveAction, { action: 'tabs' }>,
 	): Promise<BrowserResult> {
 		const context = await this.ensureContext()
-		await this.activeTab()
+		const active = await this.activeTab()
 		switch (action.op) {
 			case 'list':
 				return this.result({ tabs: await this.tabList() })
 			case 'select': {
 				const tab = this.tabs.get(action.tab ?? '')
 				if (!tab) throw new Error(`There is no tab ${action.tab}. List the tabs to see their ids.`)
-				this.activeTabId = tab.id
-				await tab.page.bringToFront().catch(() => undefined)
-				this.refs = new Map()
+				await this.selectTab(tab)
 				return this.result({ page: await this.pageInfo(tab) })
 			}
 			case 'close': {
@@ -1515,6 +1537,9 @@ export class PlaywrightBrowserHost implements BrowserHost {
 				return this.result({ tabs: await this.tabList() })
 			}
 			case 'new': {
+				if (action.url !== undefined && paneReusesTabs(context)) {
+					return this.navigate(active, action.url)
+				}
 				const page = await this.openOwnPage(context)
 				const tab = this.adopt(page, false)
 				this.activeTabId = tab.id

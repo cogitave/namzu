@@ -64,6 +64,8 @@ import {
 import { applyProviderFlags, resolveWorkingDirectory } from './exec-flags.js'
 import type { CommandDef } from './types.js'
 
+const EXIT_PAUSED_AGAIN = 75
+
 /** The drain flags name a scope the store does not hold: an argument error, exit 64. */
 class DrainScopeError extends Error {
 	override readonly name = 'DrainScopeError'
@@ -262,6 +264,8 @@ export interface DrainPassResult {
 	/** Turns the pass found to work on: the session's active turn, if any. */
 	readonly listed: number
 	readonly resumed: readonly TurnId[]
+	/** Entered the resumed loop and returned without settling the turn. */
+	readonly pausedAgain: readonly { readonly turnId: TurnId; readonly reason: string }[]
 	/** Parked on a human decision: reported, never resumed past. */
 	readonly awaitingDecision: readonly TurnId[]
 	/** Nothing to continue from: such a turn can never be continued, so the pass closes it (see `abandoned`). */
@@ -314,6 +318,7 @@ export async function drainSessionPass(deps: DrainPassDeps): Promise<DrainPassRe
 	const result = {
 		listed: 0,
 		resumed: [] as TurnId[],
+		pausedAgain: [] as { turnId: TurnId; reason: string }[],
 		awaitingDecision: [] as TurnId[],
 		noCheckpoint: [] as TurnId[],
 		abandoned: [] as TurnId[],
@@ -355,11 +360,15 @@ export async function drainSessionPass(deps: DrainPassDeps): Promise<DrainPassRe
 		}
 		const outcome = await deps.resume(turnId, lease)
 		if (outcome.resumed) {
-			if (outcome.turn.status === 'failed' || outcome.turn.status === 'cancelled') {
-				throw new Error(`Resumed turn ended with status "${outcome.turn.status}".`)
+			const { status, lastError } = outcome.turn
+			if (status !== 'completed') {
+				const statusReason = `Resumed turn ended with status "${status}".`
+				if (status === 'failed' || status === 'cancelled') throw new Error(statusReason)
+				result.pausedAgain.push({ turnId, reason: lastError || statusReason })
+				return result
 			}
 			result.resumed.push(turnId)
-			deps.info(`Turn ${turnId} · ${outcome.turn.status}`)
+			deps.info(`Turn ${turnId} · ${status}`)
 		} else if (outcome.reason === 'awaiting-decision') {
 			// The index had not yet seen the decision; the log had.
 			result.awaitingDecision.push(turnId)
@@ -441,8 +450,10 @@ export const drainCommand: CommandDef = {
 		'The answer belongs to a person; a drainer that continued without it would',
 		'discard the question the turn stopped to ask.',
 		'',
-		'Exit codes: 0 when every turn it took was continued, 1 when any turn failed,',
-		'64 when an argument is wrong, 77 when the folder has not been trusted.',
+		'Exit codes: 0 when every turn it took completed or was closed,',
+		'1 when a turn failed or was cancelled or the pass could not run,',
+		'64 when an argument is wrong, 75 when a resumed turn pauses again,',
+		'77 when the folder has not been trusted.',
 	].join('\n'),
 	handler: async ({ ctx: bootstrapCtx, rawArgs }) => {
 		let ctx = bootstrapCtx
@@ -658,6 +669,7 @@ export const drainCommand: CommandDef = {
 			ctx.formatter.print({
 				listed: result.listed,
 				resumed: result.resumed.length,
+				pausedAgain: result.pausedAgain,
 				awaitingDecision: result.awaitingDecision,
 				noCheckpoint: result.noCheckpoint,
 				abandoned: result.abandoned,
@@ -669,6 +681,9 @@ export const drainCommand: CommandDef = {
 			for (const f of result.failed) {
 				ctx.formatter.error({ message: `${f.turnId}: ${f.error}` })
 			}
+			for (const paused of result.pausedAgain) {
+				ctx.formatter.error({ message: `${paused.turnId}: paused again — ${paused.reason}` })
+			}
 			// A drain that could not give a lease back is reported too. The work
 			// landed, but the session is unavailable to the next reader until the
 			// lease lapses, and an operator watching throughput needs to know.
@@ -677,7 +692,8 @@ export const drainCommand: CommandDef = {
 					message: `${u.turnId}: lease not released — ${u.error}`,
 				})
 			}
-			return result.failed.length > 0 ? 1 : 0
+			if (result.failed.length > 0) return EXIT_FAIL
+			return result.pausedAgain.length > 0 ? EXIT_PAUSED_AGAIN : 0
 		} catch (err) {
 			// A refusal from the log or the lease lands here. Reported rather
 			// than swallowed into an empty pass that reads as "nothing was parked".

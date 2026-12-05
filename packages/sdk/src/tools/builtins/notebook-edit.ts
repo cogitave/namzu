@@ -4,6 +4,7 @@ import type { ToolContext, ToolResult } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { defineTool } from '../defineTool.js'
 import { resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { refuseSandboxHomePath } from '../posix-path.js'
 import { atomicWriteFile } from './atomic-write-file.js'
 import { clip } from './classifier-input.js'
 import { CURRENT_ON_DISK, movedSinceRead, staleFileError } from './content-fingerprint.js'
@@ -118,22 +119,14 @@ function record(context: ToolContext, key: string, content: string): void {
 	tracker.recordRead(key, content)
 }
 
-type HostRead =
-	| { readonly ok: true; readonly text: string | undefined }
-	| { readonly ok: false; readonly error: string }
-
-async function readHost(path: string): Promise<HostRead> {
-	let bytes: Buffer
+async function readHost(path: string): Promise<Buffer | undefined> {
 	try {
-		bytes = await readFile(path)
+		return await readFile(path)
 	} catch (error) {
 		const code = (error as { code?: unknown } | null)?.code
-		if (code === 'ENOENT') return { ok: true, text: undefined }
+		if (code === 'ENOENT') return undefined
 		throw error
 	}
-	const decoded = decodeUtf8ForEdit(bytes, path)
-	if (!decoded.ok) return { ok: false, error: decoded.error }
-	return { ok: true, text: decoded.text }
 }
 
 /**
@@ -151,17 +144,17 @@ async function refuseBeforeReview(
 	if (!isNotebookPath(path)) return { error: NOT_A_NOTEBOOK }
 	if (context.sandbox) return undefined
 	let key: string
-	let current: string | undefined
+	let bytes: Buffer | undefined
 	try {
 		key = await resolveWithinAnyReal(toolRoots(context), path)
-		const read = await readHost(key)
-		if (!read.ok) return { error: read.error }
-		current = read.text
+		bytes = await readHost(key)
 	} catch {
 		return undefined
 	}
-	if (current === undefined) return undefined
-	const problem = freshnessProblem(context, key, current)
+	if (bytes === undefined) return undefined
+	const decoded = decodeUtf8ForEdit(bytes, key)
+	if (!decoded.ok) return { error: decoded.error }
+	const problem = freshnessProblem(context, key, decoded.text)
 	return problem
 		? { error: problem.error, ...(problem.facts ? { facts: problem.facts } : {}) }
 		: undefined
@@ -225,30 +218,26 @@ export const NotebookEditTool = defineTool({
 		const lockKey = context.sandbox ? `sandbox:${key}` : `local:${key}`
 
 		return withFileMutationLock(lockKey, async () => {
-			let before: string | undefined
+			let bytes: Buffer | undefined
 			if (context.sandbox) {
-				let buffer: Buffer | undefined
+				refuseSandboxHomePath(key)
 				try {
-					buffer = await context.sandbox.readFile(key)
+					bytes = await context.sandbox.readFile(key)
 				} catch {
-					buffer = undefined
-				}
-				if (buffer !== undefined) {
-					const decoded = decodeUtf8ForEdit(buffer, key)
-					if (!decoded.ok) return failure(decoded.error)
-					before = decoded.text
+					bytes = undefined
 				}
 			} else {
-				const read = await readHost(key)
-				if (!read.ok) return failure(read.error)
-				before = read.text
+				bytes = await readHost(key)
 			}
-			if (before === undefined) return failure(`Notebook file does not exist: ${key}.`)
-			if (Buffer.byteLength(before) > NOTEBOOK_MAX_BYTES) {
+			if (bytes === undefined) return failure(`Notebook file does not exist: ${key}.`)
+			if (bytes.length > NOTEBOOK_MAX_BYTES) {
 				return failure(
 					`${key} is larger than this tool reads. Change it with \`edit\` or a shell command. The file was not changed.`,
 				)
 			}
+			const decoded = decodeUtf8ForEdit(bytes, key)
+			if (!decoded.ok) return failure(decoded.error)
+			const before = decoded.text
 			const stale = freshnessProblem(context, key, before)
 			if (stale) return stale
 

@@ -6,6 +6,7 @@ import {
 	type FixtureSet,
 	createFixtureSet,
 	goodPlugin,
+	manifest,
 } from '../__fixtures__/plugin-folders.js'
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
 import { validatePluginFolder } from '../integrations/plugins/validate.js'
@@ -55,6 +56,20 @@ describe('exit status', () => {
 		const { code, stdout } = await run(['validate', goodPlugin(set, 'cmd-good')])
 		expect(code).toBe(0)
 		expect(stdout).toContain('No problems in 7 parts.')
+	})
+
+	it('warns that an invalid hook matcher fires for every call', async () => {
+		const dir = set.plugin('bad-matcher', {
+			'plugin.json': manifest({
+				hookEntries: {
+					PreToolUse: [{ matcher: '(', hooks: [{ type: 'command', command: 'true' }] }],
+				},
+			}),
+		})
+		const { code, stdout } = await run(['validate', dir])
+		expect(code).toBe(10)
+		expect(stdout).toContain('the matcher "("')
+		expect(stdout.replace(/\s+/g, ' ')).toContain('the hook fires for every call')
 	})
 
 	it('is 10 for warnings only', async () => {

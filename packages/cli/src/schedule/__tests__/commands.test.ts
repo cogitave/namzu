@@ -5,9 +5,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { addCommand, confirmCommand } from '../commands/add.js'
-import { pauseCommand, pruneCommand, removeCommand } from '../commands/lifecycle.js'
-import { historyCommand, listCommand } from '../commands/list.js'
+import { addCommand, confirmCommand, editCommand } from '../commands/add.js'
+import { pauseCommand, pruneCommand, removeCommand, runNowCommand } from '../commands/lifecycle.js'
+import { historyCommand, listCommand, showCommand } from '../commands/list.js'
 import { findJob, readJob } from '../store/jobs.js'
 import { type Sandbox, confirmedJob, recordingContext, sandbox } from './fixtures.js'
 
@@ -32,6 +32,53 @@ const base = (sb: Sandbox) => [
 	'--model',
 	'deepseek/deepseek-chat',
 ]
+
+it.each([
+	['--script', 'echo ignored'],
+	['--script-file', 'missing.sh'],
+	['--shell', 'sh'],
+	['--script-timeout', '3s'],
+])('refuses %s for agent jobs on add and edit', async (option, value) => {
+	const create = recordingContext()
+	expect(
+		await addCommand(create, [...base(sb), '--permissions', 'read-only', '--yes', option, value]),
+	).toBe(64)
+	const message = `${option} needs --kind script or script+agent`
+	expect(create.out.errors).toEqual([message])
+	expect(() => findJob(sb.paths, 'nightly')).toThrow()
+
+	const job = confirmedJob(sb)
+	const edit = recordingContext()
+	expect(await editCommand(edit, [job.name, '--home', sb.home, '--yes', option, value])).toBe(64)
+	expect(edit.out.errors).toEqual([message])
+	expect(readJob(sb.paths, job.id)).toEqual(job)
+})
+
+it.each([
+	['add', addCommand, ['nightly']],
+	['edit', editCommand, ['nightly']],
+	['confirm', confirmCommand, ['nightly']],
+	['list', listCommand, []],
+	['show', showCommand, ['nightly']],
+	['history', historyCommand, ['nightly']],
+	[
+		'pause',
+		(ctx: ReturnType<typeof recordingContext>, args: readonly string[]) =>
+			pauseCommand(ctx, args, false),
+		['nightly'],
+	],
+	['remove', removeCommand, ['nightly']],
+	['run', runNowCommand, ['nightly']],
+	['prune', pruneCommand, []],
+] as const)('schedule %s rejects extra positionals', async (verb, command, words) => {
+	const ctx = recordingContext()
+	const args =
+		verb === 'add'
+			? [...base(sb), '--permissions', 'read-only', '--yes']
+			: [...words, '--home', sb.home]
+	expect(await command(ctx, [...args, 'extra', 'another'])).toBe(64)
+	expect(ctx.out.errors).toEqual(['unexpected argument extra'])
+})
 
 describe('schedule add without a terminal', () => {
 	it('refuses without --permissions (64)', async () => {
@@ -311,4 +358,58 @@ describe('prune', () => {
 		).toBe(0)
 		expect(existsSync(sb.paths.historyOf(job.id))).toBe(false)
 	})
+})
+
+it.each([
+	['--tz', 'Mars/Base'],
+	['--timeout', 'banana'],
+	['--token-budget', '-5'],
+	['--token-budget', '100000000000000000000'],
+	['--max-iterations', 'abc'],
+	['--keep-sessions', '1.5'],
+	['--wait-for-provider', '-1s'],
+	['--when', 'every 99999999d'],
+	['--approval-ttl', '0d'],
+])('reports invalid %s with exit 64', async (flag, value) => {
+	const ctx = recordingContext()
+	expect(
+		await addCommand(ctx, [...base(sb), '--permissions', 'read-only', '--yes', flag, value]),
+	).toBe(64)
+	expect(ctx.out.errors.join(' ')).toContain(flag)
+})
+
+it('rejects a negative history limit before finding the job', async () => {
+	const ctx = recordingContext()
+	expect(await historyCommand(ctx, ['nightly', '--home', sb.home, '--limit', '-1'])).toBe(64)
+	expect(ctx.out.errors.join(' ')).toContain('--limit')
+})
+
+it('shows a one-time job in its saved zone and an unlimited token budget', async () => {
+	const job = confirmedJob(
+		sb,
+		{
+			when: 'at 2030-03-31 03:30',
+			tz: 'Europe/Berlin',
+		},
+		new Date('2026-01-01T00:00:00Z'),
+	)
+	const ctx = recordingContext()
+	expect(await showCommand(ctx, [job.name, '--home', sb.home])).toBe(0)
+	expect(ctx.out.printed.join(' ')).toContain('once at 2030-03-31 03:30 (Europe/Berlin)')
+	expect(ctx.out.printed.join(' ')).toContain('Budget      no token limit')
+})
+
+it('warns when active jobs have no scheduler', async () => {
+	confirmedJob(sb)
+	const ctx = recordingContext()
+	expect(await listCommand(ctx, ['--home', sb.home])).toBe(0)
+	expect(ctx.out.printed.join(' ')).toContain('The scheduler is not running')
+})
+
+it('explains that a paused job has never been confirmed', async () => {
+	await addCommand(recordingContext(), [...base(sb), '--permissions', 'read-only', '--yes'])
+	expect(await pauseCommand(recordingContext(), ['nightly', '--home', sb.home], false)).toBe(0)
+	const ctx = recordingContext()
+	expect(await pauseCommand(ctx, ['nightly', '--home', sb.home], true)).toBe(1)
+	expect(ctx.out.errors.join(' ')).toContain('has never been confirmed')
 })

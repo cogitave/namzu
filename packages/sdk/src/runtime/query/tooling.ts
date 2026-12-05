@@ -33,6 +33,8 @@ export interface ToolingBootstrapConfig {
 	workingDirectory: string
 	/** See `QueryParams.additionalDirectories`. */
 	additionalDirectories?: readonly string[]
+	/** Host-owned absolute file paths available to read, write and edit, including in a sandbox. */
+	allowedFiles?: readonly string[]
 	/** See `ToolExecutorConfig.scratchpadDirectory`. */
 	scratchpadDirectory?: string
 	/** See `QueryParams.outsideRootAccess`. */
@@ -119,6 +121,7 @@ export class ToolingBootstrap {
 				...(config.additionalDirectories?.length
 					? { additionalDirectories: config.additionalDirectories }
 					: {}),
+				...(config.allowedFiles?.length ? { allowedFiles: config.allowedFiles } : {}),
 				...(config.scratchpadDirectory ? { scratchpadDirectory: config.scratchpadDirectory } : {}),
 				...(config.outsideRootAccess ? { outsideRootAccess: config.outsideRootAccess } : {}),
 				...(config.outsideRootRefusal ? { outsideRootRefusal: config.outsideRootRefusal } : {}),

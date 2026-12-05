@@ -13,6 +13,7 @@ import { expect, it } from 'vitest'
 import { Composer, clampDescription } from '../Composer.js'
 import { ComposerFrame } from '../ComposerFrame.js'
 import type { SlashCommand } from '../slashCommands.js'
+import { choiceDisplayWidth } from '../terminal-choice-text.js'
 import { renderToScreen } from './support/screen.js'
 
 const LONG =
@@ -72,3 +73,34 @@ it('keeps a description to two lines and says it goes on', () => {
 	expect(lines[1]).toMatch(/…$/)
 	expect(clampDescription('Short one.', 20)).toEqual(['Short one.'])
 })
+
+it.each([40, 100])(
+	'aligns multilingual command names and descriptions at %i columns',
+	async (cols) => {
+		const names = ['skİll', 'sk界', 'sk🚀', 'ski']
+		const builtins: SlashCommand[] = names.map((name) => ({
+			name,
+			description: 'Details',
+			action: () => ({ kind: 'none' }),
+		}))
+		const screen = await renderToScreen(
+			<ComposerFrame focus columns={cols}>
+				<Composer history={[]} onSubmit={() => {}} builtins={builtins} />
+			</ComposerFrame>,
+			{ cols, rows: 24 },
+		)
+		try {
+			screen.press('/')
+			await screen.waitForRender()
+			const lines = screen.viewport()
+			const columns = names.map((name) => {
+				const line = lines.find((row) => row.includes(`/${name} `) && row.includes('Details'))
+				expect(line).toBeDefined()
+				return choiceDisplayWidth(line?.split('Details')[0] ?? '')
+			})
+			expect(new Set(columns).size).toBe(1)
+		} finally {
+			await screen.unmount()
+		}
+	},
+)

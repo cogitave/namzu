@@ -1,7 +1,7 @@
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { type StreamChunk, withProviderRetry } from '@namzu/sdk'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AnthropicProvider } from '../client.js'
 
@@ -209,4 +209,79 @@ describe('a stream cut by the connection (Messages)', () => {
 		expect(failure).toMatchObject({ kind: 'network' })
 		expect(waits).toEqual([500, 1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 32_000, 32_000, 32_000])
 	})
+})
+
+it('preserves the caller reason when the response goes silent', async () => {
+	const fetch = vi.fn<typeof globalThis.fetch>(async (_url, options) => {
+		const body = new ReadableStream<Uint8Array>({
+			start(stream) {
+				stream.enqueue(
+					new TextEncoder().encode(
+						start +
+							event('content_block_delta', {
+								index: 0,
+								delta: { type: 'text_delta', text: 'partial' },
+							}),
+					),
+				)
+				options?.signal?.addEventListener(
+					'abort',
+					() => {
+						stream.error(new DOMException('Aborted', 'AbortError'))
+					},
+					{ once: true },
+				)
+			},
+		})
+		return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+	})
+	vi.stubGlobal('fetch', fetch)
+	try {
+		const provider = new AnthropicProvider({ apiKey: 'fixture', maxRetries: 2 })
+		const controller = new AbortController()
+		const reason = new Error('stop the stream')
+		const stream = withProviderRetry(provider)
+			.chatStream({
+				model: 'm',
+				messages: [{ role: 'user', content: 'go' }],
+				signal: controller.signal,
+			})
+			[Symbol.asyncIterator]()
+
+		expect((await stream.next()).done).toBe(false)
+		const next = stream.next()
+		controller.abort(reason)
+		await expect(next).rejects.toBe(reason)
+		expect(fetch).toHaveBeenCalledTimes(1)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+it.each([
+	[
+		'text/event-stream',
+		'event: error\ndata: {"error":{"type":"rate_limit_error","message":"private-frame"}}\n\n',
+		'throttle',
+	],
+	['text/event-stream', 'event: content_block_delta\ndata: {"secret": private-frame\n\n', 'server'],
+	['application/json', '{"text":"private-frame"}', 'bad_request'],
+])('classifies the response with media type %s and body %s', async (mediaType, body, kind) => {
+	vi.stubGlobal(
+		'fetch',
+		vi
+			.fn<typeof globalThis.fetch>()
+			.mockResolvedValue(new Response(body, { headers: { 'Content-Type': mediaType } })),
+	)
+	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+	try {
+		const provider = new AnthropicProvider({ apiKey: 'fixture' })
+		const error = await collect(provider.chatStream(PARAMS)).catch((error: unknown) => error)
+		expect(error).toMatchObject({ kind, providerId: 'anthropic' })
+		expect(String(error)).not.toContain('private-frame')
+		expect(consoleError).not.toHaveBeenCalled()
+	} finally {
+		consoleError.mockRestore()
+		vi.unstubAllGlobals()
+	}
 })

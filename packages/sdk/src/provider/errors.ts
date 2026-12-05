@@ -135,25 +135,18 @@ function providerCode(value: unknown): string | undefined {
 }
 
 /**
- * A vendor can name a spent allowance in `type` instead of `code`
- * (`{"error":{"type":"usage_limit_reached"}}`, `{"error":{"type":"billing_error"}}`).
- * Only those identifiers are lifted to a provider code; any other `type` is a
- * category and stays where it was.
+ * A vendor can report an allowance failure in `type` or in the error's
+ * `details.error_code`. Lift known allowance identifiers to a provider code.
  */
-function usageLimitTypeOf(error: unknown): string | undefined {
-	if (typeof error !== 'object' || error === null) return undefined
-	const outer = error as { type?: unknown; error?: unknown }
-	const inner =
-		typeof outer.error === 'object' && outer.error !== null
-			? (outer.error as { type?: unknown; error?: unknown })
-			: undefined
-	const innermost =
-		typeof inner?.error === 'object' && inner.error !== null
-			? (inner.error as { type?: unknown })
-			: undefined
-	for (const candidate of [outer.type, inner?.type, innermost?.type]) {
-		if (typeof candidate === 'string' && isUsageLimitSignal(candidate, undefined)) {
-			return safeProviderCode(candidate)
+function usageLimitCodeOf(error: unknown): string | undefined {
+	const outer = parsedBody(error)
+	const inner = parsedBody(outer?.error)
+	const innermost = parsedBody(inner?.error)
+	for (const record of [outer, inner, innermost]) {
+		const details = parsedBody(record?.details)
+		for (const value of [details?.error_code, record?.error_code, record?.type]) {
+			const code = safeProviderCode(value)
+			if (code !== undefined && isUsageLimitSignal(code, undefined)) return code
 		}
 	}
 	return undefined
@@ -581,7 +574,7 @@ export function providerVendorError(input: {
 }): ProviderRequestError {
 	const { error } = input
 	const status = vendorErrorStatus(error)
-	const exactProviderCode = providerCode(error) ?? usageLimitTypeOf(error)
+	const exactProviderCode = providerCode(error) ?? usageLimitCodeOf(error)
 	const name = error instanceof Error ? error.name : ''
 	const message = error instanceof Error ? error.message : ''
 

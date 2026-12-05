@@ -61,3 +61,8 @@ describe('controlled choice selection', () => {
 		}
 	})
 })
+
+it.each(['SKİLL', 'SKILL', 'skıll', 'İNİT', 'INIT'])('finds help entries with %s', (query) => {
+	const option = { label: '/init', description: 'Set up a SKİLL' }
+	expect(filterChoiceOptions([option], query)[0]).toBe(option)
+})

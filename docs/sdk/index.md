@@ -74,6 +74,7 @@ The kernel.
 * [Run the kernel](quick-start.md) - An offline SDK turn, real tool execution, conversation identity and where the session is recorded.
 * [Agent ownership](agent-ownership.md) - The SDK agent contract, the CLI's agent and example orchestration patterns.
 * [AG-UI clients](ag-ui.md) - Explicit host admission, backend and frontend tools, interrupts and resume, shared UI state and CopilotKit connection.
+* [Language server code navigation](lsp.md) - Source document synchronization for navigation and symbol requests.
 * [Kubernetes sandboxes](kubernetes-sandbox.md) - Warm-pool claims on an agent-sandbox cluster, the pristine-claim rule, the per-instance agent credential, persistent block-disk workspaces and what is not built yet.
 * [Firecracker sandboxes](firecracker-sandbox.md) - The Firecracker microvm tier against a self-hosted orchestrator, the reserve-then-execute path over the framed guest-agent wire, per-phase exec timing and the half-close contract a relay has to honour.
 * [Standard input for a sandbox exec](sandbox-exec-stdin.md) - `SandboxExecOptions.stdin`, its 1 MiB bound, the agent-backed backends that carry it and the ones that refuse it.
@@ -143,7 +144,7 @@ The kernel.
 * [Assistant text phases](assistant-text.md) - Preserve public progress items while selecting settled answers and native replay.
 
 
-* [Cancellation and timeouts](cancellation-and-timeouts.md) - Findings and open composition options for provider-request cancellation, the whole-turn timeout gap, and the two idle-timeout mechanisms.
+* [Cancellation and timeouts](cancellation-and-timeouts.md) - Findings and open composition options for provider-request cancellation, the whole-turn timeout gap, and idle timeouts.
 
 * [Provider retry](provider-retry.md) - How a failed model call is retried, the options that shape the wait, and the policy the terminal chooses.
 

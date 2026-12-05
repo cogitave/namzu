@@ -255,6 +255,14 @@ iteration.
 prompt for `agent`/`script+agent` or a script for `script`/`script+agent`;
 there is no default permission set.
 
+On add and edit, `--script`, `--script-file`, `--shell` and
+`--script-timeout` require the resulting job to be `script` or
+`script+agent`. An agent job with one of these flags exits with code 64.
+Schedule commands with a fixed argument count, such as `add <name>`,
+`list` and `show <job>`, also exit with code 64 for extra arguments and
+name the unexpected input. Use `schedule note add <job> <text>` to leave
+a note for a job named `list` or `remove`.
+
 | Option | Meaning |
 |---|---|
 | `--prompt <text>` / `--prompt-file <file>` | What a model run is asked to do. Required for `agent` and `script+agent`; refused for a pure `script` job |
@@ -279,7 +287,7 @@ there is no default permission set.
 | `--model <provider>/<model>`, `--effort <level>` | Agent phase only, pinned at creation. The model defaults to your configured primary; a pure `script` job needs no model and rejects either flag |
 | `--token-budget <n>`, `--max-iterations <n>`, `--timeout 30m` | Per agent phase. The token budget defaults to `0` (unlimited); a positive value opts into a cumulative limit. The timeout defaults to 30 minutes and iterations to 50, or your configured `limits`. An explicit token `0` overrides a configured positive value. An iteration is one model call with its tool calls; below 10 iterations or a positive token budget below 50 000 the confirmation warns that a model run may stop unfinished, since every model call resends the whole prompt. They govern the agent phase of `script+agent`; pure `script` rejects these flags and uses `--script-timeout` for its wall clock. Older script jobs may still store agent budget fields, but they have no effect on execution. |
 | `--wait-for-provider 10m` | How long a model run waits out a provider pause before giving up; refused for a pure `script` job |
-| `--approval-ttl 7d` | How long a parked model run waits for you before it is abandoned; refused for a pure `script` job |
+| `--approval-ttl 7d` | How long a parked model run waits for you before it is abandoned. Must be greater than zero and is refused for a pure `script` job |
 | `--keep-sessions 20` | Completed-run sessions kept visible before older ones are archived; refused for a pure `script` job, which opens no session |
 | `--pause-after-failures 5` | Failed runs in a row before the job pauses itself (0: never); the count starts over when you resume, edit or confirm the job; `check-failed` counts as a failure, a `skipped` run does not |
 | `--add-dir <dir>` | Another directory the file tools may reach. On `edit` it joins the job's stored list; a `--permissions` that names no list (a preset, or a file without `additionalDirectories`) keeps the stored list, and a file that names one replaces it |
@@ -1310,6 +1318,14 @@ A run is an ordinary session titled `Scheduled: <job> · <time>`, so a run in pr
 
 ## Everything else
 
+`schedule list` warns when active jobs have no running scheduler. `schedule show`
+displays a one-time job in its saved time zone, or in the host zone for an older
+job saved without a zone, and shows a zero agent token budget as unlimited.
+Resuming a paused job that has never been confirmed tells you to confirm it first.
+
+A failed foreground `schedule run` exits 1. The script's own status remains
+in the run output and history. Invalid scheduling options exit 64.
+
 ```sh
 namzu schedule list [--json]              # jobs, next run, last result
 namzu schedule show <job> [--json]        # the job in full, rules and recent history
@@ -1325,6 +1341,10 @@ namzu schedule prune [--older-than 30d] [--delete] # old runs and their sessions
 namzu schedule service logs [<name>] [--follow] [--job <name>]
 namzu schedule service list                # installed schedulers: name, home, state
 ```
+
+Invalid duration and count values produce a one-line error that names the flag
+and value, then exit with code 64. For example, `--older-than` accepts `30d`
+and rejects `-1d`.
 
 Every job command above takes `--service <name>` (the `service` commands take the name
 as a word right after the verb instead) to act on the scheduler that service

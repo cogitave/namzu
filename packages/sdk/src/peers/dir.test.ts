@@ -16,7 +16,7 @@ afterEach(() => {
 	for (const dir of dirs.splice(0)) removeTempDir(dir)
 })
 
-// The prefix is short on purpose: the run's own temp root (`/tmp/namzu-sdk-tests-<id>/t`) already
+// The prefix is short on purpose: the run's own temp root (`/tmp/nz-<id>/t`) already
 // spends part of the socket path budget (108 bytes), and the tests below measure that budget.
 function makeTempRoot(): string {
 	const dir = mkdtempSync(join(tmpdir(), 'nzp-'))
@@ -110,7 +110,8 @@ describe('resolvePeerRuntimeDir', () => {
 		// hardenPeerRuntimeDir would throw EPERM from chmod() on a directory
 		// this process does not own. The call must not fail outright — it
 		// should fall through to $NAMZU_HOME/run, which is perfectly usable.
-		const root = makeTempRoot()
+		// The injected hardener needs no filesystem. Keep both candidates within the socket budget.
+		const root = '/peer-test'
 		const attempted: string[] = []
 		const result = resolvePeerRuntimeDir({
 			env: { XDG_RUNTIME_DIR: join(root, 'hostile') },

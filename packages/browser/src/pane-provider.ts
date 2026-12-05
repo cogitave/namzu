@@ -10,6 +10,13 @@ import { BrowserUnavailableError } from './errors.js'
 import type { PaneChannel } from './pane-channel.js'
 import { type PaneTransportOptions, createPaneTransport } from './pane-transport.js'
 
+const panesWithoutTabCreation = new WeakSet<BrowserContext>()
+
+/** Whether opening an address must use one of the pane's existing tabs. */
+export function paneReusesTabs(context: BrowserContext): boolean {
+	return panesWithoutTabCreation.has(context)
+}
+
 export interface PaneProviderOptions extends PaneTransportOptions {
 	/** Where Playwright keeps browser artifacts. Default: none are kept. */
 	readonly artifactsDir?: string
@@ -51,6 +58,7 @@ export class PaneProvider implements BrowserContextProvider {
 			throw new BrowserUnavailableError('The browser pane offered no tab to drive.')
 		}
 		const channel = this.channel
+		if (!channel.openTab) panesWithoutTabCreation.add(context)
 		const stopListening = channel.onDownloadRefused?.((name) => {
 			services?.note(
 				`A download of ${quoteShort(name)} was cancelled: the browser does not download files.`,

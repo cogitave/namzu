@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { EXIT_USAGE } from '../exit-codes.js'
 import { PROVIDER_REGISTRY } from '../integrations/providers/index.js'
-import { createFormatter } from '../output/index.js'
+import { palDetails, palHeading, palOutput } from '../pals/command-output.js'
 import {
 	type PalAppearance,
 	type PalUpdate,
@@ -100,9 +100,10 @@ export function createPalCommand(resumeCommand?: readonly [string, ...string[]])
 		passThrough: true,
 		help: PAL_HELP,
 		actions: PAL_ACTIONS,
+		requiresAction: true,
 		handler: async ({ ctx, rawArgs }) => {
+			const [verb, ...rest] = rawArgs
 			try {
-				const [verb, ...rest] = rawArgs
 				if (
 					verb === 'subscribe' ||
 					verb === 'subscription' ||
@@ -124,10 +125,10 @@ export function createPalCommand(resumeCommand?: readonly [string, ...string[]])
 					})
 				}
 				const { positional, values, json } = argumentsFor(rest)
-				const output = json ? createFormatter('json', { quiet: false }) : ctx.formatter
+				const output = palOutput(ctx.formatter, json)
 				if (verb === 'list') {
 					if (positional.length || values.size) throw new Error('pal list accepts only --json.')
-					output.print(listPals())
+					output.print(listPals(), (pals) => pals.map(palHeading).join('\n') || 'No saved Pals.')
 					return 0
 				}
 				const value = positional[0]
@@ -137,7 +138,7 @@ export function createPalCommand(resumeCommand?: readonly [string, ...string[]])
 					if (values.size) throw new Error('pal show accepts only --json.')
 					const pal = getPal(value)
 					if (!pal) throw new Error('Pal does not exist.')
-					output.print(pal)
+					output.print(pal, palDetails)
 					return 0
 				}
 				const purposeFile = values.get('--purpose-file')
@@ -160,11 +161,10 @@ export function createPalCommand(resumeCommand?: readonly [string, ...string[]])
 							...(selectedModel === undefined ? {} : { model: selectedModel }),
 							...(selectedAppearance === undefined ? {} : { appearance: selectedAppearance }),
 						}),
+						palDetails,
 					)
 					return 0
 				}
-				if (!['update', 'pause', 'resume'].includes(verb ?? ''))
-					throw new Error('Choose list, create, show, update, pause, resume or chat.')
 				const pal = getPal(value)
 				if (!pal) throw new Error('Pal does not exist.')
 				const revision = values.has('--revision') ? Number(values.get('--revision')) : pal.revision
@@ -184,7 +184,7 @@ export function createPalCommand(resumeCommand?: readonly [string, ...string[]])
 									...(selectedAppearance === undefined ? {} : { appearance: selectedAppearance }),
 								}
 				if (!Object.keys(changes).length) throw new Error('Choose a field to update.')
-				output.print(updatePal(value, revision, changes))
+				output.print(updatePal(value, revision, changes), palDetails)
 				return 0
 			} catch (error) {
 				ctx.formatter.error({

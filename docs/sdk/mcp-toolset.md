@@ -68,6 +68,10 @@ Whether the server supports resources AT ALL is re-checked on every reconnect, n
 
 ## Input schemas
 
+On discovery, the client skips tools with a missing name or an `inputSchema` that is present but not an
+object, and ignores later entries with the same name. It logs the reason
+and the tool name when one is present.
+
 The adapter converts a server's JSON Schema into the local validator and the
 schema shown to the model. Objects with omitted or `false`
 `additionalProperties` keep Namzu's closed behavior: undeclared keys are

@@ -943,13 +943,17 @@ export class SqliteSessionIndex extends SessionIndexBase {
 
 	async listChildren(sessionId: SessionId): Promise<ChildSessionSummary[]> {
 		await this.settledFor(sessionId)
-		return this.#all(
+		const rows = this.#all(
 			'SELECT * FROM children WHERE session_id = ? ORDER BY spawned_at, child_id',
 			sessionId,
-		).map((row) => {
+		)
+		const children: ChildSessionSummary[] = []
+		for (const row of rows) {
 			const child = childRow(row)
-			return childView(child, this.readSession(child.childId))
-		})
+			await this.settledFor(child.childId)
+			children.push(childView(child, this.readSession(child.childId)))
+		}
+		return children
 	}
 
 	async listPendingDecisions(

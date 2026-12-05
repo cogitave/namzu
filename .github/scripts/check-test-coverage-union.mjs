@@ -26,9 +26,9 @@
  * cannot read covers nothing, which fails closed.
  */
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 /** Names of workspace packages that carry a `test` script. */
 export function testablePackages(root) {
@@ -197,7 +197,8 @@ export function analyse(ciText, packages) {
 
 if (
 	process.argv[1] &&
-	import.meta.url === pathToFileURL(process.argv[1]).href
+	existsSync(process.argv[1]) &&
+	realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
 	const root = resolve(
 		process.argv[2] ?? join(import.meta.dirname, "..", ".."),

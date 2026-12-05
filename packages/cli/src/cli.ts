@@ -7,6 +7,7 @@
  * this and exits with the returned code.
  */
 
+import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { formatRefusal } from './commands/format-support.js'
 import { flushCompileCacheWhenIdle } from './compile-cache.js'
@@ -18,7 +19,9 @@ import { Command, CommanderError, Option } from 'commander'
 import stringWidth from 'string-width'
 
 import { registerCompletion } from './commands/completion.js'
+import type { DoctorCommandContext } from './commands/doctor.js'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
+import { EXEC_VALUE_OPTIONS } from './commands/exec-value-options.js'
 import {
 	acpCommand,
 	agentsCommand,
@@ -57,6 +60,7 @@ import {
 } from './commands/manifest.js'
 import { registerCommandOrLazy } from './commands/registry.js'
 import type { CommandContext } from './commands/types.js'
+import { bindCommandConfigOptions } from './config/command-config-options.js'
 import type { ConfigDebugSnapshot } from './config/debug.js'
 import { type ConfigFilePolicy, configFilePolicy } from './config/file-policy.js'
 import { hookSwitch } from './config/hook-layers.js'
@@ -71,7 +75,7 @@ import {
 	resolveTrustedProjectContext,
 } from './config/trusted-project-context.js'
 import { debugRequested } from './debug-requested.js'
-import { EXIT_BAD_CONFIG, EXIT_INTERNAL_ERROR } from './exit-codes.js'
+import { EXIT_BAD_CONFIG, EXIT_FAIL, EXIT_INTERNAL_ERROR } from './exit-codes.js'
 import type { PullRequestFilter } from './integrations/github/pull-request.js'
 import type { ZenCatalogueRefresh } from './integrations/providers/zen-catalogue.js'
 import type { ResolvedLogging } from './logging.js'
@@ -80,19 +84,13 @@ import { PERMISSION_MODE_WORDS } from './permissions/mode-names.js'
 import { beginStartupRecord, startupSince, startupTime } from './startup-record.js'
 import { CLI_VERSION } from './version.js'
 
-/** The root options that only `exec` takes after the command name. */
-const PER_RUN_FLAG_KEYS: ReadonlySet<string> = new Set([
-	'appendSystemPrompt',
-	'systemPrompt',
-	'tools',
-	'name',
-	'mcpConfig',
-	'strictMcpConfig',
-	'allowedTools',
-	'disallowedTools',
-	'fallbackModel',
-	'maxBudgetUsd',
-	'maxOutputTokens',
+/** Launch options with no exec equivalent. */
+const INTERACTIVE_ONLY_FLAG_KEYS: ReadonlySet<string> = new Set([
+	'fast',
+	'fromPr',
+	'message',
+	'allowDangerouslySkipPermissions',
+	'doneGate',
 ])
 
 /** A repeatable option's accumulator: each use adds one value. */
@@ -198,7 +196,8 @@ function addLaunchOptions(command: Command): Command {
 		)
 		.option(
 			'--settings <file-or-json>',
-			'Add one settings layer for this launch, from a JSON file or an inline JSON object. It wins over your user and project settings and loses to flags.',
+			'Add a settings layer from a JSON file or inline JSON, above your user and project settings. Repeatable; later layers take precedence.',
+			collectFlagValue,
 		)
 		.option(
 			'--mcp-config <file-or-json>',
@@ -416,7 +415,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// Required by Commander 14 so subcommands (doctor) can opt into
 		// passThroughOptions for unparsed argument forwarding.
 		.hook('preAction', async (command, action) => {
-			if (action === completionCommand) return
+			if (action === completionCommand && command.opts().profile === undefined) return
 			rt ??= await startupTime('cli_setup.runtime_import', () => import('./cli-runtime.js'))
 			// A command that prints text only does not take `--format json|yaml`
 			// quietly: it is refused here, before it runs.
@@ -458,7 +457,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			const launchValues = command.opts<{
 				bare?: boolean
 				teams?: boolean
-				settings?: string
+				settings?: string[]
 				debugFile?: string
 			}>()
 			if (action.name() === 'exec' && !asksForHelp(helpArgv)) {
@@ -473,7 +472,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			const layers = runtime().launchLayersFor({ ...launchValues, ...execConfig })
 			if ('error' in layers) {
 				if (execConfig.strictConfig)
-					throw new rt.ConfigLoadError(launchValues.settings ?? '--settings', layers.error, {
+					throw new rt.ConfigLoadError(launchValues.settings?.[0] ?? '--settings', layers.error, {
 						complete: true,
 					})
 				return command.error(layers.error, {
@@ -501,6 +500,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						'model',
 						'effort',
 						'fast',
+						'dangerouslySkipPermissions',
+						'allowDangerouslySkipPermissions',
+						'doneGate',
+						'addDir',
 						'permissionMode',
 						'message',
 						'continue',
@@ -521,25 +524,45 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					] as const
 				).filter(
 					// `exec` and `-p` run in the worktree `--worktree` makes, so for them it is not a refusal.
-					(key) =>
-						command.opts()[key] !== undefined && !(key === 'worktree' && action.name() === 'exec'),
+					(key) => {
+						if (key === 'doneGate') return command.opts().doneGate === false
+						if (key === 'addDir') return command.opts().addDir.length > 0
+						return (
+							command.opts()[key] !== undefined && !(key === 'worktree' && action.name() === 'exec')
+						)
+					},
 				)
 				if (launchOnly.length > 0 && !['namzu', 'resume'].includes(action.name())) {
-					const flags = launchOnly.map(
-						(key) => `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
+					const options = launchOnly.map(
+						(key) => command.options.find((option) => option.attributeName() === key) as Option,
 					)
-					// `drain` takes the model and mode flags after it, not the per-run ones.
-					const perRun = launchOnly.some((key) => PER_RUN_FLAG_KEYS.has(key))
-					const onlyWorktree =
-						launchOnly.length === 1 && launchOnly[0] === 'worktree' && action.name() === 'drain'
-					command.error(
-						onlyWorktree
-							? '--worktree starts a session or a one-shot run in a worktree; it does not apply to this command. Run namzu worktree create <name> and use that folder.'
-							: action.name() === 'exec' || (action.name() === 'drain' && !perRun)
-								? `${flags.join(', ')} before the command apply to the interactive TUI; for ${action.name()}, pass them after it: namzu ${action.name()} ${flags[0]} <value> "<prompt>".`
-								: `${flags.join(', ')} apply to the interactive TUI, not this subcommand.`,
-						{ exitCode: EX_USAGE, code: 'commander.invalidArgument' },
+					const flags = options.map((option) => option.long)
+					const verb = flags.length === 1 ? 'applies' : 'apply'
+					const name = action.name()
+					const unsupported = options.filter((option) =>
+						INTERACTIVE_ONLY_FLAG_KEYS.has(option.attributeName()),
 					)
+					const lead = `${flags.join(', ')} before the command ${verb} to the interactive TUI`
+					const first = options[0]
+					const example = `${first.long}${first.required || first.optional ? ' <value>' : ''}`
+					let message = `${flags.join(', ')} ${verb} to the interactive TUI, not this subcommand.`
+					if (flags.length === 1 && flags[0] === '--worktree' && name === 'drain') {
+						message =
+							'The --worktree flag works with the interactive session, -p and exec, not this command. To work in a worktree here, run namzu worktree create <name> and use that folder.'
+					} else if (flags.length === 1 && flags[0] === '--worktree') {
+						message =
+							'The --worktree flag works with the interactive session, -p and exec, not this command.'
+					} else if (name === 'exec' && unsupported.length > 0) {
+						message = `${lead}. exec does not take ${unsupported.map((option) => option.long).join(', ')}.`
+					} else if (name === 'exec') {
+						message = `${lead}. Pass ${flags.length === 1 ? 'it' : 'them'} after exec: namzu exec ${example} "<prompt>".`
+					} else if (
+						name === 'drain' &&
+						launchOnly.every((key) => key === 'provider' || key === 'model')
+					) {
+						message = `${lead}. Pass ${flags.length === 1 ? 'it' : 'them'} after drain.`
+					}
+					command.error(message, { exitCode: EX_USAGE, code: 'commander.invalidArgument' })
 				}
 				if (
 					action.name() === 'resume' &&
@@ -615,6 +638,26 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					printCwdBefore = process.cwd()
 					process.chdir(printWorktree.path)
 				}
+			}
+			const profile = command.opts<{ profile?: string }>().profile
+			if (profile !== undefined && !asksForHelp(helpArgv)) {
+				if (profile === '') {
+					throw new (runtime().ConfigLoadError)(
+						'',
+						'No profile named "". Give --profile a name declared in a config file.',
+						{ complete: true },
+					)
+				}
+				const cwd = await profileWorkingDirectory(action)
+				runtime().loadConfigWithProvenance(selectedConfigOpts(cwd))
+				if (action === completionCommand)
+					command.error(
+						'Shell completion does not use --profile. Run namzu completion without it.',
+						{
+							exitCode: EX_USAGE,
+							code: 'commander.invalidArgument',
+						},
+					)
 			}
 			if (opensSessions(action.name()) && !asksForHelp(helpArgv)) {
 				beginCatalogueRefresh(getBootstrapContext().config)
@@ -701,13 +744,17 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				? 'json'
 				: runtime().resolveLogFormat({ logFormat: globalOpts.logFormat }),
 		}
-		return {
-			formatter: createFormatter(format, { quiet }),
-			config: { ...fileConfig, format, quiet },
-			configDebug,
-			logging,
-			...(globalOpts.bare === true ? { bare: true } : {}),
-		}
+		return bindCommandConfigOptions(
+			{
+				formatter: createFormatter(format, { quiet }),
+				config: { ...fileConfig, format, quiet },
+				configDebug,
+				logging,
+				...(globalOpts.bare === true ? { bare: true } : {}),
+				...(globalOpts.profile !== undefined ? { selectedProfile: globalOpts.profile } : {}),
+			},
+			selectedConfigOpts(),
+		)
 	}
 
 	/** The settings layers `--bare` and `--settings` add; read once the command line is parsed. */
@@ -812,13 +859,25 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// damaged object being inspected. It therefore derives presentation only
 		// from already-parsed global flags and never enters either config cascade.
 		runtime().installCliLogging(runtime().createStderrSink(logging.format), logging.level)
-		recoveryCtx = {
-			formatter: createFormatter(format, { quiet }),
-			config: { format, quiet },
-			logging,
-			...(globalOpts.profile ? { selectedProfile: globalOpts.profile } : {}),
-		}
+		recoveryCtx = bindCommandConfigOptions(
+			{
+				formatter: createFormatter(format, { quiet }),
+				config: { format, quiet },
+				logging,
+				...(globalOpts.profile !== undefined ? { selectedProfile: globalOpts.profile } : {}),
+			},
+			selectedConfigOpts(),
+		)
 		return recoveryCtx
+	}
+
+	const getDoctorContext = (): DoctorCommandContext => {
+		try {
+			return getContext()
+		} catch (error) {
+			if (!(error instanceof runtime().NamzuHomeError)) throw error
+			return { ...getRecoveryContext(), homeError: error }
+		}
 	}
 
 	// Learning must stay reachable with broken config. Its turn action resolves
@@ -830,6 +889,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		try {
 			process.chdir(target.worktree.path)
 			await launchInteractiveTui(target.conversationId)
+			return exitCode
 		} finally {
 			process.chdir(previous)
 		}
@@ -871,6 +931,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		worktreeCommand,
 		githubCommand,
 	]) {
+		if (def === doctorCommand) {
+			registerCommandOrLazy(program, def, { getContext: getDoctorContext, setExitCode })
+			continue
+		}
 		registerCommandOrLazy(program, def, {
 			getContext:
 				def === learnCommand || def === learningCommand
@@ -979,7 +1043,16 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		/** `namzu resume` with no id: open the picker of this folder's conversations. */
 		pickConversation = false,
 	): Promise<void> => {
-		if (process.stdout.isTTY) {
+		const chosen = program.opts<{ continue?: boolean; resume?: unknown; fromPr?: unknown }>()
+		const requestedConversation =
+			initialConversationId !== undefined ||
+			chosen.continue ||
+			chosen.resume !== undefined ||
+			chosen.fromPr !== undefined
+		if (
+			process.stdout.isTTY &&
+			(!requestedConversation || process.platform === 'win32' || process.stdin.isTTY)
+		) {
 			beginStartupRecord('tui', CLI_VERSION)
 			const launchOpts = program.opts<{
 				dangerouslySkipPermissions?: boolean
@@ -1430,12 +1503,13 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						resolve(process.cwd(), launchOpts.outputSchema),
 					] as [string, ...string[]])
 				: opts.resumeCommand
-			if (resumeCommand) await launchTui(tuiCtx, { resumeCommand })
-			else await launchTui(tuiCtx)
-			const code = await Promise.resolve(0)
-			setExitCode(code)
+			const code = resumeCommand
+				? await launchTui(tuiCtx, { resumeCommand })
+				: await launchTui(tuiCtx)
+			setExitCode(code ?? 0)
 			return
 		}
+		if (requestedConversation) setExitCode(EXIT_FAIL)
 		process.stdout.write(
 			'namzu — interactive TUI requires a terminal. For utility subcommands run `namzu --help`.\n',
 		)
@@ -1452,9 +1526,18 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				'[conversation-id]',
 				'Conversation id printed when the TUI exited; leave out to pick one',
 			),
-	).action(async (conversationId: string | undefined) => {
-		if (conversationId === undefined) {
+	).action(async (requestedId: string | undefined) => {
+		if (requestedId === undefined) {
 			await launchInteractiveTui(undefined, true)
+			return
+		}
+		const { parseConversationId } = await import('./commands/conversation-id.js')
+		let conversationId: string
+		try {
+			conversationId = parseConversationId(requestedId)
+		} catch (error) {
+			getBootstrapContext().formatter.error({ message: (error as Error).message })
+			setExitCode(EX_USAGE)
 			return
 		}
 		// Conversations are stored per folder. A scheduled run's id resumed
@@ -1564,6 +1647,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		if (err instanceof CommanderError) {
 			return mapCommanderError(err)
 		}
+		if (rt !== undefined && err instanceof rt.NamzuHomeError) {
+			process.stderr.write(`${err.message}\n`)
+			return EXIT_BAD_CONFIG
+		}
 		// A config file the operator can fix. The message names the file and
 		// what is wrong with it; a stack trace would only point at the reader
 		// that noticed, which is not where the problem is.
@@ -1625,6 +1712,10 @@ const PRINT_ROOT_VALUE_FLAGS = new Set([
 	'--debug-file',
 ])
 
+function worktreeOption(name: string | undefined): string {
+	return `--worktree=${name ?? `work-${randomUUID().slice(0, 8)}`}`
+}
+
 /**
  * The arguments of `namzu -p …`, as `namzu exec …`: the root's output
  * controls stay in front, every other word goes after `exec`, which reads
@@ -1644,11 +1735,9 @@ export function printModeArgs(program: Command, args: readonly string[]): string
 		const arg = head[i] as string
 		if (PRINT_ROOT_FLAGS.has(arg)) root.push(arg)
 		else if (arg === '-w' || arg === '--worktree') {
-			// An optional value, taken as the name when it does not look like a flag (the way
-			// the root reads it); write `--worktree=<name>` to keep the prompt unambiguous.
-			root.push(arg)
+			// Bind the optional value so Commander cannot consume the inserted command.
 			const next = head[i + 1]
-			if (next !== undefined && !next.startsWith('-')) root.push(head[++i] as string)
+			root.push(worktreeOption(next !== undefined && !next.startsWith('-') ? head[++i] : undefined))
 		} else if (PRINT_ROOT_VALUE_FLAGS.has(arg)) {
 			root.push(arg)
 			if (i + 1 < head.length) root.push(head[++i] as string)
@@ -1666,10 +1755,9 @@ export function printModeArgs(program: Command, args: readonly string[]): string
 }
 
 /**
- * `namzu exec … --bare --settings <x> --debug-file <p>`: these three shape the
- * process (which settings load, where logs go), not the run, so they are read
- * by the root. Written after `exec`, they are moved in front of it. Undefined
- * when the call is not `exec` or none of them follows it.
+ * `namzu exec … --bare --teams --settings <x> --debug-file <p> -w [name]`: these
+ * options shape the process and are read by the root. Move them in front of `exec`
+ * when they occur as options. Return undefined when the arguments need no rewrite.
  */
 export function hoistExecLaunchFlags(
 	program: Command,
@@ -1684,18 +1772,29 @@ export function hoistExecLaunchFlags(
 		}
 	}
 	if (at === -1) return undefined
-	const end = args.indexOf('--', at)
-	const tail = end === -1 ? args.slice(at + 1) : args.slice(at + 1, end)
 	const moved: string[] = []
 	const kept: string[] = []
-	for (let i = 0; i < tail.length; i++) {
-		const arg = tail[i] as string
+	for (let i = at + 1; i < args.length; i++) {
+		const arg = args[i] as string
+		if (arg === '--') {
+			kept.push(...args.slice(i))
+			break
+		}
 		if (arg === '--bare' || arg === '--teams') moved.push(arg)
+		else if (arg === '-w' || arg === '--worktree') {
+			const next = args[i + 1]
+			moved.push(
+				worktreeOption(next !== undefined && !next.startsWith('-') ? args[++i] : undefined),
+			)
+		} else if (arg.startsWith('--worktree=')) moved.push(arg)
 		else if (arg === '--settings' || arg === '--debug-file') {
 			moved.push(arg)
-			if (i + 1 < tail.length) moved.push(tail[++i] as string)
+			if (i + 1 < args.length && args[i + 1] !== '--') moved.push(args[++i] as string)
 		} else if (arg.startsWith('--settings=') || arg.startsWith('--debug-file=')) moved.push(arg)
-		else kept.push(arg)
+		else {
+			kept.push(arg)
+			if (EXEC_VALUE_OPTIONS.has(arg) && i + 1 < args.length) kept.push(args[++i] as string)
+		}
 	}
 	// `namzu --add-dir <p> exec …`: the root flag names a folder for the run the
 	// command is about to make, and `exec` reads its own folders from its own
@@ -1711,7 +1810,7 @@ export function hoistExecLaunchFlags(
 		else before.push(arg)
 	}
 	if (moved.length === 0 && carried.length === 0) return undefined
-	return [...before, ...moved, 'exec', ...carried, ...kept, ...(end === -1 ? [] : args.slice(end))]
+	return [...before, ...moved, 'exec', ...carried, ...kept]
 }
 
 /**
@@ -1842,6 +1941,40 @@ function helpTarget(program: Command, argv: readonly string[]): string | undefin
 function firstRootOperand(program: Command, args: readonly string[]): string | undefined {
 	const at = firstRootOperandIndex(program, args)
 	return at === undefined ? undefined : args[at]
+}
+
+/** Use the same target folder as the command when it accepts a folder argument. */
+async function profileWorkingDirectory(action: Command): Promise<string | undefined> {
+	const { parseExecFlags, resolveWorkingDirectory } = await import('./commands/exec-flags.js')
+	let cwd: string | null
+	try {
+		switch (action.name()) {
+			case 'hooks':
+				cwd = (await import('./commands/hooks.js')).parseHooksFlags(action.args).cwd
+				break
+			case 'skills': {
+				if (action.args[0] !== 'list') return undefined
+				const args = action.args.slice(1)
+				cwd = args.includes('--json')
+					? parseExecFlags(args.filter((arg) => arg !== '--json')).cwd
+					: (await import('./commands/skills.js')).parseSkillsFlags(args).cwd
+				break
+			}
+			case 'exec':
+				cwd = parseExecFlags(action.args).cwd
+				break
+			case 'drain':
+				cwd = (await import('./commands/drain.js')).parseDrainFlags(action.args).cwd
+				break
+			default:
+				return undefined
+		}
+	} catch {
+		// The action owns argument errors.
+		return undefined
+	}
+	const resolved = resolveWorkingDirectory(cwd)
+	return 'cwd' in resolved ? resolved.cwd : undefined
 }
 
 /** Whether the command line asks for help, which never needs the Namzu home. */

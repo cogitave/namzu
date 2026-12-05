@@ -185,6 +185,13 @@ for their stamps sits in `packages/cli/src/data-epoch-guard.test.ts` (`CAPABILIT
 | Remote sandbox backends (Docker, Kubernetes, Firecracker, container instances) | inside the sandbox, never under the home | `@namzu/sandbox` | none | not on the person's disk; a seed marker lives in the sandbox's own `.namzu/seed/` |
 | Local file store | a folder chosen by the caller, one file per key | `@namzu/files` | none | plain bytes, no format of its own; the caller owns the layout |
 
+The file router can serve those relative keys through `downloadByPath`.
+For example, within an authorized thread, the default download roots let
+`/mnt/user-data/outputs/report.txt` resolve to a registered
+`outputs/report.txt` or `report.txt` key. An exact absolute key takes
+precedence. The request path must still be absolute and pass the root and
+traversal checks.
+
 #### Inside a project folder
 
 | Format | Where | Written by | Stamp | Older kernel |

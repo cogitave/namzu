@@ -12,15 +12,11 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import type { ImageAttachment } from '@namzu/sdk'
+import { MAX_ATTACHMENT_BYTES } from '../shared/attachment-limits.js'
 import type { AttachmentView, ConversationView, DraftSettings } from '../shared/protocol.js'
 import { isReviewModeId } from '../shared/review-modes.js'
 import { type SidebarSectionId, collapsedSectionsFrom } from '../shared/sidebar-sections.js'
-import {
-	type AdmittedAttachment,
-	MAX_ATTACHMENT_BYTES,
-	admitAttachment,
-	validateAttachmentBatch,
-} from './attachments.js'
+import { type AdmittedAttachment, admitAttachment, validateAttachmentBatch } from './attachments.js'
 import { projectDraftOwner } from './project-draft-owner.js'
 
 export interface SavedDesktopConversation {

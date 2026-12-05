@@ -80,6 +80,14 @@ async function createKiro(world) {
 async function messageKiro(world) {
 	const page = world.page;
 	await page.getByRole("button", { name: "New conversation" }).first().click();
+	// The new conversation is the sender: until Kiro's own tab gives up the selection the box still belongs
+	// to Kiro's conversation, and a message typed now would go there (a Pal cannot message itself).
+	await expect(page.getByRole("tab", { name: "Kiro", exact: true })).toHaveAttribute(
+		"aria-selected",
+		"false",
+		{ timeout: 60000 },
+	);
+	await expect(page.getByRole("textbox", { name: "Message Namzu" })).toBeEnabled({ timeout: 60000 });
 	await send(world, "Ask Kiro to check the note");
 	const approval = page.getByRole("region", { name: "Permission to act" });
 	await expect(approval).toBeVisible({ timeout: 60000 });

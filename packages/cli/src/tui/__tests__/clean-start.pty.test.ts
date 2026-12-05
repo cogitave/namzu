@@ -15,8 +15,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { type IPty, spawn } from '@lydell/node-pty'
 import { Terminal } from '@xterm/headless'
-import { type IPty, spawn } from 'node-pty'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 const BIN = fileURLToPath(new URL('../../../dist/bin.js', import.meta.url))

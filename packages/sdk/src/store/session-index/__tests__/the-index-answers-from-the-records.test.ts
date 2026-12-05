@@ -8,7 +8,7 @@ import type { SessionId } from '../../../types/ids/index.js'
 import type { SessionIndex } from '../index.js'
 import { ScanSessionIndex } from '../scan.js'
 import { SqliteSessionIndex } from '../sqlite.js'
-import { homeWithFixtures } from './support.js'
+import { SLUG, homeWithFixtures } from './support.js'
 
 let root: string
 let home: string
@@ -24,6 +24,28 @@ afterEach(() => {
 })
 
 const sid = (name: string) => ids.session(name) as SessionId
+
+describe('SQLite child sessions on demand', () => {
+	it.each([0, 3])('refreshes a child initially indexed through seq %i', async (seq) => {
+		const path = join(root, 'index.sqlite')
+		const file = join(home, 'projects', SLUG, sid('parent'), 'subagents', `${sid('child')}.jsonl`)
+		const full = readFileSync(file, 'utf8')
+		if (seq === 0) rmSync(file)
+		else writeFileSync(file, `${full.split('\n').slice(0, seq).join('\n')}\n`)
+		const seed = await SqliteSessionIndex.open({ home, path })
+		seed.close()
+		writeFileSync(file, full)
+
+		const index = await SqliteSessionIndex.open({ home, path, syncOnDemand: true })
+		try {
+			const [child] = await index.listChildren(sid('parent'))
+			expect(child?.session).toMatchObject({ id: sid('child'), status: 'idle', headSeq: 10 })
+			if (seq > 0) expect(index.syncPending).toBe(true)
+		} finally {
+			index.close()
+		}
+	})
+})
 
 const backends: { name: string; open(): Promise<SessionIndex> }[] = [
 	{

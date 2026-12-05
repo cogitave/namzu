@@ -15,22 +15,26 @@ const { runCli } = await import('../cli.js')
 
 describe('namzu resume <conversation-id>', () => {
 	const originalIsTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+	const originalInputTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
 
 	afterEach(() => {
 		launchTui.mockClear()
 		vi.restoreAllMocks()
 		if (originalIsTTY) Object.defineProperty(process.stdout, 'isTTY', originalIsTTY)
 		else Reflect.deleteProperty(process.stdout, 'isTTY')
+		if (originalInputTTY) Object.defineProperty(process.stdin, 'isTTY', originalInputTTY)
+		else Reflect.deleteProperty(process.stdin, 'isTTY')
 	})
 
-	it('launches the TUI with the exact durable id', async () => {
+	it('launches the TUI with the canonical durable id', async () => {
+		Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true })
 		Object.defineProperty(process.stdout, 'isTTY', {
 			configurable: true,
 			value: true,
 		})
 
 		await expect(
-			runCli({ argv: ['node', 'namzu', 'resume', '4aba553c-4222-48f2-8047-62a22f1f21d7'] }),
+			runCli({ argv: ['node', 'namzu', 'resume', '4ABA553C-4222-48F2-8047-62A22F1F21D7'] }),
 		).resolves.toBe(0)
 
 		expect(launchTui).toHaveBeenCalledOnce()
@@ -41,7 +45,19 @@ describe('namzu resume <conversation-id>', () => {
 		)
 	})
 
+	it.skipIf(process.platform === 'win32')(
+		'returns 1 when only the output is a terminal',
+		async () => {
+			Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: false })
+			Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
+			vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+			expect(await runCli({ argv: ['node', 'namzu', '-c'] })).toBe(1)
+			expect(launchTui).not.toHaveBeenCalled()
+		},
+	)
+
 	it('names the folder of a scheduled run resumed from elsewhere, instead of "not found"', async () => {
+		Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true })
 		Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
 		const sb = sandbox()
 		const previous = process.env.NAMZU_HOME
@@ -76,6 +92,7 @@ describe('namzu resume <conversation-id>', () => {
 	})
 
 	it('carries explicit binary provenance through the CLI to the TUI launch', async () => {
+		Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true })
 		Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
 		const resumeCommand = ['/opt/node/bin/node', '/checkout/namzu/dist/bin.js'] as const
 		await expect(

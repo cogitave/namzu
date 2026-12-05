@@ -4,16 +4,20 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
+import { parseExecFlags } from '../commands/exec-flags.js'
 import {
 	BARE_SETTINGS,
 	resolveSystemPromptFlag,
 	resolveToolsFlag,
 } from '../commands/launch-extras.js'
+import type { CommandContext } from '../commands/types.js'
 import { composeSessionSystemPrompt, sessionPromptInput } from '../context/system-prompt.js'
 import type { TuiContext } from '../tui/types.js'
 
 const launchTui = vi.hoisted(() => vi.fn(async (_ctx: TuiContext) => {}))
-const execHandler = vi.hoisted(() => vi.fn(async (_ctx: { rawArgs?: readonly string[] }) => 0))
+const execHandler = vi.hoisted(() =>
+	vi.fn(async (_ctx: { rawArgs?: readonly string[]; ctx: CommandContext }) => 0),
+)
 vi.mock('../tui/index.js', () => ({ launchTui }))
 vi.mock('../commands/exec.js', async (importOriginal) => {
 	const original = await importOriginal<typeof import('../commands/exec.js')>()
@@ -23,6 +27,7 @@ const { runCli } = await import('../cli.js')
 
 const roots: string[] = []
 const originalIsTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+const originalInputTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
 let stderr = ''
 let writeStderr: typeof process.stderr.write
 let cwd = ''
@@ -43,6 +48,7 @@ beforeEach(() => {
 	vi.stubEnv('NAMZU_HOME', home)
 	vi.spyOn(process, 'cwd').mockReturnValue(cwd)
 	Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
+	Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true })
 })
 
 afterEach(() => {
@@ -53,6 +59,8 @@ afterEach(() => {
 	vi.unstubAllEnvs()
 	if (originalIsTTY) Object.defineProperty(process.stdout, 'isTTY', originalIsTTY)
 	else Reflect.deleteProperty(process.stdout, 'isTTY')
+	if (originalInputTTY) Object.defineProperty(process.stdin, 'isTTY', originalInputTTY)
+	else Reflect.deleteProperty(process.stdin, 'isTTY')
 	for (const root of roots.splice(0)) removeTempDir(root)
 })
 
@@ -103,7 +111,17 @@ it('names the conversation from -n and --name', async () => {
 })
 
 it('takes the new flags after resume as it does the others', async () => {
-	await runCli({ argv: argv('resume', 'abc', '--tools', '', '--system-prompt', 'x', '--bare') })
+	await runCli({
+		argv: argv(
+			'resume',
+			'321be44d-6691-4832-b399-013abc59d851',
+			'--tools',
+			'',
+			'--system-prompt',
+			'x',
+			'--bare',
+		),
+	})
 	const ctx = launched()
 	expect(ctx.onlyTools).toEqual([])
 	expect(ctx.replaceSystem).toBe('x')
@@ -153,6 +171,25 @@ it('reads one extra settings layer from inline JSON or a file, above the user fi
 	writeFileSync(join(cwd, 'extra.json'), '{"closingSummary": false}')
 	await runCli({ argv: argv('--settings', 'extra.json') })
 	expect(launched().closingSummary).toBe(false)
+})
+
+it('merges exec settings on both sides of the command in order', async () => {
+	writeFileSync(join(cwd, 'extra.json'), '{"effort":"high","permissions":{"read":"allow"}}')
+	await expect(
+		runCli({
+			argv: argv(
+				'--settings',
+				'{"limits":{"maxResponseTokens":111},"effort":"low","permissions":{"edit":"deny"}}',
+				'exec',
+				'--settings=extra.json',
+				'hi',
+			),
+		}),
+	).resolves.toBe(0)
+	const config = execHandler.mock.calls[0]?.[0].ctx.config
+	expect(config?.limits?.maxResponseTokens).toBe(111)
+	expect(config?.effort).toBe('high')
+	expect(config?.permissions).toMatchObject({ edit: 'deny', read: 'allow' })
 })
 
 it('lets a flag win over the settings layer, and the settings layer win over --bare', async () => {
@@ -261,6 +298,23 @@ it('moves --bare, --settings and --debug-file written after exec in front of it'
 	await runCli({ argv: argv('exec', '--', '--bare') })
 	// The prompt, not a flag: it reaches exec untouched.
 	expect(execHandler.mock.calls[0]?.[0].rawArgs).toEqual(['--bare'])
+})
+
+it('keeps a launch flag used as an exec option value where it stands', async () => {
+	// `--bare` here is the option's value, not a launch flag to hoist: it stays in place
+	// and exec itself then refuses it as a missing value (exit 64).
+	await runCli({ argv: argv('exec', '--system-prompt', '--bare', 'P') })
+	expect(execHandler.mock.calls[0]?.[0].rawArgs).toEqual(['--system-prompt', '--bare', 'P'])
+	expect(() => parseExecFlags(['--system-prompt', '--bare', 'P'])).toThrow('takes a value')
+})
+
+it('passes the config option terminator through to the command', async () => {
+	await expect(
+		runCli({ argv: argv('config', 'set', 'attribution', '--', '-- Alice') }),
+	).resolves.toBe(0)
+	expect(readFileSync(join(process.env.NAMZU_HOME as string, 'config.yaml'), 'utf8')).toContain(
+		'-- Alice',
+	)
 })
 
 it('writes debug-level records to --debug-file and makes the folders of the path', async () => {

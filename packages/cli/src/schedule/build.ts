@@ -62,6 +62,7 @@ import {
 } from './script-shell.js'
 import { computeProjectDigest } from './store/digest.js'
 import { JOB_NAME, jobSecurityDigest, steeringDigest } from './store/jobs.js'
+import { storedScheduleTimeZone } from './time-zone.js'
 import type { ConfirmationSurface, ScheduleBudget, ScheduleJob, ScheduleRunKind } from './types.js'
 import { jobFormatVersion } from './types.js'
 
@@ -425,7 +426,13 @@ export function buildJob(
 		if (!checked.ok) throw new JobRequestError(`additional directory: ${checked.reason}`)
 		return checked.canonical
 	})
-	const tz = validateTimeZone(request.tz ?? hostTimeZone())
+	const tz = (() => {
+		try {
+			return validateTimeZone(request.tz ?? hostTimeZone())
+		} catch (error) {
+			throw new JobRequestError(`--tz: ${error instanceof Error ? error.message : String(error)}`)
+		}
+	})()
 	if (request.watch && runKind !== 'agent') {
 		throw new JobRequestError('a watch only applies to an agent job')
 	}
@@ -443,11 +450,14 @@ export function buildJob(
 						: {}),
 				})
 			: (request.spec ?? parseScheduleSpec(request.when, { now: context.now, tz }))
+		if (spec.kind === 'at' && !request.spec) spec = { ...spec, tz }
 		if (spec.kind === 'watch' && !request.watch) {
 			throw new JobRequestError('a watch needs its server pinned; pass the watch, not a schedule')
 		}
 	} catch (error) {
-		throw new JobRequestError(error instanceof Error ? error.message : String(error))
+		throw new JobRequestError(
+			`${request.watch ? '--watch' : '--when'}: ${error instanceof Error ? error.message : String(error)}`,
+		)
 	}
 	const expiresAt = (() => {
 		try {
@@ -745,7 +755,7 @@ function duration(ms: number): string {
 
 /** The job as a person is asked to confirm it. Every line is computed here, never taken from a proposal. */
 export function previewLines(job: ScheduleJob, policy: CompiledJobPolicy, now: Date): string[] {
-	const tz = job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone()
+	const tz = storedScheduleTimeZone(job.schedule) ?? hostTimeZone()
 	const next = upcomingFireTimes(job.schedule, now, 3).map((t) =>
 		new Intl.DateTimeFormat('en-GB', {
 			dateStyle: 'medium',

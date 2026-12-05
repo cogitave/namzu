@@ -424,6 +424,46 @@ describe('the view reconciles with what each conversation shows', () => {
 		expect(text).toMatch(/Total: .*at least \$9\.44/)
 	})
 
+	it.each([72, 120])('aligns Unicode model rows at %i columns', async (columns) => {
+		writeReconciliationSet()
+		const { ledger } = await refreshLedger({ home })
+		const report = buildSpendReport({
+			ledger,
+			clock: clockAt('2026-11-12T12:00:00.000Z'),
+			days: WIDE,
+		})
+		const model = report.models[0]
+		if (!model) throw new Error('Expected a model in the report')
+		const models = ['Çağrı 🧑‍💻 東京', 'Longer display label 東京', 'A'].map((name) => ({
+			...model,
+			model: name,
+			provider: null,
+			priceKnown: true,
+			unpricedTokens: 0,
+			estimatedCostUsd: 0.5,
+		}))
+		const lines = renderSpend({ ...report, models }, columns).split('\n')
+		// A narrow width splits the columns into groups; the one holding the cost column
+		// is the one this checks (its heading and every model row).
+		const start = lines.findIndex((line) => /^ {2}Model\b/.test(line))
+		expect(start).toBeGreaterThanOrEqual(0)
+		const first = lines.findIndex((line, i) => i > start && line.includes('$0.50'))
+		expect(first).toBeGreaterThan(0)
+		const head = lines
+			.slice(0, first)
+			.map((line) => line.includes('Est. cost'))
+			.lastIndexOf(true)
+		expect(head).toBeGreaterThanOrEqual(0)
+		const rows = [lines[head] as string, ...lines.slice(first, first + models.length)]
+		const costColumn = rows.map((line, index) => {
+			const value = index === 0 ? 'Est. cost' : '$0.50'
+			expect(line).toContain(value)
+			return stringWidth(line.slice(0, line.indexOf(value)))
+		})
+		expect(new Set(costColumn).size).toBe(1)
+		for (const row of rows) expect(stringWidth(row)).toBeLessThanOrEqual(columns)
+	})
+
 	it('calls a route local only when the catalogue says it bills nothing per token', async () => {
 		writeSession(home, {
 			turns: [

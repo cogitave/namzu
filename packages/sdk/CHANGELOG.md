@@ -1,5 +1,52 @@
 # Changelog
 
+## 75.0.0
+
+### Major Changes
+
+- d99996a: `parseScheduleSpec` now refuses an `at` instant with an explicit offset when its date or clock is not real. `at 2027-02-29T09:00:00Z` used to become 1 March and `at 2027-04-30T24:00Z` used to become the next midnight; both now throw `ScheduleValidationError`, as the local spelling already did. If you relied on the roll-over, write the intended date and `00:00` explicitly.
+
+### Minor Changes
+
+- ff92f23: Desktop offers **Try again** when a saved reply fails. The engine starts a new turn from the conversation’s saved message and attachments, so the message appears once in the transcript. The ACP server also exposes `runHostPrompt` for scoped host extensions that need the normal prompt admission, updates, and cancellation.
+- 6c8820c: The CLI now asks the model to re-read files that changed outside the conversation before relying on their remembered contents, including when reopening a session with `exec --resume`. The SDK adds `replayFileComparisonBodies` for hosts that want to compare earlier observations with the current workspace.
+- be84688: Several operator commands now exit with different codes and refuse input they used to accept. A failed foreground `schedule run` script exits 1 and reports the script's own status in the output, so a caller that read the script's code from the exit status must read it from the output instead. `eval --out` onto a missing or unwritable destination exits 64 before any suite runs (it was 70 after all suites ran). `providers list` with an unreadable `preferences.json` names the problem and exits 1 (it exited 0). `schedule` refuses `--approval-ttl 0d` and intervals outside the supported date range; use a positive lifetime. Pal commands print readable text by default; use `--json` for the structured form.
+
+  Command definitions can require a declared action to use the standard usage diagnostics. One-time schedules accept an optional display time zone on the SDK schedule spec; existing specs work without it. Local computer startup describes an unreachable engine, and the Zen catalogue refresh falls back to the saved or bundled catalogue when upstream data cannot be read.
+
+- 7abb30f: Let hosts supply exact file paths through the SDK's `allowedFiles` query option. The CLI uses it so sandboxed plan mode can save the current session's plan and open the approval dialog without granting access to its folder.
+- fc8ce98: Streaming requests can run beyond the configured timeout while response bytes keep arriving. The same timeout value now bounds setup and each wait for the next body bytes. Caller cancellation still aborts the request.
+
+  Upgrade to `@namzu/sdk` 74.1.0 or later before upgrading these drivers. They share the new `createStreamRequestTimeout` SDK helper.
+
+### Patch Changes
+
+- 6de24f0: List the admitted tool and prompt names in `namzu mcp test`, including the new
+  `toolNames` field in structured output. Report project servers that are waiting
+  for approval and user servers hidden by the project's shared configuration.
+  Skip MCP tools with a bad name or input schema, and duplicate definitions, while keeping usable tools.
+
+  Refuse unknown or malformed extension IDs during removal. Warn about invalid
+  plugin hook matchers.
+
+  `namzu skills list --json --cwd <path>` now exits 64 with no output when the
+  directory does not exist; it used to print `[]` and exit 0. A host that polls it
+  should pass a directory that exists.
+
+- 84116ec: Treat a model's usage-credit requirement as a non-retryable usage limit. Desktop explains that the model requires usage credits and opens model settings so you can choose another model.
+- df3df00: Omit shell, file, delegation, hand-back, and skill instructions when their tools are excluded. The skill listing appears only when the model can load skills.
+- 018cdf8: Fix cron weekday steps that start at or reach `7` so they match Sunday. For example, `0 0 * * 7/1` now runs every Sunday at midnight in the schedule's time zone.
+- 76833db: Document reads suggest how to check for a Python extractor on the host or in the sandbox and identify the package that may need installing. DOCM, XLSM, and ODT reads now give format-specific extraction guidance.
+- 958c932: Use CRLF for line inserts when the file contains CRLF, including files with mixed line endings. Inserting into an empty file starts on the first line.
+- 4bb1a0c: Fix three file-tool defects. `write` and `edit` now refuse a named pipe or other special file on the host instead of blocking the run forever. `grep` and `glob` report a missing host search path as an error instead of "no matches". On the host, `~` and `~/…` now expand to the home directory and pass the usual outside-folder check, where they used to create a literal `~` folder in the project; if you relied on that folder, name it `./~`. In a sandbox, `~` paths are now refused with a message; give an explicit path inside the sandbox.
+- d9685d9: Count zero-width matches in multiline grep. Report disk append conflicts when a writer misses its expected offset, accept a verified cursor that also names the expected head, and refresh child session metadata when listing children on demand.
+- 72d47cd: An MCP server that lists a tool without an `inputSchema` no longer fails the whole connection when the tool is mounted; the tool is exposed as taking no declared arguments. Nothing to change on your side.
+- cf2aeba: Reject invalid UTF-8 before editing text files or notebooks so untouched bytes are preserved. UTF-8 files with a byte-order mark remain editable.
+- 06f714e: Sandboxed commands on macOS can use `mktemp` and other tools that rely on `TMPDIR`. Seatbelt gives each sandbox a writable temporary directory and removes it at teardown. Linux bwrap commands default to their private `/tmp`.
+- 3ed8cbc: Keep session logs readable and appendable after a degraded write buffer overflows. Recovery records the dropped range in a `log_gap` entry and rebuilds the hash chain for the surviving records.
+- 1d7d382: Fix session log edits and replacements of spilled tool results. Each revision stores its own body, so the append succeeds and the original spill stays readable.
+- bb8a28b: Find Unicode case variants such as `Şifresi` when searching for `şifresi` with case sensitivity disabled. Case-insensitive literal searches scan the stored literals using Unicode simple case folding without locale tailoring.
+
 ## 74.1.0
 
 ### Minor Changes

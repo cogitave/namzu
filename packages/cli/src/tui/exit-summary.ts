@@ -1,6 +1,7 @@
 import { formatResumeShellCommand } from '../resume-shell.js'
 
 export interface TuiExitSummary {
+	readonly startupFailed?: boolean
 	readonly conversationId?: string
 	readonly palId?: string
 }

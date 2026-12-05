@@ -30,7 +30,9 @@ Before the download the page says what it does and how big it is and offers one 
 the switches, the language, the resources and measurements appear once the voice is installed, and only
 figures that were measured are shown (sizes read "33 MB"). While it downloads the row says one thing for the step it is on ("Preparing the voice engine…", then "Downloading the voice · 12 MB of 33 MB" with a progress bar, then "Checking the download…"); the installer reports bytes through `onProgress` and the service sends a new state only when the step or a whole percent changes. **Download voice** also turns the voice on when it finishes
 installing, because the click is the person's ask to use it. It explicitly installs an isolated
-Python environment below the profile's `local-speech/` directory. An installed
+Python environment below the profile's `local-speech/` directory. If setup fails
+after creating a runtime, cleanup checks containment against resolved paths,
+including when an ancestor of the voice folder is a symbolic link. An installed
 app uses the CPython it carries under `resources/python`; a development run needs
 Python 3.11–3.14 already available. Nothing is downloaded or loaded by opening
 the application or changing a preference. The model is pinned to the speech model host
@@ -484,7 +486,7 @@ runs it.
 
 ### Computer use on this PC
 
-Desktop starts the engine as `namzu acp --desktop`; that mode answers consent questions (plugin install, marketplace add, MCP approval, settings writes) from what its stdio says, so it refuses to start in a process a running session started (the session-child marker), such as a model's own shell, and a session's shell command that runs it is refused before it starts by the command-line floor (a guard, not a sandbox: a detached process with a cleared environment is not seen, and on Windows and macOS clearing the marker alone is enough; see [Permission layers](permission-layers.md)). That path mounts the host `computer_use` tool, so an agent in a Desktop conversation can look at and drive this PC the way the terminal can (`packages/cli/src/commands/acp.ts`, `CliAcpRuntimeOptions.computerUse`). A plain `namzu acp` client gets it too when the person turned computer use on, with nobody to ask: anything that needs a person is refused at once (see [Computer use settings](computer-use-settings.md#every-entry-point-reads-it)). Nothing about the approvals changes: the first look at the screen in a conversation is asked about, every action still follows the conversation's permission mode, and the host's `Escape` stops it. A conversation with a Pal keeps the Pal's own computer behind the same tool name and does not also get the PC's. When this device cannot offer computer use (the helper did not start, or the provider cannot return images), the tool is listed with the reason and the agent says so when it is asked. When an application needs the real keyboard and mouse for a moment while you are using them, Desktop shows a card, "Let <app> use your keyboard and mouse for a moment?", with two answers, "Allow this app" and "Not now". It travels as the permission request `namzu acp` already sends (a call named `screen_moment`, marked `alwaysAsk`; `packages/cli/src/commands/acp-screen-question.ts`), so "Allow for this conversation" never answers it and the card offers no such choice: Desktop never answers it for you. A yes is remembered by the foreground ladder for that application until the conversation ends (`packages/computer-use/src/foreground/ladder.ts`), so the same application is not asked again, and another application is. Enter and Esc both say "not now" (you are probably typing), and only Ctrl+Enter or the button allows it. As in the terminal, the question has no timeout of its own: it stays until you answer or the reply stops; when nobody can answer (the connection fails) Namzu waits for a still moment instead, and a stopped reply counts as no. The retry of a paused reply does not carry this channel. This is separate from the Pal computer below.
+Desktop starts the engine as `namzu acp --desktop`. The assistant’s system prompt names Namzu Desktop as its host. In the transcript, delegated work is labeled with the task description when available. In this mode, the engine answers consent questions (plugin install, marketplace add, MCP approval, settings writes) from what its stdio says, so it refuses to start in a process a running session started (the session-child marker), such as a model's own shell, and a session's shell command that runs it is refused before it starts by the command-line floor (a guard, not a sandbox: a detached process with a cleared environment is not seen, and on Windows and macOS clearing the marker alone is enough; see [Permission layers](permission-layers.md)). That path mounts the host `computer_use` tool, so an agent in a Desktop conversation can look at and drive this PC the way the terminal can (`packages/cli/src/commands/acp.ts`, `CliAcpRuntimeOptions.computerUse`). A plain `namzu acp` client gets it too when the person turned computer use on, with nobody to ask: anything that needs a person is refused at once (see [Computer use settings](computer-use-settings.md#every-entry-point-reads-it)). Nothing about the approvals changes: the first look at the screen in a conversation is asked about, every action still follows the conversation's permission mode, and the host's `Escape` stops it. A conversation with a Pal keeps the Pal's own computer behind the same tool name and does not also get the PC's. When this device cannot offer computer use (the helper did not start, or the provider cannot return images), the tool is listed with the reason and the agent says so when it is asked. When an application needs the real keyboard and mouse for a moment while you are using them, Desktop shows a card, "Let <app> use your keyboard and mouse for a moment?", with two answers, "Allow this app" and "Not now". It travels as the permission request `namzu acp` already sends (a call named `screen_moment`, marked `alwaysAsk`; `packages/cli/src/commands/acp-screen-question.ts`), so "Allow for this conversation" never answers it and the card offers no such choice: Desktop never answers it for you. A yes is remembered by the foreground ladder for that application until the conversation ends (`packages/computer-use/src/foreground/ladder.ts`), so the same application is not asked again, and another application is. Enter and Esc both say "not now" (you are probably typing), and only Ctrl+Enter or the button allows it. As in the terminal, the question has no timeout of its own: it stays until you answer or the reply stops; when nobody can answer (the connection fails) Namzu waits for a still moment instead, and a stopped reply counts as no. The retry of a paused reply does not carry this channel. This is separate from the Pal computer below.
 
 #### One question per application, the working pill, and what the model saw
 
@@ -1117,7 +1119,7 @@ Every error a person reads goes through one function, `plainError(error, context
 
 Picking a folder that is gone says "That folder no longer exists. Choose another folder." and opens no tab; a folder Namzu cannot read says so with the next step.
 
-Attachments name the file and the limit in one size style (`shared/format-size.ts`: "12 KB", "1.2 MB", rounded up, never KiB or MiB): "“big.txt” is 6 MB. Choose a file under 3 MB.", "“bin.dat” can’t be attached. Namzu reads images and text files.", "You can attach up to 8 files to one message." The same style is used for the voice download and the 4 MB copy limit. A Pal that was created but did not start says "*name* was created, but Namzu couldn’t open it." with **Retry**, **Dismiss** and **Details** (the raw cause), and the first-run welcome that asks for a name is not shown for a Pal that exists.
+Attachments name the file and the limit in one size style (`shared/format-size.ts`: "12 KB", "1.2 MB", rounded up, never KiB or MiB): "“big.txt” is 6 MB. Text files can be up to 128 KB. Choose a smaller file.", "“bin.dat” can’t be attached. Namzu reads images and text files.", "You can attach up to 8 files to one message." The same style is used for the voice download and the 4 MB copy limit. A Pal that was created but did not start says "*name* was created, but Namzu couldn’t open it." with **Retry**, **Dismiss** and **Details** (the raw cause), and the first-run welcome that asks for a name is not shown for a Pal that exists.
 
 A model or engine list read that a newer choice overtook is never an error and never leaves the model button on "Not available": the main process waits for the choice to settle and reads again against the current selection (`readCurrent`, `Operator.rereadCurrent`), a read whose connection was replaced runs once more against the new one, and a choice that a later choice replaced answers with what is selected now. The window has no message matching and no retry loop of its own.
 
@@ -1406,6 +1408,7 @@ removed, key-shaped text hidden, at most 500 characters): `src/renderer/friendly
 | 408 / timeout | OpenAI took too long to answer. Try again. | Retry |
 | 413 | This message is too large for OpenAI. Shorten it or remove an attachment, then send again. | none |
 | 429, out of credit | Your OpenAI account is out of credit. Add credit in your OpenAI billing page, then send again. | Open model settings |
+| 429, usage credits required | This model requires usage credits. Add credits or choose another model. | Open model settings |
 | 429 | OpenAI asked Namzu to slow down… (and, while waiting, the countdown below) | Retry |
 | A reply with no usage or unreadable | OpenAI sent a reply Namzu couldn't read. Try again. | Retry |
 | 5xx | OpenAI had a problem on its side. Your message is saved. | Retry |
@@ -2308,7 +2311,7 @@ button with its badge and its announcement. Home is not repeated there, because 
 screen as the New conversation row; on the Settings and Customize pages, whose own sidebars have no such
 row, the foot also carries Home, so the way back is never lost. While the sidebar is collapsed
 (by the header's panel control, Ctrl/Cmd+B, a narrow window, or the Changes pane at 1280 px and
-below) the 48 px rail is drawn with Home in its header band (36 px) at the top, Search under it (the sidebar's magnifier, one 28 px button) and Settings in its foot (45 px, with the same line above it as the sidebar's foot) at the bottom; a control that had the
+below) the 48 px rail is drawn with a New conversation icon button in its header band (36 px) at the top, Search under it (the sidebar's magnifier, one 28 px button) and Settings in its foot (45 px, with the same line above it as the sidebar's foot) at the bottom; a control that had the
 focus when the rail and the foot swap keeps it. Opening or closing the sidebar moves the conversation by
 exactly the width that changes (288 px open, 48 px collapsed). In a window of 767 px or less the sidebar is an
 overlay beside the rail (its left edge is the rail's right edge, 48 px from the window's, and it is placed over the whole grid so it never starts a rail's width further in) that starts under the 36 px header band, so the band's menu, toggle, back, forward and title stay in view and reachable while it is open (the scrim leaves the band undimmed), and the foot is not drawn. The sidebar's header and the top bar's hairline end on
@@ -3892,6 +3895,11 @@ end followed by its response does not create a second completion. Pending
 reviews are cleared; authored queued messages remain available after a stopped
 turn.
 
+**Stop reply** keeps any text already streamed in the conversation alongside
+“Stopped.” The same partial reply appears when you reopen the conversation. If
+you stop before any reply text arrives, the transcript shows only “Stopped.”
+for the reply.
+
 A successful configured `stop_condition` does not produce an incomplete-work
 notice. Execution policy refusal is separate from an operator decision;
 unmeasurable cost, answer review and plan review have their own explanations.
@@ -4958,6 +4966,7 @@ did not publish is left out, a model carried with placeholder limits shows no wi
 no second line (its own note, if it has one, stays). Engines that list only names show none.
 Under the list are the reasoning-effort slider (only where the model offers a choice, and only while the list on screen is the model in use's provider: beside another provider's models it is left out, since it would read as theirs; its fill is a neutral tone, lime stays on Send) and one **More** row, worded
 from what it holds ("More: provider, engine, Desktop or CLI"), which is not drawn when there is nothing behind it.
+The slider and its endpoint labels align with the Reasoning effort and Hypermode rows on both sides, including in narrow windows.
 **More** holds the engine (its chip opens the engine list, with updates noted there), the **Desktop | CLI** switch
 and its caption, and "Show models from" (the provider filter, drawn only when there are two or more providers;
 choosing one returns to the list of that provider). Arrow keys move, Enter chooses, Escape inside More goes back one step to the list (focus returns to the **More** row) and Escape on the list closes the popup (focus returns to the model control), **/** or the search
@@ -4975,7 +4984,7 @@ tall, with the waiting text and Stop, and the row of settings stays under it, th
 and nothing the model said about its action.
 
 - **The question** is one 14/20 sentence at weight 500 in the band: the verb and the file's name ("Edit session.ts?",
-  "Create a.txt?", "Delete old.txt?", "Run this command?"). The file's path is in the row under the band, inside the
+  "Create a.txt?", "Delete old.txt?", "Run this command?"). A confirmed new file is labeled as a new file and the preview shows its proposed contents. For a conversation without a project, the engine checks the conversation’s own workspace. The file's path is in the row under the band, inside the
   project by its path in it or `~`-shortened outside it (`path-display.ts`), cut in the middle only when the row is too
   narrow (the whole text stays for a screen reader), and is also the question's tooltip; a command of one line is shown in that
   row instead, and a command of several lines, or one the row would cut, is shown in its framed block with the whole of it and not in the row. On the right are the counts (`+1 −1`, each with an accessible
@@ -5345,15 +5354,17 @@ change the turn already running.
 
 The attachment/settings popup exposes Attach images or files and Plugins.
 Attach images or files opens the native chooser, closes the popup at once and returns the
-keyboard to the message box, so the new file's chip is never covered. Drop files into the editor or paste an image to add their actual
-bytes. Supported native inputs are PNG, JPEG, GIF, WebP and strict UTF-8 text.
-PDF and other binary files are currently refused in the desktop preview. Image
-thumbnails open a full preview; each file has a removal action. A file-only
-message can be sent. Each draft/message accepts up to eight files and 3 MiB in
-total, with text limited to 128 KiB per file and 256 KiB combined. The main process
-retains at most 24 MiB of attachment data across active messages, queues and
-drafts. Native paths stay in main; file names, safe previews and bounded metadata
-are the renderer's view.
+keyboard to the message box, so the new file's chip is never covered. The picker,
+drag and drop, and paste accept PNG, JPEG, GIF, and WebP images up to 20 MB. Images
+over 3 MB are resized to at most 2,000 pixels on the longest edge and converted
+to a still JPEG with a white background. Strict UTF-8 text files can be up to
+128 KB each and 256 KB combined. PDF and other binary files are refused.
+Image thumbnails open a full preview, and each file has a removal action.
+A file-only message can be sent. A draft can carry up to eight ordinary files
+totaling 3 MB after resizing. The main process retains at most 24 MiB of
+attachment data across active messages, queues and drafts. Native paths stay
+in main. The renderer receives the selected file names and bounded bytes to
+prepare them for attachment.
 
 Copied image previews in live message histories have a separate, profile-wide
 budget of 16 MiB of encoded data URLs and 256 retained message references. Each
@@ -5450,9 +5461,16 @@ unavailable" after a reload, as it was; so does a call a TUI user declined, sinc
 the TUI does not report that yet.
 A turn stopped while an action waited for an answer ends "Stopped. The command waiting for
 your answer was not run." (or "The change ... was not made."). The newest settled reply has a
-**Retry** button beside Copy, and a failed turn's error line has one too: both send the
-same question again as a new message, and neither appears for a question that carried files
-or while a paused turn waits for its own Retry. A message's clock is a button named "Sent at ..." (the
+**Retry** button beside Copy. This sends the same question as a new message and is
+unavailable for a question that carried files or while a paused turn waits for recovery.
+If a provider connection drops or times out, or a reply ends with a general error, the failed
+reply shows **Try again** when the engine can repeat the saved message. Choose it when the
+connection returns. This keeps the original message and its files and uses the engine's saved
+retry point. Reconnecting alone does not repeat the request because it cannot establish whether
+the provider processed the request or whether the turn already took actions. When there is no
+retry point, the error explains that and asks you to review any completed work before sending
+the message again. If the engine specifically refuses a saved retry, use **Continue without
+this reply** when offered to put the message back in the composer. A message's clock is a button named "Sent at ..." (the
 person's message) or "Received at ..." (a reply). The "Edited
 *file*" card keeps the file name whole and moves its buttons to a second line before the
 name loses a letter.
@@ -5463,8 +5481,7 @@ running are marked `closedWhileRunning` in the saved conversation, and the next 
 that conversation with "Stopped because Namzu was closed." until a new message is sent. The line shows whether the engine wrote the stop itself (`cancelled`), went away first and the next start closed the turn as failed (`error`), or went away before anything recorded an end (`interrupted`): the closing, not the engine's timing, is what the person is told.
 Under that line the conversation says in one line what the reply's own actions did (for example "1 action
 finished before it stopped; 1 did not"; an action that failed is counted as failed, never as finished) when it took any, and offers one button, **Ask Namzu to continue**,
-with the line "This sends a new message. The stopped reply cannot be resumed." The engine can retry only a
-turn that paused on a provider error (`namzu/sessions/retry`); a turn cut off by closing the app has no
+with the line "This sends a new message. The stopped reply cannot be resumed." A turn cut off by closing the app has no
 checkpoint to resume from, so the button sends "Please continue from where you stopped." as an ordinary new
 message, on the model chosen now. Sending any message, that one included, settles the old stop. The button
 is absent where a message cannot be sent now (an untrusted folder, no provider, a reply running).
@@ -5583,6 +5600,14 @@ already included chunks are not appended twice. Closing the app waits for the
 runtime processes it owns to stop, including a connection already terminated
 by a signal. A failed connection offers Reconnect; stopped work is never
 silently replayed.
+
+### Trying a failed reply again
+
+When a reply ends with a general error, **Try again** starts a fresh turn in the same
+conversation using the saved message and attachments. The original user message stays
+in the transcript once, and any draft you are editing stays in the message box.
+If the conversation is busy or unavailable, the action says what to do next.
+A reply paused with a checkpoint uses its existing resume controls.
 
 ### Tool servers in Settings
 

@@ -18,11 +18,14 @@ Add a tool server with `namzu mcp add`. A shared server can also be declared und
 
 | Form | Saves |
 |---|---|
-| `namzu mcp add <name> --url <url>` | an HTTP server |
+| `namzu mcp add <name> <url>` | an HTTP server when the address is an HTTP or HTTPS URL |
+| `namzu mcp add <name> --url <url>` | an HTTP server with an explicit URL flag |
 | `namzu mcp add -t http <name> <url>` | the same, with the address after the name |
-| `namzu mcp add <name> -- <command> [arguments...]` | a local command (`-t stdio` is the default) |
+| `namzu mcp add <name> -- <command> [arguments...]` | a local command |
 | `namzu mcp add json <name> '<json>'` | whatever one `mcpServers` entry says |
 | `namzu mcp add json <name> -` | the same, with that object read from standard input |
+
+Bare commands such as `namzu mcp add files node server.js` also use stdio. Use `--` before the command or `-t stdio` before the command to treat a URL-shaped operand as a command.
 
 Flags: `-s, --scope user|local|project`; `-t, --transport stdio|http` (`sse` is refused: servers that need Server-Sent Events are not supported); `-e, --env NAME=value` for a command server, repeated (`NAME=${OTHER}` reads the value from your environment when the server starts, and a value written literally is saved in the file as written); `-H, --header 'NAME: value'` for an HTTP server, repeated.
 
@@ -91,17 +94,29 @@ trusted; `--trust` accepts it for this test only, without recording permanent
 trust.
 
 The result reports `connected` or `unavailable`, transport (`stdio` or `http`),
-and `toolCount`: the number of admitted server tools and prompts. It reports
+and `toolCount`, the number of admitted server tools and prompts. For a connected
+server, `toolNames` lists their session names with the `mcp__` prefix. It reports
 deferred resource helper definitions separately as `resourceHelperCount`; two
 helpers do not establish that the server published any resources. A connected
-server with zero server tools or prompts succeeds and carries a warning. A
-connection, discovery or configuration failure
+server with zero server tools or prompts succeeds and carries a warning.
+The test also reports any tool name changes in `warning`, using the same
+validation as session startup. Characters outside `[a-zA-Z0-9_-]` in the
+provider-facing `mcp__<server>__<tool>` name become underscores. A numeric
+suffix distinguishes names that would collide. Startup notices identify
+the server, the original name and the alias. Use the alias in session
+tool-name rules and the server-reported tool name in that server's
+`allow` and `deny` lists. Calls use the original tool name on the wire.
+A connection, discovery or configuration failure
 returns a nonzero exit code with a named, bounded reason. `--format json` and
 `--format yaml` expose the same fields. Neither output includes the endpoint URL,
 command arguments, header values, environment values or untrusted server error
 body. A failure that cannot be classified safely asks you to inspect the server
 logs instead of printing its raw error.
 When a named server is waiting for approval, the test identifies where it is defined and gives the approval command. For a shared server, the person can also approve it in the open conversation.
+A shared server waiting for approval is reported separately from a user server
+hidden by the project's approved `.mcp.json` table. A server's malformed tool
+entries and later duplicate names are skipped, with the reason recorded in the
+client log.
 
 The HTTP 401 hint uses the literal `<name>` placeholder; supply the server
 name as an argument rather than copying a configured name into a shell command.

@@ -94,6 +94,16 @@ describe('--continue', () => {
 })
 
 describe('--resume <id>', () => {
+	it('reports an invalid id without calling the session store', async () => {
+		expect(
+			await resolveResume(sessions, { continueLast: false, sessionId: 'nonexist' }, CWD),
+		).toEqual({
+			kind: 'error',
+			message: `No conversation with id "nonexist" in ${CWD}`,
+		})
+		expect(loadResumableConversation).not.toHaveBeenCalled()
+	})
+
 	it('takes the conversation it was given, not the most recent', async () => {
 		recent('11de68ce-02f2-49e4-a7e4-7f29355d7aaf')
 		vi.mocked(loadResumableConversation).mockResolvedValue([

@@ -5,13 +5,33 @@
  */
 
 import { resolve } from 'node:path'
+import type { CommandContext } from '../../commands/types.js'
 import { resolveNamzuHome } from '../../integrations/state/home.js'
 import { type SchedulePaths, schedulePaths } from '../paths.js'
+import { visibleScheduleSource } from '../visible-source.js'
+
+export class ScheduleUsageError extends Error {}
 
 export interface ParsedArgs {
 	readonly positionals: string[]
 	readonly flags: Map<string, string[]>
 	readonly unknown: string[]
+}
+
+export function unexpectedArgument(args: ParsedArgs, maximum: number): string | undefined {
+	const extra = args.positionals[maximum]
+	return extra === undefined ? undefined : `unexpected argument ${extra}`
+}
+
+export function rejectExtraArguments(
+	ctx: CommandContext,
+	args: ParsedArgs,
+	maximum: number,
+): boolean {
+	const message = unexpectedArgument(args, maximum)
+	if (message === undefined) return false
+	ctx.formatter.error({ message })
+	return true
 }
 
 /** Parse `argv` against the flags this verb takes: `name` (value) or `name!` (boolean). */
@@ -70,18 +90,30 @@ export function pathsFor(args: ParsedArgs): SchedulePaths {
 export function parseMs(label: string, text: string | undefined): number | undefined {
 	if (text === undefined) return undefined
 	const match = /^(\d+)(ms|s|m|h|d)?$/.exec(text.trim())
-	if (!match) throw new Error(`${label}: "${text}" is not a duration (write 90s, 30m, 2h, 1d)`)
+	if (!match)
+		throw new ScheduleUsageError(
+			`${label}: ${visibleScheduleSource(JSON.stringify(text)).text} is not a duration (write 90s, 30m, 2h, 1d)`,
+		)
 	const n = Number(match[1])
 	const unit = match[2] ?? 'ms'
 	const scale: Record<string, number> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }
-	return n * (scale[unit] ?? 1)
+	const duration = n * (scale[unit] ?? 1)
+	if (!Number.isSafeInteger(duration))
+		throw new ScheduleUsageError(`${label}: duration is too large`)
+	return duration
 }
 
 export function parseCount(label: string, text: string | undefined): number | undefined {
 	if (text === undefined) return undefined
 	const n = Number(text.replaceAll('_', ''))
-	if (!Number.isSafeInteger(n) || n < 0)
-		throw new Error(`${label}: "${text}" is not a whole number`)
+	if (!Number.isInteger(n) || n < 0)
+		throw new ScheduleUsageError(
+			`${label}: ${visibleScheduleSource(JSON.stringify(text)).text} is not a whole number`,
+		)
+	if (!Number.isSafeInteger(n))
+		throw new ScheduleUsageError(
+			`${label}: ${visibleScheduleSource(JSON.stringify(text)).text} is too large`,
+		)
 	return n
 }
 

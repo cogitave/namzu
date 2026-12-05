@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { ProviderRequestError, attributionHeaders, providerHttpError } from '@namzu/sdk'
+import {
+	ProviderRequestError,
+	attributionHeaders,
+	createStreamRequestTimeout,
+	isCallerAbortError,
+	isProviderRequestError,
+	providerHttpError,
+	providerVendorError,
+} from '@namzu/sdk'
 import type {
 	ChatCompletionParams,
 	LLMProvider,
@@ -50,6 +58,10 @@ export const GOOGLE_CAPABILITIES: ProviderCapabilities = {
 }
 const API = 'https://generativelanguage.googleapis.com/v1beta'
 const ASSIST = 'https://cloudcode-pa.googleapis.com/v1internal'
+interface RequestSignals {
+	readonly signal: AbortSignal
+	readonly caller?: AbortSignal
+}
 interface ResponseBody {
 	response?: ResponseBody
 	candidates?: Array<{
@@ -93,17 +105,30 @@ export class GoogleProvider implements LLMProvider {
 	reasoningEffortLevelsFor(model: string) {
 		return effortLevels(model)
 	}
-	private signal(signal?: AbortSignal) {
+	private requestSignals(caller?: AbortSignal): RequestSignals {
 		const timeout = AbortSignal.timeout(this.config.timeoutMs ?? 120_000)
-		return signal ? AbortSignal.any([signal, timeout]) : timeout
+		return { signal: caller ? AbortSignal.any([caller, timeout]) : timeout, caller }
+	}
+	private transportError(error: unknown, { signal, caller }: RequestSignals): unknown {
+		if (isCallerAbortError(error, caller)) return caller?.reason ?? error
+		if (isProviderRequestError(error)) return error
+		const reason: unknown = signal.aborted ? signal.reason : error
+		if (reason instanceof Error && reason.name === 'TimeoutError')
+			return new ProviderRequestError({
+				kind: 'network',
+				providerId: this.id,
+				detail: 'the request timed out',
+			})
+		return providerVendorError({ providerId: this.id, error })
 	}
 	private async request(
 		url: string,
-		signal: AbortSignal,
+		signals: RequestSignals,
 		body?: unknown,
 		accessToken?: string,
 	): Promise<Response> {
-		signal.throwIfAborted()
+		const { signal } = signals
+		if (signal.aborted) throw this.transportError(signal.reason, signals)
 		const headers: Record<string, string> = {
 			...attributionHeaders(),
 			'Content-Type': 'application/json',
@@ -111,14 +136,20 @@ export class GoogleProvider implements LLMProvider {
 		if (this.config.getAccessToken)
 			headers.Authorization = `Bearer ${accessToken ?? (await this.config.getAccessToken(signal))}`
 		else headers['x-goog-api-key'] = this.config.apiKey as string
-		signal.throwIfAborted()
-		const res = await this.fetcher(url, {
-			redirect: 'error',
-			method: body === undefined ? 'GET' : 'POST',
-			headers,
-			body: body === undefined ? undefined : JSON.stringify(body),
-			signal,
-		})
+		const serializedBody = body === undefined ? undefined : JSON.stringify(body)
+		let res: Response
+		try {
+			signal.throwIfAborted()
+			res = await this.fetcher(url, {
+				redirect: 'error',
+				method: body === undefined ? 'GET' : 'POST',
+				headers,
+				body: serializedBody,
+				signal,
+			})
+		} catch (error) {
+			throw this.transportError(error, signals)
+		}
 		if (!res.ok) {
 			// The body is read for the provider's own sentence, status and code; the error keeps
 			// those scrubbed and drops the rest.
@@ -135,14 +166,14 @@ export class GoogleProvider implements LLMProvider {
 		return res
 	}
 	private async project(
-		signal: AbortSignal,
+		signals: RequestSignals,
 		verify = false,
 		accessToken?: string,
 	): Promise<string> {
 		if (this.projectId && !verify) return this.projectId
 		const res = await this.request(
 			`${ASSIST}:loadCodeAssist`,
-			signal,
+			signals,
 			{
 				cloudaicompanionProject: this.projectId,
 				metadata: {
@@ -168,9 +199,9 @@ export class GoogleProvider implements LLMProvider {
 		return project
 	}
 	async probeCredential(signal?: AbortSignal): Promise<void> {
-		const bounded = this.signal(signal)
-		if (this.config.getAccessToken) await this.project(bounded, true)
-		else await this.request(`${API}/models?pageSize=1`, bounded).then((r) => r.body?.cancel())
+		const signals = this.requestSignals(signal)
+		if (this.config.getAccessToken) await this.project(signals, true)
+		else await this.request(`${API}/models?pageSize=1`, signals).then((r) => r.body?.cancel())
 	}
 	async listModels(signal?: AbortSignal): Promise<ModelInfo[]> {
 		signal?.throwIfAborted()
@@ -185,11 +216,11 @@ export class GoogleProvider implements LLMProvider {
 			}))
 		const models: ModelInfo[] = []
 		let pageToken: string | undefined
-		const bounded = this.signal(signal)
+		const signals = this.requestSignals(signal)
 		do {
 			const res = await this.request(
 				`${API}/models?pageSize=100${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`,
-				bounded,
+				signals,
 			)
 			const data = (await res.json()) as {
 				models?: Array<{
@@ -222,22 +253,37 @@ export class GoogleProvider implements LLMProvider {
 	async *chatStream(p: ChatCompletionParams): AsyncIterable<StreamChunk> {
 		const scope = this.config.getAccessToken ? 'code-assist' : 'api-key'
 		const body = buildRequest(p, scope)
-		const signal = this.signal(p.signal)
+		const timeout = createStreamRequestTimeout(this.config.timeoutMs ?? 120_000, p.signal)
+		// Stand-in for the transport classifier once the per-operation signal has been
+		// released: the timeout helper rethrows its own TimeoutError, which the
+		// classifier maps to a network failure.
+		const signals: RequestSignals = {
+			signal: p.signal ?? new AbortController().signal,
+			caller: p.signal,
+		}
 		const id = randomUUID()
-		const oauth = Boolean(this.config.getAccessToken)
-		const accessToken = await this.config.getAccessToken?.(signal)
-		const url = oauth
-			? `${ASSIST}:streamGenerateContent?alt=sse`
-			: `${API}/models/${encodeURIComponent(p.model)}:streamGenerateContent?alt=sse`
-		const payload = oauth
-			? {
-					model: p.model,
-					project: await this.project(signal, false, accessToken),
-					user_prompt_id: id,
-					request: body,
-				}
-			: body
-		const res = await this.request(url, signal, payload, accessToken)
+		let res: Response
+		try {
+			res = await timeout.run(async (signal) => {
+				const oauth = Boolean(this.config.getAccessToken)
+				const accessToken = await this.config.getAccessToken?.(signal)
+				const url = oauth
+					? `${ASSIST}:streamGenerateContent?alt=sse`
+					: `${API}/models/${encodeURIComponent(p.model)}:streamGenerateContent?alt=sse`
+				const op: RequestSignals = { signal, caller: p.signal }
+				const payload = oauth
+					? {
+							model: p.model,
+							project: await this.project(op, false, accessToken),
+							user_prompt_id: id,
+							request: body,
+						}
+					: body
+				return this.request(url, op, payload, accessToken)
+			})
+		} catch (error) {
+			throw this.transportError(error, signals)
+		}
 		if (!res.body) throw new Error('Gemini returned an empty streaming body.')
 		const reader = res.body.getReader()
 		const decoder = new TextDecoder()
@@ -259,12 +305,25 @@ export class GoogleProvider implements LLMProvider {
 				.filter((l) => l.startsWith('data:'))
 				.map((l) => l.slice(5).trimStart())
 				.join('\n')
-			return data && data !== '[DONE]' ? JSON.parse(data) : undefined
+			if (!data || data === '[DONE]') return undefined
+			try {
+				return JSON.parse(data)
+			} catch {
+				throw new ProviderRequestError({
+					kind: 'server',
+					providerId: this.id,
+					detail: 'the response contained invalid streaming JSON',
+				})
+			}
 		}
 		try {
 			while (true) {
-				signal.throwIfAborted()
-				const next = await reader.read()
+				let next: Awaited<ReturnType<typeof reader.read>>
+				try {
+					next = await timeout.run(() => reader.read())
+				} catch (error) {
+					throw this.transportError(error, signals)
+				}
 				buffer += decoder.decode(next.value, { stream: !next.done })
 				buffer = buffer.replace(/\r\n/g, '\n')
 				if (buffer.length > 16 * 1024 * 1024) throw new Error('Gemini SSE event exceeds 16 MiB.')
@@ -281,6 +340,13 @@ export class GoogleProvider implements LLMProvider {
 						finish = 'content_filter'
 					}
 					const candidate = chunk.candidates?.[0]
+					if (candidate?.finishReason === 'MALFORMED_FUNCTION_CALL')
+						throw new ProviderRequestError({
+							kind: 'server',
+							providerId: this.id,
+							providerCode: 'MALFORMED_FUNCTION_CALL',
+							detail: 'the provider generated a malformed function call',
+						})
 					const grounding = candidate?.groundingMetadata
 					if (
 						grounding &&

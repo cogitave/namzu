@@ -1,7 +1,5 @@
 /** Inspect and restore conversations archived in the current project. */
 
-import { asSessionId } from '@namzu/sdk'
-
 import { EXIT_OK, EXIT_USAGE } from '../exit-codes.js'
 import { displayConversationTitle } from '../integrations/sessions/display-title.js'
 import {
@@ -12,6 +10,7 @@ import {
 } from '../integrations/sessions/store.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { ARCHIVE_ACTIONS } from './actions/small.js'
+import { parseConversationId } from './conversation-id.js'
 import type { CommandDef } from './types.js'
 
 const HELP = `namzu archive — inspect and restore archived conversations in this folder
@@ -32,24 +31,39 @@ export const archiveCommand: CommandDef = {
 	actions: ARCHIVE_ACTIONS,
 	handler: async ({ ctx, rawArgs }) => {
 		const [verb = 'list', ...operands] = rawArgs
-		const pageSpecified =
-			operands.length === 2 && operands[0] === '--page' && /^[1-9]\d*$/.test(operands[1] as string)
-		const page = verb === 'list' && pageSpecified ? Number(operands[1]) : 1
-		if (
-			!(
-				(verb === 'list' &&
-					(operands.length === 0 ||
-						(pageSpecified && Number.isSafeInteger(page) && page <= 1_000_000))) ||
-				(verb === 'restore' && operands.length === 1)
-			)
-		) {
-			ctx.formatter.error({ message: HELP })
+		let page = 1
+		let id: ReturnType<typeof parseConversationId> | undefined
+		try {
+			if (verb === 'list') {
+				const [option, value, extra] = operands
+				if (option !== undefined) {
+					if (option !== '--page') throw new Error(`Unexpected argument ${JSON.stringify(option)}.`)
+					if (value === undefined) throw new Error('--page takes a page number.')
+					if (!/^[1-9]\d*$/.test(value) || Number(value) > 1_000_000)
+						throw new Error(
+							`Invalid page ${JSON.stringify(value)}. Use an integer from 1 to 1000000.`,
+						)
+					if (extra !== undefined) throw new Error(`Unexpected argument ${JSON.stringify(extra)}.`)
+					page = Number(value)
+				}
+			} else if (verb === 'restore') {
+				const [value, extra] = operands
+				if (value === undefined) throw new Error('restore takes a conversation ID.')
+				if (extra !== undefined) throw new Error(`Unexpected argument ${JSON.stringify(extra)}.`)
+				id = parseConversationId(value)
+			} else {
+				throw new Error(`Unknown archive action ${JSON.stringify(verb)}.`)
+			}
+		} catch (cause) {
+			ctx.formatter.error({
+				message: `${(cause as Error).message} Run namzu archive --help for usage.`,
+			})
 			return EXIT_USAGE
 		}
 		let sessions: Awaited<ReturnType<typeof openSessions>> | undefined
 		try {
 			sessions = await openSessions(process.cwd())
-			if (verb === 'list') {
+			if (id === undefined) {
 				const conversations = await listArchived(sessions, 100, (page - 1) * 100)
 				const text =
 					conversations.length === 0
@@ -60,7 +74,6 @@ export const archiveCommand: CommandDef = {
 				ctx.formatter.print({ page, conversations, text: terminalDisplayText(text) })
 				return EXIT_OK
 			}
-			const id = asSessionId(operands[0] as string)
 			await unarchiveConversation(sessions, id)
 			ctx.formatter.print({
 				id,

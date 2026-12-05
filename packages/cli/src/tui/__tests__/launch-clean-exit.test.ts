@@ -51,6 +51,17 @@ describe('launchTui clean settlement', () => {
 		)
 	})
 
+	it('returns exit 64 after the startup failure screen is dismissed', async () => {
+		const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+		render.mockImplementationOnce((element) => {
+			element.props.onExitSummary?.({ startupFailed: true })
+			return { waitUntilExit }
+		})
+		expect(await launchTui({ cwd: '/workspace', version: '0.0.0-test' })).toBe(64)
+		expect(close).toHaveBeenCalledOnce()
+		expect(write.mock.calls.some(([value]) => String(value).includes('To resume'))).toBe(false)
+	})
+
 	it('prints the product command with the conversation cwd, never the supplied launcher', async () => {
 		const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
 		await launchTui(

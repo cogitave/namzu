@@ -95,8 +95,11 @@ plugin installed from a file or a folder gets the marketplace id `local-uploads`
    A folder that holds the Namzu home is refused.
 2. The copy is read in its own layout. A plugin-level refusal (a bad name, a
    version with characters a folder name cannot hold, an entry whose catalog name
-   differs from the plugin's, nothing usable, a name another plugin already uses)
-   exits 65 and removes the staging folder.
+   differs from the plugin's, nothing usable, a name another plugin already uses,
+   a missing or invalid declared skill, or a module file that is missing or
+   outside the plugin folder) prints the reason, exits 65 and removes the
+   staging folder before showing a preview. Individual hook entries the loader drops are still
+   reported in the preview.
 3. **The preview.** Everything that runs on this computer is listed, with the
    digest of it:
 
@@ -221,7 +224,7 @@ repository, or null), `layout`, `findings`, `surface`, `surfaceSha256`, `invento
 
 `update <id>` reads the plugin again from where it came from (its marketplace's
 catalog, downloading it again when it is a remote one, or the folder it was
-uploaded from), builds the new preview and marks
+uploaded from), checks the staged copy as on install, builds the new preview and marks
 what changed (`1 new hook`, `1 script changed`, `1 local server removed`). Every scope of
 the id moves together. If what runs did not change and only a version that the
 catalog names did, or the version, description or author in the plugin's own manifest did and nothing that runs

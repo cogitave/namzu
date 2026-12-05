@@ -1,5 +1,12 @@
 # @namzu/browser
 
+## 3.2.4
+
+### Patch Changes
+
+- 7e9e5e6: Clear internal error pages after failed navigation without attaching stale clearance notices to the next successful page. Report identical policy clearance notices once per result.
+- 0a1a396: Open addresses in existing browser pane tabs when the pane cannot create tabs. Select a tab already at the requested address, or navigate the active tab if no tab matches.
+
 ## 3.2.3
 
 ### Patch Changes

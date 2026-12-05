@@ -106,7 +106,7 @@
  */
 
 import ts from 'typescript'
-import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, relative, sep } from 'node:path'
 
@@ -883,5 +883,8 @@ function main() {
 // scripts/check-log-standard.mjs`), not when it is imported. The test suite
 // imports the four `check*` exports above against synthetic and fixture
 // text; a bare import must not shell out to `process.exit`.
-const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]
+const isMain =
+	process.argv[1] !== undefined &&
+	existsSync(process.argv[1]) &&
+	realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 if (isMain) main()

@@ -228,14 +228,74 @@ describe('the changed-on-disk reminder', () => {
 		expect(await changedFileReminders({ tracker, cwd: dir })).toHaveLength(1)
 	})
 
-	it('does not report a file that was touched but not changed, nor one that is gone', async () => {
+	it('reports a deletion once, while a metadata-only change stays quiet', async () => {
 		const tracker = createFileReadTracker()
 		const path = await put('a.txt', 'same\n')
 		tracker.recordFullRead?.(path, 'same\n', 'call-1', 'x')
 		await put('a.txt', 'same\n')
 		expect(await changedFileReminders({ tracker, cwd: dir })).toEqual([])
 		await rm(path)
-		expect(await changedFileReminders({ tracker, cwd: dir })).toEqual([])
+		const input = { tracker, cwd: dir, summary: true }
+		expect(await changedFileReminders(input)).toEqual([
+			expect.stringContaining('a.txt. Re-read before relying on their content.'),
+		])
+		expect(await changedFileReminders(input)).toEqual([])
+	})
+
+	it('batches restored and live sandbox paths, skipping the session’s own writes', async () => {
+		const tracker = createFileReadTracker()
+		await put('ürünler.csv', 'P2,3\n')
+		await put('在庫🎉.csv', 'P3,2\n')
+		await put('own.csv', 'written\n')
+		tracker.recordFullRead?.('在庫🎉.csv', 'P3,0\n', 'read-1', 'rendered')
+		tracker.recordRead('own.csv', 'written\n', 'write-1')
+		const input = {
+			tracker,
+			cwd: dir,
+			roots: [dir],
+			summary: true,
+			restoredBodies: new Map([
+				['ürünler.csv', 'P2,1\n'],
+				['own.csv', 'old\n'],
+			]),
+		}
+		expect(await changedFileReminders(input)).toEqual([
+			expect.stringContaining('在庫🎉.csv, ürünler.csv. Re-read before relying on their content.'),
+		])
+		expect(await changedFileReminders(input)).toEqual([])
+		expect(tracker.driftObserved?.('在庫🎉.csv')).toBe(true)
+		expect(tracker.driftObserved?.('own.csv')).toBe(false)
+	})
+
+	it('reports a return to an earlier reported body after this session edits the file', async () => {
+		const tracker = createFileReadTracker()
+		const path = await put('stock.txt', 'before')
+		tracker.recordFullBody?.(path, 'before')
+		const input = { tracker, cwd: dir, summary: true }
+		await put('stock.txt', 'outside')
+		expect(await changedFileReminders(input)).toHaveLength(1)
+		await put('stock.txt', 'edited')
+		tracker.recordEdit?.(path, 'edited', 'edit-1')
+		await put('stock.txt', 'outside')
+		expect(await changedFileReminders(input)).toHaveLength(1)
+	})
+
+	it('caps the complete summary and reports deferred paths on the next request', async () => {
+		const tracker = createFileReadTracker()
+		const paths = Array.from({ length: 100 }, (_, index) => `${index}-${'x'.repeat(180)}.txt`)
+		for (const path of paths) tracker.recordFullBody?.(join(dir, path), 'earlier body')
+		const input = { tracker, cwd: dir, summary: true }
+		const first = await changedFileReminders(input)
+		const second = await changedFileReminders(input)
+		expect(first).toHaveLength(1)
+		expect(second).toHaveLength(1)
+		for (const [notice] of [first, second]) {
+			expect(notice.length).toBeLessThanOrEqual(CHANGED_FILES_TOTAL_MAX_CHARS)
+		}
+		for (const path of paths) {
+			expect([...first, ...second].filter((notice) => notice.includes(` ${path}`))).toHaveLength(1)
+		}
+		expect(await changedFileReminders(input)).toEqual([])
 	})
 
 	it('names the change but withholds the text of a secrets file', async () => {

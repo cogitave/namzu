@@ -47,6 +47,8 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseAllDocuments } from 'yaml'
 
+import { IS_NOT_LINUX } from '../../src/__tests__/fixtures/host-platform.js'
+
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ENTRYPOINT_PATH = join(HERE, '../entrypoint.sh')
 const WORKSPACE_TEMPLATE_PATH = join(HERE, '../manifests/sandboxtemplate-workspace.yaml')
@@ -145,7 +147,7 @@ function findLoopDevice(): string | undefined {
 	return undefined
 }
 
-const LOOP_DEVICE = findLoopDevice()
+const LOOP_DEVICE = IS_NOT_LINUX ? undefined : findLoopDevice()
 
 const FAKE_TOOLS: Record<string, string> = {
 	// The default (root) so every EXISTING case in this file — none of which
@@ -467,7 +469,8 @@ describe('entrypoint.sh always execs into setpriv last', () => {
 		expect(lines[i]).toMatch(/^exec\s+setpriv\b/)
 	})
 
-	it('the setpriv invocation carries every hardening flag the privilege probe checks for', () => {
+	// This executes the Linux guest startup path on the host.
+	it.skipIf(IS_NOT_LINUX)('the setpriv invocation carries every hardening flag the privilege probe checks for', () => {
 		const uid = uniqueAgentUid()
 		const result = runEntrypoint({
 			NAMZU_AGENT_UID: uid,
@@ -492,7 +495,8 @@ describe('entrypoint.sh always execs into setpriv last', () => {
 	})
 })
 
-describe('no device configured (a task pod)', () => {
+// The startup fixtures run the Linux guest entrypoint with host utilities.
+describe.skipIf(IS_NOT_LINUX)('no device configured (a task pod)', () => {
 	it('skips blkid/mkfs/mount/workspace-chown entirely and still execs setpriv', () => {
 		const root = mktempWorkDir()
 		const result = runEntrypoint({
@@ -513,7 +517,7 @@ describe('no device configured (a task pod)', () => {
 	})
 })
 
-describe('running as a non-root uid (sandboxtemplate-task.yaml\'s pod)', () => {
+describe.skipIf(IS_NOT_LINUX)('running as a non-root uid (sandboxtemplate-task.yaml\'s pod)', () => {
 	it('skips blkid/mkfs/mount/workspace-chown and execs setpriv with only --no-new-privs, never the root-path flags', () => {
 		const root = mktempWorkDir()
 		const result = runEntrypoint(
@@ -722,7 +726,7 @@ describe('NAMZU_SANDBOX_WORKSPACE follows NAMZU_WORKSPACE_ROOT', () => {
 	})
 })
 
-describe('HOME for the guest agent and its children', () => {
+describe.skipIf(IS_NOT_LINUX)('HOME for the guest agent and its children', () => {
 	it('getent unreachable on PATH at all: the fallback home is exported and really created', () => {
 		const { getent: _getentFake, ...fakesWithoutGetent } = FAKE_TOOLS
 		const uid = uniqueAgentUid()
@@ -863,7 +867,8 @@ describe('HOME for the guest agent and its children', () => {
 	})
 })
 
-describe('entrypoint.sh prestop: the flush a stopping pod gets', () => {
+// The prestop fixtures identify real processes via Linux /proc.
+describe.skipIf(IS_NOT_LINUX)('entrypoint.sh prestop: the flush a stopping pod gets', () => {
 	/**
 	 * How long {@link awaitStandInExec} waits for a stand-in this suite
 	 * started to become the binary it started as. An `exec` is a few
@@ -1511,7 +1516,7 @@ describe('entrypoint.sh prestop: the flush a stopping pod gets', () => {
 	})
 })
 
-if (LOOP_DEVICE === undefined) {
+if (!IS_NOT_LINUX && LOOP_DEVICE === undefined) {
 	console.warn(
 		'no /dev/loop0..7 found as a block device on this machine — the ' +
 			'workspace-device cases in entrypoint.test.ts were skipped rather ' +
