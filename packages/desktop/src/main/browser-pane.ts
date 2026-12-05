@@ -250,7 +250,8 @@ export class BrowserPaneHost {
 		const tabs: SavedTab[] = []
 		let active = -1
 		for (const tab of browser.tabs) {
-			if (tab.owner !== 'person' || tab.agentSiteRules || tab.view.webContents.isDestroyed()) continue
+			if (tab.owner !== 'person' || tab.agentSiteRules || tab.view.webContents.isDestroyed())
+				continue
 			const url = restorableAddress(tabUrl(tab), this.rules(sessionId))
 			if (!url) continue
 			if (tab.id === browser.active) browser.personActive = tab.id
