@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Named configuration profiles](cli/launch-flags.md#named-configuration-profiles) are checked before commands run. MCP, hook, skill and config inspection use the selected profile, while commands that edit the base config refuse it.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

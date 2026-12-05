@@ -1,4 +1,6 @@
 import { createInterface } from 'node:readline'
+import { commandConfigOptions } from '../config/command-config-options.js'
+import { loadConfigWithProvenance } from '../config/load.js'
 
 import {
 	SETTING_SECTIONS,
@@ -135,7 +137,7 @@ export const configCommand: CommandDef = {
 	passThrough: true,
 	help: HELP,
 	actions: CONFIG_ACTIONS,
-	handler: async ({ rawArgs }) => {
+	handler: async ({ ctx, rawArgs }) => {
 		const flags = parseConfigArgs(rawArgs)
 		const usage = (message: string): number => {
 			complain(`${message}\nRun namzu config --help for usage.`)
@@ -143,6 +145,16 @@ export const configCommand: CommandDef = {
 		}
 		if (flags.error) return usage(flags.error)
 		const [action, ...rest] = flags.positional
+		if (ctx.selectedProfile !== undefined && (action === 'set' || action === 'unset'))
+			return usage(
+				'Config writes do not accept --profile. Edit profiles.<name> in the file that declares it.',
+			)
+		const readOptions = () =>
+			ctx.selectedProfile === undefined
+				? {}
+				: {
+						resolvedProfile: loadConfigWithProvenance(commandConfigOptions(ctx)),
+					}
 		try {
 			switch (action) {
 				case 'list': {
@@ -150,11 +162,11 @@ export const configCommand: CommandDef = {
 					if (flags.section !== undefined && !isSettingSection(flags.section))
 						return usage(`unknown section ${flags.section}; one of ${SETTING_SECTIONS.join(', ')}`)
 					const { file, rows } = listSettings(
-						{},
+						readOptions(),
 						flags.section as (typeof SETTING_SECTIONS)[number] | undefined,
 					)
 					if (flags.json) say(JSON.stringify({ file, settings: rows.map(rowData) }))
-					else say(renderSettingList(rows, file))
+					else say(renderSettingList(rows, file, { effective: ctx.selectedProfile !== undefined }))
 					return 0
 				}
 				case 'get': {
@@ -164,7 +176,7 @@ export const configCommand: CommandDef = {
 						complain(unknownSettingMessage(key))
 						return EXIT_REFUSED
 					}
-					const row = readSettingRow(key)
+					const row = readSettingRow(key, readOptions())
 					say(
 						flags.json
 							? JSON.stringify({ file: userConfigPath(), ...rowData(row) })

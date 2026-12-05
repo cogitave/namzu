@@ -1,5 +1,10 @@
 import { customisationLocked } from '../../config/customisation-lock.js'
-import { loadConfig, pendingProjectMcpServers } from '../../config/load.js'
+import {
+	type LoadConfigOptions,
+	loadConfigWithProvenance,
+	pendingProjectMcpServers,
+} from '../../config/load.js'
+import { userConfigPath } from '../../config/user-config.js'
 import { resolveNamzuHome } from '../state/home.js'
 import { approveShownMcpServers, fingerprintMcpServer } from './project-approval.js'
 import type { FailedMcpServer } from './servers.js'
@@ -62,6 +67,7 @@ function detailOf(name: string, spec: unknown): string | undefined {
 export function listMcpServers(options: {
 	readonly cwd: string
 	readonly live: LiveMcpStatus
+	readonly configOptions?: LoadConfigOptions
 }): McpServerListing {
 	const { cwd, live } = options
 	let effective: Record<string, unknown>
@@ -69,14 +75,20 @@ export function listMcpServers(options: {
 	let pending: readonly string[]
 	let userNames: Set<string>
 	try {
-		effective = (loadConfig({ cwd }).mcpServers ?? {}) as Record<string, unknown>
+		const { config, provenance } = loadConfigWithProvenance({ ...options.configOptions, cwd })
+		effective = config.mcpServers ?? {}
 		// Under the managed customisation lock the person's and the project's servers are not used,
 		// so none is listed as waiting to start.
 		const locked = customisationLocked('servers')
 		const split = locked ? { declared: {}, pending: [] } : pendingProjectMcpServers({ cwd })
 		declared = split.declared as Record<string, unknown>
 		pending = split.pending
-		userNames = locked ? new Set() : new Set(readUserMcpServers().map((entry) => entry.name))
+		const source = provenance.mcpServers
+		userNames = locked
+			? new Set()
+			: source?.kind === 'profile' && source.path === userConfigPath()
+				? new Set(Object.keys(effective))
+				: new Set(readUserMcpServers().map((entry) => entry.name))
 	} catch (error) {
 		return {
 			servers: [],

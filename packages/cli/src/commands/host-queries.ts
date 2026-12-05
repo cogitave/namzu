@@ -1,3 +1,6 @@
+import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
+import { EXIT_UNTRUSTED } from '../exit-codes.js'
+import { decideHeadlessTrust } from '../permissions/headless-trust.js'
 /**
  * Read-only queries a host UI polls alongside `namzu exec --json`: a
  * conversation's persisted messages (`history`), the skills a working
@@ -88,16 +91,28 @@ export async function printSkillsJson(
 	// the wrong project's chips — and then `exec --json --cwd <that
 	// checkout> --skills <name>` could not find the skill it had just
 	// offered. Same flag, same directory, both ends.
-	const resolved = resolveWorkingDirectory(parseExecFlags(rawArgs).cwd)
+	const flags = parseExecFlags(rawArgs)
+	const resolved = resolveWorkingDirectory(flags.cwd)
 	if ('error' in resolved) {
 		process.stdout.write('[]\n')
 		return 0
 	}
+	let { config } = ctx
+	let { cwd } = resolved
+	if (ctx.selectedProfile !== undefined) {
+		const trust = decideHeadlessTrust({ cwd: resolved.cwd, trustFlag: flags.trust })
+		if (!trust.allowed) {
+			ctx.formatter.error({ message: trust.message })
+			return EXIT_UNTRUSTED
+		}
+		cwd = trust.cwd
+		config = resolveTrustedProjectContext(ctx, cwd).config
+	}
 	try {
 		const { discoverSkills } = await import('../skills/store.js')
 		const skills = discoverSkills({
-			cwd: resolved.cwd,
-			...(ctx.config.skills ? { config: ctx.config.skills } : {}),
+			cwd,
+			...(config.skills ? { config: config.skills } : {}),
 		})
 			// A disabled skill is not offered: `exec --skills` would skip it.
 			.filter((s) => s.disabled !== true)

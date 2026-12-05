@@ -179,7 +179,7 @@ function runManage(
 	})
 }
 
-function parseSkillsFlags(rawArgs: readonly string[]): SkillsFlags {
+export function parseSkillsFlags(rawArgs: readonly string[]): SkillsFlags {
 	let cwd: string | null = null
 	let trust = false
 	let audit = false

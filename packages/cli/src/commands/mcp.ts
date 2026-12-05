@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { commandConfigOptions } from '../config/command-config-options.js'
 
 import { customisationLockNote, customisationLocked } from '../config/customisation-lock.js'
 import { loadConfig, pendingProjectMcpServers } from '../config/load.js'
@@ -223,7 +224,10 @@ export async function approveProjectServers(
 		const { declared, pending } = pendingProjectMcpServers({ cwd })
 		// A plugin's remote server of the same name as one of the project's is the project's.
 		const plugin = (
-			await readFolderRemoteServers({ cwd, plugins: loadConfig({ cwd }).plugins })
+			await readFolderRemoteServers({
+				cwd,
+				plugins: loadConfig({ ...commandConfigOptions(ctx), cwd }).plugins,
+			})
 		).servers.filter((server) => !Object.hasOwn(declared, server.runtimeName))
 		const startable = plugin.filter((server) => server.entry !== undefined)
 		const pluginPending = startable.filter((server) => !pluginServerApproved(home, server))
@@ -344,10 +348,12 @@ const STATE_WORDS: Readonly<Record<string, string>> = {
 async function listAllServers(ctx: CommandContext): Promise<number> {
 	try {
 		const cwd = process.cwd()
+		const configOptions = { ...commandConfigOptions(ctx), cwd }
 		const listing = await listAllMcpServers({
+			configOptions,
 			cwd,
 			live: { connected: [], failed: [] },
-			plugins: loadConfig({ profile: ctx.selectedProfile, cwd }).plugins,
+			plugins: loadConfig(configOptions).plugins,
 		})
 		if (listing.error) {
 			ctx.formatter.error({ message: oneLine(listing.error) })
@@ -396,6 +402,16 @@ export const mcpCommand: CommandDef = {
 	actions: MCP_ACTIONS,
 	handler: async ({ ctx, rawArgs }) => {
 		const parsed = parseMcpAction(rawArgs)
+		if (
+			ctx.selectedProfile !== undefined &&
+			['list', 'get', 'add', 'add-json', 'remove', 'approve'].includes(parsed.kind)
+		) {
+			ctx.formatter.error({
+				message:
+					'This MCP command works on saved entries or approvals. Omit --profile, or use mcp servers to view the effective servers.',
+			})
+			return EXIT_USAGE
+		}
 		const action =
 			parsed.kind === 'add-json' ? await addJsonFromStdin(parsed.name, parsed.scope) : parsed
 		if (action.kind === 'error') {
@@ -429,14 +445,14 @@ export const mcpCommand: CommandDef = {
 				// `mcp` uses a recovery context so list/add/remove can repair a
 				// broken config. Login and logout need the effective server entry,
 				// including a project/profile override, so load it only here.
-				const configured = loadConfig({ profile: ctx.selectedProfile }).mcpServers?.[action.name]
+				const configured = loadConfig(commandConfigOptions(ctx)).mcpServers?.[action.name]
 				// A plugin's remote server signs in through the same store, under the name `namzu mcp servers` shows.
 				const fromPlugin =
 					configured === undefined
 						? (
 								await readFolderRemoteServers({
 									cwd: process.cwd(),
-									plugins: loadConfig({ profile: ctx.selectedProfile }).plugins,
+									plugins: loadConfig(commandConfigOptions(ctx)).plugins,
 								})
 							).servers.find((server) => server.runtimeName === action.name)
 						: undefined
@@ -669,7 +685,7 @@ async function testMcpServer(
 		// `mcp list/get` intentionally read the user file for repair. A test
 		// instead checks what a new session would run, including project,
 		// selected-profile and managed overrides.
-		selected = loadConfig({ profile: ctx.selectedProfile, cwd: trust.cwd }).mcpServers?.[name]
+		selected = loadConfig({ ...commandConfigOptions(ctx), cwd: trust.cwd }).mcpServers?.[name]
 	} catch {
 		report('unavailable', 'invalid', 0, 'effective MCP configuration could not be loaded')
 		return EXIT_BAD_CONFIG
