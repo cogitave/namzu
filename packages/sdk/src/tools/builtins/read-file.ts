@@ -5,6 +5,7 @@ import type { ToolContext, ToolResult } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { defineTool } from '../defineTool.js'
 import { resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { refuseSandboxHomePath } from '../posix-path.js'
 import { resolveRetainedOutput } from '../retained-output.js'
 import { looksBinary } from '../text-window.js'
 import { TEXT_MAX_INPUT_BYTES, readBoundedChunks, readBoundedFile } from './bounded-file-read.js'
@@ -95,6 +96,7 @@ export const ReadFileTool = defineTool({
 		const retained = await resolveRetainedOutput(context.retainedOutputDirectory, input.path)
 		// Sandbox-aware: route through sandbox.readFile() when available
 		if (context.sandbox && retained === undefined) {
+			refuseSandboxHomePath(input.path)
 			const sandbox = context.sandbox
 			const buffer = await readBoundedChunks(
 				(offset, length) =>

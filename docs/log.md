@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Tool execution and sandboxing](cli/tool-boundary.md) describes home path expansion, regular-file checks for mutations, and missing search path errors. `.changeset/sdk-file-tool-path-errors.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

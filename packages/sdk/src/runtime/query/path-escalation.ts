@@ -31,7 +31,7 @@ import {
 	topLevelEntryChange,
 } from '../../authorization/top-level-entries.js'
 import { resolveNamzuHome } from '../../session/home.js'
-import { canonicalize, pathOutsideRoots } from '../../tools/paths.js'
+import { canonicalize, expandHomePath, pathOutsideRoots } from '../../tools/paths.js'
 
 /** What the escalation records carry. */
 export interface PathEscalations {
@@ -274,8 +274,9 @@ export async function declaredWriteEscalation(
 ): Promise<string | undefined> {
 	const [first] = roots
 	if (first === undefined || value === '') return undefined
-	const absolute = resolve(resolve(first), value)
-	if (await isProtectedWrite(value, absolute, roots)) return absolute
+	const spelled = expandHomePath(value)
+	const absolute = resolve(first, spelled)
+	if (await isProtectedWrite(spelled, absolute, roots)) return absolute
 	return topLevel ? topLevelEntryChange(absolute, 'write', homedir()) : undefined
 }
 

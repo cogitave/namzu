@@ -1,10 +1,9 @@
-import { readFile } from 'node:fs/promises'
-
 import { z } from 'zod'
 import type { ToolContext, ToolResult } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { defineTool } from '../defineTool.js'
 import { resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { refuseSandboxHomePath } from '../posix-path.js'
 import { atomicWriteFile } from './atomic-write-file.js'
 import { clip, describeChange } from './classifier-input.js'
 import {
@@ -24,6 +23,7 @@ import { withFileMutationLock } from './file-mutation-lock.js'
 import { jsonStringEscapes } from './json-string-hint.js'
 import { lineDiff } from './line-diff.js'
 import { notebookRefusal } from './notebook-guard.js'
+import { readRegularFile } from './read-regular-file.js'
 import { staleBeforeReview } from './stale-before-review.js'
 
 type RawEditInput = {
@@ -555,7 +555,7 @@ async function refuseEditBeforeReview(
 	let content: string
 	try {
 		key = await resolveWithinAnyReal(toolRoots(context), parsed.data.path)
-		content = await readFile(key, 'utf-8')
+		content = await readRegularFile(key, 'Edit')
 	} catch {
 		return undefined
 	}
@@ -720,6 +720,7 @@ export const EditTool = defineTool({
 
 		return withFileMutationLock(lockKey, async () => {
 			if (context.sandbox) {
+				refuseSandboxHomePath(parsed.data.path)
 				const buffer = await context.sandbox.readFile(parsed.data.path)
 				const content = buffer.toString('utf-8')
 				const admitted = admitAgainstRead(context, parsed.data.path, content, normalized.operations)
@@ -745,7 +746,7 @@ export const EditTool = defineTool({
 			}
 
 			const hostPath = filePath as string
-			const content = await readFile(hostPath, 'utf-8')
+			const content = await readRegularFile(hostPath, 'Edit')
 
 			const admitted = admitAgainstRead(context, hostPath, content, normalized.operations)
 			if (!admitted.success) return admitted

@@ -14,7 +14,7 @@ import {
 	resolveWithinReal,
 	toolRoots,
 } from '../paths.js'
-import { relativePosix, resolveWithinPosix } from '../posix-path.js'
+import { refuseSandboxHomePath, relativePosix, resolveWithinPosix } from '../posix-path.js'
 import {
 	CAN_REFUSE_LINKS,
 	REFUSE_LINK_FLAG,
@@ -30,6 +30,7 @@ import {
 	ignoredHint,
 	isEntryLimit,
 	isReadDenied,
+	missingSearchRoot,
 	openSearchBudget,
 	plural,
 	readAhead,
@@ -388,10 +389,14 @@ export const GrepTool = defineTool({
 		}
 
 		const sandbox = context.sandbox
+		if (sandbox) refuseSandboxHomePath(input.path)
 		const lexicalRoot = sandbox
 			? resolveWithinPosix(sandbox.rootDir, input.path)
 			: resolveWithinAny(toolRoots(context), input.path)
 		const root = sandbox ? lexicalRoot : await resolveWithinAnyReal(toolRoots(context), input.path)
+		if (!sandbox && (await missingSearchRoot(root))) {
+			return { success: false, output: '', error: `search path does not exist: ${lexicalRoot}` }
+		}
 		const filePattern = relativeInclude(input.include ?? '**/*', lexicalRoot, sandbox !== undefined)
 		const walkSandbox = sandbox?.walkFiles?.bind(sandbox)
 		if (sandbox && !walkSandbox) {
