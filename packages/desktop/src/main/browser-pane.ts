@@ -830,10 +830,13 @@ export class BrowserPaneHost {
 				if (browser.tabs.some((tab) => tab.id === request.tabId)) browser.active = request.tabId
 				break
 			case 'takeover':
-			case 'handback':
+			case 'handback': {
 				// The same call the relay's own take-over makes; asking twice changes nothing.
-				this.setControl(sessionId, request.tabId, request.kind === 'takeover' ? 'person' : 'agent')
+				const control = request.kind === 'takeover' ? 'person' : 'agent'
+				if (this.setControl(sessionId, request.tabId, control)) browser.notice = undefined
+				else this.refuse(sessionId, 'Could not change control. The tab is no longer available.')
 				break
+			}
 			case 'close':
 				this.closeTab(sessionId, request.tabId)
 				break

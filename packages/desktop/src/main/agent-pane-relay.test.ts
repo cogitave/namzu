@@ -757,6 +757,41 @@ describe('the relay', () => {
 		expect(pane.relay.takeOver('b', tabId)).toBe(false)
 	})
 
+	it('suspends the driver’s request interception during take-over and restores it at hand-back', async () => {
+		const pane = setup()
+		const { tabId } = await pane.relay.open({ conversationId: 'a' })
+		const dbg = (pane.pages[0] as FakePage).dbg
+		dbg.message('Target.attachedToTarget', { sessionId: 'frame' })
+		const params = { patterns: [{ urlPattern: '*' }] }
+		await pane.relay.cdp({ conversationId: 'a', tabId, method: 'Fetch.enable', params })
+		await pane.relay.cdp({
+			conversationId: 'a',
+			tabId,
+			sessionId: 'frame',
+			method: 'Fetch.enable',
+			params,
+		})
+		await pane.relay.cdp({
+			conversationId: 'a',
+			tabId,
+			method: 'Input.setIgnoreInputEvents',
+			params: { ignore: true },
+		})
+
+		dbg.calls.length = 0
+		expect(pane.relay.takeOver('a', tabId)).toBe(true)
+		expect(dbg.calls).toEqual([
+			{ method: 'Fetch.disable', params: {} },
+			{ method: 'Fetch.disable', params: {}, sessionId: 'frame' },
+			{ method: 'Input.setIgnoreInputEvents', params: { ignore: false } },
+		])
+
+		dbg.message('Target.detachedFromTarget', { sessionId: 'frame' })
+		dbg.calls.length = 0
+		expect(pane.relay.handBack('a', tabId)).toBe(true)
+		expect(dbg.calls).toEqual([{ method: 'Fetch.enable', params }])
+	})
+
 	it('reports a detach and then refuses calls until the tab is opened again', async () => {
 		const pane = setup()
 		const { tabId } = await pane.relay.open({ conversationId: 'a' })

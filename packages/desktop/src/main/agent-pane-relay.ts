@@ -124,6 +124,10 @@ interface Driven {
 	dbg: DebuggerLike
 	/** Child sessions (frames in other processes, workers) the page announced, by id. */
 	children: Set<string>
+	/** Interception settings to suspend during take-over, by debugger session. */
+	fetch: Map<string | undefined, object>
+	/** Sessions in which the driver disabled native page input. */
+	ignoredInput: Set<string | undefined>
 	attached: boolean
 	inFlight: number
 	/** Rejects each call now waiting on the page, so a take-over can end them. */
@@ -670,6 +674,8 @@ export class AgentPaneRelay {
 			tab,
 			dbg,
 			children: new Set(),
+			fetch: new Map(),
+			ignoredInput: new Set(),
 			attached: true,
 			inFlight: 0,
 			pending: new Set(),
@@ -781,6 +787,13 @@ export class AgentPaneRelay {
 			method === 'Page.captureScreenshot' && !sessionId
 				? pictureRequest(screened.params, record.tab.contents)
 				: undefined
+		// Record the command before dispatch so a take-over can undo even a call still in flight.
+		if (method === 'Fetch.enable') record.fetch.set(sessionId, screened.params ?? {})
+		if (method === 'Fetch.disable') record.fetch.delete(sessionId)
+		if (method === 'Input.setIgnoreInputEvents') {
+			if (screened.params?.ignore === true) record.ignoredInput.add(sessionId)
+			if (screened.params?.ignore === false) record.ignoredInput.delete(sessionId)
+		}
 		const result = picture
 			? await this.capture(record, picture, timeout)
 			: await this.send(record, method, screened.params, sessionId, timeout)
@@ -970,7 +983,11 @@ export class AgentPaneRelay {
 			if (typeof id === 'string') record.children.add(id)
 		} else if (method === 'Target.detachedFromTarget') {
 			const id = asObject(params)?.sessionId
-			if (typeof id === 'string') record.children.delete(id)
+			if (typeof id === 'string') {
+				record.children.delete(id)
+				record.fetch.delete(id)
+				record.ignoredInput.delete(id)
+			}
 		}
 		if (!eventAllowed(method)) return
 		// While the person holds the tab (a sign-in, say) the agent hears where the page is and
@@ -1015,10 +1032,7 @@ export class AgentPaneRelay {
 				return
 			}
 			case 'control':
-				if (event.control === 'person') {
-					const record = this.find(event.sessionId, event.tabId)
-					if (record) this.interrupt(record)
-				}
+				this.changeControl(this.find(event.sessionId, event.tabId), event.control)
 				this.emit({
 					kind: 'state',
 					conversationId: event.sessionId,
@@ -1051,6 +1065,30 @@ export class AgentPaneRelay {
 
 	// ---- Take-over -------------------------------------------------------------------------------
 
+	private changeControl(record: Driven | undefined, control: BrowserTabControl): void {
+		if (!record?.attached) return
+		if (control === 'person') this.interrupt(record)
+		// The driver cannot answer paused requests while it is locked out. Suspend its interception
+		// without detaching the debugger. The host's session request and navigation guards still apply.
+		for (const [sessionId, params] of record.fetch) {
+			if (control === 'person') this.quietly(record, 'Fetch.disable', {}, sessionId)
+			else this.quietly(record, 'Fetch.enable', params, sessionId)
+		}
+		if (control === 'person') {
+			for (const sessionId of record.ignoredInput)
+				this.quietly(record, 'Input.setIgnoreInputEvents', { ignore: false }, sessionId)
+			record.ignoredInput.clear()
+		}
+	}
+
+	private quietly(record: Driven, method: string, params: object, sessionId?: string): void {
+		try {
+			void record.dbg.sendCommand(method, params, sessionId).catch(() => undefined)
+		} catch {
+			// The page is already gone.
+		}
+	}
+
 	/**
 	 * Ends what the agent has running on a tab the person has just taken: calls waiting on the page
 	 * fail with `human-in-control`, a script still executing is stopped, and the scripts the agent set
@@ -1064,17 +1102,9 @@ export class AgentPaneRelay {
 		)
 		for (const reject of [...record.pending]) reject(refusal)
 		record.pending.clear()
-		if (!record.attached) return
-		const quietly = (method: string, params?: object): void => {
-			try {
-				void Promise.resolve(record.dbg.sendCommand(method, params ?? {})).catch(() => undefined)
-			} catch {
-				// The page is already gone.
-			}
-		}
-		if (record.inFlight > 0) quietly('Runtime.terminateExecution')
+		if (record.inFlight > 0) this.quietly(record, 'Runtime.terminateExecution', {})
 		for (const identifier of record.scripts)
-			quietly('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+			this.quietly(record, 'Page.removeScriptToEvaluateOnNewDocument', { identifier })
 		record.scripts.clear()
 	}
 
