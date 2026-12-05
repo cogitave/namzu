@@ -82,9 +82,8 @@ export const SETTINGS_SEARCH_SUBTITLE = 'Matches from every section.'
 export const SETTINGS_NAV_GROUPS: readonly (readonly SettingsSection[])[] = [
 	['models', 'usage'],
 	['general', 'appearance', 'notifications', 'speech'],
-	['agent', 'tools', 'extensions', 'projects', 'terminal'],
+	['agent', 'tools', 'extensions', 'projects', 'terminal', 'keyboard'],
 	['desktop', 'privacy', 'telemetry', 'updates', 'about'],
-	['keyboard'],
 ]
 
 /** The groups with only the sections that have a match; with no search, every group whole. */
