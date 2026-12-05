@@ -148,6 +148,7 @@ import {
 	type ReviewAnswer,
 	SCHEDULE_TOOL_NAME,
 	SESSION_GOAL_TOOL_NAMES,
+	SKILL_TOOL_NAME,
 	type SandboxProvider,
 	type ScreenConsentRecord,
 	SearchToolsTool,
@@ -6238,6 +6239,17 @@ export async function createAgentSession(
 	const hasSaveSkillTool = (options.extraTools ?? []).some(
 		(tool) => tool.name === SAVE_SKILL_TOOL_NAME,
 	)
+	const skillEnvironmentFacts = (skillOffered: boolean) =>
+		options.onlyTools === undefined || skillOffered
+			? {
+					skills: {
+						save: hasSaveSkillTool && toolOnOffer(options.onlyTools, SAVE_SKILL_TOOL_NAME),
+					},
+				}
+			: {}
+	const waitForJobOnOffer = toolOnOffer(options.onlyTools, 'wait_for_job')
+	const monitorOnOffer = toolOnOffer(options.onlyTools, 'monitor')
+
 	// What a hook's stdin says about the session: the newest turn's live mode,
 	// and the transcript of a durable session.
 	let readHookMode: (() => PermissionMode) | undefined
@@ -6954,6 +6966,7 @@ export async function createAgentSession(
 			const route = await pinnedResumeRoute(pinned, entry.sessionId, ownedSignal)
 			const resumeWebSearch = route ? routedWebSearch(route) : nativeWebSearch
 			const turnSkills = await turnSkillsFor(route?.model ?? model)
+			const skillOffered = liveManager().has(SKILL_TOOL_NAME)
 			// A turn parked on a question and resumed here belongs to a conversation
 			// whose skills had hooks: they are back before the parked call goes on.
 			await putSkillHooksBack(entry.sessionId, true)
@@ -6968,9 +6981,10 @@ export async function createAgentSession(
 				...scratchpadFact(paths, entry.sessionId),
 				boundary: boundaryFor(false),
 				...(wsl ? { wsl } : {}),
-				skills: { save: hasSaveSkillTool },
-				monitorOff: options.monitorTool === false,
-				singleShot: options.monitorTimeoutCapMs !== undefined,
+				...skillEnvironmentFacts(skillOffered),
+				monitorOff: waitForJobOnOffer && (options.monitorTool === false || !monitorOnOffer),
+				singleShot:
+					waitForJobOnOffer && monitorOnOffer && options.monitorTimeoutCapMs !== undefined,
 				...(computerUseOffered() ? { computerUseOffer: true, ...computerUseFailureFact() } : {}),
 			})
 			const resumePlanPath =
@@ -6999,7 +7013,7 @@ export async function createAgentSession(
 						outputStyle: options.outputStyle,
 						attribution: options.attribution,
 						planPath: resumePlanPath,
-						skillsOverflowNote: turnSkills.overflowNote,
+						skillsOverflowNote: skillOffered ? turnSkills.overflowNote : undefined,
 					},
 					{
 						permissionMode: permissionMode ?? options.permissionMode ?? 'auto',
@@ -7096,7 +7110,7 @@ export async function createAgentSession(
 					...(screensConfig !== undefined ? { toolResultGuardrails: screensConfig } : {}),
 					pluginManager: pluginRuntime?.manager,
 					...(turnSkills.registry ? { skillRegistry: turnSkills.registry } : {}),
-					...(turnSkills.manifest ? { skills: turnSkills.manifest } : {}),
+					...(skillOffered && turnSkills.manifest ? { skills: turnSkills.manifest } : {}),
 					taskStore: turnTaskStore,
 					...(isClaimableTaskStore(turnTaskStore) ? { taskMember: TEAM_LEAD_NAME } : {}),
 					...(webCapability ? { web: webCapability } : {}),
@@ -8413,6 +8427,7 @@ export async function createAgentSession(
 							autoRoute?.model ?? model,
 							workflowOffer ? [WORKFLOW_TOOL_NAME] : [],
 						)
+						const skillOffered = liveManager().has(SKILL_TOOL_NAME)
 						const turnProvider = autoRoute?.provider ?? providerForSession(turnScope.sessionId)
 						turnReadsImages = textOnlyModels.reads(turnProvider, autoRoute?.model ?? model)
 						turnModel = autoRoute?.model ?? model
@@ -8466,9 +8481,10 @@ export async function createAgentSession(
 								boundary: boundaryFor(opts?.onPermission !== undefined, undefined),
 								...(wsl ? { wsl } : {}),
 								...(options.desktop ? { host: 'desktop' as const } : {}),
-								skills: { save: hasSaveSkillTool },
-								monitorOff: options.monitorTool === false,
-								singleShot: options.monitorTimeoutCapMs !== undefined,
+								...skillEnvironmentFacts(skillOffered),
+								monitorOff: waitForJobOnOffer && (options.monitorTool === false || !monitorOnOffer),
+								singleShot:
+									waitForJobOnOffer && monitorOnOffer && options.monitorTimeoutCapMs !== undefined,
 								...(computerUseOffered()
 									? { computerUseOffer: true, ...computerUseFailureFact() }
 									: {}),
@@ -8529,9 +8545,7 @@ export async function createAgentSession(
 							? await turnSkills.registry.load(WORKFLOW_AUTHORING_SKILL)
 							: undefined
 						const workflowGuidance =
-							workflowOffer && toolOnOffer(options.onlyTools, 'skill')
-								? workflowSkill?.skill.body
-								: undefined
+							workflowOffer && skillOffered ? workflowSkill?.skill.body : undefined
 						if (workflowOffer && workflowHost) {
 							const workflowToolset = toolset('workflow', [
 								workflowGuidance !== undefined
@@ -8705,10 +8719,14 @@ export async function createAgentSession(
 									model: autoRoute?.model ?? model,
 								}),
 								interactive: opts?.onPermission !== undefined,
-								skills: () => ({
-									described: turnSkills.manifest ?? [],
-									nameOnly: turnSkills.overflow,
-								}),
+								...(skillOffered
+									? {
+											skills: () => ({
+												described: turnSkills.manifest ?? [],
+												nameOnly: turnSkills.overflow,
+											}),
+										}
+									: {}),
 								mcpInstructions: () => ({
 									servers: mcpInstructionServers(),
 									frame: frameMcpInstructions,

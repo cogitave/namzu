@@ -75,7 +75,7 @@ In `namzu exec --system-prompt --bare "First message"`, the system prompt is the
 
 `--tools "read edit bash"` offers the model only those tools; names are the ones `--allowed-tools` takes (comma or space separated, built-in names in lower case, a tool server's tools by their exact `mcp__server__tool` name). `--tools ""` offers none, and `--tools default` offers all (the same as leaving the flag out).
 
-This removes unlisted tools and their prompt guidance. Leaving out `agent`, for example, removes the delegation advice. When a listed tool is deferred at the start of a turn, Namzu also offers `search_tools` to load matching tools from the list. A list containing only ready tools, such as `--tools "read"`, needs no discovery tool.
+This removes unlisted tools and their prompt guidance. Leaving out `agent`, for example, removes the delegation advice, and `--tools read` also omits shell advice, hand-back instructions and the skill listing. When a listed tool is deferred at the start of a turn, Namzu also offers `search_tools` to load matching tools from the list. A list containing only ready tools, such as `--tools "read"`, needs no discovery tool.
 
 Permission rules (`--allowed-tools`, `--disallowed-tools`, `permissions`) still decide the calls of the tools that remain. Put patterns such as `bash(git status*)` in `--allowed-tools`. Passing a pattern to `--tools` exits with status 64. An unknown tool name matches nothing.
 
