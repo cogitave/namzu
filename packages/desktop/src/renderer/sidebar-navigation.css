@@ -546,7 +546,7 @@
 	margin: 0;
 }
 .sidebar[data-selecting] [data-session-id] > .sidebar-conversation-button {
-	padding-inline-start: 22px;
+	padding-inline-start: 24px;
 }
 .sidebar-selection-checkbox {
 	position: absolute;
