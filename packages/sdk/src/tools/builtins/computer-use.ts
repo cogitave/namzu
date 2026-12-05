@@ -1512,6 +1512,7 @@ interface PlannedStep {
 
 /** What a step that ran says about itself, beyond "done". */
 interface StepOutcome {
+	readonly observedTree?: WindowInputResult['observedTree']
 	readonly note: string
 	readonly delivery?: ActionDelivery
 	readonly retrySafety?: ActionRetrySafety
@@ -2138,7 +2139,13 @@ export function createComputerUseTool(
 					action as WindowInputAction,
 					callSignal,
 				)
-				return hostOutcome(verdict ?? undefined)
+				const outcome = hostOutcome(verdict ?? undefined)
+				const observedTree =
+					verdict?.delivery === 'delivered_verified' &&
+					(!('delivery_mode' in action) || action.delivery_mode !== 'foreground')
+						? verdict.observedTree
+						: undefined
+				return observedTree ? { ...outcome, observedTree } : outcome
 			}
 			const result = await host.execute(action, callSignal)
 			if (result.type === 'cursor_position') {
@@ -2472,6 +2479,7 @@ export function createComputerUseTool(
 	/** Read one window's controls, number the ones the model can act on, and show them. */
 	const uiSnapshot = async (
 		input: Extract<ActionInput, { type: 'ui_snapshot' }>,
+		observedTreeSequence?: number,
 	): Promise<ToolResult> => {
 		let snapshot: UiSnapshot
 		let rootRef: UiRef | undefined
@@ -2484,6 +2492,7 @@ export function createComputerUseTool(
 		}
 		const windowId = input.window_id ?? rootRef?.windowId
 		const options: UiSnapshotOptions = {
+			...(observedTreeSequence !== undefined ? { observedTreeSequence } : {}),
 			...(rootRef ? { root: rootRef.hostRef } : {}),
 			...(rootRef && input.offset !== undefined ? { offset: input.offset } : {}),
 			...(input.query !== undefined ? { query: input.query } : {}),
@@ -3396,11 +3405,22 @@ export function createComputerUseTool(
 		}
 		if (treeEnding && postWindowId !== undefined) {
 			try {
-				await settle(postWindowId, signal)
-				const read = await uiSnapshot({
-					type: 'ui_snapshot',
-					window_id: postWindowId,
-				} as Extract<ActionInput, { type: 'ui_snapshot' }>)
+				const input = { type: 'ui_snapshot', window_id: postWindowId } as const
+				const last = records.at(-1)
+				const observed = last?.status === 'done' ? last.observedTree : undefined
+				let read: ToolResult | undefined
+				if (observed && windowKey(observed.windowId) === windowKey(postWindowId)) {
+					try {
+						read = await uiSnapshot(input, observed.sequence)
+					} catch (error) {
+						if (signal?.aborted) throw error
+						// A newer operation invalidated the host's observation.
+					}
+				}
+				if (!read) {
+					await settle(postWindowId, signal)
+					read = await uiSnapshot(input)
+				}
 				const block = Array.isArray(read.content)
 					? read.content.find((entry) => entry.type === 'text')
 					: undefined
