@@ -77,6 +77,13 @@ linked folders, and it is never removed afterwards; Namzu prints where it stayed
 interactive session needs a terminal (a pipe makes nothing); `-p` and `exec` run their one turn in the
 same worktree and name it on stderr, and other subcommands refuse the flag.
 
+For `exec -w` and `-p -w`, relative paths in `--add-dir`, `--mcp-config`,
+`--output-schema`, `--plugin-dir`, `--settings`, `--debug-file` and the `@file`
+forms of `--system-prompt` and `--append-system-prompt` resolve from the folder
+where you started the command. This lets you use files that exist only in the
+original checkout. The agent works in the worktree by default. An explicit
+`--cwd` overrides that directory, and a relative `--cwd` starts from the worktree.
+
 ## Continue a conversation in a separate checkout
 
 ```sh

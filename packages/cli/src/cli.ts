@@ -698,7 +698,11 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// `--plugin-dir` is a launch decision, so it joins the plugin settings here
 		// and never reaches a file. Folders are taken relative to where Namzu was
 		// started.
-		const launchDirs = [...new Set((globalOpts.pluginDir ?? []).map((dir) => resolve(dir)))]
+		const launchDirs = [
+			...new Set(
+				(globalOpts.pluginDir ?? []).map((dir) => resolve(printCwdBefore ?? process.cwd(), dir)),
+			),
+		]
 		// The managed file can close this way of loading a folder around its marketplace lists.
 		if (launchDirs.length > 0 && loadedConfig.plugins?.disableLaunchSources === true)
 			program.error('--plugin-dir is turned off by your organization settings.', {
@@ -753,6 +757,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				config: { ...fileConfig, format, quiet },
 				configDebug,
 				logging,
+				...(printCwdBefore === undefined ? {} : { launchCwd: printCwdBefore }),
 				...(globalOpts.bare === true ? { bare: true } : {}),
 				...(globalOpts.profile !== undefined ? { selectedProfile: globalOpts.profile } : {}),
 			},

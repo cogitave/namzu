@@ -2,6 +2,7 @@
 
 ## 2026-12-05
 
+- **Update** [Managed Git worktrees](cli/worktrees.md#start-a-session-in-a-worktree) documents where headless worktree launches resolve relative option paths. `.changeset/cli-worktree-launch-paths.md`.
 - **Update** [Computer actions](sdk/computer-actions.md) and [Local Pal computer](sdk/local-pal-computer.md) describe exact-name selection for `ui_do` and when Pal guidance calls for a fresh control tree or screenshot. `.changeset/cu-sdk-guidance.md`.
 - **Update** [Computer use host](sdk/computer-use-host.md#reusing-the-post-input-tree) documents how a batch can reuse its final input verification tree and still report new windows.
 - **Update** [Browser tools](sdk/browser-tools.md#page-dialogs), [Browser host](sdk/browser-host.md) and [Browser settings](cli/browser.md) describe immediate dialog results and how action effects report dispatch, navigation and settling. .changeset/browser-dialog-state.md.

@@ -327,7 +327,7 @@ export async function execJson(
 		return EXIT_UNTRUSTED
 	}
 	const cwd = trust.cwd
-	const addDirs = resolveAddDirs(flags.addDirs, cwd)
+	const addDirs = resolveAddDirs(flags.addDirs, cwd, bootstrapCtx.launchCwd)
 	if ('error' in addDirs) return fail(addDirs.error)
 	ctx = resolveTrustedProjectContext(bootstrapCtx, cwd)
 	const mcpServers = launchMcpServers(
@@ -336,6 +336,7 @@ export async function execJson(
 		flags.strictMcpConfig,
 		ctx.config.plugins?.disableLaunchSources === true,
 		flags.strictConfig,
+		bootstrapCtx.launchCwd,
 	)
 	if ('error' in mcpServers) return fail(mcpServers.error)
 	// See exec.ts: nobody can be asked here, so say once that project servers are waiting.
@@ -471,7 +472,7 @@ export async function execJson(
 	prefs = launched
 	// The appended instructions, the tool lists and the fallback chain, as the
 	// printing mode reads them.
-	const run = resolveRunFlags(flags, prefs)
+	const run = resolveRunFlags(flags, prefs, bootstrapCtx.launchCwd)
 	if ('error' in run) return fail(run.error)
 	prefs = run.prefs
 

@@ -188,13 +188,14 @@ function stoppedBy(
 
 /**
  * `--output-schema <file>`, loaded, or the reason it could not be. Resolved
- * against the process's directory, like every other path on the command line.
+ * against the directory the command was started in.
  */
 function loadExecOutputSchema(
 	path: string | null,
+	launchCwd = process.cwd(),
 ): StructuredOutputConfig | { readonly error: string } | undefined {
 	if (path === null) return undefined
-	const absolute = resolve(process.cwd(), path)
+	const absolute = resolve(launchCwd, path)
 	try {
 		return loadOutputSchema(absolute)
 	} catch (error) {
@@ -294,7 +295,7 @@ async function execPrint(
 		return EXIT_UNTRUSTED
 	}
 	const cwd = trust.cwd
-	const addDirs = resolveAddDirs(flags.addDirs, cwd)
+	const addDirs = resolveAddDirs(flags.addDirs, cwd, bootstrapCtx.launchCwd)
 	if ('error' in addDirs) {
 		ctx.formatter.error({ message: addDirs.error })
 		return EXIT_USAGE
@@ -306,6 +307,7 @@ async function execPrint(
 		flags.strictMcpConfig,
 		ctx.config.plugins?.disableLaunchSources === true,
 		flags.strictConfig,
+		bootstrapCtx.launchCwd,
 	)
 	if ('error' in mcpServers) {
 		ctx.formatter.error({ message: mcpServers.error })
@@ -382,7 +384,7 @@ async function execPrint(
 	prefs = launched
 	// The appended instructions, the tool lists and the fallback chain: read
 	// before anything is opened, so a typo costs nothing.
-	const run = resolveRunFlags(flags, prefs)
+	const run = resolveRunFlags(flags, prefs, bootstrapCtx.launchCwd)
 	if ('error' in run) {
 		ctx.formatter.error({ message: run.error })
 		return EXIT_USAGE
@@ -1410,7 +1412,7 @@ export const execCommand: CommandDef = {
 			writeJsonLine({ kind: 'done' })
 			return EXIT_USAGE
 		}
-		const structuredOutput = loadExecOutputSchema(flags.outputSchema)
+		const structuredOutput = loadExecOutputSchema(flags.outputSchema, args.ctx.launchCwd)
 		const formatted =
 			flags.outputFormat === 'text' || flags.outputFormat === 'json'
 				? {
