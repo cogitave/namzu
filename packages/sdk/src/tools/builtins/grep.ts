@@ -830,10 +830,7 @@ function multilineHits(content: string, regex: RegExp): [number, number][] {
 	regex.lastIndex = 0
 	for (let m = regex.exec(content); m !== null; m = regex.exec(content)) {
 		const text = m[0]
-		if (text.length === 0) {
-			regex.lastIndex++
-			continue
-		}
+		if (text.length === 0) regex.lastIndex++
 		// A match that ends on a newline covers the lines before it, not the next one.
 		const end = m.index + text.length - (text.endsWith('\n') ? 1 : 0)
 		hits.push([lineOf(m.index), lineOf(Math.max(m.index, end))])

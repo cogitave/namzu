@@ -33,6 +33,7 @@
 - **Update** [File storage](sdk/kernel-facts.md#capability-packages) covers path-based downloads for files registered with relative storage keys. `.changeset/files-download-relative-keys.md`.
 - **Update** [Provider retry](sdk/provider-retry.md) documents how the HTTP driver requests streaming token usage and records it from finish frames and separate usage frames.
 - **Update** [Cancellation and timeouts](sdk/cancellation-and-timeouts.md#8-stopping-a-provider-stream-early) describes response body cleanup when a consumer stops reading early. `.changeset/provider-stream-early-exit.md`.
+- **Update** [Grep](sdk/file-tool-limits.md), [Session log](sdk/session-log.md), and [SQLite sessions](sdk/sqlite-sessions.md) document zero-width matches, append conflicts, resumed reads at the expected head, and child metadata refresh on demand. `.changeset/sdk-grep-and-session-fixes.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

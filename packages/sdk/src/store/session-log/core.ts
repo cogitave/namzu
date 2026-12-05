@@ -1272,7 +1272,16 @@ export async function* walkSessionLog(
 	}
 
 	const splitter = new LineSplitter(start)
-	let anchorSeen = false
+	// A resumed walk starts past its verified cursor.
+	const cursor = chain.head
+	const anchor = options.expectHead
+	let anchorSeen =
+		cursor !== null &&
+		anchor !== undefined &&
+		cursor.seq === anchor.seq &&
+		cursor.offset === anchor.offset &&
+		cursor.length === anchor.length &&
+		cursor.sha256 === anchor.sha256
 	let stopped = false
 	outer: for await (const chunk of medium.stream(start)) {
 		let lines: Generator<{ line: Uint8Array; offset: number }>

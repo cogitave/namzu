@@ -46,9 +46,11 @@ so none sees a half-synced index.
 
 With `syncOnDemand: true` (SQLite only) opening does no session work at all: a
 missing or out-of-date index is created empty at the current version, and the
-catch-up with the logs starts the first time a read asks (`getSession`, a
-listing, a search, an external name). That read waits for it and every later
-read finds it done, so the settled rule above holds. A write (`indexSession`,
+first read brings the relevant rows current. A read for a known session
+refreshes its log. `listChildren(parentId)` refreshes the parent and each
+listed child's session metadata. If a child has no indexed row, the listing
+waits for a full catch-up, as do reads for an unknown session and reads that
+need the whole index. A write (`indexSession`,
 `refresh`, `sync`) never starts the catch-up, only waits for one that is
 already running, so the first message of a conversation does not pay for
 reading every log. `index.syncPending` is true from open until a read starts
