@@ -95,7 +95,10 @@ export const skillsCommand: CommandDef = {
 		const json = rawArgs.includes('--json')
 		const flags = parseSkillsFlags(rawArgs.filter((arg) => arg !== '--json'))
 		if (flags.error) {
-			bootstrapCtx.formatter.error({ message: flags.error })
+			// `--json` is the host-query surface: it words a missing value like
+			// `history` does, so a host reads one message for one mistake.
+			const message = json && flags.error === CWD_VALUE_ERROR ? '--cwd takes a value' : flags.error
+			bootstrapCtx.formatter.error({ message })
 			return EXIT_USAGE
 		}
 
@@ -178,6 +181,8 @@ function runManage(
 	})
 }
 
+const CWD_VALUE_ERROR = '--cwd requires a directory path'
+
 export function parseSkillsFlags(rawArgs: readonly string[]): SkillsFlags {
 	let cwd: string | null = null
 	let trust = false
@@ -207,7 +212,7 @@ export function parseSkillsFlags(rawArgs: readonly string[]): SkillsFlags {
 		if (arg === '--cwd') {
 			const value = rawArgs[index + 1]
 			if (value === undefined || value.startsWith('--') || value.trim() === '') {
-				return { cwd, trust, audit, error: '--cwd requires a directory path' }
+				return { cwd, trust, audit, error: CWD_VALUE_ERROR }
 			}
 			cwd = value.trim()
 			index++
@@ -215,7 +220,7 @@ export function parseSkillsFlags(rawArgs: readonly string[]): SkillsFlags {
 		}
 		if (arg.startsWith('--cwd=')) {
 			const value = arg.slice('--cwd='.length).trim()
-			if (!value) return { cwd, trust, audit, error: '--cwd requires a directory path' }
+			if (!value) return { cwd, trust, audit, error: CWD_VALUE_ERROR }
 			cwd = value
 			continue
 		}
