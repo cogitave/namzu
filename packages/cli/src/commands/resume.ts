@@ -32,7 +32,7 @@
  * thing must not be spellable as a silent widening of it.
  */
 
-import type { Message } from '@namzu/sdk'
+import { type Message, isEntityId } from '@namzu/sdk'
 
 import {
 	type PullRequestFilter,
@@ -115,6 +115,12 @@ export async function resolveResume(
 }
 
 async function load(sessions: CliSessions, sessionId: string, cwd: string): Promise<ResumeOutcome> {
+	if (!isEntityId(sessionId, 'session')) {
+		return {
+			kind: 'error',
+			message: `No conversation with id ${JSON.stringify(sessionId)} in ${cwd}`,
+		}
+	}
 	let messages: readonly Message[]
 	try {
 		messages = await loadResumableConversation(sessions, sessionId)

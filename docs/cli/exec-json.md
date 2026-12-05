@@ -145,6 +145,9 @@ another folder is refused with a message naming `--resume` and `--cwd`, rather
 than keying a new, empty conversation under the same text. Any other string,
 including a UUID with no conversation behind it, is a host key and starts one.
 
+To read a text prompt from stdin, pass `--input-format text` and omit the
+prompt argument. A lone `-` is refused in streaming output mode with exit 64.
+
 Without `--session`, prior history may be supplied on stdin as one JSON
 `Message[]`, and no conversation journal is persisted: the call uses an
 in-memory session log without opening a durable conversation store. Explicit
@@ -206,7 +209,7 @@ caller can reach the turn it asked for by changing what it sends.
 |---|---|
 | 0 | A turn started (whatever its outcome — render it), or the caller can fix the request: an unknown option, no prompt, a bad `--cwd`, an unknown permission mode or provider. |
 | 1 | Nothing the caller sends changes it: no provider available, a missing credential or driver, a declared tool server that is not there, a conversation that cannot be opened, a command file that will not parse. |
-| 64 | A skill named by `--skills` is unknown, disabled, or unreadable. The stream emits an `error` event for each unavailable skill and ends with `done` before the turn starts. |
+| 64 | A skill named by `--skills` is unknown, disabled, or unreadable (the stream emits an `error` event for each and ends with `done` before the turn starts); or a flag value is missing, the gate retry count is invalid, or a lone `-` was supplied as the prompt. |
 | 75 | The session already has an active turn. Try again later, or resume or abandon that turn first. |
 | 77 | The folder has not been trusted; only a person can change that. |
 | killed by the signal | Stopped by SIGTERM, SIGHUP or SIGINT. The last two lines are `{"kind":"error","code":"terminated",…}` and the stream's only `done` (when stdout is still there to write to); no event after those two is written. The session's lease was given back first. Mid-turn, the `done` is `{"kind":"done","sessionId":…}` and the turn is left interrupted, so the next call on the session closes it (when it never reached a checkpoint), or `namzu drain` continues it (when it did), at once. After the turn settled, while the session is still closing (a slow `session_end` hook, say), the error's message says the turn ended and is recorded, and the `done` is the turn's own, with its `turnId`, `text` and `stopReason`. |

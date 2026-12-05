@@ -10,11 +10,14 @@ import {
 	resolveSystemPromptFlag,
 	resolveToolsFlag,
 } from '../commands/launch-extras.js'
+import type { CommandContext } from '../commands/types.js'
 import { composeSessionSystemPrompt, sessionPromptInput } from '../context/system-prompt.js'
 import type { TuiContext } from '../tui/types.js'
 
 const launchTui = vi.hoisted(() => vi.fn(async (_ctx: TuiContext) => {}))
-const execHandler = vi.hoisted(() => vi.fn(async (_ctx: { rawArgs?: readonly string[] }) => 0))
+const execHandler = vi.hoisted(() =>
+	vi.fn(async (_ctx: { rawArgs?: readonly string[]; ctx: CommandContext }) => 0),
+)
 vi.mock('../tui/index.js', () => ({ launchTui }))
 vi.mock('../commands/exec.js', async (importOriginal) => {
 	const original = await importOriginal<typeof import('../commands/exec.js')>()
@@ -154,6 +157,25 @@ it('reads one extra settings layer from inline JSON or a file, above the user fi
 	writeFileSync(join(cwd, 'extra.json'), '{"closingSummary": false}')
 	await runCli({ argv: argv('--settings', 'extra.json') })
 	expect(launched().closingSummary).toBe(false)
+})
+
+it('merges exec settings on both sides of the command in order', async () => {
+	writeFileSync(join(cwd, 'extra.json'), '{"effort":"high","permissions":{"read":"allow"}}')
+	await expect(
+		runCli({
+			argv: argv(
+				'--settings',
+				'{"limits":{"maxResponseTokens":111},"effort":"low","permissions":{"edit":"deny"}}',
+				'exec',
+				'--settings=extra.json',
+				'hi',
+			),
+		}),
+	).resolves.toBe(0)
+	const config = execHandler.mock.calls[0]?.[0].ctx.config
+	expect(config?.limits?.maxResponseTokens).toBe(111)
+	expect(config?.effort).toBe('high')
+	expect(config?.permissions).toMatchObject({ edit: 'deny', read: 'allow' })
 })
 
 it('lets a flag win over the settings layer, and the settings layer win over --bare', async () => {

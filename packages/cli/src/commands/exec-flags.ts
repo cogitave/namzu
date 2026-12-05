@@ -212,6 +212,8 @@ export interface ExecFlags {
 	rest: string[]
 }
 
+export class ExecFlagUsageError extends Error {}
+
 export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 	const out: ExecFlags = {
 		session: null,
@@ -258,8 +260,11 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 	}
 	const take = (a: string, name: string, set: (v: string) => void, i: { v: number }): boolean => {
 		if (a === `--${name}`) {
-			if (i.v + 1 >= rawArgs.length) throw new Error(`--${name} takes a value`)
-			set(rawArgs[++i.v])
+			const value = rawArgs[i.v + 1]
+			if (value === undefined || value.startsWith('--'))
+				throw new ExecFlagUsageError(`--${name} takes a value`)
+			i.v++
+			set(value)
 			return true
 		}
 		if (a.startsWith(`--${name}=`)) {
@@ -417,7 +422,7 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			continue
 		if (
 			take(
-				a,
+				a === '-n' ? '--name' : a,
 				'name',
 				trimmed((v) => {
 					out.name = v
@@ -520,13 +525,10 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			)
 		)
 			continue
-		if (a === '-r' && idx.v + 1 < rawArgs.length) {
-			out.resume = rawArgs[++idx.v].trim() || null
-			continue
-		}
+
 		if (
 			take(
-				a,
+				a === '-r' ? '--resume' : a,
 				'resume',
 				trimmed((v) => {
 					out.resume = v
@@ -613,7 +615,10 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 				a,
 				'gate-retries',
 				(v) => {
-					out.gateRetries = Number(v)
+					const retries = Number(v)
+					if (!v || /\D/.test(v) || !Number.isSafeInteger(retries))
+						throw new ExecFlagUsageError('--gate-retries takes a non-negative integer')
+					out.gateRetries = retries
 				},
 				idx,
 			)
@@ -775,10 +780,7 @@ export function buildGate(
 	cwd: string,
 ): { reviewAnswer: ReviewAnswer; maxAnswerReviews: number } | undefined {
 	if (flags.gates.length === 0) return undefined
-	const retries =
-		flags.gateRetries !== null && Number.isInteger(flags.gateRetries) && flags.gateRetries > 0
-			? flags.gateRetries
-			: DEFAULT_GATE_MAX_RETRIES
+	const retries = flags.gateRetries ?? DEFAULT_GATE_MAX_RETRIES
 	return {
 		reviewAnswer: createCommandGate({ commands: flags.gates, cwd, maxRetries: retries }),
 		maxAnswerReviews: retries,

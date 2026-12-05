@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Command } from 'commander'
+import { Command, Help } from 'commander'
+import stringWidth from 'string-width'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from './__fixtures__/temp-dir.js'
@@ -55,6 +56,68 @@ describe('runCli', () => {
 		expect(stderr).toContain('--output-schema applies to the interactive TUI')
 	})
 
+	it.each([
+		['--model', '--json', 'hi'],
+		['--gate-retries', 'abc', 'hi'],
+		['--gate-retries', '-1', 'hi'],
+		['--gate-retries', '1.5', 'hi'],
+		['--json', '-'],
+	])('refuses malformed exec arguments %j %j', async (...args) => {
+		expect(await invoke(['exec', '--trust', ...args])).toBe(64)
+		expect(stdout + stderr).toMatch(/takes a value|non-negative integer|--input-format text/)
+	})
+
+	it.each([
+		['--fast'],
+		['--from-pr', '1'],
+		['--allow-dangerously-skip-permissions'],
+		['--no-done-gate'],
+	])('refuses unsupported launch options %j before exec', async (...args) => {
+		expect(await invoke([...args, 'exec', 'hi'])).toBe(64)
+		expect(flat(stderr)).toContain(args[0])
+		expect(flat(stderr)).toContain('exec does not take')
+		expect(flat(stderr)).not.toMatch(/pass (?:it|them) after/i)
+	})
+
+	it('requires the bypass flag to be placed after exec', async () => {
+		expect(await invoke(['--dangerously-skip-permissions', 'exec', 'hi'])).toBe(64)
+		expect(flat(stderr)).toContain('applies')
+		expect(flat(stderr)).toContain('namzu exec --dangerously-skip-permissions "<prompt>"')
+	})
+
+	it.each([64, 120])('aligns option descriptions at %i columns', async (columns) => {
+		const tty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+		const width = Object.getOwnPropertyDescriptor(process.stdout, 'columns')
+		Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
+		Object.defineProperty(process.stdout, 'columns', { configurable: true, value: columns })
+		const original = Help.prototype.optionTerm
+		const terms = vi.spyOn(Help.prototype, 'optionTerm').mockImplementation(function (
+			this: Help,
+			option,
+		) {
+			if (option.long === '--settings') return '  --ayar-ışığı-🚀-設定'
+			if (option.long === '--debug-file') return '  --kayıt-🎉-檔案'
+			return original.call(this, option)
+		})
+		try {
+			expect(await invoke(['--help'])).toBe(0)
+			const settings =
+				stdout.split('\n').find((line) => line.includes('--ayar-ışığı-🚀-設定')) ?? ''
+			const debug = stdout.split('\n').find((line) => line.includes('--kayıt-🎉-檔案')) ?? ''
+			expect(settings).toContain('Add a settings')
+			expect(debug).toContain('Write every')
+			expect(stringWidth(settings.split('Add a settings')[0])).toBe(
+				stringWidth(debug.split('Write every')[0]),
+			)
+		} finally {
+			terms.mockRestore()
+			if (tty) Object.defineProperty(process.stdout, 'isTTY', tty)
+			else Reflect.deleteProperty(process.stdout, 'isTTY')
+			if (width) Object.defineProperty(process.stdout, 'columns', width)
+			else Reflect.deleteProperty(process.stdout, 'columns')
+		}
+	})
+
 	it('opens the picker for `resume` with no id instead of refusing it', async () => {
 		expect(await invoke(['resume'])).toBe(0)
 		expect(flat(stderr)).not.toContain('Missing required argument')
@@ -70,12 +133,12 @@ describe('runCli', () => {
 
 	it('refuses --fast on a subcommand instead of ignoring it', async () => {
 		expect(await invoke(['--fast', 'providers', 'list', '--json'])).toBe(64)
-		expect(stderr).toContain('--fast apply to the interactive TUI, not this subcommand')
+		expect(stderr).toContain('--fast applies to the interactive TUI, not this subcommand')
 	})
 
 	it('refuses the first message on a subcommand instead of ignoring it', async () => {
 		expect(await invoke(['--message', 'hi', 'providers', 'list', '--json'])).toBe(64)
-		expect(stderr).toContain('--message apply to the interactive TUI, not this subcommand')
+		expect(stderr).toContain('--message applies to the interactive TUI, not this subcommand')
 	})
 
 	it('refuses the first message on resume: a resumed conversation never gets one', async () => {
@@ -85,7 +148,7 @@ describe('runCli', () => {
 
 	it('refuses -c and -r on a subcommand or on resume instead of ignoring them', async () => {
 		expect(await invoke(['-c', 'providers', 'list', '--json'])).toBe(64)
-		expect(stderr).toContain('--continue apply to the interactive TUI, not this subcommand')
+		expect(stderr).toContain('--continue applies to the interactive TUI, not this subcommand')
 		stderr = ''
 		expect(await invoke(['-c', 'resume', 'abc'])).toBe(64)
 		expect(flat(stderr)).toContain('already names one')
@@ -93,7 +156,7 @@ describe('runCli', () => {
 
 	it('refuses --worktree on a subcommand instead of ignoring it', async () => {
 		expect(await invoke(['-w', 'one', 'providers', 'list', '--json'])).toBe(64)
-		expect(stderr).toContain('--worktree apply to the interactive TUI, not this subcommand')
+		expect(stderr).toContain('--worktree applies to the interactive TUI, not this subcommand')
 	})
 
 	it('refuses --worktree on drain', async () => {
