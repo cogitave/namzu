@@ -20,6 +20,7 @@ import {
 	approvalConsequenceTitle,
 	approvalDetails,
 	approvalFlags,
+	approvalRuleDraft,
 	browserWindowNote,
 	buildApprovalCard,
 	declineFeedback,
@@ -35,6 +36,7 @@ import { richDiffVerdict } from './changes-review/diff-gate.js'
 import { unifiedDiff } from './changes-review/model.js'
 import { formatLineCount } from './changes-totals.js'
 import { useCodePrefs } from './code-prefs.js'
+import { ApprovalPermissionRuleEditor } from './config-settings-lists.js'
 import { copyPlainText } from './copy-button.js'
 import { DIFF_VIEW_UNSAFE_CSS } from './diff-theme.js'
 import {
@@ -257,6 +259,7 @@ export function ComposerApproval({
 	folder,
 	projectName,
 	conversationAllowance,
+	ruleSaving,
 	onRespond,
 }: {
 	permission: PermissionView
@@ -274,6 +277,7 @@ export function ComposerApproval({
 	 * beyond the project.
 	 */
 	conversationAllowance?: boolean | undefined
+	ruleSaving?: boolean | undefined
 	onRespond: (permission: PermissionView, response: PermissionResponse) => unknown
 }) {
 	const model = useMemo(() => buildApprovalCard(permission, palNames), [permission, palNames])
@@ -289,6 +293,9 @@ export function ComposerApproval({
 	const risky = rejectsFirst(model, permission)
 	const canAllowConversation =
 		conversationAllowance === true && offersConversationAllowance(permission)
+	const saveRule = window.namzu?.setConfigSetting
+	const rule = ruleSaving && saveRule ? approvalRuleDraft(permission, folder) : undefined
+	const [ruleEditorOpen, setRuleEditorOpen] = useState(false)
 	const scopeId = useId()
 	// A click that lands just after the card replaced another was aimed at the old one. The guard
 	// restarts for every request, and Accept says it is unavailable (to a screen reader as well) until it ends.
@@ -834,6 +841,24 @@ export function ComposerApproval({
 															</span>
 														</Menu.Item>
 														<p className="approval-menu-scope">{CONVERSATION_ALLOWANCE_SCOPE}</p>
+														{rule && (
+															<>
+																<Menu.Item
+																	className="conversation-actions-item"
+																	disabled={guarding}
+																	onClick={() => setRuleEditorOpen(true)}
+																>
+																	<span className="conversation-actions-label">
+																		Always allow this kind of action
+																	</span>
+																</Menu.Item>
+																<p className="approval-menu-scope">
+																	Review a rule for <span className="break-all">{rule.target}</span>
+																	. It saves in your user settings and applies to future
+																	conversations.
+																</p>
+															</>
+														)}
 													</Menu.Popup>
 												</Menu.Positioner>
 											</Menu.Portal>
@@ -883,6 +908,17 @@ export function ComposerApproval({
 					)}
 				</footer>
 			</div>
+			{ruleEditorOpen && rule && saveRule && (
+				<ApprovalPermissionRuleEditor
+					draft={rule}
+					save={saveRule}
+					onClose={() => setRuleEditorOpen(false)}
+					onSaved={() => {
+						setRuleEditorOpen(false)
+						acceptOnce()
+					}}
+				/>
+			)}
 		</section>
 	)
 }

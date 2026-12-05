@@ -157,6 +157,11 @@ trusted reads no local rule.
 External settings-file edits are not watched by this editor. Other configuration
 settings and non-local rule edits still require a new session.
 
+Desktop's approval card can open a prefilled user rule through **Always allow this kind of action**.
+The editor confirms the change and names the user settings file. This shortcut refuses to add an allow
+when that file already has a deny for the affected tool. New conversations read the saved rule, and
+denials from other settings layers still win.
+
 ## "Don't ask again"
 
 A prompt for a plain shell command, a fetch or an MCP tool offers `Yes, and don't ask again for <what> in <folder>`. The answer approves the call, holds for the rest of the session at once, and is written to the folder's `.namzu/settings.local.json` as `permissions.<tool>.<pattern> = "allow"`, so the next session starts with it. A line that adds only a read-only filter or a harmless redirection to one command (`npm test 2>&1 | tail -20`) is offered as that command (`npm test *`), and the saved rule covers the same line later: every other command of the line must only read (`tail`, `head`, `grep`, `wc`), and a line that writes a file through a redirection, pipes into a shell or runs another program is asked about as before. The write merges into what the file already says; a file that is not valid JSON is left alone, and the session is told the answer holds for this session only.

@@ -5050,6 +5050,13 @@ the mark says nothing about a call it is absent from. Esc is a No that leaves th
 keyboard starts on Reject for a delete, a risky command and a destructive tool, and Allow waits 400 ms
 after a card appears.
 
+**Always allow this kind of action.** Open **More ways to allow** on an eligible approval to review
+a rule prefilled with the tool and the exact command, file path or URL. The editor shows the pattern and
+the user settings file it will change. **Save rule and allow once** confirms the rule and accepts the
+pending call. New conversations read the saved rule. Manage it in **Settings → Projects → Permission
+rules**. A deny from another settings layer still wins, and the shortcut preserves existing user
+denies. Calls that always require a person and requests without a narrow rule have no save option.
+
 A note typed when declining ("You asked Namzu to do this instead: ...") is drawn as the person's own
 message, in the right-hand bubble. After a reload, a user message that carries the host's attachment
 wrapper (`Attached text file: "name"` followed by the file's text, or `Attached image: "name"`) is read

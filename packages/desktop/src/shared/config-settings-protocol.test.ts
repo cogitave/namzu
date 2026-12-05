@@ -85,6 +85,23 @@ describe('reading a change', () => {
 		expect(readConfigSettingChange({ path: 'quiet' })).toEqual({ path: 'quiet' })
 		expect(readConfigSettingChange({ path: 'quiet', value: null })).toEqual({ path: 'quiet' })
 	})
+	it('reads an approval rule only for a known tool and a literal pattern', () => {
+		const rule = (tool: string, pattern: string) =>
+			readConfigSettingChange({ path: 'permissions', addPermissionRule: { tool, pattern } })
+		expect(rule('bash', 'npm test')).toEqual({
+			path: 'permissions',
+			addPermissionRule: { tool: 'bash', pattern: 'npm test' },
+		})
+		for (const [tool, pattern] of [
+			['mcp__x__y', 'a'],
+			['bash', 'npm *'],
+			['write', '//tmp/{a,b}'],
+			['write', '//tmp/[ab]'],
+			['bash', ' npm test'],
+			['bash', 'a\nb'],
+		] as const)
+			expect(() => rule(tool, pattern)).toThrow()
+	})
 	it('rejects anything else', () => {
 		expect(() => readConfigSettingChange({ path: '' })).toThrow()
 		expect(() => readConfigSettingChange({ path: 'quiet', file: '/etc/passwd' })).toThrow()
