@@ -40,8 +40,10 @@ test('Try again sends the saved message and attachment once', { timeout: 120000 
 			const center = ({ y, height }) => y + height / 2
 			assert.ok(Math.abs(center(retryBox) - center(copyBox)) <= 1)
 			assert.ok(Math.abs(center(copyBox) - center(detailsBox)) <= 1)
-			assert.ok(retryBox.x + retryBox.width <= copyBox.x)
-			assert.ok(copyBox.x + copyBox.width <= detailsBox.x)
+			// The actions abut by design (no gap), so one box's right edge equals the next one's left edge;
+			// a measured sub-pixel difference is not an overlap, only a real one is.
+			assert.ok(retryBox.x + retryBox.width <= copyBox.x + 0.5, 'Try again ends before Copy')
+			assert.ok(copyBox.x + copyBox.width <= detailsBox.x + 0.5, 'Copy ends before Details')
 		}
 		await assertAligned(700)
 		await assertAligned(1280)
