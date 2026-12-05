@@ -8,8 +8,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { runCli } from '../../cli.js'
-import { connectMcpServers } from '../../integrations/mcp/servers.js'
 import { approveProjectMcpServers } from '../../integrations/mcp/project-approval.js'
+import { connectMcpServers } from '../../integrations/mcp/servers.js'
 import * as mcp from '../../integrations/mcp/servers.js'
 import { safeTestReason } from '../mcp.js'
 
@@ -277,6 +277,7 @@ it.each([
 	expect(result.output.warning).toEqual(expect.stringContaining(name))
 	expect(result.output.warning).toEqual(expect.stringContaining('"a.b"'))
 	expect(result.output.warning).toEqual(expect.stringContaining('"bad name/slash"'))
+})
 
 it('lists tool and prompt names in text and JSON, apart from resource helpers', async () => {
 	writeFileSync(join(home, 'config.yaml'), 'mcpServers:\n  tickets:\n    command: fixture\n')

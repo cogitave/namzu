@@ -105,7 +105,7 @@ export const skillsCommand: CommandDef = {
 			return EXIT_USAGE
 		}
 
-		if (json && !flags.audit) return printSkillsJson(bootstrapCtx, resolved.cwd)
+		if (json && !flags.audit) return printSkillsJson(bootstrapCtx, resolved.cwd, flags.trust)
 
 		// Project skills are project files. Pin the same canonical directory the
 		// trust decision admitted before reading either its config or SKILL.md.
@@ -178,7 +178,7 @@ function runManage(
 	})
 }
 
-function parseSkillsFlags(rawArgs: readonly string[]): SkillsFlags {
+export function parseSkillsFlags(rawArgs: readonly string[]): SkillsFlags {
 	let cwd: string | null = null
 	let trust = false
 	let audit = false

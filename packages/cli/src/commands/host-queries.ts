@@ -1,3 +1,6 @@
+import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
+import { EXIT_UNTRUSTED } from '../exit-codes.js'
+import { decideHeadlessTrust } from '../permissions/headless-trust.js'
 /**
  * Read-only queries a host UI polls alongside `namzu exec --json`: a
  * conversation's persisted messages (`history`), the skills a working
@@ -84,12 +87,27 @@ export const historyCommand: CommandDef = {
 // `skills list --json` — read-only skill discovery for a host UI (the Namzu
 // tab's skill chips). Prints the cwd-resolved skills as a JSON array of
 // {name, description, source}. Empty array if discovery fails.
-export async function printSkillsJson(ctx: CommandContext, cwd: string): Promise<number> {
+export async function printSkillsJson(
+	ctx: CommandContext,
+	resolvedCwd: string,
+	trustFlag = false,
+): Promise<number> {
+	let { config } = ctx
+	let cwd = resolvedCwd
+	if (ctx.selectedProfile !== undefined) {
+		const trust = decideHeadlessTrust({ cwd: resolvedCwd, trustFlag })
+		if (!trust.allowed) {
+			ctx.formatter.error({ message: trust.message })
+			return EXIT_UNTRUSTED
+		}
+		cwd = trust.cwd
+		config = resolveTrustedProjectContext(ctx, cwd).config
+	}
 	try {
 		const { discoverSkills } = await import('../skills/store.js')
 		const skills = discoverSkills({
 			cwd,
-			...(ctx.config.skills ? { config: ctx.config.skills } : {}),
+			...(config.skills ? { config: config.skills } : {}),
 		})
 			// A disabled skill is not offered: `exec --skills` would refuse the turn.
 			.filter((s) => s.disabled !== true)

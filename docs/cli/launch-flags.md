@@ -45,6 +45,20 @@ Four more options are per-run settings rather than a choice of provider, model o
 
 The same four flags exist on `namzu exec` and `namzu drain`, written after the command, where they apply to that run. Written before `exec`, `drain` or any other subcommand they are refused with exit status 64 and a line naming where they go, so a flag is never silently ignored.
 
+## Named configuration profiles
+
+Select an overlay declared under `profiles.<name>` with `namzu --profile <name>`.
+Namzu checks the name before running the command and exits 78 if no config file
+for the working directory declares it. Help and version output are available
+without reading the config files.
+
+Use `--profile work` with `mcp servers`, `hooks`, `config list`, `config get`,
+or `skills list` to inspect settings and inventory for that profile. Project
+hooks and skills retain their usual trust requirements. For a profile edit,
+edit its block in the declaring config file. Config writes, saved MCP entry
+and approval commands, `plugin list`, and shell completion refuse an explicit
+profile. Plugin settings belong outside the profile block.
+
 ## Shaping one launch
 
 These options change what one launch starts with. All are session-only: nothing is written to a settings file. Written before the command or after `namzu resume`; for headless work they go after `exec`, or anywhere after `-p` ([Print mode](print-mode.md)).
