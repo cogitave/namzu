@@ -302,7 +302,7 @@ Its pane keeps the last screen with a line at the bottom saying so, and its dot 
 
 ## When there is no terminal component
 
-Workspaces needs a pseudo-terminal binding; `namzu doctor` checks it. The CLI ships the prebuilt `@lydell/node-pty` first and falls back to `node-pty`, so a Linux machine without a compiler normally has one. If neither loads, `namzu workspaces` prints one line saying why, points to `namzu doctor`, and runs a single plain session instead. It needs an interactive terminal and exits with an error otherwise.
+Workspaces needs a pseudo-terminal binding; `namzu doctor` checks it. The CLI ships the prebuilt `@lydell/node-pty` first and falls back to `node-pty`, so a Linux machine without a compiler normally has one. On macOS the CLI restores execute permissions on any installed fallback prebuild helpers when it loads the fallback. If neither loads, `namzu workspaces` prints one line saying why, points to `namzu doctor`, and runs a single plain session instead. It needs an interactive terminal and exits with an error otherwise.
 
 ## What it does not do yet
 

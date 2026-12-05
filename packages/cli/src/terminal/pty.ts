@@ -1,8 +1,9 @@
 // The default export is the module object itself, which is what the binding's `require` sees and
 // the only form whose members can be reassigned; the namespace import is read-only.
 import childProcess from 'node:child_process'
-import { readFile, readdir } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { chmod, readFile, readdir, stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { basename, dirname, join } from 'node:path'
 import { type PtyModule, loadPty } from '@namzu/sdk'
 
 /** What the host uses of a spawned pseudo-terminal. A superset of the kernel's slice. */
@@ -34,23 +35,45 @@ export interface HostPtyModule {
 
 export type HostPtyLoader = () => Promise<HostPtyModule>
 
-/**
- * The binding is optional: it compiles on a machine without prebuilt binaries, and
- * a failed install must leave every other command working. This asks for it by
- * name from this package, because the kernel's own import resolves from the
- * kernel's folder and a strict package layout hides this package's dependency
- * from it.
- */
+const requireFromCli = createRequire(import.meta.url)
+
+export function hostPtyInstalled(): boolean {
+	return ['@lydell/node-pty', 'node-pty'].some((name) => {
+		try {
+			requireFromCli.resolve(name)
+			return true
+		} catch {
+			return false
+		}
+	})
+}
+
+/** The fallback's macOS prebuilds may be unpacked without execute bits. */
+export async function makePtyHelpersExecutable(packageRoot: string): Promise<void> {
+	for (const arch of ['arm64', 'x64']) {
+		const helper = join(packageRoot, 'prebuilds', `darwin-${arch}`, 'spawn-helper')
+		const info = await stat(helper).catch((error: NodeJS.ErrnoException) => {
+			if (error.code === 'ENOENT') return undefined
+			throw error
+		})
+		if (info?.isFile() && (info.mode & 0o111) !== 0o111) {
+			await chmod(helper, (info.mode & 0o777) | 0o111)
+		}
+	}
+}
+
+/** Load from the CLI's dependencies so strict package layouts can find the optional binding. */
 export async function loadHostPty(loader?: HostPtyLoader): Promise<HostPtyModule> {
 	const load: HostPtyLoader =
 		loader ??
 		(async () => {
-			// The prebuilt fork first: it needs no compiler on Linux. The original stays the
-			// fallback, and is what an install that skipped optional packages still has.
 			let loaded: { default?: HostPtyModule } & HostPtyModule
 			try {
 				loaded = (await import('@lydell/node-pty')) as unknown as typeof loaded
 			} catch {
+				if (process.platform === 'darwin') {
+					await makePtyHelpersExecutable(dirname(requireFromCli.resolve('node-pty/package.json')))
+				}
 				loaded = (await import('node-pty')) as unknown as typeof loaded
 			}
 			return typeof loaded.spawn === 'function' ? loaded : (loaded.default as HostPtyModule)

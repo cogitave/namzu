@@ -1,17 +1,26 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { HostPty } from '../../terminal/pty.js'
 import { smokeTestInstalled } from './apply.js'
 import { type StartCheckDeps, runStartCheck } from './start-check.js'
+
+function probeSpawn(exitCode = 0) {
+	const onExit: HostPty['onExit'] = (listener) => {
+		queueMicrotask(() => listener({ exitCode }))
+		return { dispose: () => undefined }
+	}
+	return vi.fn(() => ({ onExit }) as HostPty)
+}
 
 function deps(over: Partial<StartCheckDeps> = {}): StartCheckDeps & { readonly written: string[] } {
 	const written: string[] = []
 	return {
 		loadSession: async () => undefined,
 		ptyInstalled: () => true,
-		loadPty: async () => undefined,
+		loadPty: async () => ({ spawn: probeSpawn() }),
 		write: (text) => written.push(text),
 		written,
 		...over,
@@ -19,10 +28,16 @@ function deps(over: Partial<StartCheckDeps> = {}): StartCheckDeps & { readonly w
 }
 
 describe('what a new copy must be able to load', () => {
-	it('says ok when the session parts and the terminal-session module load', async () => {
-		const d = deps()
+	it('says ok after the PTY starts a Node process that exits successfully', async () => {
+		const spawn = probeSpawn()
+		const d = deps({ loadPty: async () => ({ spawn }) })
 		expect(await runStartCheck(d)).toBe(0)
 		expect(d.written).toEqual(['ok\n'])
+		expect(spawn).toHaveBeenCalledWith(
+			process.execPath,
+			['-e', 'process.exit(0)'],
+			expect.any(Object),
+		)
 	})
 
 	it('fails when the parts a session starts from cannot be loaded', async () => {
@@ -44,6 +59,24 @@ describe('what a new copy must be able to load', () => {
 		})
 		expect(await runStartCheck(d)).toBe(1)
 		expect(d.written.join('')).toContain('different Node.js version')
+	})
+
+	it('rejects a binding that loads but cannot spawn', async () => {
+		const d = deps({
+			loadPty: async () => ({
+				spawn: () => {
+					throw new Error('posix_spawnp failed')
+				},
+			}),
+		})
+		expect(await runStartCheck(d)).toBe(1)
+		expect(d.written.join('')).toContain('posix_spawnp failed')
+	})
+
+	it('rejects a probe process that exits unsuccessfully', async () => {
+		const d = deps({ loadPty: async () => ({ spawn: probeSpawn(1) }) })
+		expect(await runStartCheck(d)).toBe(1)
+		expect(d.written.join('')).toContain('exited with code 1')
 	})
 
 	it('does not ask for a terminal-session module that was never installed', async () => {
