@@ -177,6 +177,16 @@ const LOOKING: readonly AuthorizationRule[] = [
 		pattern: '^(?:list|select|close)$',
 		decision: 'allow',
 	},
+	// An allow rule reads a value that is not a declared URL as a command line, and `select` is a
+	// shell keyword, so the `op` rule above never matches it: `tabs select` was asked about every
+	// time. A tab id is no keyword in any shell, and only `select` and `close` carry one.
+	{
+		type: 'argument_pattern',
+		toolNames: [BROWSER_TOOL_NAME],
+		argument: 'tab',
+		pattern: '^t[0-9]+$',
+		decision: 'allow',
+	},
 ]
 
 export interface CompiledBrowserSites {

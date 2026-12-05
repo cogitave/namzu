@@ -2793,7 +2793,10 @@ export class ToolExecutor {
 				)
 				return saved ? { savedPresentation: saved } : {}
 			}
-			if (savedOnly || view?.kind !== 'diff') {
+			// A terminal view that carries a pane fallback is drawn live too: the host shows a
+			// notice beside the call, and the generic result view has no field for it.
+			const liveView = view?.kind === 'diff' || (view?.kind === 'terminal' && view.paneFallback)
+			if (savedOnly || !liveView) {
 				// Journal-only: the live event keeps drawing the real result.
 				const tool = this.config.tools.get(name)
 				const saved = savedPresentation(input, tool?.presentCall?.(input), view)

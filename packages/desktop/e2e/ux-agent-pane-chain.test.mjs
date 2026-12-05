@@ -330,6 +330,17 @@ const accept = async (w) => {
 		.click({ timeout: T });
 };
 
+/**
+ * These flows are about the pane's tabs, not about the site question: the fixture is allowed to act, so
+ * no card stands between a call and its tab. A site at the default level "ask" is asked about on every
+ * navigation and every new tab, and a retry of a navigation that never landed asks again.
+ */
+const allowFixture = (world, fixture) =>
+	writeFileSync(
+		join(world.home, "config.yaml"),
+		`browser:\n  sites:\n    "${fixture.base}": act\n`,
+	);
+
 function chain(name, options, body) {
 	test(name, { timeout: 480000 }, async () => {
 		const fixture = await site();
@@ -675,6 +686,7 @@ chain(
 				sandbox: { enabled: false },
 				browser: { engine: "windows" },
 			}));
+			allowFixture(w, fixture);
 		},
 		rules: [{
 			match: /retry the pane/,
@@ -689,7 +701,6 @@ chain(
 	async (w) => {
 		await failFirstPaneOpen(w);
 		await send(w, "retry the pane");
-		await accept(w);
 		await releaseFailedOpen(w);
 		await expect.poll(() => w.model.requests.map(requestText).join("\n"), { timeout: T })
 			.toMatch(/no-window/);
@@ -704,6 +715,7 @@ chain(
 	"the model can create, select, navigate and close a second agent tab",
 	(fixture) => ({
 		env: { NAMZU_E2E_AGENT_PANE: "1", NAMZU_NETWORK: "off" },
+		seed: (w) => allowFixture(w, fixture),
 		rules: [{
 			match: /exercise the second pane tab/,
 			steps: [
@@ -720,7 +732,6 @@ chain(
 	}),
 	async (w, fixture) => {
 		await send(w, "exercise the second pane tab");
-		await accept(w);
 		await expect(w.page.locator(".pane-tabs .agent-mark")).toHaveCount(2, { timeout: T });
 		const id = await conversationId(w);
 		w.model.release("select");
@@ -745,6 +756,7 @@ chain(
 	"a pane fallback gives the model a note and Desktop a typed notice",
 	(fixture) => ({
 		env: { ...browsers, NAMZU_E2E_AGENT_PANE: "1", NAMZU_NETWORK: "off" },
+		seed: (w) => allowFixture(w, fixture),
 		rules: [{
 			match: /show the pane fallback/,
 			steps: [
@@ -757,7 +769,6 @@ chain(
 	async (w) => {
 		await failFirstPaneOpen(w);
 		await send(w, "show the pane fallback");
-		await accept(w);
 		await releaseFailedOpen(w);
 		await expect(w.page.locator('[data-pane-fallback="no-window"]'))
 			.toHaveText("The Browser pane couldn’t open. Namzu opened its own browser.", { timeout: T });
