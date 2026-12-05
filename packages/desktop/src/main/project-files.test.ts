@@ -1,11 +1,21 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
 	INDEX_MAX_PATHS,
 	ProjectFiles,
+	TEXT_MAX_BYTES,
 	confineProjectPath,
 	parseFrontmatter,
 	resolveProjectLinks,
@@ -288,6 +298,7 @@ describe('reading', () => {
 		expect(await files.read(root, 'a.txt')).toEqual({
 			path: 'a.txt',
 			size: Buffer.byteLength('héllo\n'),
+			revision: expect.any(String),
 			kind: 'text',
 			text: 'héllo\n',
 		})
@@ -600,5 +611,83 @@ describe('sorting by the app language', () => {
 		put('b.txt')
 		put('a.txt')
 		expect((await files.list(root, '')).map((entry) => entry.name)).toEqual(['a.txt', 'b.txt'])
+	})
+})
+
+describe('saving project text', () => {
+	it('preserves a newer disk revision and lets the caller explicitly save against it', async () => {
+		put('a.txt', 'before')
+		const before = await files.read(root, 'a.txt')
+		put('a.txt', 'latest')
+		const latest = await files.read(root, 'a.txt')
+		expect(latest.revision).not.toBe(before.revision)
+		await expect(files.write(root, 'a.txt', 'mine', before.revision)).resolves.toEqual({
+			kind: 'conflict',
+			revision: latest.revision,
+		})
+		expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('latest')
+		await expect(files.write(root, 'a.txt', 'mine', latest.revision)).resolves.toEqual({
+			kind: 'saved',
+		})
+		expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('mine')
+		expect(readdirSync(root)).toEqual(['a.txt'])
+	})
+
+	it('serializes two saves against the same revision', async () => {
+		put('a.txt', 'before')
+		const { revision } = await files.read(root, 'a.txt')
+		const results = await Promise.all([
+			files.write(root, 'a.txt', 'first', revision),
+			files.write(root, './a.txt', 'second', revision),
+		])
+		expect(results.map(({ kind }) => kind)).toEqual(['saved', 'conflict'])
+		expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('first')
+	})
+
+	it('refuses an escaping link in the path or at its end', async () => {
+		put('a.txt')
+		const { revision } = await files.read(root, 'a.txt')
+		symlinkSync(outside, join(root, 'outside'), 'junction')
+		symlinkSync(join(outside, 'secret.txt'), join(root, 'alias.txt'))
+		for (const path of ['outside/secret.txt', 'alias.txt']) {
+			await expect(files.write(root, path, 'mine', revision)).rejects.toThrow('not inside')
+		}
+		expect(readFileSync(join(outside, 'secret.txt'), 'utf8')).toBe('secret')
+		expect(readdirSync(outside)).toEqual(['secret.txt'])
+	})
+
+	it('refuses oversize writes and binary, image, hidden or oversize targets', async () => {
+		put('a.txt', 'before')
+		put('binary.txt', Buffer.from([0, 255]))
+		put('image.png', Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'))
+		put('large.txt', Buffer.alloc(TEXT_MAX_BYTES + 1, 'a'))
+		put('.gitignore', 'hidden.txt\n')
+		put('hidden.txt', 'hidden')
+		const { revision } = await files.read(root, 'a.txt')
+		await expect(files.write(root, 'a.txt', 'ş'.repeat(TEXT_MAX_BYTES), revision)).rejects.toThrow(
+			'too large',
+		)
+		await expect(files.write(root, 'a.txt', 'a\0b', revision)).rejects.toThrow('Only text')
+		for (const path of ['binary.txt', 'image.png', 'large.txt'])
+			await expect(files.write(root, path, 'mine', revision)).rejects.toThrow('Only text')
+		await expect(files.write(root, 'hidden.txt', 'mine', revision)).rejects.toThrow('hidden')
+		expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('before')
+	})
+
+	it('cleans up the staged file when final validation fails', async () => {
+		put('a.txt', 'before')
+		const { revision } = await files.read(root, 'a.txt')
+		const checked = new ProjectFiles({
+			respectGitignore: () => {
+				if (readdirSync(root).some((name) => name.endsWith('.tmp')))
+					throw new Error('Final check failed')
+				return true
+			},
+		})
+		await expect(checked.write(root, 'a.txt', 'mine', revision)).rejects.toThrow(
+			'could not be saved',
+		)
+		expect(readdirSync(root)).toEqual(['a.txt'])
+		expect(readFileSync(join(root, 'a.txt'), 'utf8')).toBe('before')
 	})
 })

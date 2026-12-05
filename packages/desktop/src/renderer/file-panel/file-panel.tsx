@@ -3,6 +3,7 @@ import type { DesktopApi } from '../../shared/protocol.js'
 import { FileTextIcon } from '../icons.js'
 import { isHtmlPage } from '../outputs-model.js'
 import { Button } from '../ui/button.js'
+import type { FileEdits } from './file-editor.js'
 import { FolderTreeIcon } from './file-icons.js'
 import { type FileMark, FileTree, type TreeReveal } from './file-tree.js'
 import { FileBreadcrumb, FileView } from './file-view.js'
@@ -27,11 +28,13 @@ export function FilePanelBody({
 	onNotice,
 	refreshToken,
 	previewRefreshToken,
+	edits,
 	onExpandedFolders,
 	marks,
 }: {
 	refreshToken?: number
 	previewRefreshToken?: number
+	edits: FileEdits
 	onExpandedFolders?: (folders: readonly string[]) => void
 	marks?: ReadonlyMap<string, FileMark>
 	api: DesktopApi
@@ -150,6 +153,8 @@ export function FilePanelBody({
 				<div className="file-panel-main">
 					{path ? (
 						<FileView
+							key={path}
+							edits={edits}
 							api={api}
 							projectId={projectId}
 							path={path}

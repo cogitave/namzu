@@ -1,11 +1,13 @@
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, open, readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { join, relative as relativePath, sep } from 'node:path'
+import { lstat, open, readFile, readdir, realpath, rename, stat, unlink } from 'node:fs/promises'
+import { basename, dirname, join, relative as relativePath, sep } from 'node:path'
 import ignore from 'ignore'
 import { parseDocument } from 'yaml'
 import type {
 	ProjectFileContent,
 	ProjectFileEntry,
+	ProjectFileWriteResult,
 	ProjectLinkResolution,
 } from '../shared/protocol.js'
 import { sniffImage } from './link-preview.js'
@@ -370,6 +372,119 @@ export class ProjectFiles {
 		return { paths, truncated }
 	}
 
+	// Serialize saves from all windows so two requests cannot both replace the same revision.
+	private saving: Promise<unknown> = Promise.resolve()
+
+	write(
+		root: string,
+		path: unknown,
+		contents: unknown,
+		expectedRevision: unknown,
+	): Promise<ProjectFileWriteResult> {
+		const operation = this.saving
+			.then(() => this.replaceText(root, path, contents, expectedRevision))
+			.catch((error: unknown) => {
+				if (error instanceof ProjectPathError) throw error
+				throw new ProjectPathError('The file could not be saved.')
+			})
+		this.saving = operation.catch(() => {})
+		return operation
+	}
+
+	private async replaceText(
+		root: string,
+		path: unknown,
+		contents: unknown,
+		expectedRevision: unknown,
+	): Promise<ProjectFileWriteResult> {
+		if (typeof contents !== 'string' || typeof expectedRevision !== 'string')
+			throw new ProjectPathError('Send text and the revision you edited.')
+		if (Buffer.byteLength(contents) > TEXT_MAX_BYTES)
+			throw new ProjectPathError('That file is too large to edit here.')
+		const bytes = Buffer.from(contents)
+		if (bytes.includes(0) || sniffImage(bytes.subarray(0, 16), 'image'))
+			throw new ProjectPathError('Only text files can be edited here.')
+
+		const { absolute, relative } = await confineProjectPath(root, path)
+		const parent = dirname(absolute)
+		const originalParent = await stat(parent)
+		// Linux can address the opened directory directly. Elsewhere recheck its identity
+		// before replacing the file and before cleaning up after an error.
+		const directory =
+			process.platform === 'linux'
+				? await open(parent, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+				: undefined
+		const folder = directory ? `/proc/self/fd/${directory.fd}` : parent
+		const temp = join(folder, `.namzu-save-${randomUUID()}.tmp`)
+		const parentIsCurrent = async () => {
+			const current = await stat(folder)
+			return (
+				(await realpath(folder)) === parent &&
+				current.dev === originalParent.dev &&
+				current.ino === originalParent.ino
+			)
+		}
+		const checkParent = async () => {
+			if (!(await parentIsCurrent())) throw outside()
+		}
+		let ownsTemp = false
+		try {
+			const checkFile = async () => {
+				const current = await this.read(root, relative)
+				if (current.kind !== 'text' || !current.revision)
+					throw new ProjectPathError('Only text files can be edited here.')
+				const target = await confineProjectPath(root, relative)
+				if (target.absolute !== absolute) throw outside()
+				return current.revision
+			}
+			const revision = await checkFile()
+			if (revision !== expectedRevision) return { kind: 'conflict', revision }
+
+			await checkParent()
+			const destination = join(folder, basename(absolute))
+			const info = await lstat(destination)
+			if (!info.isFile()) throw outside()
+			const mode = info.mode & 0o777
+			const handle = await open(
+				temp,
+				constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+				0o600,
+			)
+			ownsTemp = true
+			const checkTemp = async (staged: { dev: number; ino: number }) => {
+				const current = await lstat(temp)
+				if (!current.isFile() || current.dev !== staged.dev || current.ino !== staged.ino)
+					throw outside()
+			}
+			let staged: { dev: number; ino: number }
+			try {
+				staged = await handle.stat()
+				await checkParent()
+				await checkTemp(staged)
+				await handle.writeFile(bytes)
+				await handle.chmod(mode)
+			} finally {
+				await handle.close()
+			}
+			await checkParent()
+			const latest = await checkFile()
+			if (latest !== expectedRevision) return { kind: 'conflict', revision: latest }
+			await checkTemp(staged)
+			await checkParent()
+			await rename(temp, destination)
+			ownsTemp = false
+			this.invalidate(root)
+			return { kind: 'saved' }
+		} finally {
+			try {
+				if (ownsTemp && (directory || (await parentIsCurrent().catch(() => false))))
+					await unlink(temp)
+			} finally {
+				await directory?.close()
+			}
+		}
+	}
+
 	async read(root: string, path: unknown): Promise<ProjectFileContent> {
 		const { absolute, relative } = await confineProjectPath(root, path)
 		const respect = await this.respectGitignore()
@@ -409,11 +524,12 @@ export class ProjectFiles {
 			let text: string
 			try {
 				if (bytes.includes(0)) throw new Error('binary')
-				text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+				text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
 			} catch {
 				return { path: relative, size, kind: 'binary' }
 			}
-			const result: ProjectFileContent = { path: relative, size, kind: 'text', text }
+			const revision = `${info.mtimeMs}:${size}:${createHash('sha256').update(bytes).digest('hex')}`
+			const result: ProjectFileContent = { path: relative, size, kind: 'text', text, revision }
 			if (/\.(md|markdown)$/i.test(relative)) {
 				const split = parseFrontmatter(text)
 				if (split?.frontmatter) result.frontmatter = split.frontmatter

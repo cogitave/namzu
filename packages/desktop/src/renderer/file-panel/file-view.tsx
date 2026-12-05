@@ -10,6 +10,8 @@ import { ChevronRightIcon } from '../icons.js'
 import type { DocumentOptions } from '../message.js'
 import { plainErrorText } from '../plain-error.js'
 import { Button } from '../ui/button.js'
+import { FileEditor, type FileEdits } from './file-editor.js'
+import { fileDraftKey } from './file-tabs.js'
 import { baseNameOf, isMarkdownPath, relativeProjectPath } from './project-refs.js'
 
 /** Past this many lines the source is virtualised. */
@@ -235,7 +237,9 @@ export function FileView({
 	onOpenPath,
 	onOpenInEditor,
 	refreshToken,
+	edits,
 }: {
+	edits: FileEdits
 	/** Changes when this preview should read the file again. */
 	refreshToken?: number
 	api: DesktopApi
@@ -248,7 +252,21 @@ export function FileView({
 	onOpenPath: (path: string) => void
 	onOpenInEditor: () => void
 }) {
-	const load = useProjectFile(api, projectId, path, refreshToken)
+	const load = useProjectFile(api, projectId, path, (refreshToken ?? 0) + edits.refresh)
+	const draft = edits.drafts.get(fileDraftKey(projectId, path))
+	const [editing, setEditing] = useState(Boolean(draft))
+	if (draft || (editing && load.status === 'ready' && load.content.revision)) {
+		return (
+			<FileEditor
+				edits={edits}
+				projectId={projectId}
+				path={path}
+				content={load.status === 'ready' ? load.content : undefined}
+				loading={load.status === 'loading'}
+				onExit={() => setEditing(false)}
+			/>
+		)
+	}
 	if (load.status === 'loading')
 		return <p className="file-view-note">Opening {baseNameOf(path)}…</p>
 	if (load.status === 'error')
@@ -265,17 +283,28 @@ export function FileView({
 			</div>
 		)
 	if (content.kind === 'text' && content.text !== undefined) {
-		if (isMarkdownPath(path) && !showSource)
-			return (
-				<DocumentView
-					api={api}
-					projectId={projectId}
-					path={path}
-					content={content}
-					onOpenPath={onOpenPath}
-				/>
-			)
-		return <SourceView path={path} text={content.text} dark={dark} line={line} />
+		return (
+			<div className="file-text-preview">
+				{api.writeProjectFile && content.revision && (
+					<div className="file-editor-actions">
+						<Button type="button" size="xs" variant="outline" onClick={() => setEditing(true)}>
+							Edit
+						</Button>
+					</div>
+				)}
+				{isMarkdownPath(path) && !showSource ? (
+					<DocumentView
+						api={api}
+						projectId={projectId}
+						path={path}
+						content={content}
+						onOpenPath={onOpenPath}
+					/>
+				) : (
+					<SourceView path={path} text={content.text} dark={dark} line={line} />
+				)}
+			</div>
+		)
 	}
 	return (
 		<div className="file-view-note">

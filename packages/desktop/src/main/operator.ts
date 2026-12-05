@@ -179,6 +179,7 @@ import type {
 	ProjectDiffView,
 	ProjectFileContent,
 	ProjectFileEntry,
+	ProjectFileWriteResult,
 	ProjectGitView,
 	ProjectLinkResolution,
 	ProjectPrView,
@@ -268,7 +269,12 @@ import type { PalStreamProxy } from './pal-stream-proxy.js'
 import { withPlainProgress } from './plain-progress.js'
 import { createProjectCompare } from './project-compare.js'
 import { projectDraftOwner } from './project-draft-owner.js'
-import { ProjectFiles, confineProjectPath, resolveProjectLinks } from './project-files.js'
+import {
+	ProjectFiles,
+	ProjectPathError,
+	confineProjectPath,
+	resolveProjectLinks,
+} from './project-files.js'
 import { type ProjectNameStore, projectNameProblem } from './project-names.js'
 import { parseUntrust, projectBusyReason, withoutProject } from './project-removal.js'
 import { RuntimeClient, type RuntimeCommand } from './rpc-client.js'
@@ -4766,6 +4772,20 @@ export class Operator {
 	}
 	async readProjectFile(projectId: string, path: string): Promise<ProjectFileContent> {
 		return this.projectFiles.read((await this.projectRoots(projectId))[0] as string, path)
+	}
+	async writeProjectFile(
+		projectId: string,
+		path: string,
+		contents: string,
+		expectedRevision: string,
+	): Promise<ProjectFileWriteResult> {
+		const [root] = await this.projectRoots(projectId)
+		try {
+			return await this.projectFiles.write(root as string, path, contents, expectedRevision)
+		} catch (error) {
+			if (error instanceof ProjectPathError) throw new ExpectedHostAnswer(error.message)
+			throw error
+		}
 	}
 	/**
 	 * What the preview pane may read for a conversation: its own work folder and the files its turns

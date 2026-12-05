@@ -316,6 +316,8 @@ const api: DesktopApi = {
 	listProjectDirectory: (id, dir) => invoke('listProjectDirectory', id, dir),
 	projectFileIndex: (id) => invoke('projectFileIndex', id),
 	readProjectFile: (id, path) => invoke('readProjectFile', id, path),
+	writeProjectFile: (id, path, contents, revision) =>
+		invoke('writeProjectFile', id, path, contents, revision),
 	readSessionOutput: (id, path) => invoke('readSessionOutput', id, path),
 	browserPane: (id, request) => invoke('browserPane', id, request),
 	keepAwake: (id, on) => invoke('keepAwake', id, on),

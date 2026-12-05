@@ -138,6 +138,7 @@ import { signInHelpFor } from './engine-setup.js'
 import { setEngineSignedOut } from './engine-sign-in.js'
 import { ExtensionsLayer } from './extensions-layer.js'
 import { createFailingPoll } from './failing-poll.js'
+import { useFileEdits } from './file-panel/file-editor.js'
 import { FolderTreeIcon } from './file-panel/file-icons.js'
 import { FilePanelBody } from './file-panel/file-panel.js'
 import {
@@ -1424,6 +1425,9 @@ export function App({
 		[filesEnabled, panelTabs],
 	)
 	const activePath = filesEnabled ? activeFilePath(panelTabs) : undefined
+	const fileEdits = useFileEdits(api)
+	const guardFile = fileEdits.guard
+	const projectIdForEdits = project?.id
 	// What the conversation wrote, from the receipts the Changes panel reads.
 	const outputsEnabled = Boolean(api.readSessionOutput && !palConversation && sessionId)
 	// Result files a command or a tool made, found by the host when a turn ends.
@@ -1523,10 +1527,13 @@ export function App({
 				root && unified.toLowerCase().startsWith(`${root.toLowerCase()}/`)
 					? unified.slice(root.length + 1)
 					: path
-			updatePanelTabs((state) => openFileTab(state, inside))
-			openPaneRef.current('files')
+			const open = () => {
+				updatePanelTabs((state) => openFileTab(state, inside))
+				openPaneRef.current('files')
+			}
+			guardFile(projectIdForEdits, inside === activePath ? undefined : activePath, open)
 		},
-		[updatePanelTabs, project?.path],
+		[updatePanelTabs, project?.path, guardFile, projectIdForEdits, activePath],
 	)
 	// A page or a picture opens in the Browser pane; a document or code opens in Files.
 	const openOutput = useCallback(
@@ -1583,10 +1590,12 @@ export function App({
 	/** Opens one file in the Files pane, as a tab. */
 	const openProjectFile = useCallback(
 		(path: string, line?: number) => {
-			updatePanelTabs((state) => openFileTab(state, path, line))
-			openPane('files')
+			guardFile(projectIdForEdits, path === activePath ? undefined : activePath, () => {
+				updatePanelTabs((state) => openFileTab(state, path, line))
+				openPane('files')
+			})
 		},
-		[updatePanelTabs, openPane],
+		[updatePanelTabs, openPane, guardFile, projectIdForEdits, activePath],
 	)
 	// Opens the Session pane: its list holds what the work in this conversation is doing.
 	const openSessionPane = useCallback(() => setSessionPanelOpen(true), [setSessionPanelOpen])
@@ -2277,8 +2286,12 @@ export function App({
 			return
 		}
 		if (detailsOpen && hasPane(paneLayout, kind)) {
-			updatePaneLayout((value) => closePane(value, kind))
-			focusPaneButton(kind)
+			const close = () => {
+				updatePaneLayout((value) => closePane(value, kind))
+				focusPaneButton(kind)
+			}
+			if (kind === 'files') guardFile(projectIdForEdits, activePath, close)
+			else close()
 			return
 		}
 		openPane(kind)
@@ -7445,22 +7458,29 @@ export function App({
 						...filesTabs.map(fileTabItem),
 					]}
 					active={activePath ? `file:${activePath}` : homeId}
-					onSelect={(id) =>
-						updatePanelTabs((state) =>
-							id === homeId
-								? { ...state, active: undefined, browsing: false, line: undefined }
-								: activatePanelTab(state, fileTab(id.slice('file:'.length))),
+					onSelect={(id) => {
+						const path = id === homeId ? undefined : id.slice('file:'.length)
+						guardFile(projectIdForEdits, path === activePath ? undefined : activePath, () =>
+							updatePanelTabs((state) =>
+								path === undefined
+									? { ...state, active: undefined, browsing: false, line: undefined }
+									: activatePanelTab(state, fileTab(path)),
+							),
 						)
-					}
-					onClose={(id) =>
-						updatePanelTabs((state) => closePanelTab(state, fileTab(id.slice('file:'.length))))
-					}
+					}}
+					onClose={(id) => {
+						const path = id.slice('file:'.length)
+						guardFile(projectIdForEdits, path, () =>
+							updatePanelTabs((state) => closePanelTab(state, fileTab(path))),
+						)
+					}}
 				/>
 			),
 			body:
 				project && filesEnabled ? (
 					activePath ? (
 						<FilePanelBody
+							edits={fileEdits}
 							key={sessionId}
 							api={api}
 							projectId={project.id}
@@ -7955,6 +7975,7 @@ export function App({
 								}}
 							/>
 						)}
+						{fileEdits.dialog}
 						{renamingConversation && (
 							<RenameConversationDialog
 								key={`rename-conversation:${renamingConversation.id}`}

@@ -4110,6 +4110,18 @@ On Windows and macOS it watches the project recursively. Dependency directories 
 updates. If watching fails or is unavailable, returning focus to the window refreshes
 the visible project.
 
+Choose **Edit** in a text file tab and press **Ctrl+S** or **Cmd+S** to save.
+Closing the tab or choosing another file asks whether to **Save**, **Discard** or
+**Cancel**. Switching conversations keeps unsaved edits in the current window,
+where they can be resumed by opening the same path in the same project.
+
+If the disk file changes while you are editing, **Reload** takes the disk version,
+**Overwrite** saves against the disk revision that triggered the conflict, and **Keep
+mine** keeps your draft without writing it. A further disk change requires a new
+decision. Main checks the file's modification time, byte count and content hash
+before replacing it atomically. Editing is available for existing UTF-8 text files
+up to 2 MiB and follows the project's trust, path and ignore checks.
+
 Replies turn paths and `code` spans that name a real project file into links that open the file at its line. Nothing becomes a link in a chat without a project or in a Pal conversation, and a reference that does not resolve stays plain text.
 
 Every file call is confined to the folder of a trusted, ordinary project that the main process looked up by id; the renderer never supplies a root. These calls read the folder directly, so they do not need the project's Namzu connection. A path is refused when it is absolute, has a `..` segment, a control character, a drive letter, a UNC or `~` prefix, names `.git`, or resolves through a link that leaves the folder. Errors are plain sentences without paths.
