@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Creation** [macOS test coverage](cli/macos-ci.md) describes the advisory arm64 macOS workflow for the CLI and SDK, including its schedule and scratch test homes. `.changeset/macos-ci.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
