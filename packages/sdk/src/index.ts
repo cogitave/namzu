@@ -63,6 +63,7 @@ export type {
 	LivenessVerdict,
 } from './runtime/jobs/liveness.js'
 export type {
+	BackgroundExternalJob,
 	BackgroundJob,
 	ForegroundCommand,
 	ForegroundHandoffReason,
