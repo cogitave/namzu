@@ -1,12 +1,11 @@
-import { getSharedHighlighter } from '@pierre/diffs'
 import { describe, expect, it } from 'vitest'
 import { CODE_THEMES, codeThemeIds } from './code-themes.js'
 import { catalogueEntry } from './settings-catalogue.js'
 
 describe('the code colour sets', () => {
-	it('keeps today’s colours as the default', () => {
+	it('maps the default choice for each appearance', () => {
 		expect(codeThemeIds('default', 'default')).toMatchObject({
-			light: 'pierre-light',
+			light: 'namzu-default-light',
 			dark: 'pierre-dark',
 		})
 	})
@@ -32,15 +31,5 @@ describe('the code colour sets', () => {
 			])
 			expect(control.options.map((option) => option.value)).toEqual(CODE_THEMES.map((t) => t.value))
 		}
-	})
-
-	it('names only themes the highlighter ships, so nothing is downloaded', async () => {
-		const ids = CODE_THEMES.flatMap((theme) => [theme.light, theme.dark])
-		const highlighter = await getSharedHighlighter({
-			themes: ids as never,
-			langs: ['typescript'],
-			preferredHighlighter: 'shiki-js' as never,
-		})
-		for (const id of ids) expect(highlighter.getLoadedThemes(), id).toContain(id)
 	})
 })

@@ -1,8 +1,9 @@
 /**
  * The colour sets code can be drawn in (blocks of a diff, a file view). Each choice is named by how
- * it looks; the ids are the highlighter's own bundled themes, so nothing is downloaded. `default`
- * is what Namzu has always drawn.
+ * it looks. The themes are bundled with the app, so nothing is downloaded.
  */
+export const DEFAULT_LIGHT_CODE_THEME = 'namzu-default-light'
+
 export const CODE_THEME_KEYS = ['default', 'soft', 'vivid', 'contrast', 'warm'] as const
 export type CodeThemeKey = (typeof CODE_THEME_KEYS)[number]
 
@@ -19,8 +20,8 @@ export const CODE_THEMES: readonly CodeThemeChoice[] = [
 	{
 		value: 'default',
 		label: 'Default',
-		help: 'The colours Namzu has always used.',
-		light: 'pierre-light',
+		help: 'The standard Namzu code colours.',
+		light: DEFAULT_LIGHT_CODE_THEME,
 		dark: 'pierre-dark',
 	},
 	{

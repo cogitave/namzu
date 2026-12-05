@@ -154,7 +154,9 @@
 	color: var(--foreground);
 }
 .normal-transcript .activity-trigger[data-sentence] .turn-activity-elapsed {
-	color: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+	font-size: inherit;
+	line-height: inherit;
+	color: var(--muted-foreground);
 }
 /* The lines the turn added, after the sentence: the reference's green count. */
 .normal-transcript .turn-activity-added {

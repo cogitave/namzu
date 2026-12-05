@@ -2756,9 +2756,10 @@ No attribute is the value Namzu has always had. The rules are in `renderer/appea
 | Code font | `codeFont`: empty (Namzu's own) | A text box (saved on Enter or when it loses the focus; a name with anything but letters, digits, spaces and `. _ ( ) + & -` is refused with a line under the box; Escape puts the saved name back and leaves Settings open, and a second Escape closes it). Sets `--font-mono` and `--font-terminal` on the root to `"<name>", var(--font-mono-app)`, so code blocks, diffs, file views, tool output and the terminal use it. |
 | Code font size | `codeFontSize`: 13 | A list from 11 to 18 px. Sets `--font-size-code` on the root, which `--diffs-font-size` and every code block already read, and the terminal's text size. |
 
-**Code colours.** The five labels are ours: Default (what Namzu has always drawn), Soft, Vivid, High
-contrast and Warm. Each is a pair of bundled highlighter themes, one for light and one for dark, kept
-in `shared/code-themes.ts`, so nothing is downloaded.
+**Code colours.** The five choices are Default, Soft, Vivid, High contrast and Warm. Each is a pair of
+bundled highlighter themes, one for light and one for dark, listed in `shared/code-themes.ts`.
+The Default light palette uses darker token colours for at least 4.5:1 contrast on plain code surfaces
+and on tinted added and removed diff rows.
 
 A fenced code block in a reply is drawn in the same colours (`renderer/chat-code.tsx`, rules in
 `renderer/code-highlight.ts`). It uses the shared highlighter the preview card uses, with the set for the
@@ -4120,7 +4121,7 @@ The agent can hand a finished file to the person with `present_file` (see [Handi
 
 #### The activity line
 
-A finished reply's activity line is one quiet sentence at 14 px, muted, with the steps behind it: "Ran 3 commands, created 5 files", then the lines the reply added in green ("+124") and the failure flag when something failed. The time it took is no longer on the line for a reply under a minute; it is in the line's tooltip ("Took 8s") and in its accessible name, and a reply of a minute or more says it on the line. Pressing the line opens a box of steps, one row per step: the verb, the file, its added lines ("Created kickoff.md +39") and the word Failed in red when it failed (`foldParts` in `transcript-motion.ts` returns `took`, `duration` and `added`). The turn-end line ("Done in 6s, 3 files +34 -0") stays but is quieter: its lead is muted and medium weight, only the counts are coloured.
+A finished reply's activity line is one quiet sentence at 14 px, muted, with the steps behind it: "Ran 3 commands, created 5 files", then the lines the reply added in green ("+124") and the failure flag when something failed. The time it took is no longer on the line for a reply under a minute; it is in the line's tooltip ("Took 8s") and in its accessible name, and a reply of a minute or more shows it in the same 14 px size and muted text colour as the sentence. Pressing the line opens a box of steps, one row per step: the verb, the file, its added lines ("Created kickoff.md +39") and the word Failed in red when it failed (`foldParts` in `transcript-motion.ts` returns `took`, `duration` and `added`). The turn-end line ("Done in 6s, 3 files +34 -0") stays but is quieter: its lead is muted and medium weight, only the counts are coloured.
 
 ## One band at the top
 
