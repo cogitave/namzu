@@ -898,6 +898,14 @@ function buildDescription(
 				: `Unavailable on this host: ${unavailable.join(', ')}.`,
 		)
 	}
+	if (available.includes('ui_act'))
+		lines.push(
+			`ui_act {ref, action, value} acts on one control: ${UI_ACTIONS.join(', ')}. Use invoke to press a button or open a menu item, and set_value to replace a field's text with value.`,
+		)
+	if (available.includes('ui_do'))
+		lines.push(
+			'ui_do {target, action, value, window_id} acts on a control named in words ("the Save button") among those the latest ui_snapshot showed. A unique exact name is chosen locally. When there is no unique match, a second model ranks the controls. The tool says which control it acted on. When it is not sure it acts on nothing and lists the closest controls: then use ui_act on one of their refs. Use ui_act with a ref whenever you already have one.',
+		)
 	if (!available.includes('screenshot')) return finish(lines, caps, available)
 	if (available.includes('ui_snapshot'))
 		lines.push(
@@ -928,10 +936,6 @@ function buildDescription(
 		lines.push(
 			'To start a Windows program, a shell command (Start-Process <program>, or cmd.exe /c start <program>) is surest when you have a shell tool. The Start menu searches by display names in the system language, and ENTER on a name it does not find opens a web search in the browser.',
 		)
-	if (available.includes('ui_do'))
-		lines.push(
-			'ui_do {target, action, value, window_id} acts on a control named in words ("the Save button") among those the latest ui_snapshot showed: a second model chooses it and the tool says which control it acted on. When it is not sure it acts on nothing and lists the closest controls: then use ui_act on one of their refs. Use ui_act with a ref whenever you already have one.',
-		)
 	if (available.includes('list_windows'))
 		lines.push(
 			'list_windows names the open windows with their ids; focus_window brings one to the front.',
@@ -942,7 +946,7 @@ function buildDescription(
 		)
 	if (available.includes('ui_snapshot'))
 		lines.push(
-			`ui_snapshot {window_id} reads a window's controls (its accessibility tree) as text, each control you can act on with a ref such as e12; without window_id it reads the window in front. A large window comes back as an outline: a region ends with "(+N more inside)" and has a ref; ui_snapshot {root: <that ref>} reads that region alone (a long one in pages: offset) and keeps every other ref usable, and ui_snapshot {query: <text>} lists only the controls whose text matches, and ui_snapshot {role: "Button"} only those of that type (both keep the elements above them). A window you have read before comes back as what changed since (+ added, ~ changed, - gone, or "no change"), with every earlier ref still usable; ui_snapshot {full: true} lists the whole tree. The result ends with the focused control and any selected text. A window screenshot of a window not yet read comes with its controls. ui_act {ref, action, value} acts on one control: invoke (press a button, open a menu item), set_value (replace a field's text with value), toggle, select, expand, collapse. A batch of ui_act steps (for example pressing several buttons) runs in one call. A ref names its control and stays usable after later snapshots and after you act: the control is found again by its id, its place and its name before anything is sent. If it cannot be found the step fails with STALE_REF, and if several controls fit it fails with AMBIGUOUS_TARGET; in both nothing was sent, so take a ui_snapshot and choose again.`,
+			`ui_snapshot {window_id} reads a window's controls (its accessibility tree) as text, each control you can act on with a ref such as e12; without window_id it reads the window in front. A large window comes back as an outline: a region ends with "(+N more inside)" and has a ref; ui_snapshot {root: <that ref>} reads that region alone (a long one in pages: offset) and keeps every other ref usable, and ui_snapshot {query: <text>} lists only the controls whose text matches, and ui_snapshot {role: "Button"} only those of that type (both keep the elements above them). A window you have read before comes back as what changed since (+ added, ~ changed, - gone, or "no change"), with every earlier ref still usable; ui_snapshot {full: true} lists the whole tree. The result ends with the focused control and any selected text. A window screenshot of a window not yet read comes with its controls. A batch of ui_act steps (for example pressing several buttons) runs in one call. A ref names its control and stays usable after later snapshots and after you act: the control is found again by its id, its place and its name before anything is sent. If it cannot be found the step fails with STALE_REF, and if several controls fit it fails with AMBIGUOUS_TARGET; in both nothing was sent, so take a ui_snapshot and choose again.`,
 			'Each ui_act says what is known. "done, verified" means the control was read back and matches. "sent, not confirmed" means the input went out and nothing could check it: look (ui_snapshot, or a window screenshot) before repeating it, because repeating can act twice. A failure that says "not delivered" means nothing reached the control, so trying again, or another way, is safe. set_value on a control that does not take the value fails with that reason instead of being typed in; select on a list row selects it without opening it (invoke opens it).',
 			...(available.includes('wait_for')
 				? [
@@ -1740,6 +1744,25 @@ function safeRole(role: string): string {
 	return /^[A-Za-z][\w-]{0,39}$/.test(role) ? role : 'Element'
 }
 
+/** Ignore accelerator markers, keeping escaped ampersands and spaced conjunctions. */
+function normalizeControlName(text: string): string {
+	return text
+		.trim()
+		.toLowerCase()
+		.replace(/&&|&(?=\S)/g, (mark) => (mark === '&&' ? '&' : ''))
+}
+
+function matchesControlName(target: string, element: UiElement): boolean {
+	const name = normalizeControlName(element.name)
+	const role = element.role.trim().toLowerCase()
+	return (
+		name !== '' &&
+		[target, target.replace(/^the\s+/, '')].some(
+			(words) => words === name || words === `${name} ${role}`,
+		)
+	)
+}
+
 /** `Button "Beş"`: the control's role and name, one line, cut to fit. */
 function uiElementText(element: UiElement): string {
 	const name = element.name.trim()
@@ -1879,21 +1902,23 @@ export function createComputerUseTool(
 	}
 	const label = (input: BatchItem | ActionInput): string => itemLabel(input, describeUiRef)
 
-	/** The controls of a window's latest reading that offer an action (any, when none is named), as an advisor is shown them. */
+	/** Controls from a window's latest reading that offer the requested action. */
+	function* actionableRefs(windowId: string | undefined, action?: UiElementAction) {
+		for (const ref of shownRefs.get(windowKey(windowId)) ?? []) {
+			const entry = uiRefs.get(ref)
+			const offered = entry?.element.actions
+			if (entry && offered?.length && (action === undefined || offered.includes(action)))
+				yield { ref, element: entry.element }
+		}
+	}
+
 	const advisedCandidates = (
 		windowId: string | undefined,
 		action?: UiElementAction,
 	): ComputerUseAdvisorCandidate[] => {
-		const shown = shownRefs.get(windowKey(windowId))
 		const out: ComputerUseAdvisorCandidate[] = []
-		if (!shown) return out
-		for (const ref of shown) {
-			const entry = uiRefs.get(ref)
-			if (!entry) continue
-			const offered = entry.element.actions ?? []
-			if (offered.length === 0) continue
-			if (action !== undefined && !offered.includes(action)) continue
-			const text = uiElementText(entry.element)
+		for (const { ref, element } of actionableRefs(windowId, action)) {
+			const text = uiElementText(element)
 			out.push({
 				ref,
 				description: text.length > 80 ? `${text.slice(0, 79)}…` : text,
@@ -1901,6 +1926,21 @@ export function createComputerUseTool(
 			if (out.length >= MAX_ADVISED_CANDIDATES) break
 		}
 		return out
+	}
+
+	const exactControlRef = (
+		windowId: string | undefined,
+		action: UiElementAction,
+		target: string,
+	) => {
+		const words = normalizeControlName(target)
+		let match: string | undefined
+		for (const { ref, element } of actionableRefs(windowId, action)) {
+			if (!matchesControlName(words, element)) continue
+			if (match !== undefined) return undefined
+			match = ref
+		}
+		return match
 	}
 
 	const refusal = (type: string): string | null => {
@@ -2371,47 +2411,56 @@ export function createComputerUseTool(
 						'no ui_snapshot has been taken yet; take one, because ui_do chooses among the controls it showed',
 					)
 				const windowId = item.window_id ?? uiSnapshotWindowId
-				const candidates = advisedCandidates(windowId, item.action)
-				if (candidates.length === 0)
+				const target = item.target
+				const exact = exactControlRef(windowId, item.action, target)
+				const candidates = exact === undefined ? advisedCandidates(windowId, item.action) : []
+				if (exact === undefined && candidates.length === 0)
 					throw new StepFailure(
 						`no control in the latest ui_snapshot${windowId ? ` of window ${windowId}` : ''} offers ${item.action}; take a ui_snapshot and act with ui_act on a ref`,
 					)
-				const target = item.target
 				return step(async (signal) => {
-					let advice: ComputerUseAdvice | undefined
-					try {
-						advice = await advisor.pick({ intent: target, candidates }, signal)
-					} catch {
-						if (signal?.aborted) throw new StepFailure('cancelled')
+					let ref: string
+					let prefix: string
+					if (exact !== undefined) {
+						ref = exact
+						prefix = `ui_do chose ${ref} by exact name`
+					} else {
+						let advice: ComputerUseAdvice | undefined
+						try {
+							advice = await advisor.pick({ intent: target, candidates }, signal)
+						} catch {
+							if (signal?.aborted) throw new StepFailure('cancelled')
+						}
+						const [best, next] = advice?.ranked ?? []
+						const sure =
+							best !== undefined &&
+							best.confidence >= ADVICE_MIN_CONFIDENCE &&
+							best.confidence - (next?.confidence ?? 0) >= ADVICE_MIN_MARGIN &&
+							uiRefs.has(best.ref)
+						if (!best || !sure) {
+							const close = (advice?.ranked ?? [])
+								.filter((entry) => uiRefs.has(entry.ref))
+								.slice(0, 3)
+								.map((entry) => describeUiRef(entry.ref))
+							throw deliveryFailure({
+								delivery: 'not_delivered',
+								retrySafety: 'safe',
+								detail: `ui_do was not sure which control is ${quotedText(target)}, so it acted on nothing.${close.length > 0 ? ` Closest: ${close.join('; ')}.` : ''} Use ui_act on one of the refs, or ui_snapshot {query: ...} to find it.`,
+							})
+						}
+						ref = best.ref
+						const chosen = describeUiRef(ref) ?? ref
+						prefix = `chose ${chosen} for ${quotedText(target)} (${Math.round(best.confidence * 100)}% sure)`
 					}
-					const [best, next] = advice?.ranked ?? []
-					const sure =
-						best !== undefined &&
-						best.confidence >= ADVICE_MIN_CONFIDENCE &&
-						best.confidence - (next?.confidence ?? 0) >= ADVICE_MIN_MARGIN &&
-						uiRefs.has(best.ref)
-					if (!best || !sure) {
-						const close = (advice?.ranked ?? [])
-							.filter((entry) => uiRefs.has(entry.ref))
-							.slice(0, 3)
-							.map((entry) => describeUiRef(entry.ref))
-						throw deliveryFailure({
-							delivery: 'not_delivered',
-							retrySafety: 'safe',
-							detail: `ui_do was not sure which control is ${quotedText(target)}, so it acted on nothing.${close.length > 0 ? ` Closest: ${close.join('; ')}.` : ''} Use ui_act on one of the refs, or ui_snapshot {query: ...} to find it.`,
-						})
-					}
-					const chosen = describeUiRef(best.ref) ?? best.ref
 					const ran = await plan(
 						{
 							type: 'ui_act',
-							ref: best.ref,
+							ref,
 							action: item.action,
 							...(item.value !== undefined ? { value: item.value } : {}),
 						},
 						undefined,
 					).run(signal)
-					const prefix = `chose ${chosen} for ${quotedText(target)} (${Math.round(best.confidence * 100)}% sure)`
 					return typeof ran === 'string'
 						? `${prefix}: ${ran}`
 						: { ...ran, note: `${prefix}: ${ran.note}` }
