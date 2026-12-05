@@ -318,6 +318,11 @@ are carried and each is cut at 500 characters; `hunksTruncated` says rows were l
 cover all of the change. The model-facing receipts use the same counts: `Updated a (+2 -2) · 120 bytes` for `write`,
 `Edited a: 4 replacement(s) (+4 -4)` for `edit`, each followed by one sentence saying the file on disk is now exactly this.
 
+The `search` and `list` facts may include a `sample` of up to 20 project-relative
+matches. Each entry has a path, with an optional one-based line number and up
+to 160 characters of matching text. The sample is limited to 2 KiB in JSON.
+The counts still describe the search, and the model receives its regular result.
+
 A saved conversation keeps `facts` in the `tool_completed` record. `admitToolFacts(value)` reads one back into the
 closed shape (any other field is dropped, and the text of a command's streams is not kept), which is what the
 Desktop host does when it restores history. `execHostShell` also returns `stdoutBytes` and `stderrBytes`.

@@ -52,6 +52,10 @@ export type ToolBody =
 	| { kind: 'notice'; text: string }
 	| { kind: 'text'; text: string }
 	| {
+			kind: 'matches'
+			entries: NonNullable<Extract<ToolFacts, { kind: 'search' }>['sample']>
+	  }
+	| {
 			kind: 'streams'
 			/** The command when its headline had to cut it short, so the whole line can still be read. */
 			command?: string
@@ -553,6 +557,9 @@ function searchRow(
 		main,
 		kind: 'search',
 		...(tail ? { tail } : {}),
+		...(state === 'completed' && facts.sample?.length
+			? { body: { kind: 'matches', entries: facts.sample } }
+			: {}),
 		tooltip: clip(
 			`${grep ? 'Searched for' : 'Listed'} ${facts.pattern} in ${folder ?? 'this folder'}`,
 			200,

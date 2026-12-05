@@ -6978,6 +6978,32 @@ export class Operator {
 			throw new Error('Invalid turns.')
 		await this.refreshUndo(session, turnIds)
 	}
+	async readToolImage(sessionId: string, toolCallId: string, index: number): Promise<string> {
+		const session = this.session(sessionId)
+		const { client, runtimeSessionId } = session
+		if (!client.toolImage) throw new ExpectedHostAnswer('Tool images are unavailable.')
+		const image = (await client.request('namzu/tools/image', {
+			sessionId: runtimeSessionId,
+			toolCallId,
+			index,
+		})) as { mediaType?: unknown; data?: unknown } | null
+		if (
+			this.session(sessionId) !== session ||
+			session.client !== client ||
+			session.runtimeSessionId !== runtimeSessionId
+		)
+			throw new ExpectedHostAnswer('The connection changed while opening the image.')
+		if (
+			!image ||
+			typeof image.mediaType !== 'string' ||
+			!/^image\/(?:png|jpeg|webp|gif)$/.test(image.mediaType) ||
+			typeof image.data !== 'string' ||
+			image.data.length > Math.ceil((2 * 1024 * 1024) / 3) * 4 ||
+			!/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)
+		)
+			throw new ExpectedHostAnswer('This tool image is unavailable.')
+		return `data:${image.mediaType};base64,${image.data}`
+	}
 	toolOutputSupported(sessionId: string): boolean {
 		return this.session(sessionId).client.toolOutput
 	}

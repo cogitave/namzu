@@ -18,6 +18,13 @@ bounded diff and terminal views. Older event producers without a presentation
 keep the text-based presenter fallback. Clients do not infer changes from tool
 arguments or names.
 
+A completed `tool_call` update may include `attachments` containing up to four
+image descriptors. Each carries the tool result block's zero-based `index`,
+`mediaType`, and decoded byte `size`. Only PNG, JPEG, WebP and GIF images up to
+2 MiB each are eligible. The engine sends image bytes only when an authorized
+host reads a descriptor. The computer screen preview continues to use its own
+notification. Search and file list completions can carry a bounded `facts.sample`.
+
 Tool progress uses the existing `tool_call` update with optional `progress`
 (`message` and an optional completion fraction). A client preserves the prior
 presentation while updating progress. `turn_ended` may carry the actual `error`
@@ -290,6 +297,7 @@ input and returns the normal prompt result.
 | `namzu/sessions/retry-status` | `{sessionId}` returns `{retry?: {turnId, checkpointId, original?: {provider, model}}, notice?: string, closable?: true, unknownUsage?: number}`. Truly idle conversations return `{}`; an active turn without a safe Retry has a notice. A turn that was never paused or resumed and has no live writer lease, or whose lease is held by a process on this machine that no longer exists (its host is gone) is closed first, so it is never reported as a turn to wait for. `original` is the provider and model that stopped; a retry runs on the model the conversation has selected now. `closable` says the turn stopped on a provider failure and waits for no decision, so `namzu/sessions/abandon-paused` may close it before a new message. That method withdraws the closed turn's messages from the history the next turn carries, because its client puts the person's message back in its message box; a client that goes on with a different message sends `withdrawMessages: false` to keep them. |
 | `namzu/sessions/retry` | `{sessionId, turnId, checkpointId, options?}` returns `AcpSessionPromptResult` while streaming existing `session/update` notifications. Extra prompt/attachment fields are refused. |
 | `namzu/sessions/retry-last-turn` | `{sessionId, options?}` starts a fresh turn using the last failed turn’s saved input and returns `AcpSessionPromptResult`. The user message and attachments come from the owned session journal and are kept once in the transcript. Desktop history marks the new turn with `repeated: true` and anchors it to the original user message ID. |
+| `namzu/tools/image` | Reads a retained tool image for an owned conversation in a trusted folder. See [Desktop host methods](../cli/desktop.md). |
 | `namzu/tools/output` | Paged retained shell output for an owned conversation in a trusted folder. See [Desktop host methods](../cli/desktop.md). |
 | `namzu/turns/undo-status`, `namzu/turns/undo-preview`, `namzu/turns/undo` | Per-reply file undo; see [Turn undo](../cli/turn-undo.md#acp-methods). |
 

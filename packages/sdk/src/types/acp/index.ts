@@ -301,6 +301,7 @@ export type AcpSessionUpdate =
 	 */
 	| {
 			readonly kind: 'tool_call'
+			readonly attachments?: readonly import('../../tools/tool-images.js').ToolImageReference[]
 			readonly childSessionId?: string
 			readonly childStatus?: import('../agent/task.js').AgentTaskState
 			readonly toolCallId: string

@@ -3742,6 +3742,15 @@ single-line result text does not create an empty or duplicate disclosure.
 Distinct output, diffs and progress retain their actual content. Empty pending
 output says **No output yet**, while settled rows describe the actual outcome.
 
+Expand a completed content search or file search to see a sample of its matches.
+Select a match to open the file in the project pane. A content match opens at
+its line when that location is available.
+
+Tool result images appear as small thumbnails when you scroll to their rows.
+Select a thumbnail to see it larger or copy the image. If the picture could
+not be loaded, select **Retry image**. Computer actions keep their own screen
+preview.
+
 Open a running shell command to see its recent standard output and errors. The viewer
 follows new output until you scroll away from the end. The finished command shows
 its settled output in the same row. Hover over the row or move keyboard focus into
@@ -5940,6 +5949,7 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/agents/list` | `{sessionId}` | lists the conversation's children and any current status |
 | `namzu/agents/read` | `{sessionId, childSessionId, cursor?}` | returns up to 50 read-only transcript messages and their work, with a numeric `nextCursor` when more messages are available |
 | `namzu/agents/stop` | `{sessionId, childSessionId}` | requests cancellation of one live child and returns `{stopped}` |
+| `namzu/tools/image` | `{sessionId, toolCallId, index}` | reads an image from an owned conversation in a trusted folder and returns `mediaType` and base64 `data`. The index is the one reported on the completed call. |
 | `namzu/tools/output` | `{sessionId, turnId, toolCallId, byteOffset?}` | reads up to 64 KiB from an owned shell result in a trusted folder and returns `text`, `totalBytes`, `nextByteOffset` and `completeness` (`full`, `partial` or `expired`). Continue at the returned offset. Offsets are UTF-8 byte positions and must fall at character boundaries. |
 | `namzu/turns/undo-status`, `namzu/turns/undo-preview`, `namzu/turns/undo` | see [Turn undo](turn-undo.md#acp-methods) | per-reply file undo, used by [Undoing a reply](#undoing-a-reply) |
 | `namzu/session/context` | `sessionId`, optional `detail` (`summary` or `full`) | where the conversation's context window goes: the [context panel](#context-panel)'s answer, or `null` before the engine has reported a window. Optional group `contextPanel` |

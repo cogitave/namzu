@@ -612,6 +612,8 @@ type CoreSessionEvent =
 	  }
 	| {
 			type: 'tool_completed'
+			/** Bounded references to images in the committed tool message. */
+			attachments?: readonly import('../../tools/tool-images.js').ToolImageReference[]
 			/** Bounded result view; omitted when output was overridden or truncated. */
 			presentation?: ToolResultView
 			/**

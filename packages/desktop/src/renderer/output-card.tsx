@@ -177,9 +177,31 @@ function CardActions({ card, ctx }: { card: OutputCard; ctx: OutputCardsContextV
 }
 
 /** Puts a picture on the clipboard from the `data:` URL the host read it as. */
-async function copyImageDataUrl(dataUrl: string): Promise<void> {
-	const blob = await (await fetch(dataUrl)).blob()
-	await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })])
+export async function copyImageDataUrl(dataUrl: string): Promise<void> {
+	const source = dataUrlBlob(dataUrl)
+	const png = source.type === 'image/png' ? source : await imageAsPng(source)
+	await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
+}
+
+/** Decoded in place: the page's connect policy does not allow fetching a `data:` address. */
+function dataUrlBlob(dataUrl: string): Blob {
+	const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl)
+	if (!match) throw new Error('Could not copy image')
+	const bytes = Uint8Array.from(atob(match[2] ?? ''), (char) => char.charCodeAt(0))
+	return new Blob([bytes], { type: match[1] ?? '' })
+}
+
+async function imageAsPng(source: Blob): Promise<Blob> {
+	const bitmap = await createImageBitmap(source)
+	try {
+		const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+		const context = canvas.getContext('2d')
+		if (!context) throw new Error('Could not copy image')
+		context.drawImage(bitmap, 0, 0)
+		return await canvas.convertToBlob({ type: 'image/png' })
+	} finally {
+		bitmap.close()
+	}
 }
 
 /** The picture of a generated image card, read through the host like a copy; nothing while it loads or when it is too large to show. */

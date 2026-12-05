@@ -184,6 +184,7 @@ export type ToolFacts =
 	  }
 	| {
 			readonly kind: 'search'
+			readonly sample?: readonly SearchMatch[]
 			readonly pattern: string
 			readonly path?: string
 			readonly matches?: number
@@ -197,6 +198,7 @@ export type ToolFacts =
 	  }
 	| {
 			readonly kind: 'list'
+			readonly sample?: readonly SearchMatch[]
 			readonly pattern: string
 			readonly path?: string
 			readonly count?: number
@@ -292,4 +294,11 @@ export type ToolResultView = ToolCallView
 export interface ToolPresentation<TInput = unknown> {
 	presentCall?(input: TInput): ToolCallView | undefined
 	presentResult?(input: TInput, result: ToolResult): ToolResultView | undefined
+}
+
+/** A project-relative file and, for content matches, its location and preview. */
+export interface SearchMatch {
+	readonly path: string
+	readonly line?: number
+	readonly text?: string
 }
