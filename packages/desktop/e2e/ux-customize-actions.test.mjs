@@ -1,5 +1,5 @@
 // The Customize page's actions against the real Electron app and the real CLI host: Upload skill,
-// Create a skill, Remove skill and Add custom connector.
+// Create, Copy, Edit and Remove skill, and Add custom connector.
 // Pictures go to $NAMZU_UX_OUT (default research/ux-customize-actions/), at 1440x960 and 900x900, in both themes.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test e2e/ux-customize-actions.test.mjs
 import assert from "node:assert/strict";
@@ -124,7 +124,7 @@ function fixtures() {
 	return { dir, picks: [md, folder] };
 }
 
-test("Customize actions: upload, create, remove a skill and add a custom connector", { timeout: 480000 }, async () => {
+test("Customize actions: upload, create, copy, edit and remove a skill and add a custom connector", { timeout: 480000 }, async () => {
 	const { picks } = fixtures();
 	const world = await createWorld({
 		env: { NAMZU_E2E_SKILL_PICK: JSON.stringify(picks) },
@@ -195,6 +195,53 @@ test("Customize actions: upload, create, remove a skill and add a custom connect
 		assert.match(readFileSync(made, "utf8"), /Summarize my recent work/);
 		await page(w).getByRole("button", { name: "Your skills" }).click();
 		await expect(page(w).getByRole("button", { name: "Open weekly-status-report" })).toBeVisible({ timeout: T });
+
+		// Copy from the row, then edit the copy from its detail view.
+		const original = readFileSync(made, "utf8");
+		await page(w).getByRole("button", { name: "Actions for weekly-status-report" }).click();
+		await w.page.getByRole("menuitem", { name: "Copy", exact: true }).click();
+		const copy = w.page.getByRole("dialog", { name: "Copy skill" });
+		await copy.getByLabel("New skill name").fill("weekly-status-copy");
+		await copy.getByRole("button", { name: "Copy", exact: true }).click();
+		await expect(page(w).getByRole("heading", { name: "weekly-status-copy" })).toBeVisible({ timeout: T });
+		await page(w).getByRole("button", { name: "Actions for weekly-status-copy" }).click();
+		await w.page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+		const edit = w.page.getByRole("dialog", { name: "Edit skill" });
+		const markdown = edit.getByLabel("SKILL.md");
+		await expect(markdown).toHaveValue(/Summarize my recent work/);
+		const translated = (await markdown.inputValue()).replace(
+			"Write the weekly status report from recent work.",
+			"Haftalık özet 🌿 東京",
+		);
+		await markdown.fill(translated);
+		await edit.getByRole("button", { name: "Save", exact: true }).click();
+		await expect(edit).toHaveCount(0);
+		assert.equal(readFileSync(made, "utf8"), original);
+		assert.equal(readFileSync(join(w.home, "skills", "weekly-status-copy", "SKILL.md"), "utf8"), translated);
+		await page(w).getByRole("button", { name: "Your skills" }).click();
+
+		// CSS positions the columns by their rendered widths, including fallback glyphs.
+		const copied = page(w).locator(".customize-row").filter({ hasText: "Haftalık özet 🌿 東京" });
+		const source = page(w).locator(".customize-row").filter({ hasText: "weekly-status-report" });
+		for (const { width, height } of SIZES) {
+			await resize(w, width, height);
+			await w.page.waitForFunction((expected) => window.innerWidth === expected, width);
+			await expect(copied).toBeVisible();
+			for (const column of [".customize-row-copy", ".customize-row-time", ".customize-more"]) {
+				const copyColumn = await copied.locator(column).boundingBox();
+				const sourceColumn = await source.locator(column).boundingBox();
+				assert.ok(Math.abs(copyColumn.x - sourceColumn.x) <= 1, `${column} aligns at ${width}px`);
+			}
+			await copied.getByRole("button", { name: "Actions for weekly-status-copy" }).click();
+			const menu = w.page.getByRole("menu", { name: "Actions for weekly-status-copy" });
+			const items = menu.getByRole("menuitem");
+			await expect(items).toHaveCount(4);
+			const labels = await items.evaluateAll((items) =>
+				items.map((item) => item.querySelector("span").getBoundingClientRect().x),
+			);
+			assert.ok(Math.max(...labels) - Math.min(...labels) <= 1, `menu labels align at ${width}px`);
+			await w.page.keyboard.press("Escape");
+		}
 
 		// Remove a skill of your own through the confirm; the copy stays in the backups.
 		await page(w).getByRole("button", { name: "Actions for trip-helper" }).click();

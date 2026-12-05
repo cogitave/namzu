@@ -38,6 +38,8 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 	],
 	skillsList: ['namzu/skills/list'],
 	skillsCatalog: ['namzu/skills/catalog', 'namzu/skills/files', 'namzu/skills/read_file'],
+	/** Read, edit and copy a custom skill. */
+	skillsChange: ['namzu/skills/change'],
 	/** The Customize page adds, makes and removes skills: stage a file, install it, create, remove. */
 	skillsManage: [
 		'namzu/skills/stage',

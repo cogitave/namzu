@@ -1892,6 +1892,9 @@ function register(): void {
 	handle('createSkill', (change: unknown, projectId?: string) =>
 		operator.createSkill(change, projectId),
 	)
+	handle('changeSkill', (change: unknown, projectId?: string) =>
+		operator.changeSkill(change, projectId),
+	)
 	handle('removeSkill', (name: unknown, tier: unknown, projectId?: string) =>
 		operator.removeSkill(name, tier, projectId),
 	)

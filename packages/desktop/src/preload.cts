@@ -160,6 +160,7 @@ const api: DesktopApi = {
 	stageSkills: (paths, projectId) => invoke('stageSkills', paths, projectId),
 	installSkills: (change, projectId) => invoke('installSkills', change, projectId),
 	createSkill: (change, projectId) => invoke('createSkill', change, projectId),
+	changeSkill: (change, projectId) => invoke('changeSkill', change, projectId),
 	removeSkill: (name, tier, projectId) => invoke('removeSkill', name, tier, projectId),
 	choosePluginFile: () => invoke('choosePluginFile'),
 	choosePluginFolder: () => invoke('choosePluginFolder'),

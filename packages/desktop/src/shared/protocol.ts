@@ -43,6 +43,8 @@ import type {
 	PluginUpdateCheckView,
 	PluginUpdateView,
 	SkillCatalogView,
+	SkillChange,
+	SkillChangeView,
 	SkillCreateView,
 	SkillFileTextView,
 	SkillFilesView,
@@ -1272,6 +1274,7 @@ export interface DesktopApi {
 		},
 		projectId?: string,
 	): Promise<SkillCreateView | null>
+	changeSkill?(change: SkillChange, projectId?: string): Promise<SkillChangeView | null>
 	/** Moves a skill the person added into the backups folder. */
 	removeSkill?(name: string, tier: SkillScope, projectId?: string): Promise<SkillRemoveView | null>
 	/** The file dialog for a plugin archive (.zip, .plugin); what was chosen, registered for staging. Empty when cancelled. */

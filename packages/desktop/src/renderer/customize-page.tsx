@@ -10,7 +10,12 @@ import {
 import { stateFor } from './config-settings-model.js'
 import { ConfirmRemovalDialog } from './confirm-removal-dialog.js'
 import { removeBody, removeTitle } from './customize-actions-model.js'
-import { AddConnectorDialog, CreateSkillDialog, UploadSkillPage } from './customize-actions.js'
+import {
+	AddConnectorDialog,
+	ChangeSkillDialog,
+	CreateSkillDialog,
+	UploadSkillPage,
+} from './customize-actions.js'
 import { ConnectorsTable } from './customize-connectors.js'
 import {
 	type CustomizeTab,
@@ -50,6 +55,7 @@ import { FolderPlusIcon, MonitorIcon, PencilIcon, PlusIcon, UploadIcon } from '.
 import { notify } from './notify.js'
 import { plainErrorText } from './plain-error.js'
 import { NEW_PLUGIN_EVENT, PLUGINS_CHANGED_EVENT } from './plugin-create.js'
+import { SKILLS_CHANGED_EVENT } from './skill-create.js'
 import { foldedIncludes } from './text-fold.js'
 import { useConfigSettings } from './use-config-settings.js'
 import { useCustomizeSkills, useSkillFiles } from './use-customize-skills.js'
@@ -115,6 +121,7 @@ export function CustomizePage({
 		| 'connector'
 		| 'marketplace'
 		| { remove: SkillRowModel }
+		| { change: { name: string; tier: 'user' | 'project'; action: 'edit' | 'copy' } }
 		| { removePlugin: ComposerPlugin }
 		| { removeMarketplace: string }
 		| { turnOff: ComposerPlugin }
@@ -234,6 +241,14 @@ export function CustomizePage({
 	const searchLabel = `Search ${tab}`
 	// An engine that cannot stage or make skills hides the entries it cannot serve.
 	const canManage = Boolean(rows) && !skills.basic && skills.canManage && Boolean(api.stageSkills)
+	const changeSkill = api.changeSkill
+	const onChangeSkill =
+		skills.canChange && changeSkill
+			? (row: SkillRowModel, action: 'edit' | 'copy') => {
+					if (row.tier === 'user' || row.tier === 'project')
+						openDialog({ change: { action, name: row.name, tier: row.tier } })
+				}
+			: undefined
 	const skillEntries: MenuEntry[] = [
 		...(canManage
 			? [
@@ -301,6 +316,7 @@ export function CustomizePage({
 					onToggle={(on) => void toggleSkill(skill, on)}
 					onTry={() => onTryInChat(skill.name)}
 					onRemove={canManage ? (row) => openDialog({ remove: row }) : undefined}
+					onChange={onChangeSkill}
 					switchDisabled={
 						skill.plugin
 							? `Follows the ${skill.plugin} plugin; turn the plugin off or on.`
@@ -363,6 +379,22 @@ export function CustomizePage({
 						setDialog(undefined)
 						setPendingSelect(name)
 						skills.reload()
+					}}
+				/>
+			)}
+			{typeof dialog === 'object' && 'change' in dialog && changeSkill && (
+				<ChangeSkillDialog
+					key={`${projectId ?? ''}:${dialog.change.tier}:${dialog.change.name}:${dialog.change.action}`}
+					target={dialog.change}
+					changeSkill={changeSkill}
+					projectId={projectId}
+					returnFocus={returnFocus}
+					onClose={() => setDialog(undefined)}
+					onSaved={(name) => {
+						setDialog(undefined)
+						setSkillTab('overview')
+						setPendingSelect(name)
+						window.dispatchEvent(new Event(SKILLS_CHANGED_EVENT))
 					}}
 				/>
 			)}
@@ -541,6 +573,7 @@ export function CustomizePage({
 											}}
 											onToggle={(row, on) => void toggleSkill(row, on)}
 											onRemove={canManage ? (row) => openDialog({ remove: row }) : undefined}
+											onChange={onChangeSkill}
 										/>
 									)}
 									{rows && groups.length === 0 && (
