@@ -282,6 +282,9 @@ export async function uninstallCommand(
 		})
 		return EXIT_USAGE
 	}
+	const waitMs = has(args, 'interrupt-runs')
+		? undefined
+		: (parseMs('--wait', flag(args, 'wait')) ?? 10 * 60_000)
 	const paths = pathsFor(args)
 	const manifest = readManifest(paths)
 	const endpoint = readEndpoint(paths.endpoint)
@@ -289,8 +292,7 @@ export async function uninstallCommand(
 	if (endpoint) await callEndpoint(endpoint, 'stop')
 	if (manifest)
 		await stopService({ paths, run: runCommand, env: process.env, version: CLI_VERSION }, manifest)
-	if (!has(args, 'interrupt-runs')) {
-		const waitMs = parseMs('--wait', flag(args, 'wait')) ?? 10 * 60_000
+	if (waitMs !== undefined) {
 		const deadline = Date.now() + waitMs
 		while (runsInFlight(paths) > 0 && Date.now() < deadline) {
 			ctx.formatter.info(`waiting for ${runsInFlight(paths)} run(s) in progress to finish…`)
@@ -712,6 +714,7 @@ export async function moveCommand(
 		})
 		return EXIT_USAGE
 	}
+	const waitMs = has(args, 'dry-run') ? 0 : (parseMs('--wait', flag(args, 'wait')) ?? 0)
 	const index = readServiceIndexChecked()
 	const entry = matchService(index.services, named)
 	if (!entry) {
@@ -816,7 +819,6 @@ export async function moveCommand(
 	const endpoint = readEndpoint(paths.endpoint)
 	if (endpoint) await callEndpoint(endpoint, 'stop')
 	await stopService(context, manifest)
-	const waitMs = parseMs('--wait', flag(args, 'wait')) ?? 0
 	const deadline = Date.now() + waitMs
 	while (runsInFlight(paths) > 0 && Date.now() < deadline) {
 		ctx.formatter.info(`waiting for ${runsInFlight(paths)} run(s) in progress to finish…`)

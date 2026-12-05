@@ -7,6 +7,9 @@
 import { resolve } from 'node:path'
 import { resolveNamzuHome } from '../../integrations/state/home.js'
 import { type SchedulePaths, schedulePaths } from '../paths.js'
+import { visibleScheduleSource } from '../visible-source.js'
+
+export class ScheduleUsageError extends Error {}
 
 export interface ParsedArgs {
 	readonly positionals: string[]
@@ -70,7 +73,10 @@ export function pathsFor(args: ParsedArgs): SchedulePaths {
 export function parseMs(label: string, text: string | undefined): number | undefined {
 	if (text === undefined) return undefined
 	const match = /^(\d+)(ms|s|m|h|d)?$/.exec(text.trim())
-	if (!match) throw new Error(`${label}: "${text}" is not a duration (write 90s, 30m, 2h, 1d)`)
+	if (!match)
+		throw new ScheduleUsageError(
+			`${label}: ${visibleScheduleSource(JSON.stringify(text)).text} is not a duration (write 90s, 30m, 2h, 1d)`,
+		)
 	const n = Number(match[1])
 	const unit = match[2] ?? 'ms'
 	const scale: Record<string, number> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }
@@ -81,7 +87,9 @@ export function parseCount(label: string, text: string | undefined): number | un
 	if (text === undefined) return undefined
 	const n = Number(text.replaceAll('_', ''))
 	if (!Number.isSafeInteger(n) || n < 0)
-		throw new Error(`${label}: "${text}" is not a whole number`)
+		throw new ScheduleUsageError(
+			`${label}: ${visibleScheduleSource(JSON.stringify(text)).text} is not a whole number`,
+		)
 	return n
 }
 

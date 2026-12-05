@@ -5,10 +5,11 @@
  */
 
 import { EXIT_USAGE } from '../exit-codes.js'
+import { ScheduleUsageError } from '../schedule/commands/args.js'
 import { applyTarget } from '../schedule/service/target.js'
 import { withTerminationHandling } from '../termination.js'
 import { SCHEDULE_ACTIONS } from './actions/schedule.js'
-import type { CommandDef } from './types.js'
+import type { CommandDef, CommandHandlerArgs } from './types.js'
 
 export const SCHEDULE_HELP = [
 	'Usage: namzu schedule <command> [options]',
@@ -119,13 +120,8 @@ const RENAMED: Readonly<Record<string, string>> = {
 	logs: 'namzu schedule service logs',
 }
 
-export const scheduleCommand: CommandDef = {
-	name: 'schedule',
-	description: 'Scheduled jobs that run while namzu is closed, and the service that runs them',
-	passThrough: true,
-	help: SCHEDULE_HELP,
-	actions: SCHEDULE_ACTIONS,
-	handler: withTerminationHandling(async ({ ctx, rawArgs }, termination) => {
+const dispatchSchedule = withTerminationHandling<CommandHandlerArgs>(
+	async ({ ctx, rawArgs }, termination) => {
 		const [verb, ...rest] = rawArgs
 		const add = () => import('../schedule/commands/add.js')
 		const list = () => import('../schedule/commands/list.js')
@@ -309,5 +305,22 @@ export const scheduleCommand: CommandDef = {
 				return EXIT_USAGE
 			}
 		}
-	}),
+	},
+)
+
+export const scheduleCommand: CommandDef = {
+	name: 'schedule',
+	description: 'Scheduled jobs that run while namzu is closed, and the service that runs them',
+	passThrough: true,
+	help: SCHEDULE_HELP,
+	actions: SCHEDULE_ACTIONS,
+	async handler(args) {
+		try {
+			return await dispatchSchedule(args)
+		} catch (error) {
+			if (!(error instanceof ScheduleUsageError)) throw error
+			args.ctx.formatter.error({ message: error.message })
+			return EXIT_USAGE
+		}
+	},
 }

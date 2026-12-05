@@ -59,6 +59,7 @@ import { folderMcpServers } from '../watch/connector.js'
 import { describeServer, serverSpecDigest } from '../watch/server.js'
 import {
 	type ParsedArgs,
+	ScheduleUsageError,
 	flag,
 	has,
 	interactive,
@@ -917,6 +918,7 @@ export async function addCommand(ctx: CommandContext, argv: readonly string[]): 
 		}
 		return EXIT_OK
 	} catch (error) {
+		if (error instanceof ScheduleUsageError) throw error
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
@@ -1074,6 +1076,7 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 		})
 		return EXIT_OK
 	} catch (error) {
+		if (error instanceof ScheduleUsageError) throw error
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
