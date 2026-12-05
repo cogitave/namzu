@@ -13,6 +13,8 @@
  * - `namzu/browser/pane/open` `{ sessionId, rules? }` returns `{ tabId, targetInfo }`: the
  *   conversation's agent tab, opened or found. `rules` is the site rule set (`allow`/`deny` host
  *   patterns) the application enforces under the engine's own.
+ * - `namzu/browser/pane/new-tab` `{ sessionId, tabId?, url? }` opens an additional agent tab
+ *   when the app advertised `namzu/browser-pane/new-tab`.
  * - `namzu/browser/pane/cdp` `{ sessionId, tabId, method, params?, cdpSessionId? }` returns the
  *   protocol result, or an error whose message is plain words.
  * - `namzu/browser/pane/close` `{ sessionId, tabId? }`: close one tab a page opened. With
@@ -33,9 +35,11 @@ import type { BrowserSitesConfig } from '../permissions/browser-sites.js'
 
 /** What the application names in `initialize` when it can host the agent's browser. */
 export const BROWSER_PANE_CAPABILITY = 'namzu/browser-pane'
+export const BROWSER_PANE_NEW_TAB_CAPABILITY = 'namzu/browser-pane/new-tab'
 
 export const BROWSER_PANE_METHODS = {
 	open: 'namzu/browser/pane/open',
+	newTab: 'namzu/browser/pane/new-tab',
 	cdp: 'namzu/browser/pane/cdp',
 	close: 'namzu/browser/pane/close',
 	event: 'namzu/browser/pane/event',
@@ -98,7 +102,8 @@ export function createAcpPaneLink(connection: PaneConnection): AcpPaneLink {
 		private readonly added = new Set<(tab: PaneTabRef) => void>()
 		private readonly gone = new Set<(tabId: string) => void>()
 		private readonly closes = new Set<(reason?: string) => void>()
-		private opened: Promise<readonly PaneTabRef[]> | undefined
+		private opened: Promise<void> | undefined
+		readonly openTab?: NonNullable<PaneChannel['openTab']>
 		private primary: string | undefined
 		private readonly tabs = new Set<string>()
 		private holder: PaneControl = 'agent'
@@ -107,7 +112,21 @@ export function createAcpPaneLink(connection: PaneConnection): AcpPaneLink {
 		constructor(
 			readonly sessionId: string,
 			private readonly rules: PaneRules | undefined,
-		) {}
+		) {
+			if (connection.offers(BROWSER_PANE_NEW_TAB_CAPABILITY)) {
+				this.openTab = async (url) => {
+					await this.listTabs()
+					const reply = await this.ask(BROWSER_PANE_METHODS.newTab, {
+						...(this.primary ? { tabId: this.primary } : {}),
+						...(url !== undefined ? { url } : {}),
+					})
+					const tabId = text(object(reply)?.tabId)
+					if (!tabId) throw new Error('The Browser pane did not name the new tab.')
+					this.tabs.add(tabId)
+					return { tabId }
+				}
+			}
+		}
 
 		control(): PaneControl {
 			return this.holder
@@ -119,23 +138,38 @@ export function createAcpPaneLink(connection: PaneConnection): AcpPaneLink {
 			// Registered on first use: a host built and never started asks nothing, and is never
 			// delivered to or kept in the set.
 			channels.add(this)
-			return connection.ask(method, { sessionId: this.sessionId, ...params })
+			return connection
+				.ask(method, { sessionId: this.sessionId, ...params })
+				.catch((error: unknown) => {
+					const code = text(object(object(error)?.data)?.code)
+					if (!code || !(error instanceof Error)) throw error
+					throw Object.assign(new Error(`${error.message} (${code})`, { cause: error }), {
+						data: { code },
+					})
+				})
 		}
 
-		listTabs(): Promise<readonly PaneTabRef[]> {
+		async listTabs(): Promise<readonly PaneTabRef[]> {
+			if (this.done || closed !== undefined) throw new Error('The Browser pane is not connected.')
 			// The tab opens once; a later list is the tabs known now, in the order they were seen.
 			// Rules are always said when the channel has a set, an empty one included, so an open
 			// replaces the stricter rules an earlier engine left on the app's side.
 			this.opened ??= this.ask(BROWSER_PANE_METHODS.open, {
 				...(this.rules !== undefined ? { rules: this.rules } : {}),
-			}).then((reply) => {
-				const tabId = text(object(reply)?.tabId)
-				if (!tabId) throw new Error('The Browser pane did not name the tab it opened.')
-				this.primary = tabId
-				this.tabs.add(tabId)
-				return [{ tabId }]
 			})
-			return this.opened.then(() => [...this.tabs].map((tabId) => ({ tabId })))
+				.then((reply) => {
+					const tabId = text(object(reply)?.tabId)
+					if (!tabId) throw new Error('The Browser pane did not name the tab it opened.')
+					this.primary = tabId
+					this.tabs.add(tabId)
+				})
+				.catch((error: unknown) => {
+					this.opened = undefined
+					throw error
+				})
+			await this.opened
+			if (this.done || closed !== undefined) throw new Error('The Browser pane is not connected.')
+			return [...this.tabs].map((tabId) => ({ tabId }))
 		}
 
 		async cdp(
@@ -176,7 +210,7 @@ export function createAcpPaneLink(connection: PaneConnection): AcpPaneLink {
 		}
 
 		// The first tab stays: it is the one the conversation always has, and the host has nowhere
-		// to go if it is closed. A tab a page opened can be closed.
+		// to go if it is closed. An additional agent tab can be closed.
 		async closeTab(tabId: string): Promise<void> {
 			if (tabId === this.primary)
 				throw new Error(
@@ -188,7 +222,7 @@ export function createAcpPaneLink(connection: PaneConnection): AcpPaneLink {
 
 		async close(): Promise<void> {
 			if (this.done) return
-			const wasOpen = this.opened !== undefined && closed === undefined
+			const wasOpen = (this.opened !== undefined || this.tabs.size > 0) && closed === undefined
 			this.done = true
 			channels.delete(this)
 			// This lets go of the conversation's tabs; it does not close them. The person may be
@@ -233,6 +267,13 @@ export function createAcpPaneLink(connection: PaneConnection): AcpPaneLink {
 					for (const listener of [...this.added]) listener({ tabId })
 					return
 				case 'tab-closed':
+					if (tabId === this.primary) {
+						this.primary = undefined
+						this.opened = undefined
+						this.holder = 'agent'
+					}
+					this.forget(tabId)
+					return
 				case 'detached':
 					this.forget(tabId)
 			}

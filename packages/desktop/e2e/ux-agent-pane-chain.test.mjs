@@ -546,3 +546,131 @@ chain(
 		await expect(card(w)).toHaveCount(0, { timeout: T });
 	},
 );
+
+/** Hold the first open in the relay until the flow is ready to release its typed failure. */
+async function failFirstPaneOpen(world) {
+	await world.app.evaluate(async () => {
+		const relay = globalThis.__namzuAgentPane;
+		const open = relay.open.bind(relay);
+		const RelayError = await open({ conversationId: "" }).catch((error) => error.constructor);
+		globalThis.__paneOpenCalls = 0;
+		const entered = Promise.withResolvers();
+		globalThis.__paneOpenEntered = entered.promise;
+		relay.open = async (...args) => {
+			if (++globalThis.__paneOpenCalls !== 1) return open(...args);
+			await new Promise((resolve) => {
+				globalThis.__releasePaneOpen = resolve;
+				entered.resolve();
+			});
+			throw new RelayError("no-window", "Test Browser pane has no window.");
+		};
+	});
+}
+
+async function releaseFailedOpen(world) {
+	await world.app.evaluate(async () => {
+		await globalThis.__paneOpenEntered;
+		globalThis.__releasePaneOpen();
+	});
+}
+
+chain(
+	"one failed pane open can be retried on the next browser call",
+	(fixture) => ({
+		env: { NAMZU_E2E_AGENT_PANE: "1", NAMZU_NETWORK: "off" },
+		// An unavailable window engine makes the first browser call report the pane error.
+		seed: (w) => {
+			writeFileSync(join(w.project, "namzu.config.json"), JSON.stringify({
+				sandbox: { enabled: false },
+				browser: { engine: "windows" },
+			}));
+		},
+		rules: [{
+			match: /retry the pane/,
+			steps: [
+				SEARCH,
+				{ tool: "browser", args: { action: "navigate", url: fixture.base } },
+				{ tool: "browser", args: { action: "navigate", url: fixture.base }, hold: "retry" },
+				{ text: "The pane recovered." },
+			],
+		}],
+	}),
+	async (w) => {
+		await failFirstPaneOpen(w);
+		await send(w, "retry the pane");
+		await accept(w);
+		await releaseFailedOpen(w);
+		await expect.poll(() => w.model.requests.map(requestText).join("\n"), { timeout: T })
+			.toMatch(/no-window/);
+		w.model.release("retry");
+		await expect(w.page.getByText("The pane recovered.", { exact: true })).toBeVisible({ timeout: T });
+		assert.equal(await w.app.evaluate(() => globalThis.__paneOpenCalls), 2);
+		assert.equal((await paneTabs(w, await conversationId(w))).filter((tab) => tab.owner === "agent").length, 1);
+	},
+);
+
+chain(
+	"the model can create, select, navigate and close a second agent tab",
+	(fixture) => ({
+		env: { NAMZU_E2E_AGENT_PANE: "1", NAMZU_NETWORK: "off" },
+		rules: [{
+			match: /exercise the second pane tab/,
+			steps: [
+				SEARCH,
+				{ tool: "browser", args: { action: "navigate", url: fixture.base } },
+				{ tool: "browser", args: { action: "tabs", op: "new", url: `${fixture.base}/welcome` } },
+				{ tool: "browser", args: { action: "tabs", op: "select", tab: "t2" }, hold: "select" },
+				{ tool: "browser", args: { action: "navigate", url: `${fixture.base}/second` } },
+				{ tool: "browser", args: { action: "tabs", op: "close", tab: "t2" }, hold: "person-close" },
+				{ tool: "browser", args: { action: "tabs", op: "close", tab: "t2" }, hold: "agent-close" },
+				{ text: "The second tab is closed." },
+			],
+		}],
+	}),
+	async (w, fixture) => {
+		await send(w, "exercise the second pane tab");
+		await accept(w);
+		await expect(w.page.locator(".pane-tabs .agent-mark")).toHaveCount(2, { timeout: T });
+		const id = await conversationId(w);
+		w.model.release("select");
+		await expect.poll(async () => (await paneTabs(w, id)).at(-1)?.address, { timeout: T })
+			.toBe(`${fixture.base}/second`);
+		const second = (await paneTabs(w, id)).at(-1);
+		await w.page.evaluate(([c, tabId]) =>
+			window.namzu.browserPane(c, { kind: "takeover", tabId }), [id, second.id]);
+		w.model.release("person-close");
+		await expect.poll(() => w.model.requests.map(requestText).join("\n"), { timeout: T })
+			.toMatch(/human-in-control/);
+		assert.equal((await paneTabs(w, id)).length, 2);
+		await w.page.evaluate(([c, tabId]) =>
+			window.namzu.browserPane(c, { kind: "handback", tabId }), [id, second.id]);
+		w.model.release("agent-close");
+		await expect(w.page.getByText("The second tab is closed.", { exact: true })).toBeVisible({ timeout: T });
+		assert.equal((await paneTabs(w, id)).length, 1);
+	},
+);
+
+chain(
+	"a pane fallback gives the model a note and Desktop a typed notice",
+	(fixture) => ({
+		env: { ...browsers, NAMZU_E2E_AGENT_PANE: "1", NAMZU_NETWORK: "off" },
+		rules: [{
+			match: /show the pane fallback/,
+			steps: [
+				SEARCH,
+				{ tool: "browser", args: { action: "navigate", url: fixture.base } },
+				{ text: "I opened the page." },
+			],
+		}],
+	}),
+	async (w) => {
+		await failFirstPaneOpen(w);
+		await send(w, "show the pane fallback");
+		await accept(w);
+		await releaseFailedOpen(w);
+		await expect(w.page.locator('[data-pane-fallback="no-window"]'))
+			.toHaveText("The Browser pane couldn’t open. Namzu opened its own browser.", { timeout: T });
+		await expect(w.page.getByText("I opened the page.", { exact: true })).toBeVisible({ timeout: T });
+		assert.match(w.model.requests.map(requestText).join("\n"), /so Namzu opened its own browser/);
+	},
+);

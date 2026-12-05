@@ -680,6 +680,13 @@ export class BrowserPaneHost {
 			: { ok: false, reason: 'tab-cap' }
 	}
 
+	/** Creates another agent tab under the same conversation's rules and cap. */
+	newAgentTab(sessionId: string, address?: string): AgentTabHandle | undefined {
+		if (this.disposed) return undefined
+		const tab = this.createAgent(sessionId, address)
+		return tab ? this.handleOf(tab) : undefined
+	}
+
 	closeAgentTab(sessionId: string, tabId: string): void {
 		if (this.agentTab(sessionId, tabId)) this.closeTab(sessionId, tabId)
 	}

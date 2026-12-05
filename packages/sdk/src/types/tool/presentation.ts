@@ -62,7 +62,12 @@ export type ToolCallView =
 			readonly after: string
 	  }
 	/** A command and what it printed. */
-	| { readonly kind: 'terminal'; readonly command?: string; readonly output: string }
+	| {
+			readonly kind: 'terminal'
+			readonly command?: string
+			readonly output: string
+			readonly paneFallback?: { readonly reason: string }
+	  }
 
 /**
  * A bounded window onto a block of text: the first lines, the last lines, and

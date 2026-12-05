@@ -35,6 +35,7 @@ import type {
 
 import { closeBrowserLocalPages } from '@namzu/sdk'
 
+import { cliLogger } from '../logging.js'
 import type { BrowserSitesConfig } from '../permissions/browser-sites.js'
 
 /** `@namzu/browser` profile names, restated so this file needs no runtime import to check one. */
@@ -142,7 +143,16 @@ export function createBrowserControl(
 			paneProvider && profile === (options.profile ?? 'default') ? options.pane?.() : undefined
 		const pane = channel && paneProvider ? paneProvider(channel) : undefined
 		return new Host({
-			...(pane ? { preferredProvider: pane } : {}),
+			...(pane
+				? {
+						preferredProvider: pane,
+						onPaneFallback: ({ stage, category }) =>
+							cliLogger().warn('Browser pane fallback', {
+								'namzu.browser.stage': stage,
+								'namzu.browser.category': category,
+							}),
+					}
+				: {}),
 			profile,
 			mode: options.mode ?? 'interactive',
 			sites,
