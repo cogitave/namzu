@@ -108,6 +108,7 @@ export function publicFacts(value: unknown): ToolFacts | undefined {
 				matches: count(value.matches),
 				filesMatched: count(value.filesMatched),
 				filesSearched: count(value.filesSearched),
+				sample: publicSample(value.sample),
 				truncated: flag(value.truncated),
 			})
 		}
@@ -119,6 +120,7 @@ export function publicFacts(value: unknown): ToolFacts | undefined {
 				pattern,
 				path: text(value.path),
 				count: count(value.count),
+				sample: publicSample(value.sample),
 				truncated: flag(value.truncated),
 			})
 		}
@@ -182,4 +184,24 @@ export function publicFacts(value: unknown): ToolFacts | undefined {
 		default:
 			return undefined
 	}
+}
+
+function publicSample(value: unknown) {
+	if (!Array.isArray(value)) return undefined
+	const entries = value.slice(0, 20).flatMap((entry) => {
+		if (!entry || typeof entry.path !== 'string' || entry.path.length > 960) return []
+		const line = count(entry.line)
+		return [
+			{
+				path: entry.path,
+				...(line ? { line } : {}),
+				...(typeof entry.text === 'string'
+					? {
+							text: Array.from(entry.text.slice(0, 320)).slice(0, 160).join(''),
+						}
+					: {}),
+			},
+		]
+	})
+	return entries.length ? entries : undefined
 }

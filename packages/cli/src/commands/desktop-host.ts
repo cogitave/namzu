@@ -11,9 +11,11 @@ import {
 	type ToolCallView,
 	type ToolFacts,
 	admitToolFacts,
+	admitToolImageReferences,
 	asSessionId,
 	createSessionTextEvidenceSource,
 	isEntityId,
+	toolImageAt,
 } from '@namzu/sdk'
 import { checkSetting, readSettings, writeSetting } from '../config/desktop-settings.js'
 import { loadConfig } from '../config/load.js'
@@ -454,6 +456,7 @@ interface HistoryToolView {
 	status: 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'skipped'
 	presentation?: ToolCallView
 	facts?: ToolFacts
+	attachments?: Extract<SessionRecord, { type: 'tool_completed' }>['attachments']
 	durationMs?: number
 	detailUnavailable?: true
 	hosted?: true
@@ -886,6 +889,9 @@ function historyWork(
 			status,
 			...(presentation ? { presentation } : { detailUnavailable: true as const }),
 			...(facts ? { facts } : {}),
+			...(latest.type === 'tool_completed' && !latest.skipped && latest.toolName !== 'computer_use'
+				? { attachments: admitToolImageReferences(latest.attachments) }
+				: {}),
 			...(latest.type === 'tool_completed' && latest.toolName === 'bash' && latest.outputTruncated
 				? { outputClipped: true as const }
 				: {}),
@@ -1757,6 +1763,40 @@ export function createDesktopHostExtensions(
 				if (!isTrusted(cwd)) throw new Error('Trust this folder before opening its conversations.')
 				await unarchiveConversation(state, id)
 				return (await conversationRows(state, [await readRecentConversation(state, id)]))[0]
+			})
+		},
+		'namzu/tools/image': async (params: Record<string, unknown>) => {
+			if (Object.keys(params).some((key) => !['sessionId', 'toolCallId', 'index'].includes(key)))
+				throw new Error('Invalid image parameters.')
+			const toolCallId = text(params, 'toolCallId')
+			const { index } = params
+			if (
+				/[\p{Cc}]/u.test(toolCallId) ||
+				typeof index !== 'number' ||
+				!Number.isSafeInteger(index) ||
+				index < 0
+			)
+				throw new Error('Invalid tool image.')
+			return withReadScope(async (state) => {
+				const id = asSessionId(await ownedSessionIn(params, state))
+				const { records, messages } = await loadConversationSnapshot(state, id)
+				const tool = records.filter(
+					(record) => record.type === 'tool_completed' && record.toolUseId === toolCallId,
+				)
+				const completion = tool.length === 1 ? tool[0] : undefined
+				const ref =
+					completion?.type === 'tool_completed' && !completion.skipped
+						? admitToolImageReferences(completion.attachments)?.find((ref) => ref.index === index)
+						: undefined
+				const results = messages.filter(
+					(message) => message.role === 'tool' && message.toolCallId === toolCallId,
+				)
+				const result = results.length === 1 ? results[0] : undefined
+				const image =
+					result?.role === 'tool' && ref ? toolImageAt(result.content, index) : undefined
+				if (!image || image.mediaType !== ref?.mediaType || image.size !== ref.size)
+					throw new Error('This tool image is unavailable.')
+				return { mediaType: image.mediaType, data: image.data }
 			})
 		},
 		'namzu/tools/output': async (params: Record<string, unknown>) => {

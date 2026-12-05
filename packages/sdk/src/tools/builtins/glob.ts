@@ -6,6 +6,7 @@ import type { SandboxWalkFilesOptions, SandboxWalkSummary } from '../../types/sa
 import { defineTool } from '../defineTool.js'
 import { resolveWithin, resolveWithinAny, resolveWithinAnyReal, toolRoots } from '../paths.js'
 import { refuseSandboxHomePath, relativePosix, resolveWithinPosix } from '../posix-path.js'
+import { searchSample } from '../search-sample.js'
 import {
 	SEARCH_BUDGET_MS,
 	SEARCH_TOOL_TIMEOUT_MS,
@@ -216,6 +217,8 @@ export const GlobTool = defineTool({
 		]
 		const ignored = endState?.ignoredDirectories ?? 0
 		const hint = ignored > 0 ? `\n${ignoredHint(ignored)}` : ''
+		const sample = searchSample()
+		if (!sandbox) for (const file of files.slice(0, 20)) sample.add(file)
 		const empty = `No files found matching pattern "${input.pattern}" in ${root}${hint}`
 		return {
 			success: failure === undefined,
@@ -231,6 +234,7 @@ export const GlobTool = defineTool({
 				kind: 'list',
 				pattern: input.pattern,
 				...(input.path !== undefined ? { path: input.path } : {}),
+				...(sample.entries.length ? { sample: sample.entries } : {}),
 				count: files.length,
 				truncated: capped || overCap || incomplete,
 				...(capped || overCap ? { limited: true } : {}),

@@ -218,6 +218,9 @@
       "namzu/agents/read",
       "namzu/agents/stop"
     ],
+    "toolImage": [
+      "namzu/tools/image"
+    ],
     "toolOutput": [
       "namzu/tools/output"
     ],

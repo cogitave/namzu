@@ -769,6 +769,7 @@ function LiveStatus({
 }
 
 interface TurnGroupProps {
+	sessionId?: string
 	readSavedOutput?: ActivityActions['readSavedOutput']
 	thread: ThreadState
 	delegation?: DelegationActions
@@ -876,6 +877,7 @@ function TurnFoot({
 const TurnGroupView = memo(function TurnGroupView({
 	thread,
 	delegation,
+	sessionId,
 	readSavedOutput,
 	group,
 	separators,
@@ -907,6 +909,7 @@ const TurnGroupView = memo(function TurnGroupView({
 			onOpenChangedFile,
 			delegation,
 			readSavedOutput,
+			sessionId,
 		}),
 		[
 			changes,
@@ -914,6 +917,7 @@ const TurnGroupView = memo(function TurnGroupView({
 			onOpenTurnChanges,
 			onOpenChangedFile,
 			readSavedOutput,
+			sessionId,
 			group.turn,
 			delegation,
 		],
@@ -1035,6 +1039,7 @@ function turnGroupPropsEqual(previous: TurnGroupProps, next: TurnGroupProps): bo
 		previous.changes !== next.changes ||
 		previous.projectRoot !== next.projectRoot ||
 		previous.readSavedOutput !== next.readSavedOutput ||
+		previous.sessionId !== next.sessionId ||
 		previous.workDisclosures !== next.workDisclosures ||
 		// The caller builds this record anew on every render.
 		!shallowEqual(previous.undoKept, next.undoKept) ||
@@ -1250,6 +1255,7 @@ export function Transcript({
 					<TurnGroupView
 						key={group.turn}
 						readSavedOutput={readSavedOutput}
+						sessionId={sessionId}
 						thread={thread}
 						delegation={delegation}
 						group={group}

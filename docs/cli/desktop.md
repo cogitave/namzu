@@ -3756,6 +3756,15 @@ single-line result text does not create an empty or duplicate disclosure.
 Distinct output, diffs and progress retain their actual content. Empty pending
 output says **No output yet**, while settled rows describe the actual outcome.
 
+Expand a completed content search or file search to see a sample of its matches.
+Select a match to open the file in the project pane. A content match opens at
+its line when that location is available.
+
+Tool result images appear as small thumbnails when you scroll to their rows.
+Select a thumbnail to see it larger or copy the image. If the picture could
+not be loaded, select **Retry image**. Computer actions keep their own screen
+preview.
+
 Open a running shell command to see its recent standard output and errors. The viewer
 follows new output until you scroll away from the end. The finished command shows
 its settled output in the same row. Hover over the row or move keyboard focus into
@@ -5952,7 +5961,7 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/conversations/fork` | exact `sessionId`, optionally both `userOrdinal` and `expectedText` | `{id, title}` of a new owned copy, with `replied` for a prompt fork. The zero-based ordinal counts durable user messages. A prompt fork allows an empty prefix and requires the selected text to match before it creates the copy. Whole forks require existing messages. Both modes refuse an open turn or a Pal workspace. |
 | `namzu/conversations/markdown` | exact `sessionId` | `{markdown, truncated}`; the strict transcript export, cut at 4 MiB of UTF-8 on a character boundary with `truncated: true` |
 | `namzu/conversations/search` | `query` (2 to 200 characters), optional `limit` (1 to 50, default 20), `offset`, and `archived` (`false` by default, `true`, or `"both"`) | `{hits: [{sessionId, excerpt, archived}]}` with one hit per conversation in this project. Matches titles, replies, and tool output. Tool output matches show the tool name and withhold the output text. Needs a trusted folder. Empty for Pals. Queries and excerpts are never logged. |
-| `namzu/mcp/servers` | `{}` | `{servers: [{name, origin, state, plugin?, detail?, reason?, fingerprint?}], error?}`: the project's tool servers. `origin` is `your-config`, `this-project` (`namzu.config.json`), `project-file` (`.mcp.json`) or `plugin` (a remote server of an installed plugin that is on; `plugin` is the plugin's name, the Connectors table says `Plugin <name>`, and `name` is `<plugin>-<server>`); `state` is `connected` (a conversation of this project has it), `waiting` (in `.mcp.json`, not approved), `failed` (`reason` says why; the last conversation start in this folder was refused for it) or `idle` (approved and not started yet) or `needs-setup` (a plugin's server that names a variable that is not set; `reason` says which). `detail` is a command name or a web origin, never arguments, headers or environment. `fingerprint` is on `waiting` rows only. Reads files; starts nothing; empty for an untrusted folder or a Pal |
+| `namzu/conversations/delete` | `{ sessionId, confirmed: true }` | `{ sessionId, deleted: true }` after permanent removal of an owned, idle archived conversation and its private session data. Needs folder trust. Unavailable for Pals. |
 | `namzu/mcp/servers` | `{}` | `{servers: [{name, origin, state, plugin?, detail?, reason?, fingerprint?, needsAuthorization?, hasSignIn?}], error?}`: the project's tool servers. `origin` is `your-config`, `this-project` (`namzu.config.json`), `project-file` (`.mcp.json`) or `plugin` (a remote server of an installed plugin that is on; `plugin` is the plugin's name, the Connectors table says `Plugin <name>`, and `name` is `<plugin>-<server>`); `state` is `connected` (a conversation or the latest connection check reached it), `waiting` (in `.mcp.json`, not approved), `failed` (`reason` says why; the last conversation start in this folder was refused for it) or `idle` (approved and not started yet) or `needs-setup` (a plugin's server that names a variable that is not set; `reason` says which). `detail` is a command name or a web origin, never arguments, headers or environment. `fingerprint` is on `waiting` rows only. Reads files; starts nothing; empty for an untrusted folder or a Pal |
 | `namzu/mcp/approve` | `servers: [{name, fingerprint}]` | `{approved: [name]}`: records the approval the way `namzu mcp approve` does (a plugin's server goes to the `plugins` section of the approvals file, and a conversation that is open starts it now), bound to the entry as listed (an entry that changed since stays waiting) |
 | `namzu/mcp/login` | exact `name` | `{attemptId, kind: 'url', url, expiresAt}` for the system browser. The project host handles the callback and keeps credentials in its URL-scoped store. |
@@ -5998,6 +6007,7 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/agents/list` | `{sessionId}` | lists the conversation's children and any current status |
 | `namzu/agents/read` | `{sessionId, childSessionId, cursor?}` | returns up to 50 read-only transcript messages and their work, with a numeric `nextCursor` when more messages are available |
 | `namzu/agents/stop` | `{sessionId, childSessionId}` | requests cancellation of one live child and returns `{stopped}` |
+| `namzu/tools/image` | `{sessionId, toolCallId, index}` | reads an image from an owned conversation in a trusted folder and returns `mediaType` and base64 `data`. The index is the one reported on the completed call. |
 | `namzu/tools/output` | `{sessionId, turnId, toolCallId, byteOffset?}` | reads up to 64 KiB from an owned shell result in a trusted folder and returns `text`, `totalBytes`, `nextByteOffset` and `completeness` (`full`, `partial` or `expired`). Continue at the returned offset. Offsets are UTF-8 byte positions and must fall at character boundaries. |
 | `namzu/turns/undo-status`, `namzu/turns/undo-preview`, `namzu/turns/undo` | see [Turn undo](turn-undo.md#acp-methods) | per-reply file undo, used by [Undoing a reply](#undoing-a-reply) |
 | `namzu/session/context` | `sessionId`, optional `detail` (`summary` or `full`) | where the conversation's context window goes: the [context panel](#context-panel)'s answer, or `null` before the engine has reported a window. Optional group `contextPanel` |

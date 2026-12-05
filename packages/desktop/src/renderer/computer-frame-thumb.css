@@ -88,3 +88,11 @@
 .computer-frame-dialog {
 	position: relative;
 }
+
+.tool-image-attachment {
+	min-height: 96px;
+	margin: 4px 0 2px 26px;
+}
+.tool-image-attachment .computer-frame-thumb {
+	margin-left: 0;
+}

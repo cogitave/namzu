@@ -368,6 +368,7 @@ const api: DesktopApi = {
 	continueWithoutReply: (id) => invoke('continueWithoutReply', id),
 	reopenLastMessage: (id) => invoke('reopenLastMessage', id),
 	undoStatus: (id, turnIds) => invoke('undoStatus', id, turnIds),
+	readToolImage: (id, call, index) => invoke('readToolImage', id, call, index),
 	toolOutputSupported: (id) => invoke('toolOutputSupported', id),
 	toolOutput: (id, turn, call, offset) => invoke('toolOutput', id, turn, call, offset),
 	undoPreview: (id, turnId, options) => invoke('undoPreview', id, turnId, options),

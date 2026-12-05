@@ -1700,4 +1700,5 @@ export type {
 	ToolPresentation,
 	ToolResultView,
 	ToolTextWindow,
+	SearchMatch,
 } from './presentation.js'

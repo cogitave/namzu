@@ -1485,6 +1485,7 @@ function register(): void {
 		['undoStatus', 0],
 		['undoPreview', 0],
 		['toolOutput', 0],
+		['readToolImage', 0],
 		['toolOutputSupported', 0],
 		['models', 2],
 		['modelSettings', 3],
@@ -2799,6 +2800,9 @@ function register(): void {
 	handle('reopenLastMessage', (id: string) => operator.reopenLastMessage(id))
 	handle('undoStatus', (id: string, turnIds?: string[]) =>
 		operator.rereadCurrent(id, () => operator.undoStatus(id, turnIds)),
+	)
+	handle('readToolImage', (id: string, call: string, index: number) =>
+		operator.readToolImage(id, call, index),
 	)
 	handle('toolOutputSupported', (id: string) => operator.toolOutputSupported(id))
 	handle('toolOutput', (id: string, turn: string, call: string, offset?: number) =>

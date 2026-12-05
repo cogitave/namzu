@@ -78,6 +78,7 @@ export class RuntimeClient extends EventEmitter {
 		return this.agents
 	}
 	toolOutput = false
+	toolImage = false
 	private abandonPaused = false
 	/** An older runtime cannot close a paused turn without repeating it. */
 	supportsAbandonPaused(): boolean {
@@ -513,6 +514,7 @@ export class RuntimeClient extends EventEmitter {
 		this.turnUndo = offers('turnUndo')
 		this.agents = offers('agents')
 		this.toolOutput = offers('toolOutput')
+		this.toolImage = offers('toolImage')
 		this.liveInput = offers('liveInput')
 		this.livePermissionMode = offers('livePermissionMode')
 		this.questionAnswer = offers('questionAnswer')
