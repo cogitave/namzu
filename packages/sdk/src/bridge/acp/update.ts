@@ -2,7 +2,7 @@ import type { ToolPresenter } from '../../registry/tool/presentation.js'
 import { admitToolFacts } from '../../tools/admit-facts.js'
 import { admitSearchSample } from '../../tools/search-sample.js'
 import { limitOutputWindow } from '../../tools/shell-output-window.js'
-import { admitToolImageReferences } from '../../tools/tool-images.js'
+import { admitToolImageReferences, toolShowsImages } from '../../tools/tool-images.js'
 import type { AcpSessionUpdate, AcpStopReason } from '../../types/acp/index.js'
 import type { SessionEvent } from '../../types/session/events.js'
 import type { StopReason } from '../../types/session/stop-reason.js'
@@ -181,8 +181,9 @@ export function toAcpSessionUpdate(
 				const admitted = admitSearchSample(sample)
 				facts = admitted ? { ...search, sample: admitted } : search
 			}
-			const attachments =
-				event.toolName === 'computer_use' ? undefined : admitToolImageReferences(event.attachments)
+			const attachments = toolShowsImages(event.toolName)
+				? admitToolImageReferences(event.attachments)
+				: undefined
 			const update = {
 				kind: 'tool_call',
 				toolCallId: event.toolUseId,

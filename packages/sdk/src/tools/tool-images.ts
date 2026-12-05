@@ -10,6 +10,15 @@ export interface ToolImageReference {
 	readonly size: number
 }
 
+/**
+ * Whether a tool's result pictures may be sent as attachments. The computer screen has its own
+ * notification, so its frames are never attached; the choice lives here so a front end asks it
+ * instead of comparing a tool name.
+ */
+export function toolShowsImages(toolName: string): boolean {
+	return toolName !== 'computer_use'
+}
+
 function allowedType(value: unknown): value is ToolImageReference['mediaType'] {
 	return IMAGE_TYPES.some((mediaType) => mediaType === value)
 }
