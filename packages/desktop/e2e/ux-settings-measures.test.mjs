@@ -454,9 +454,9 @@ test("Models, Speech and Updates keep the page's group and row rules: headings 1
 				const copy = row.querySelector(".models-row-copy");
 				const name = row.querySelector(".models-row-name");
 				const status = row.querySelector(".models-row-status");
-				const buttons = [...row.querySelectorAll(".models-row-actions button")].map((b) => ({ ...rect(b), radius: getComputedStyle(b).borderTopLeftRadius, bg: getComputedStyle(b).backgroundColor }));
+				const buttons = [...row.querySelectorAll(".models-row-main .models-row-actions button")].map((b) => ({ ...rect(b), radius: getComputedStyle(b).borderTopLeftRadius, bg: getComputedStyle(b).backgroundColor }));
 				const cs = getComputedStyle(row);
-				return { row: rect(row), copy: rect(copy), name: rect(name), status: rect(status), buttons, pad: [cs.paddingTop, cs.paddingBottom], border: cs.borderTopWidth };
+				return { row: rect(row), main: rect(row.querySelector(".models-row-main")), copy: rect(copy), name: rect(name), status: rect(status), buttons, pad: [cs.paddingTop, cs.paddingBottom], border: cs.borderTopWidth };
 			});
 			return { content, rows };
 		});
@@ -469,7 +469,8 @@ test("Models, Speech and Updates keep the page's group and row rules: headings 1
 			for (const b of row.buttons) {
 				near(b.h, 28, "Models: a button in a row");
 				assert.equal(b.radius, "8px");
-				near(b.y + b.h / 2, row.row.y + row.row.h / 2, "Models: a button is centred on its row", 1.5);
+				// The row's own buttons, centred on its own line: a provider that can sign in carries a second block (the sign-in control, with its own actions) below it.
+				near(b.y + b.h / 2, row.main.y + row.main.h / 2, "Models: a button is centred on its row", 1.5);
 				backgrounds.add(b.bg);
 			}
 			if (row.buttons.length > 0) near(row.buttons.at(-1).right, models.content.right, "Models: the buttons end on the column's right edge", 1);

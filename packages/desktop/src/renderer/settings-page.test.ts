@@ -479,14 +479,14 @@ describe('the settings page', () => {
 })
 
 describe('the settings sidebar', () => {
-	it('puts the search on top and the sections in five groups', () => {
+	it('puts the search on top and the sections in four groups', () => {
 		const markup = renderToStaticMarkup(
 			createElement(SettingsSidebar, { section: 'general', onSection: () => {} }),
 		)
 		expect(markup.indexOf('aria-label="Search settings"')).toBeLessThan(
 			markup.indexOf('aria-label="Settings sections"'),
 		)
-		expect(markup.match(/settings-nav-group/g)).toHaveLength(5)
+		expect(markup.match(/settings-nav-group/g)).toHaveLength(4)
 	})
 
 	it('lists only the sections with a match while a search is typed', () => {

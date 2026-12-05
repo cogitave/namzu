@@ -164,12 +164,12 @@ export function TerminalPane({
 	const ended = state.phase === 'ended'
 	const closeKeys = commandHint('terminal-close-ended', mac, shortcuts)
 	const restartKeys = onRestart && commandHint('terminal-restart', mac, shortcuts)
-	const endedHint = [
-		closeKeys && `press ${closeKeys} to close`,
-		restartKeys && `press ${restartKeys} to restart`,
-	]
-		.filter(Boolean)
-		.join(', or ')
+	// "Press Enter to close, or R to restart.": the verb is said once, the second key follows "or".
+	const endedHint = closeKeys
+		? `press ${closeKeys} to close${restartKeys ? `, or ${restartKeys} to restart` : ''}`
+		: restartKeys
+			? `press ${restartKeys} to restart`
+			: ''
 	return (
 		<section
 			className="terminal-pane"
