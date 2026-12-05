@@ -10,7 +10,7 @@ generated: { by: human:bahadirarda, at: 2026-11-12T00:00:00Z }
 
 # namzu eval
 
-`namzu eval` discovers `*.eval.js` suites under a directory, runs them, prints a report for each and a summary for the whole run, and sets an exit code. Suites are written with `runExperiment` from `@namzu/sdk`; the kernel and security suites that ship in `@namzu/evals` use a scripted provider or none, so what they measure is the code and never a vendor.
+`namzu eval` discovers `*.eval.js` suites under a directory, runs them, and sets an exit code. Text output shows a report for each suite and a summary for the whole run. Suites are written with `runExperiment` from `@namzu/sdk`; the kernel and security suites that ship in `@namzu/evals` use a scripted provider or none, so what they measure is the code and never a vendor.
 
 ```bash
 namzu eval --dir packages/evals --out report.json
@@ -33,6 +33,10 @@ namzu eval compare a.json b.json
 - **`--split tune|held-out|all`**: run one split of the tasks. Default `all`, which is what the command did before the option existed. See [Splits](#splits-tune-and-held-out).
 
 A value outside those ranges is a usage error (exit 3). The SDK options behind them are `repeats` and `seed` on `runExperiment`.
+
+## Structured output
+
+`namzu --format json eval` writes one JSON document to stdout after the suites finish. It has the same `schemaVersion`, `run`, and `suites` fields as the report from `--out` and can be saved and passed to `namzu eval compare`. `--format yaml` emits the same report as one YAML document. Progress notices and diagnostics go to stderr.
 
 ## Exit codes
 
@@ -115,7 +119,7 @@ The comparison prints each side's snapshot name and digest, the split each ran, 
 
 ## How to compare two runs
 
-`namzu eval compare <a.json> <b.json>` reads two files written by `--out`. A is the baseline and B the run judged against it. Cases are paired by suite and id, and the comparison prints:
+`namzu eval compare <a.json> <b.json>` reads two JSON reports saved from `--out` or `--format json`. A is the baseline and B the run judged against it. Cases are paired by suite and id, and the comparison prints:
 
 - the cases only one side has, which are left out of every number below;
 - the difference in mean score and in pass rate, B minus A, over the paired cases, each with a 95% paired bootstrap interval. A resample draws pairs, so both sides of a case move together. `--seed` sets the seed (default 1);
