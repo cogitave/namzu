@@ -65,6 +65,7 @@ import {
 import { conversationMarkdown } from '../integrations/sessions/transcript-export.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import { StateFileUnreadableError } from '../integrations/state/state-file.js'
+import { createSavedAgentHistory } from '../integrations/subagents/saved-agents.js'
 import {
 	isTrusted,
 	isTrustedAtStateRoot,
@@ -785,6 +786,13 @@ function historyWork(
 			latest: record,
 		})
 	}
+	const childSpawns = new Map<string, Extract<SessionRecord, { type: 'child_session_spawned' }>>()
+	const childEnds = new Map<string, Extract<SessionRecord, { type: 'child_session_ended' }>>()
+	for (const record of records) {
+		if (record.type === 'child_session_spawned')
+			childSpawns.set(`${record.turnId}:${record.toolCallId}`, record)
+		else if (record.type === 'child_session_ended') childEnds.set(record.childSessionId, record)
+	}
 	const compacted = records.filter((record) => record.type === 'compaction')
 	let presentationBytes = 0
 	const tools: HistoryToolView[] = []
@@ -834,6 +842,21 @@ function historyWork(
 			// What the call did, as fields, so a restored row is headlined the way a
 			// live one was. The streams' text is not kept.
 			if (latest.skipped === undefined) facts = admitToolFacts(latest.facts)
+		}
+		if (
+			(!facts || facts.kind === 'delegate') &&
+			(call.name === 'Agent' || call.name === 'create_task')
+		) {
+			const child = childSpawns.get(`${latest.turnId}:${latest.toolUseId}`)
+			if (child) {
+				const status = childEnds.get(child.childSessionId)?.status
+				facts = admitToolFacts({
+					kind: 'delegate',
+					childSessionId: child.childSessionId,
+					description: facts?.description ?? child.description.slice(0, 240),
+					childStatus: status === 'cancelled' ? 'canceled' : (status ?? facts?.childStatus),
+				})
+			}
 		}
 		if (!presentation) partial = true
 		tools.push({
@@ -1080,6 +1103,41 @@ export function createDesktopHostExtensions(
 		withState((state) => ownedSessionIn(params, state))
 	const ownedReadSession = (params: Record<string, unknown>) =>
 		withReadScope((state) => ownedSessionIn(params, state))
+	const withAgents = <T>(
+		params: Record<string, unknown>,
+		method: 'list' | 'read' | 'stop',
+		run: (id: string, history: ReturnType<typeof createSavedAgentHistory>) => Promise<T>,
+	) => {
+		const fields =
+			method === 'list'
+				? ['sessionId']
+				: method === 'stop'
+					? ['sessionId', 'childSessionId']
+					: ['sessionId', 'childSessionId', 'cursor']
+		if (
+			!isEntityId(params.sessionId, 'session') ||
+			Object.keys(params).some((field) => !fields.includes(field)) ||
+			(method !== 'list' && !isEntityId(params.childSessionId, 'session')) ||
+			(params.cursor !== undefined &&
+				(typeof params.cursor !== 'number' ||
+					!Number.isSafeInteger(params.cursor) ||
+					params.cursor < 0))
+		) {
+			throw new Error('Invalid delegated work request.')
+		}
+		return withState(async (state) => {
+			const id = await ownedSessionIn(params, state)
+			if (palAtWorkspace(cwd, state.root)) throw new Error('Delegated work is unavailable here.')
+			return run(
+				id,
+				createSavedAgentHistory({
+					index: state.index,
+					paths: state.paths,
+					session: { sessionId: asSessionId(id) },
+				}),
+			)
+		})
+	}
 	const ownedPal = (params: Record<string, unknown>) => {
 		const id = text(params, 'palId')
 		if (!isTrusted(cwd) || pal()?.id !== id)
@@ -2339,6 +2397,76 @@ export function createDesktopHostExtensions(
 					},
 				}
 			: {}),
+		'namzu/agents/list': (params: Record<string, unknown>) =>
+			withAgents(params, 'list', async (id, history) => {
+				const saved = await history.list()
+				const live = runtime.liveAgents?.(id) ?? []
+				return {
+					...saved,
+					live: live.flatMap((child) =>
+						child.sessionId || child.toolUseId
+							? [
+									{
+										sessionId: child.sessionId,
+										toolUseId: child.toolUseId,
+										status: child.status,
+										running: child.completedAt === undefined,
+										activity: child.latestActivity?.slice(0, 240),
+									},
+								]
+							: [],
+					),
+					agents: saved.agents.map((child) => ({
+						...child,
+						status: live.find((row) => row.sessionId === child.sessionId)?.status ?? child.status,
+					})),
+				}
+			}),
+		'namzu/agents/read': (params: Record<string, unknown>) =>
+			withAgents(params, 'read', async (id, history) => {
+				const child = asSessionId(text(params, 'childSessionId'))
+				const { messages, records } = await history.transcript(child)
+				const messageTime = recordedMessageTimes(records)
+				const display = messages.flatMap((message) => {
+					if (
+						(message.role !== 'assistant' &&
+							(message.role !== 'user' ||
+								(message.source &&
+									(message.source.type !== 'runtime-context' ||
+										message.source.kind !== 'steering')))) ||
+						(message.role === 'assistant' && message.content === null && message.toolCalls?.length)
+					)
+						return []
+					const phase = message.role === 'assistant' ? storedAssistantPhase(message) : undefined
+					const time = messageTime(message.id, message.role)
+					return [
+						{
+							role: message.role,
+							text:
+								typeof message.content === 'string'
+									? message.content.slice(0, 4_000)
+									: '[Media message]',
+							messageId: message.id,
+							...(phase ? { phase } : {}),
+							...(time ? { time } : {}),
+						},
+					]
+				})
+				const start = (params.cursor as number | undefined) ?? 0
+				const rows = display.slice(start, start + 50)
+				const end = start + rows.length
+				const live = runtime.liveAgents?.(id)?.find((row) => row.sessionId === child)
+				return {
+					messages: rows,
+					work: historyWork(records, rows),
+					running: live !== undefined && live.completedAt === undefined,
+					...(end < display.length ? { nextCursor: end } : {}),
+				}
+			}),
+		'namzu/agents/stop': (params: Record<string, unknown>) =>
+			withAgents(params, 'stop', async (id) => ({
+				stopped: runtime.stopAgent?.(id, text(params, 'childSessionId')) ?? false,
+			})),
 		'namzu/jobs/list': async (params: Record<string, unknown>) =>
 			runtime.jobs(await ownedReadSession(params)),
 		'namzu/jobs/read': async (params: Record<string, unknown>) =>

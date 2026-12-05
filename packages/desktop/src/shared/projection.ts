@@ -1002,6 +1002,9 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 		const endedTime = prior?.endedTime ?? (liveTool.status !== 'pending' ? time : undefined)
 		const tool: ProjectedToolCall = {
 			...withEditDiff(liveTool, callView),
+			...(prior?.childSessionId && !liveTool.childSessionId
+				? { childSessionId: prior.childSessionId }
+				: {}),
 			callView,
 			...(startedTime ? { startedTime } : {}),
 			...(endedTime ? { endedTime } : {}),

@@ -10,7 +10,11 @@ import {
 } from 'react'
 import { type ThreadState, type TimelineEntry, threadPhase } from '../shared/projection.js'
 import type { ChatMessage } from '../shared/protocol.js'
-import { type ActivityActions, ActivityActionsContext } from './activity-actions.js'
+import {
+	type ActivityActions,
+	ActivityActionsContext,
+	type DelegationActions,
+} from './activity-actions.js'
 import { AttachmentList } from './attachment-list.js'
 import { providerWaitAnnouncement, providerWaitText } from './friendly-errors.js'
 import { ChevronRightIcon } from './icons.js'
@@ -508,9 +512,14 @@ function TurnActivity({
 		!live &&
 		thread.turns[turn]?.recordedDurationMs !== undefined &&
 		thread.turns[turn]?.startedAt === undefined
+	const delegatedWork =
+		live &&
+		entries.some(
+			(entry) => entry.kind === 'tool' && thread.tools[entry.id]?.childStatus === 'running',
+		)
 	const blockOpen = workBlockOpen(
 		controlled ? savedOpen : chosenOpen,
-		live && !answered && (attentionNow.length > 0 || badStep),
+		live && !answered && (attentionNow.length > 0 || badStep || delegatedWork),
 	)
 	const setBlockOpen = (open: boolean) => {
 		if (disclosureKey && onWorkDisclosureChange) onWorkDisclosureChange(disclosureKey, open)
@@ -755,6 +764,7 @@ function LiveStatus({
 
 interface TurnGroupProps {
 	thread: ThreadState
+	delegation?: DelegationActions
 	group: ReturnType<typeof transcriptTurns>[number]
 	/** Entry key to the time of the date separator drawn above that entry. */
 	separators: Record<string, number>
@@ -858,6 +868,7 @@ function TurnFoot({
  */
 const TurnGroupView = memo(function TurnGroupView({
 	thread,
+	delegation,
 	group,
 	separators,
 	actions,
@@ -886,8 +897,9 @@ const TurnGroupView = memo(function TurnGroupView({
 			projectRoot,
 			onOpenTurnChanges: onOpenTurnChanges && ((path) => onOpenTurnChanges(path, group.turn)),
 			onOpenChangedFile,
+			delegation,
 		}),
-		[changes, projectRoot, onOpenTurnChanges, onOpenChangedFile, group.turn],
+		[changes, projectRoot, onOpenTurnChanges, onOpenChangedFile, group.turn, delegation],
 	)
 	const clock = replyClock(thread, group, live)
 	return (
@@ -998,6 +1010,7 @@ const TurnGroupView = memo(function TurnGroupView({
 function turnGroupPropsEqual(previous: TurnGroupProps, next: TurnGroupProps): boolean {
 	if (
 		previous.live !== next.live ||
+		previous.delegation !== next.delegation ||
 		previous.abandoned !== next.abandoned ||
 		previous.deferred !== next.deferred ||
 		previous.animate !== next.animate ||
@@ -1030,6 +1043,7 @@ function turnGroupPropsEqual(previous: TurnGroupProps, next: TurnGroupProps): bo
 
 export function Transcript({
 	thread,
+	delegation,
 	animate = false,
 	renderMessageAction,
 	workDisclosures,
@@ -1052,6 +1066,7 @@ export function Transcript({
 	onPendingEditingChange,
 }: {
 	thread: ThreadState
+	delegation?: DelegationActions
 	animate?: boolean
 	renderMessageAction?: (message: ChatMessage, key: string) => ReactNode
 	workDisclosures?: WorkDisclosureChoices
@@ -1202,6 +1217,7 @@ export function Transcript({
 					<TurnGroupView
 						key={group.turn}
 						thread={thread}
+						delegation={delegation}
 						group={group}
 						separators={groupSeparators}
 						actions={actions}

@@ -90,6 +90,7 @@
 - **Update** [Desktop Changes](cli/desktop.md) adds Conversation edits inside Git projects, shows commit comparison endpoints, and restores the review position per conversation.
 - **Update** [Connecting a provider](cli/desktop.md#connecting-a-provider) and [Provider credentials](cli/credentials.md#sign-in-from-desktop) describe completing a provider sign-in from Desktop and reusing the private credential store. .changeset/desktop-provider-sign-in.md.
 - **Update** [Desktop](cli/desktop.md) asks before quitting during known background work, including after a reply finishes. Choosing **Keep working** leaves the tasks running. `.changeset/desktop-quit-background-jobs.md`.
+- **Update** [Desktop delegated work](cli/desktop.md#delegated-work) documents live child activity, transcript inspection and child-specific stopping. [Delegation events](sdk/delegation-events.md#tool-activity) describes the tool updates. `.changeset/desktop-delegated-work.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

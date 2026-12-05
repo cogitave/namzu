@@ -18,6 +18,7 @@ import { ZERO_COST } from '../../../utils/cost.js'
 import { generateMessageId, generateSessionId, generateTurnId } from '../../../utils/id.js'
 import { untrustedEnvelopeBody, wrapUntrusted } from '../../untrusted-envelope.js'
 import { buildAgentTool } from '../agent.js'
+import { buildCoordinatorTools } from '../index.js'
 import { describeOutcomeRecord } from '../outcome-record.js'
 
 const taskId = '58ac7bbb-f72f-4550-ae65-0c968c08971d' as TaskId
@@ -397,3 +398,55 @@ describe('the child’s record on its end in the parent’s log', () => {
 		expect(await childSessionEnded(log)).not.toBeNull()
 	})
 })
+
+it.each(['Agent', 'create_task'])(
+	'%s reports child activity and keeps its identity on settlement',
+	async (name) => {
+		const childSessionId = generateSessionId()
+		const handle = {
+			...child({ status: 'completed', result: 'Done' }),
+			childSessionId,
+		}
+		const scheduler = gateway(handle)
+		scheduler.createTask = async ({ onEvent }) => {
+			await onEvent?.({
+				type: 'tool_executing',
+				sessionId: childSessionId,
+				turnId: generateTurnId(),
+				toolUseId: 'child-call',
+				toolName: 'read',
+				input: {},
+			} as Parameters<NonNullable<typeof onEvent>>[0])
+			return handle
+		}
+		const options = {
+			gateway: scheduler,
+			workingDirectory: '/tmp/test',
+			allowedAgentIds: ['worker'],
+		}
+		const tool =
+			name === 'Agent'
+				? buildAgentTool(options)
+				: buildCoordinatorTools(options).find((candidate) => candidate.name === name)
+		if (!tool) throw new Error(`Missing ${name}`)
+		const reports: unknown[][] = []
+		const result = await tool.execute(
+			{
+				description: 'Read a file',
+				prompt: 'Read it',
+				subagent_type: 'worker',
+				agent_id: 'worker',
+			},
+			{ ...context(), report: (...args) => reports.push(args) },
+		)
+		expect(reports).toEqual([
+			['Running read', undefined, { childSessionId, childStatus: 'running' }],
+		])
+		expect(result.facts).toEqual({
+			kind: 'delegate',
+			description: 'Read a file',
+			childSessionId,
+			childStatus: 'completed',
+		})
+	},
+)

@@ -44,6 +44,28 @@ function compact<T extends object>(entries: Record<string, unknown>): T {
 export function publicFacts(value: unknown): ToolFacts | undefined {
 	if (!record(value)) return undefined
 	switch (value.kind) {
+		case 'delegate': {
+			const id = value.childSessionId
+			const status = value.childStatus
+			return compact<ToolFacts>({
+				kind: 'delegate',
+				description: text(value.description)?.slice(0, 240),
+				childSessionId: typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id) ? id : undefined,
+				childStatus:
+					typeof status === 'string' &&
+					[
+						'pending',
+						'running',
+						'completed',
+						'failed',
+						'canceled',
+						'rejected',
+						'input-required',
+					].includes(status)
+						? status
+						: undefined,
+			})
+		}
 		case 'command':
 			return compact<ToolFacts>({
 				kind: 'command',

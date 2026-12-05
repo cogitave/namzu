@@ -1469,6 +1469,10 @@ function register(): void {
 		['jobs', 0],
 		['browserPane', 0],
 		['readJob', 0],
+		['agentSupport', 0],
+		['listAgents', 0],
+		['readAgent', 0],
+		['stopAgent', 0],
 		['contextUsage', 0],
 		['harnesses', 1],
 		['providers', 1],
@@ -2808,6 +2812,12 @@ function register(): void {
 	handle('jobs', (id: string) => operator.jobs(id))
 	handle('backgroundWorkStatuses', () => operator.backgroundWorkStatuses())
 	handle('refreshTasks', (id: string) => operator.refreshTasks(id))
+	handle('listAgents', (id: string) => operator.listAgents(id))
+	handle('agentSupport', (id: string) => operator.agentSupport(id))
+	handle('readAgent', (id: string, child: string, cursor?: number) =>
+		operator.readAgent(id, child, cursor),
+	)
+	handle('stopAgent', (id: string, child: string) => operator.stopAgent(id, child))
 	handle('readJob', (id: string, job: string) => operator.readJob(id, job))
 	handle('contextUsage', (id: string, detail?: 'summary' | 'full') =>
 		operator.contextUsage(id, detail),

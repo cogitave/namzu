@@ -416,6 +416,19 @@ export function createWorkspacePaneApi(
 						),
 				}
 			: {}),
+		listAgents: (owner) =>
+			invoke(() => base.listAgents?.(owner) ?? Promise.resolve({ live: [] }), [owner]),
+		agentSupport: (owner) =>
+			invoke(() => base.agentSupport?.(owner) ?? Promise.resolve(false), [owner]),
+		readAgent: (owner, child, cursor) =>
+			invoke(
+				() =>
+					base.readAgent?.(owner, child, cursor) ??
+					Promise.reject(new Error('Delegated work is unavailable.')),
+				[owner],
+			),
+		stopAgent: (owner, child) =>
+			invoke(() => base.stopAgent?.(owner, child) ?? Promise.resolve({ stopped: false }), [owner]),
 		stopJob: (owner, jobId) => invoke(() => base.stopJob(owner, jobId), [owner]),
 		createPal: (input) => invoke(() => base.createPal(input), [], { global: true }),
 		updatePal: (id, revision, changes) =>

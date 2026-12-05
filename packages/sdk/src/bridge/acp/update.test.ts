@@ -686,3 +686,48 @@ describe('the stop-reason table', () => {
 		}
 	})
 })
+
+it('projects bounded child identity and status on tool updates', () => {
+	const childSessionId = fixtureId.session('delegated-child')
+	const event = {
+		sessionId: SID,
+		turnId: TID,
+		toolUseId: 'delegation',
+		toolName: 'Agent',
+	}
+	expect(
+		toAcpSessionUpdate(
+			{
+				...event,
+				type: 'tool_progress',
+				message: 'Running read',
+				childSessionId,
+				childStatus: 'running',
+			},
+			presenter,
+		),
+	).toMatchObject({ childSessionId, childStatus: 'running' })
+	expect(
+		toAcpSessionUpdate(
+			{
+				...event,
+				type: 'tool_completed',
+				result: '',
+				isError: true,
+				facts: { kind: 'delegate', childSessionId, childStatus: 'canceled' },
+			},
+			presenter,
+		),
+	).toMatchObject({ childSessionId, childStatus: 'canceled' })
+	expect(
+		toAcpSessionUpdate(
+			{
+				...event,
+				type: 'tool_progress',
+				message: 'Running read',
+				childSessionId: 'x'.repeat(4_000),
+			},
+			presenter,
+		),
+	).not.toHaveProperty('childSessionId')
+})

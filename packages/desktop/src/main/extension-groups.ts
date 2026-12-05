@@ -11,6 +11,7 @@ import { PAL_COMMUNICATION_METHODS } from './pal-communication.js'
  */
 export const OPTIONAL_EXTENSION_GROUPS = {
 	tasks: ['namzu/tasks/list'],
+	agents: ['namzu/agents/list', 'namzu/agents/read', 'namzu/agents/stop'],
 	palCommunication: PAL_COMMUNICATION_METHODS,
 	sideChat: ['namzu/side-chat/ask', 'namzu/side-chat/cancel'],
 	conversationActions: [

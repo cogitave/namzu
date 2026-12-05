@@ -13,6 +13,14 @@ The private `@namzu/desktop` application is a native operator preview. It uses
 providers, tools, MCP servers, plugins, policy and the kernel; the app does not
 import CLI code or create a second agent execution loop.
 
+## Delegated work
+
+A delegation row shows the child's latest activity while the parent waits.
+**Open transcript** opens the child's read-only transcript in the right pane.
+The transcript can also be opened after restarting Desktop. **Stop** cancels
+the selected child and leaves the parent's reply running. These controls
+require an engine that advertises the three delegated-work methods.
+
 ## Local Turkish speech
 
 **Settings ▸ Speech** (see [Settings](#settings)) offers Turkish playback through EMA Lightning
@@ -5887,6 +5895,9 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/plugins/uninstall` | `id`, `scope`, `deleteData?`, `confirm: true` | `{ outcome: uninstalled, id, scope, dataKept, dataDeleted, remaining }`: as the command; the plugin's data is kept unless `deleteData` |
 | `namzu/ops/cancel` | `opId` | `{ cancelled }`: stops the step the app named with that `opId` at its next check, before anything is written. A step that has an `opId` announces its phase as the notification `namzu/ops/progress` (`{ opId, phase: checking, downloading or reading }`). The `opId` is 8 to 64 letters, digits, `_` or `-` |
 | `namzu/plugins/set_enabled` | `sessionId`, `name`, `enabled` | changes one loaded plugin in an idle conversation and returns its inventory |
+| `namzu/agents/list` | `{sessionId}` | lists the conversation's children and any current status |
+| `namzu/agents/read` | `{sessionId, childSessionId, cursor?}` | returns up to 50 read-only transcript messages and their work, with a numeric `nextCursor` when more messages are available |
+| `namzu/agents/stop` | `{sessionId, childSessionId}` | requests cancellation of one live child and returns `{stopped}` |
 | `namzu/turns/undo-status`, `namzu/turns/undo-preview`, `namzu/turns/undo` | see [Turn undo](turn-undo.md#acp-methods) | per-reply file undo, used by [Undoing a reply](#undoing-a-reply) |
 | `namzu/session/context` | `sessionId`, optional `detail` (`summary` or `full`) | where the conversation's context window goes: the [context panel](#context-panel)'s answer, or `null` before the engine has reported a window. Optional group `contextPanel` |
 | `namzu/session/set-permission-mode` | `sessionId`, `mode` | sets the mode of the reply running now, so its next call is decided under it, and records the change; `{ mode, applied: 'now' }`, or `applied: 'next-message'` when no reply runs. Refused with the reason when the settings close the mode. See [changing the mode while Namzu is working](permission-modes.md#changing-the-mode-while-namzu-is-working). Optional group `livePermissionMode` |

@@ -1729,6 +1729,14 @@ export interface DesktopApi {
 	 */
 	contextUsage?(sessionId: string, detail?: 'summary' | 'full'): Promise<ContextReport | null>
 	/** The last 64 KB of the job's output; `size` is what the engine holds, so a large output is read less often. */
+	listAgents?(sessionId: string): Promise<{ live: LiveAgentActivity[] }>
+	agentSupport?(sessionId: string): Promise<boolean>
+	readAgent?(
+		sessionId: string,
+		childSessionId: string,
+		cursor?: number,
+	): Promise<AgentTranscriptPage>
+	stopAgent?(sessionId: string, childSessionId: string): Promise<{ stopped: boolean }>
 	readJob(
 		sessionId: string,
 		jobId: string,
@@ -1807,4 +1815,19 @@ declare global {
 	interface Window {
 		namzu: DesktopApi
 	}
+}
+
+export interface AgentTranscriptPage {
+	messages: ChatMessage[]
+	work?: import('./history-work.js').HistoryWorkSnapshot
+	running: boolean
+	nextCursor?: number
+}
+
+export interface LiveAgentActivity {
+	sessionId?: string
+	toolUseId?: string
+	status: string
+	running: boolean
+	activity?: string
 }

@@ -1102,6 +1102,8 @@ export interface ToolContext {
 
 /** Facts a tool can attach to a progress report besides its words. */
 export interface ToolProgressDetails {
+	readonly childSessionId?: string
+	readonly childStatus?: import('../agent/task.js').AgentTaskState
 	/** Lines of output the call has produced so far, counted by the tool itself (never by a renderer from what it was shown). */
 	readonly outputLines?: number
 }

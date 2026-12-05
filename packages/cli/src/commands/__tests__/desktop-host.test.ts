@@ -2326,3 +2326,33 @@ it('keeps idempotent archive retries behind an existing writer lease', async () 
 		await owner.close()
 	}
 })
+
+it('validates delegated work requests and checks project and child ownership', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	const list = host['namzu/agents/list']
+	const read = host['namzu/agents/read']
+	const stop = host['namzu/agents/stop']
+	const unknown = generateSessionId()
+	await expect(list({ sessionId: unknown })).rejects.toThrow('Trust this folder')
+	host['namzu/project/trust']({ confirmed: true, cwd })
+	const { state, sessionId } = await seeded()
+	try {
+		expect(() => list({ sessionId, extra: true })).toThrow('Invalid delegated work request')
+		expect(() => read({ sessionId, childSessionId: '../child' })).toThrow(
+			'Invalid delegated work request',
+		)
+		expect(() => read({ sessionId, childSessionId: unknown, cursor: -1 })).toThrow(
+			'Invalid delegated work request',
+		)
+		expect(() => stop({ sessionId, childSessionId: unknown, cursor: 0 })).toThrow(
+			'Invalid delegated work request',
+		)
+		await expect(list({ sessionId: unknown })).rejects.toThrow('does not belong')
+		await expect(read({ sessionId, childSessionId: unknown })).rejects.toThrow('No saved agent')
+		await expect(stop({ sessionId, childSessionId: unknown })).resolves.toEqual({ stopped: false })
+	} finally {
+		closeSessions(state)
+		await owner.close()
+	}
+})

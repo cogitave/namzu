@@ -37,7 +37,11 @@ import { dictationPressed } from '../shared/shortcuts.js'
 import type { SidebarSnapshot } from '../shared/sidebar-snapshot.js'
 import { PROMPT_NOT_PASSED, TERMINAL_ENGINE_LABELS } from '../shared/terminal-tabs.js'
 import type { UpdateState } from '../shared/update-protocol.js'
-import { BackgroundJobsContext, BackgroundWorkContext } from './activity-actions.js'
+import {
+	BackgroundJobsContext,
+	BackgroundWorkContext,
+	type DelegationActions,
+} from './activity-actions.js'
 import {
 	ADD_PROJECT_LABEL,
 	AddProjectMenu,
@@ -110,6 +114,7 @@ import { useConversationUnread } from './conversation-unread-store.js'
 import { copyPlainText } from './copy-button.js'
 import type { CustomizeTab } from './customize-model.js'
 import { CustomizePage } from './customize-page.js'
+import { DelegationPane, useBackgroundAgents } from './delegation-pane.js'
 import { holdsDiscardableDraft } from './discard-draft.js'
 import { signInHelpFor } from './engine-setup.js'
 import { setEngineSignedOut } from './engine-sign-in.js'
@@ -738,6 +743,30 @@ export function App({
 	useEffect(() => {
 		setSideChat((current) => (current?.sessionId === sessionId ? current : undefined))
 	}, [sessionId])
+	const [agentEngine, setAgentEngine] = useState('')
+	const [agentPane, setAgentPane] = useState<{ owner: string; child: string; label: string }>()
+	useEffect(() => {
+		if (!sessionId || !api.agentSupport) return
+		let current = true
+		void api.agentSupport(sessionId).then(
+			(supported) => {
+				if (current) setAgentEngine(supported ? sessionId : '')
+			},
+			() => {
+				if (current) setAgentEngine('')
+			},
+		)
+		return () => {
+			current = false
+		}
+	}, [api, sessionId])
+	const readDelegation = useCallback(
+		(cursor?: number) => {
+			if (!api.readAgent || !agentPane) return Promise.reject(new Error('Transcript unavailable.'))
+			return api.readAgent(agentPane.owner, agentPane.child, cursor)
+		},
+		[api, agentPane],
+	)
 
 	useEffect(() => {
 		if (projectId) return
@@ -1207,6 +1236,38 @@ export function App({
 	const speech = useLocalSpeech(api, sessionId || undefined)
 	const historyPending = historyDisplay?.sessionId === sessionId && !!historyDisplay.pending
 	const thread = historyPending ? emptyThread() : (threads[sessionId] ?? emptyThread())
+	const backgroundDelegation = Object.values(thread.tools)
+		.filter(
+			(tool) =>
+				tool.status === 'completed' &&
+				!tool.historicalStatus &&
+				tool.facts?.kind === 'delegate' &&
+				(tool.facts.childStatus === 'running' || tool.facts.childStatus === 'pending'),
+		)
+		.at(-1)
+	const backgroundAgents = useBackgroundAgents(
+		api,
+		sessionId,
+		agentEngine === sessionId ? backgroundDelegation?.toolCallId : undefined,
+	)
+	const delegationActions = useMemo<DelegationActions | undefined>(
+		() =>
+			agentEngine === sessionId && sessionId
+				? {
+						live: backgroundAgents,
+						open: (child, label) => setAgentPane({ owner: sessionId, child, label }),
+						stop: async (child) => {
+							try {
+								const result = await api.stopAgent?.(sessionId, child)
+								if (!result?.stopped) notify('This agent is no longer running.')
+							} catch (failure) {
+								showError(failure, 'stop delegated work')
+							}
+						},
+					}
+				: undefined,
+		[agentEngine, sessionId, backgroundAgents, api, showError],
+	)
 	const listening = useLocalListening(api)
 	// Conversations whose running reply was started by voice: its answer is read aloud when it ends.
 	const voiceStarted = useRef(new Set<string>())
@@ -1781,6 +1842,8 @@ export function App({
 		project && !palConversation && !project.isChat && project.trusted && project.status === 'ready'
 			? project.id
 			: undefined
+	const openedAgent =
+		agentPane?.owner === sessionId && agentEngine === sessionId ? agentPane : undefined
 	// The session panel reads the project's tool servers only while it is open.
 	const sessionPanelActive = sessionPanelOpen && !palConversation && Boolean(sessionId)
 	const mcp = useMcpServers(api, sessionPanelActive ? gitProjectId : undefined)
@@ -7206,8 +7269,11 @@ export function App({
 	}
 	// What the grid draws: with the panes hidden (a conversation switch clears them) nothing of the layout shows.
 	const shownPaneLayout = useMemo<PaneLayout>(
-		() => (detailsOpen ? paneLayout : { ...paneLayout, columns: [], maximised: undefined }),
-		[detailsOpen, paneLayout],
+		() => ({
+			...(detailsOpen ? paneLayout : { ...paneLayout, columns: [], maximised: undefined }),
+			sessionWanted: Boolean(openedAgent) || paneLayout.sessionWanted,
+		}),
+		[detailsOpen, openedAgent, paneLayout],
 	)
 	const darkTheme =
 		appearance === 'dark' ||
@@ -8712,6 +8778,7 @@ export function App({
 																<Transcript
 																	key={sessionId || 'blank'}
 																	thread={thread}
+																	delegation={delegationActions}
 																	pending={pendingMessages(thread)}
 																	pendingActions={pendingActions}
 																	pendingEditing={
@@ -9166,9 +9233,18 @@ export function App({
 						onShow={setOverlayPane}
 						onHide={closeDetails}
 						onClosed={focusPaneButton}
-						onCloseSession={() => setSessionPanelOpen(false)}
+						onCloseSession={() =>
+							openedAgent ? setAgentPane(undefined) : setSessionPanelOpen(false)
+						}
 						session={
-							sessionPanelActive && sessionPanelSummary ? (
+							openedAgent ? (
+								<DelegationPane
+									key={openedAgent.child}
+									label={openedAgent.label}
+									read={readDelegation}
+									close={() => setAgentPane(undefined)}
+								/>
+							) : sessionPanelActive && sessionPanelSummary ? (
 								<SessionPanel
 									summary={sessionPanelSummary}
 									chatOnly={!project || Boolean(project.isChat)}
