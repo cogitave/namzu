@@ -373,15 +373,14 @@ it('forgets the open browser and application cards of a turn that was stopped', 
 	owner.send(session.id, 'Click in Brave')
 	await asked
 	const held = owner as unknown as {
-		appRequests: Map<string, unknown>
-		browserQuestions: Map<string, unknown>
+		conversations: Map<string, { turn: { permissions: ReadonlyMap<string, unknown> } }>
 	}
-	expect(held.appRequests.size).toBe(1)
+	const prompts = () => held.conversations.get(session.id)?.turn.permissions.size
+	expect(prompts()).toBe(1)
 	const ended = wait((event) => event.kind === 'permission-cleared')
 	await owner.cancel(session.id)
 	await ended
-	expect(held.appRequests.size).toBe(0)
-	expect(held.browserQuestions.size).toBe(0)
+	expect(prompts()).toBe(0)
 })
 
 it('tells the engine when the person takes a browser back, so both sides drop the yes', async () => {

@@ -293,7 +293,7 @@ export function ComposerApproval({
 	const risky = rejectsFirst(model, permission)
 	const canAllowConversation =
 		conversationAllowance === true && offersConversationAllowance(permission)
-	const saveRule = window.namzu?.setConfigSetting
+	const saveRule = typeof window === 'undefined' ? undefined : window.namzu?.setConfigSetting
 	const rule = ruleSaving && saveRule ? approvalRuleDraft(permission, folder) : undefined
 	const [ruleEditorOpen, setRuleEditorOpen] = useState(false)
 	const scopeId = useId()

@@ -5652,6 +5652,12 @@ acknowledgement or status retains the text for review. A queued uncertain input
 requires an explicit edit before replay; it never starts automatically. These
 receipts and the queue are connection-local and do not persist across quitting.
 
+Main owns an in-memory turn ledger for each conversation. Its `turn-state`
+event carries the complete phase, queue rows, live-input receipts and pending
+prompt summaries at the next conversation revision. Opening a conversation
+returns the same ledger in the thread snapshot. The transcript continues to
+use the existing message, queue and card events for display and actions.
+
 Unsent drafts belong to their conversation or to a blank project composer scoped
 to its window and tab group in the main process. A blank project draft survives
 renderer reload and application restart without creating a session,

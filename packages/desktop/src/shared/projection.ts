@@ -10,6 +10,7 @@ import type {
 	DesktopTurnUndo,
 	PermissionView,
 	QueuedMessageView,
+	TurnLedgerView,
 } from './protocol.js'
 
 type TranscriptTime = NonNullable<ChatMessage['time']>
@@ -78,6 +79,7 @@ export type ProjectedToolCall = Extract<AcpSessionUpdate, { kind: 'tool_call' }>
 }
 export interface ThreadState {
 	revision: number
+	turnLedger?: TurnLedgerView
 	/** Agent-maintained planning records; completion is not a verification receipt. */
 	tasks: AcpTask[]
 	tasksNotice?: string
@@ -579,6 +581,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 	if (event.kind === 'connection' || event.kind === 'background-work-status') return previous
 	if (event.revision !== undefined && event.revision <= previous.revision) return previous
 	let thread = event.revision === undefined ? previous : { ...previous, revision: event.revision }
+	if (event.kind === 'turn-state') return { ...thread, turnLedger: event.ledger }
 	if (event.kind === 'attachment-previews-evicted') {
 		const ids = new Set(event.attachmentIds)
 		let changed = false

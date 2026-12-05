@@ -3,6 +3,13 @@
   "desktopContract": 1,
   "about": "What an installed Namzu Desktop application relies on from this command line, read from packages/desktop/src. Guarded by src/desktop-contract.test.ts; explained in docs/sdk/kernel-facts.md. A change that removes or renames a name below, or changes a recorded shape in a way an installed application rejects, raises DESKTOP_CONTRACT. An addition an older application ignores only needs the new value recorded here.",
   "rule": "Breaking for an already installed application: raise DESKTOP_CONTRACT (packages/cli/src/desktop-contract.ts) and record the new number here. Additive: record the new value here and say why in the same commit.",
+  "rendererEvents": {
+    "turn-state": {
+      "fields": ["sessionId", "revision", "at", "ledger"],
+      "ledgerFields": ["phase", "rows", "prompts"],
+      "reason": "Desktop main sends the window a complete in-memory turn snapshot in conversation order."
+    }
+  },
   "initialize": {
     "client": {
       "protocolVersion": 1,
