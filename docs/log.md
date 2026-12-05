@@ -10,6 +10,7 @@
 - **Update** [Plan mode](cli/plan-mode.md#presenting-the-plan) describes how the approval choices scroll in a short terminal.
 - **Update** [Google request errors](cli/google.md#request-errors-and-retry-delays) explains streaming errors and retry delays from the response body.
 - **Update** [Language server navigation](sdk/lsp.md), [decision models](sdk/decision.md), and [AG-UI clients](sdk/ag-ui.md) document response routing, decision validation and deadlines, and current adapter requirements. The telemetry, live, and files package guides cover exporter setup, playback cancellation, and storage backends.
+- **Update** [Desktop Settings](cli/desktop.md#settings-and-the-search-overlay) describes where the content pane scrolls when choosing a section or a search result.
 - **Update** [Schedules](sdk/schedules.md) documents calendar and clock validation for ISO instants with an explicit offset. `.changeset/sdk-reject-invalid-iso-schedule-dates.md`.
 - **Update** [Schedules](sdk/schedules.md) explains how explicit weekday steps can reach Sunday at `7`.
 - **Update** [Computer use host](sdk/computer-use-host.md#the-macos-helper-windows-the-controls-tree-and-scroll) documents the signing test stand-ins and the stubbed compiler probe in the desktop guard test.

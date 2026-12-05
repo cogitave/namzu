@@ -4571,6 +4571,8 @@ measured against the element it sits next to, never as a window position.
 - **The column.** A Settings section is one column no wider than 768 (`--settings-column-width`, the input
   box's column), centred in the main area with at least 32 px on each side (16 in a pane under 640). The title
   block stays under the 36 px header band. The search field is 28 high with corners of 8.
+- **Section navigation.** Choosing a different section starts its content at the top. Choosing
+  a Settings search result scrolls to the matching setting and focuses it.
 - **Group headings** (**Namzu settings**, **Your projects**, **Data folders**, the search results' count) are
   15/22 at weight 600 with 40 above and 16 under. The first heading, or the first row when a section has no
   heading, sits 16 under the title block.
