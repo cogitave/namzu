@@ -250,12 +250,17 @@ export function parseArguments(args) {
 		}
 		const value = args[index + 1]
 		if (value === undefined || value.startsWith('--')) throw new Error(`${args[index]} needs a file.`)
-		options[key] = key === 'target' ? parseTarget(value) : resolve(value)
+		if (key === 'target') {
+			if (value !== 'win32-x64')
+				throw new Error(`Unsupported installer target ${value}. Use win32-x64.`)
+		} else {
+			options[key] = resolve(value)
+		}
 		index += 1
 	}
 	if (positional.length !== 1)
 		throw new Error(
-			'Usage: stage-installer.mjs <out-dir> [--python-archive <file>] [--pal-computer-image <file> [--pal-computer-manifest <file>]] [--target <platform>-<arch>]',
+			'Usage: stage-installer.mjs <out-dir> [--python-archive <file>] [--pal-computer-image <file> [--pal-computer-manifest <file>]] [--target win32-x64]',
 		)
 	if (options.palComputerManifest && !options.palComputerImage)
 		throw new Error('--pal-computer-manifest needs --pal-computer-image.')

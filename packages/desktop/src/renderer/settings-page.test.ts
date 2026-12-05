@@ -939,44 +939,62 @@ describe('the rows the system applies', () => {
 		expect(unknown).toContain('Keep computer awake')
 	})
 
-	it('draws the three shortcut rows and says under a row when the system did not give the keys', () => {
-		const ok = renderToStaticMarkup(
-			createElement(DesktopSection, { settings: controls(), os: windows }),
-		)
-		expect(ok).toContain('id="setting-quick-entry-shortcut"')
-		expect(ok).toContain('Ctrl+Alt+N')
-		expect(ok).toContain('id="setting-dictation-shortcut"')
-		expect(ok).toContain('Ctrl+Shift+D')
-		expect(ok).toContain('id="setting-voice-shortcut"')
-		const taken = renderToStaticMarkup(
-			createElement(DesktopSection, {
-				settings: controls(undefined, { voiceShortcut: 'Ctrl+Alt+V' }),
-				os: {
-					...windows,
-					shortcuts: {
-						quickEntry: {
-							registered: false,
-							problem: 'Ctrl+Alt+Space is taken, so it is not registered.',
+	it.each([
+		['Win32', 'Ctrl+Alt+N', 'Ctrl+Shift+D', 'Shift+Super+K'],
+		['MacIntel', 'Control+Option+N', 'Cmd+Shift+D', 'Shift+Cmd+K'],
+	])(
+		'shows the three shortcut rows and reports registration problems on %s',
+		(platform, quickEntry, dictation, voice) => {
+			vi.stubGlobal('navigator', { platform })
+			try {
+				const ok = renderToStaticMarkup(
+					createElement(DesktopSection, {
+						settings: controls(undefined, { voiceShortcut: 'Shift+Super+K' }),
+						os: windows,
+					}),
+				)
+				expect(ok).toContain('id="setting-quick-entry-shortcut"')
+				expect(ok).toContain(quickEntry)
+				expect(ok).toContain('id="setting-dictation-shortcut"')
+				expect(ok).toContain(dictation)
+				expect(ok).toContain('id="setting-voice-shortcut"')
+				expect(ok).toContain(voice)
+				const taken = renderToStaticMarkup(
+					createElement(DesktopSection, {
+						settings: controls(undefined, { voiceShortcut: 'Ctrl+Alt+V' }),
+						os: {
+							...windows,
+							shortcuts: {
+								quickEntry: {
+									registered: false,
+									problem: 'Ctrl+Alt+Space is taken, so it is not registered.',
+								},
+								voice: {
+									registered: false,
+									problem: 'Ctrl+Alt+V is taken, so it is not registered.',
+								},
+							},
 						},
-						voice: { registered: false, problem: 'Ctrl+Alt+V is taken, so it is not registered.' },
-					},
-				},
-			}),
-		)
-		expect(taken).toContain('Ctrl+Alt+Space is taken')
-		expect(taken).toContain('Ctrl+Alt+V is taken')
-		// A cleared shortcut has nothing to complain about.
-		const cleared = renderToStaticMarkup(
-			createElement(DesktopSection, {
-				settings: controls(undefined, { quickEntryShortcut: '' }),
-				os: {
-					...windows,
-					shortcuts: { quickEntry: { registered: false }, voice: { registered: false } },
-				},
-			}),
-		)
-		expect(cleared).not.toContain('is taken')
-	})
+					}),
+				)
+				expect(taken).toContain('Ctrl+Alt+Space is taken')
+				expect(taken).toContain('Ctrl+Alt+V is taken')
+				// A cleared shortcut has nothing to complain about.
+				const cleared = renderToStaticMarkup(
+					createElement(DesktopSection, {
+						settings: controls(undefined, { quickEntryShortcut: '' }),
+						os: {
+							...windows,
+							shortcuts: { quickEntry: { registered: false }, voice: { registered: false } },
+						},
+					}),
+				)
+				expect(cleared).not.toContain('is taken')
+			} finally {
+				vi.unstubAllGlobals()
+			}
+		},
+	)
 
 	it('keeps awake on battery under the working switch, off until that is on', () => {
 		const off = renderToStaticMarkup(

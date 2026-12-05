@@ -33,7 +33,7 @@ import type {
 import { usableProviders } from '../shared/provider-connections.js'
 import { ReconnectRetry } from '../shared/reconnect-retry.js'
 import type { DataFolderKind, SettingsSection } from '../shared/settings-protocol.js'
-import { dictationPressed } from '../shared/shortcuts.js'
+import { dictationPressed, primaryShortcutModifier } from '../shared/shortcuts.js'
 import type { SidebarSnapshot } from '../shared/sidebar-snapshot.js'
 import { PROMPT_NOT_PASSED, TERMINAL_ENGINE_LABELS } from '../shared/terminal-tabs.js'
 import type { UpdateState } from '../shared/update-protocol.js'
@@ -423,6 +423,7 @@ export function App({
 	onDetach,
 	onSplit,
 }: WorkspacePaneProps) {
+	const macPlatform = /Mac/.test(navigator.platform)
 	const [localFrozen, setLocalFrozen] = useState(false)
 	const frozen = externalFrozen || localFrozen
 	const mounted = useRef(true)
@@ -975,7 +976,7 @@ export function App({
 			if (commandOpen || settingsOpenRef.current) return
 			// Ctrl+Shift+B is the Browser pane's.
 			if (
-				(event.ctrlKey || event.metaKey) &&
+				primaryShortcutModifier(event, macPlatform) &&
 				event.key.toLowerCase() === 'b' &&
 				!event.altKey &&
 				!event.shiftKey
@@ -986,7 +987,7 @@ export function App({
 		}
 		window.addEventListener('keydown', key)
 		return () => window.removeEventListener('keydown', key)
-	}, [toggleSidebar, commandOpen])
+	}, [toggleSidebar, commandOpen, macPlatform])
 	const setAppearance = onAppearanceChange
 	/** The task the Scheduled page opens as soon as its list has it (the created card's link). */
 	const [scheduledFocus, setScheduledFocus] = useState<string>()
@@ -4357,7 +4358,6 @@ export function App({
 			operations.current.delete(pending)
 		}
 	}
-	const macPlatform = /Mac/.test(navigator.platform)
 	const conversationActionInput = (view: ConversationView): ConversationActionInput => {
 		const owner = projects.find((item) => item.id === view.projectId)
 		const isPal = Boolean(view.palId || owner?.palId)
@@ -6273,7 +6273,11 @@ export function App({
 	useEffect(() => {
 		if (dictationChoice === 'off') return
 		const onKey = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.isComposing || !dictationPressed(dictationChoice, event))
+			if (
+				event.defaultPrevented ||
+				event.isComposing ||
+				!dictationPressed(dictationChoice, event, macPlatform)
+			)
 				return
 			if (!(event.target instanceof Element) || !event.target.closest('.composer-input')) return
 			event.preventDefault()
@@ -6283,7 +6287,7 @@ export function App({
 		}
 		window.addEventListener('keydown', onKey)
 		return () => window.removeEventListener('keydown', onKey)
-	}, [dictationChoice])
+	}, [dictationChoice, macPlatform])
 
 	/** Asks the newest reply's question again, exactly as it was typed. */
 	const retryable = retryableReply(thread)
@@ -6442,7 +6446,11 @@ export function App({
 			if (event.defaultPrevented) return
 			// The dialog owns the keyboard while it is open: nothing behind it reacts.
 			if (settingsOpenRef.current) return
-			if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+			if (
+				primaryShortcutModifier(event, macPlatform) &&
+				!event.altKey &&
+				event.key.toLowerCase() === 'k'
+			) {
 				event.preventDefault()
 				if (commandOpen) setCommandOpen(false)
 				else openCommands()
@@ -6457,7 +6465,7 @@ export function App({
 				return
 			}
 			if (
-				(event.metaKey || event.ctrlKey) &&
+				primaryShortcutModifier(event, macPlatform) &&
 				event.shiftKey &&
 				!event.altKey &&
 				(event.code === 'Backquote' || event.key === '`' || event.key === '~')
@@ -6553,7 +6561,7 @@ export function App({
 		removingConversation,
 		macPlatform,
 	])
-	const shortcutModifier = /Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl'
+	const shortcutModifier = macPlatform ? 'Cmd' : 'Ctrl'
 	// Conversations that were never written in are left out, and each one is listed once: the
 	// newest few as "Recent", the rest under "Conversations".
 	const paletteConversations = [
