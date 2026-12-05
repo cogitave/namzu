@@ -13,7 +13,7 @@
 
 import { execFile } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
-import { realpath } from 'node:fs/promises'
+import { lstat, readdir, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { NAMZU } from '../../constants/telemetry/index.js'
@@ -91,6 +91,31 @@ export interface GitWorktreeDriverConfig {
 
 const DEFAULT_BRANCH_PREFIX = 'namzu'
 
+/**
+ * The refusal creating a worktree reports when the checkout it was asked to
+ * branch from does not own the Git directory it uses.
+ *
+ * `git worktree add` writes into the repository it runs in. When the Git
+ * directory is reached through a link, or is a `cp -al` copy whose files are
+ * hard links, those writes land in the checkout on the other end: the command
+ * succeeds, the new checkout looks right, and the refs and object store being
+ * changed belong to somebody else's repository. The message names what was
+ * found and what to do about it, because this is read by a person whose
+ * checkout is not what it appears to be.
+ */
+export class LinkedCheckoutError extends Error {
+	override readonly name = 'LinkedCheckoutError'
+
+	constructor(
+		readonly repoRoot: string,
+		readonly found: string,
+	) {
+		super(
+			`The checkout ${repoRoot} is not a plain clone: ${found}. Creating a worktree in it would write into the repository it shares its Git directory with. Clone the repository again and work in that clone.`,
+		)
+	}
+}
+
 /** One safe branch component: no slash, no leading dot or hyphen, no Git syntax. */
 function isBranchPrefix(value: string): boolean {
 	return (
@@ -153,6 +178,10 @@ export class GitWorktreeDriver implements WorkspaceBackendDriver {
 		} catch (cause) {
 			throw new WorkspaceBackendError({ op: 'create:ownership', kind: this.kind, cause })
 		}
+
+		// Before Git runs: a checkout that does not own the Git directory it
+		// uses would have its new worktree registered in another repository.
+		await assertSoleGitDirectory(repoRoot)
 
 		const relativePath = relative(worktreesDir, worktreePath).split(sep).join('/')
 		const branch = `${this.branchPrefix}/${relativePath}`
@@ -468,6 +497,91 @@ export class GitWorktreeDriver implements WorkspaceBackendDriver {
 
 		const entry = parseWorktreeList(stdout, owned.worktreePath)
 		return entry?.branch === `refs/heads/${owned.branch}` ? entry : null
+	}
+}
+
+/**
+ * The entries of a Git directory that decide where a repository's state lives.
+ *
+ * A link on one of these hands that state to another directory, and Git run in
+ * this checkout then writes through it. A link elsewhere — `hooks`, for
+ * instance, which some setups point at a shared folder — changes nothing about
+ * where the repository is, so it is left alone.
+ */
+const SHARED_STATE_ENTRIES = new Set([
+	'HEAD',
+	'ORIG_HEAD',
+	'FETCH_HEAD',
+	'MERGE_HEAD',
+	'commondir',
+	'config',
+	'logs',
+	'objects',
+	'packed-refs',
+	'refs',
+	'worktrees',
+])
+
+/**
+ * Refuse a checkout whose Git directory does not belong to it alone.
+ *
+ * `git worktree add` writes into the repository it runs in: the entry under
+ * `<git dir>/worktrees`, the branch under `refs/heads`, and the checkout's own
+ * files. That is correct only when the Git directory belongs to this checkout.
+ * A `git-new-workdir` layout — a `.git` that is a link, or a directory whose
+ * state entries are links into another repository — and a `cp -al` copy, whose
+ * files are hard links to the originals, both hand Git a directory it does not
+ * own: the command succeeds, the new checkout looks right, and the writes land
+ * in the other repository, whose refs and object store are the ones changed.
+ *
+ * Runs before Git does, and judges the Git directory and its own entries only,
+ * never the object store below them: `git clone --local` hard-links object
+ * files by design and is an ordinary, independent clone. A checkout with no
+ * `.git` at all is left to Git, which reports it better than this can, and a
+ * `.git` file is Git's own indirection — a linked worktree and a submodule both
+ * use one — so it is left alone as well.
+ */
+async function assertSoleGitDirectory(repoRoot: string): Promise<void> {
+	const gitDir = join(repoRoot, '.git')
+	const node = await lstat(gitDir).catch((cause) => {
+		if ((cause as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+		throw cause
+	})
+	if (node === undefined) return
+
+	if (node.isSymbolicLink()) {
+		const target = await readlink(gitDir).catch(() => undefined)
+		throw new LinkedCheckoutError(
+			repoRoot,
+			`its .git is a symbolic link${target === undefined ? '' : ` to ${target}`}, so it uses another checkout's Git directory`,
+		)
+	}
+	if (!node.isDirectory()) {
+		// A `.git` file is Git's own indirection: a linked worktree
+		// (`gitdir: <common>/worktrees/<name>`) and a submodule
+		// (`gitdir: <super>/.git/modules/<name>`) both use one, and Git
+		// resolves the directory it names without writing outside it. Only a
+		// `.git` that is a link, or a directory whose state entries are links,
+		// hands Git a directory it does not own.
+		return
+	}
+
+	for (const name of await readdir(gitDir)) {
+		const entryPath = join(gitDir, name)
+		const entry = await lstat(entryPath)
+		if (entry.isSymbolicLink() && SHARED_STATE_ENTRIES.has(name)) {
+			const target = await readlink(entryPath).catch(() => undefined)
+			throw new LinkedCheckoutError(
+				repoRoot,
+				`its .git/${name} is a symbolic link${target === undefined ? '' : ` to ${target}`}, so Git would write through it into another checkout`,
+			)
+		}
+		if (entry.isFile() && entry.nlink > 1) {
+			throw new LinkedCheckoutError(
+				repoRoot,
+				`its .git/${name} is one of ${entry.nlink} hard links, so another checkout holds the same file`,
+			)
+		}
 	}
 }
 

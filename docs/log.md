@@ -1,5 +1,7 @@
 # Documentation update log
 
+## 2026-12-03
+- **Update** [Managed Git worktrees](cli/worktrees.md), [Agent ownership](sdk/agent-ownership.md): creating a worktree refuses a checkout whose Git directory is not its own — a `.git` that is a symbolic link, a state entry under `.git` that is a symbolic link, or a file directly under `.git` that is one of several hard links, which is what a `git-new-workdir` layout and a `cp -al` copy both look like. `GitWorktreeDriver.create` checks before it runs Git and throws the exported `LinkedCheckoutError`, naming what was found and asking for a plain clone, so the new checkout is never registered in the repository on the other end; a `.git` file, which a linked worktree and a submodule use, is left alone. `.changeset/worktree-refuses-a-linked-checkout.md`.
 ## 2026-12-05
 - **Update** [Schedules](sdk/schedules.md) documents calendar and clock validation for ISO instants with an explicit offset. `.changeset/sdk-reject-invalid-iso-schedule-dates.md`.
 - **Update** [Schedules](sdk/schedules.md) explains how explicit weekday steps can reach Sunday at `7`.
