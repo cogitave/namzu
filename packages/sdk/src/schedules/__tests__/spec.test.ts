@@ -31,6 +31,26 @@ describe('parseScheduleSpec', () => {
 		})
 	})
 
+	it.each([
+		'2027-02-29T09:00:00Z',
+		'2027-04-31T09:00:00Z',
+		'2027-04-30T25:00Z',
+		'2027-04-30T24:00Z',
+		'2027-04-30T09:00:60+03:00',
+		'2027-02-29 09:00',
+	])('rejects the invalid date or time %s', (token) => {
+		expect(() => parseScheduleSpec(`at ${token}`, { now, tz: 'UTC' })).toThrow(
+			new ScheduleValidationError(`"${token}" is not a real date and time`, token),
+		)
+	})
+
+	it('accepts a leap day with an explicit offset', () => {
+		expect(parseScheduleSpec('2028-02-29T09:00:00+03:00', { now, tz: 'UTC' })).toEqual({
+			kind: 'at',
+			at: '2028-02-29T06:00:00.000Z',
+		})
+	})
+
 	it('refuses a past instant and a time the clocks skip', () => {
 		expect(() => parseScheduleSpec('at 2020-01-01 00:00', { now, tz: 'UTC' })).toThrow(/past/)
 		expect(() => parseScheduleSpec('at 2027-03-14 02:30', { now, tz: 'America/New_York' })).toThrow(
