@@ -4,6 +4,24 @@
 - **Update** [Managed Git worktrees](cli/worktrees.md), [Agent ownership](sdk/agent-ownership.md): creating a worktree refuses a checkout whose Git directory is not its own — a `.git` that is a symbolic link, a state entry under `.git` that is a symbolic link, or a file directly under `.git` that is one of several hard links, which is what a `git-new-workdir` layout and a `cp -al` copy both look like. `GitWorktreeDriver.create` checks before it runs Git and throws the exported `LinkedCheckoutError`, naming what was found and asking for a plain clone, so the new checkout is never registered in the repository on the other end; a `.git` file, which a linked worktree and a submodule use, is left alone. `.changeset/worktree-refuses-a-linked-checkout.md`.
 ## 2026-12-05
 - **Update** [Browser tools](cli/browser.md): `tabs select` and `tabs close` are allowed without a question under the site rules as the page says (the rule behind it never matched `select`, a shell keyword, and now also reads the tab id), and a result that says the engine fell back from the Browser pane is sent live, so Desktop's notice appears while the turn runs. `.changeset/browser-pane-fallback-notice-and-tab-select.md`.
+- **Update** [Start-up](cli/startup.md) is unchanged in behaviour; `--version` and `--help` no longer build the text-width tables or the grapheme splitter at start, so their CPU time dropped by about a third.
+- **Update** [Exec exit codes](cli/exec-exit-codes.md) documents exit 64 for blank values supplied to options that select permissions, an output schema, a conversation, a model, a provider, or a working directory.
+- **Update** [Eval](cli/eval.md) documents the accepted `--timeout-ms` range. Invalid values exit 3 before suites load.
+- **Update** [MCP servers](cli/mcp-servers.md#the-connect-deadline) describes how a stdio server that closes during startup is reported.
+- **Update** [Structured exec output](cli/exec-json.md#explicit-input-and-output-formats) documents the diagnostics and exit code for a corrupt preferences file. `.changeset/cli-exec-preferences-error.md`.
+- **Update** [Shell completion](cli/completion.md) describes Zsh path completion for option values and positional arguments.
+- **Update** [Terminal design](cli/terminal-design.md#the-question-card) describes how question cards and the model picker keep the focused option visible on short terminals.
+- **Update** [Plan mode](cli/plan-mode.md#presenting-the-plan) describes how the approval choices scroll in a short terminal.
+- **Update** [Google request errors](cli/google.md#request-errors-and-retry-delays) explains streaming errors and retry delays from the response body.
+- **Update** [Language server navigation](sdk/lsp.md), [decision models](sdk/decision.md), and [AG-UI clients](sdk/ag-ui.md) document response routing, decision validation and deadlines, and current adapter requirements. The telemetry, live, and files package guides cover exporter setup, playback cancellation, and storage backends.
+- **Update** [Desktop Settings](cli/desktop.md#settings-and-the-search-overlay) describes where the content pane scrolls when choosing a section or a search result.
+- **Update** [The browser host](sdk/browser-host.md) reports an HTTP authentication handoff when Chromium rejects a navigation before the page loads. `.changeset/browser-basic-auth-handoff.md`.
+- **Update** [Desktop approval cards](cli/desktop.md#the-composer-its-popups-and-approval-cards) restore keyboard focus when they close. `.changeset/desktop-approval-focus.md`.
+- **Update** [Desktop](cli/desktop.md) documents stronger Default light code contrast and matching typography for finished activity times.
+- **Update** [Desktop](cli/desktop.md) documents the macOS shortcut labels and editing keys, device-pixel captures, and the Windows x64 staging target.
+- **Update** [macOS test coverage](cli/macos-ci.md) records the test fixture requirements, and [Monitor](sdk/monitor-tool.md#websocket-source) documents close code 1009 for oversized WebSocket frames.
+- **Update** [Kubernetes sandbox tests](sdk/kubernetes-sandbox.md#running-sandbox-tests-locally) document the scratch directory, DNS loopback targets and the owned-session quiesce test’s Linux requirement. `.changeset/sandbox-macos-test-fixtures.md`.
+- **Update** [Desktop engine updates](cli/desktop-engine-updates.md) explains how Updates and About display the running engine version. `.changeset/desktop-engine-version-label.md`.
 - **Update** [Schedules](sdk/schedules.md) documents calendar and clock validation for ISO instants with an explicit offset. `.changeset/sdk-reject-invalid-iso-schedule-dates.md`.
 - **Update** [Schedules](sdk/schedules.md) explains how explicit weekday steps can reach Sunday at `7`.
 - **Update** [Computer use host](sdk/computer-use-host.md#the-macos-helper-windows-the-controls-tree-and-scroll) documents the signing test stand-ins and the stubbed compiler probe in the desktop guard test.
