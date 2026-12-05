@@ -30,7 +30,9 @@ Before the download the page says what it does and how big it is and offers one 
 the switches, the language, the resources and measurements appear once the voice is installed, and only
 figures that were measured are shown (sizes read "33 MB"). While it downloads the row says one thing for the step it is on ("Preparing the voice engine…", then "Downloading the voice · 12 MB of 33 MB" with a progress bar, then "Checking the download…"); the installer reports bytes through `onProgress` and the service sends a new state only when the step or a whole percent changes. **Download voice** also turns the voice on when it finishes
 installing, because the click is the person's ask to use it. It explicitly installs an isolated
-Python environment below the profile's `local-speech/` directory. An installed
+Python environment below the profile's `local-speech/` directory. If setup fails
+after creating a runtime, cleanup checks containment against resolved paths,
+including when an ancestor of the voice folder is a symbolic link. An installed
 app uses the CPython it carries under `resources/python`; a development run needs
 Python 3.11–3.14 already available. Nothing is downloaded or loaded by opening
 the application or changing a preference. The model is pinned to the speech model host

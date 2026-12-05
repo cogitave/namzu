@@ -227,10 +227,11 @@ async function rollbackRuntime(
 ): Promise<void> {
 	const { runtime } = localSpeechRuntimePaths(directory, runtimeDirectory)
 	const metadata = await lstat(runtime)
+	const canonicalRuntime = await realpath(runtime)
 	if (
 		!metadata.isDirectory() ||
 		metadata.isSymbolicLink() ||
-		relative(await realpath(directory), await realpath(runtime)) !== runtimeDirectory
+		relative(await realpath(directory), canonicalRuntime) !== runtimeDirectory
 	)
 		throw new Error('Namzu couldn’t safely remove the downloaded voice, so it left it in place.')
 	const marker = join(runtime, '.install-owner')
@@ -247,7 +248,7 @@ async function rollbackRuntime(
 	const inspect = async (path: string, depth: number): Promise<void> => {
 		if (depth > 32)
 			throw new Error('Namzu couldn’t safely remove the downloaded voice, so it left it in place.')
-		if (path !== runtime && !localSpeechContainsPath(runtime, await realpath(path)))
+		if (path !== runtime && !localSpeechContainsPath(canonicalRuntime, await realpath(path)))
 			throw new Error('Namzu couldn’t safely remove the downloaded voice, so it left it in place.')
 		for (const name of await readdir(path)) {
 			const child = join(path, name)
@@ -271,7 +272,7 @@ async function rollbackRuntime(
 		if (
 			stat.isSymbolicLink() ||
 			stat.isDirectory() !== entry.directory ||
-			!localSpeechContainsPath(runtime, await realpath(entry.path))
+			!localSpeechContainsPath(canonicalRuntime, await realpath(entry.path))
 		)
 			throw new Error('Namzu couldn’t safely remove the downloaded voice, so it left it in place.')
 		if (entry.directory) await rmdir(entry.path)

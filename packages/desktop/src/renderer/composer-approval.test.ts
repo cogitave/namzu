@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { PermissionView } from '../shared/protocol.js'
 import { ComposerApproval } from './composer-approval.js'
 
@@ -28,7 +28,13 @@ const draw = (
 		}),
 	)
 
-it('makes Accept the one filled answer and keeps what the edit button does behind the menu', () => {
+afterEach(() => vi.unstubAllGlobals())
+
+it.each([
+	['Linux x86_64', 'Ctrl+Enter'],
+	['MacIntel', '⌘↵'],
+])('shows the approval buttons and shortcuts on %s', (platform, shortcut) => {
+	vi.stubGlobal('navigator', { platform })
 	const html = draw(bash('ls'), '/work/site')
 	expect(html).toMatch(/data-tone="accept"[^>]*>Accept</)
 	expect(html).toMatch(/data-tone="reject"[^>]*>Reject</)
@@ -36,9 +42,7 @@ it('makes Accept the one filled answer and keeps what the edit button does behin
 	expect(html).toMatch(
 		/data-tone="reject"[^>]*>Reject<span class="approval-key" aria-hidden="true">Esc</,
 	)
-	expect(html).toMatch(
-		/data-tone="accept"[\s\S]*?<span class="approval-key" aria-hidden="true">Ctrl\+Enter</,
-	)
+	expect(html).toContain(`Accept<span class="approval-key" aria-hidden="true">${shortcut}</span>`)
 	// The note field and the other choices are one click away, on the box's "..." menu.
 	expect(html).toContain('aria-label="More about this request"')
 	expect(html).not.toMatch(/>Edit</)

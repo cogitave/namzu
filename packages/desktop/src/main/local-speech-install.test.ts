@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, open, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, open, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
@@ -20,19 +19,20 @@ import {
 	windowsRuntimeRequirements,
 } from './local-speech-install.js'
 import { LocalSpeechInstallShutdownError } from './local-speech-process.js'
+import { tmpRoot } from './test-temp-root.js'
 
 const directories: string[] = []
 afterEach(async () => {
 	for (const directory of directories.splice(0))
 		await rm(directory, { recursive: true, force: true })
 })
-async function directory(): Promise<string> {
-	const result = await mkdtemp(join(tmpdir(), 'namzu-speech-install-'))
+function directory(): string {
+	const result = tmpRoot('namzu-speech-install-')
 	directories.push(result)
 	return result
 }
 async function installedFixture() {
-	const root = await directory()
+	const root = directory()
 	const receipt: LocalSpeechInstallation = {
 		v: 1,
 		modelRevision: EMA_MODEL_REVISION,
@@ -88,7 +88,7 @@ it('refuses an altered worker or revision and does not execute an integrity-fail
 })
 
 it('rejects old Python before downloading or creating an installed runtime', async () => {
-	const root = await directory()
+	const root = directory()
 	const run = vi.fn().mockResolvedValue(JSON.stringify({ major: 3, minor: 10 }))
 	const network = vi.fn()
 	await expect(
@@ -107,7 +107,7 @@ it('rejects old Python before downloading or creating an installed runtime', asy
 })
 
 it('confines serialized runtime paths and rejects foreign or malformed receipt metrics', async () => {
-	const root = await directory()
+	const root = directory()
 	for (const path of [
 		'../foreign',
 		'/absolute',
@@ -128,34 +128,49 @@ it('confines serialized runtime paths and rejects foreign or malformed receipt m
 	)
 })
 
-it('rolls back only the newly created failed runtime and preserves preferences and another existing runtime', async () => {
-	const root = await directory()
-	const previous = join(root, 'runtime-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')
-	await mkdir(previous)
-	await writeFile(join(previous, 'keep.txt'), 'existing user installation')
-	await writeFile(join(root, 'settings.json'), '{"enabled":false}')
-	const run = vi.fn(async (_program: string, args: string[]) => {
-		if (args.includes('-c')) return JSON.stringify({ major: 3, minor: 14 })
-		const destination = args.at(-1)!
-		await mkdir(join(destination, 'nested'), { recursive: true })
-		await writeFile(join(destination, 'nested', 'temporary.txt'), 'created by this failed install')
-		throw new Error('test installer failure')
-	})
-	await expect(
-		installLocalSpeech({ directory: root, python: { program: '/trusted/python' }, run }),
-	).rejects.toThrow('test installer failure')
-	expect((await readdir(root)).sort()).toEqual([
-		'runtime-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-		'settings.json',
-	])
-	expect(await readFile(join(previous, 'keep.txt'), 'utf8')).toBe('existing user installation')
-	expect(await readFile(join(root, 'settings.json'), 'utf8')).toBe('{"enabled":false}')
-	await expect(readFile(join(root, 'installation.json'))).rejects.toMatchObject({ code: 'ENOENT' })
-})
+it.each(['real', 'linked'])(
+	'rolls back a failed runtime through a %s directory and preserves existing data',
+	async (spelling) => {
+		const root = directory()
+		const previous = join(root, 'runtime-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')
+		await mkdir(previous)
+		await writeFile(join(previous, 'keep.txt'), 'existing user installation')
+		await writeFile(join(root, 'settings.json'), '{"enabled":false}')
+		const installDirectory = spelling === 'linked' ? join(directory(), 'voice') : root
+		if (spelling === 'linked')
+			await symlink(root, installDirectory, process.platform === 'win32' ? 'junction' : 'dir')
+		const run = vi.fn(async (_program: string, args: string[]) => {
+			if (args.includes('-c')) return JSON.stringify({ major: 3, minor: 14 })
+			const destination = args.at(-1)!
+			await mkdir(join(destination, 'nested'), { recursive: true })
+			await writeFile(
+				join(destination, 'nested', 'temporary.txt'),
+				'created by this failed install',
+			)
+			throw new Error('test installer failure')
+		})
+		await expect(
+			installLocalSpeech({
+				directory: installDirectory,
+				python: { program: '/trusted/python' },
+				run,
+			}),
+		).rejects.toThrow('test installer failure')
+		expect((await readdir(root)).sort()).toEqual([
+			'runtime-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+			'settings.json',
+		])
+		expect(await readFile(join(previous, 'keep.txt'), 'utf8')).toBe('existing user installation')
+		expect(await readFile(join(root, 'settings.json'), 'utf8')).toBe('{"enabled":false}')
+		await expect(readFile(join(root, 'installation.json'))).rejects.toMatchObject({
+			code: 'ENOENT',
+		})
+	},
+)
 
 it('refuses cleanup through an unexpected symlink and preserves the linked external file', async () => {
-	const root = await directory()
-	const external = await directory()
+	const root = directory()
+	const external = directory()
 	await writeFile(join(external, 'keep.txt'), 'outside owned runtime')
 	const run = vi.fn(async (_program: string, args: string[]) => {
 		if (args.includes('-c')) return JSON.stringify({ major: 3, minor: 14 })
@@ -176,7 +191,7 @@ it('refuses cleanup through an unexpected symlink and preserves the linked exter
 })
 
 it('preserves the incomplete runtime when installer process closure is unconfirmed', async () => {
-	const root = await directory()
+	const root = directory()
 	const failure = new LocalSpeechInstallShutdownError()
 	const run = vi.fn(async (_program: string, args: string[]) => {
 		if (args.includes('-c')) return JSON.stringify({ major: 3, minor: 14 })
@@ -197,12 +212,12 @@ it('preserves the incomplete runtime when installer process closure is unconfirm
 })
 
 it('prefers the interpreter bundled under resources and ignores a directory or a missing one', async () => {
-	const resources = await directory()
+	const resources = directory()
 	expect(await bundledLocalSpeechPython(resources, 'win32')).toBeUndefined()
 	expect(await bundledLocalSpeechPython(undefined, 'win32')).toBeUndefined()
 	await mkdir(join(resources, 'python', 'python.exe'), { recursive: true })
 	expect(await bundledLocalSpeechPython(resources, 'win32')).toBeUndefined()
-	const other = await directory()
+	const other = directory()
 	await mkdir(join(other, 'python'))
 	await writeFile(join(other, 'python', 'python.exe'), 'fixture; never executed')
 	expect(await bundledLocalSpeechPython(other, 'win32')).toEqual({
@@ -224,7 +239,7 @@ it('asks for the Visual C++ runtime wheel on Windows only, pinned', () => {
 })
 
 it('copies only the runtime DLLs from the venv Scripts folder into torch lib', async () => {
-	const venv = await mkdtemp(join(tmpdir(), 'namzu-vc-'))
+	const venv = tmpRoot('namzu-vc-')
 	try {
 		await mkdir(join(venv, 'Scripts'), { recursive: true })
 		await mkdir(join(venv, 'Lib', 'site-packages', 'torch', 'lib'), { recursive: true })
