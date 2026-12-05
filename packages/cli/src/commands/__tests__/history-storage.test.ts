@@ -93,7 +93,10 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 		expect(await invoke(['--session', empty])).toEqual([])
 		expect(stderr).not.toHaveBeenCalled()
 		// A value that is no conversation id at all is a usage error: 64 wins over the lookup path.
-		for (const args of [['--session', 'missing'], ['--session', '00000000-0000-4000-8000-000000000000']]) {
+		for (const args of [
+			['--session', 'missing'],
+			['--session', '00000000-0000-0000-0000-000000000000'],
+		]) {
 			write.mockClear()
 			stderr.mockClear()
 			expect(await historyCommand.handler({ rawArgs: ['--cwd', cwd, ...args], ctx })).toBe(64)
@@ -102,6 +105,7 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 		}
 		for (const args of [
 			['--session', randomUUID()],
+			['--session', '00000000-0000-4000-8000-000000000000'],
 			['--cwd', join(root, 'missing')],
 		]) {
 			write.mockClear()

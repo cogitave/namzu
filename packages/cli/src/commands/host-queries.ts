@@ -9,12 +9,12 @@
 import { jsonLinesSink } from '@namzu/sdk'
 
 import { isModelOnlyContext } from '../context/runtime-message.js'
+import { EXIT_USAGE } from '../exit-codes.js'
 import type { DetectedProvider, ProviderId } from '../integrations/providers/index.js'
 import type {
 	CachedModelListing,
 	ModelListingCache,
 } from '../integrations/providers/model-listing-cache.js'
-import { EXIT_USAGE } from '../exit-codes.js'
 import {
 	closeSessions,
 	findMappedConversation,

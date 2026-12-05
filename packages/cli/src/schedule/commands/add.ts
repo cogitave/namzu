@@ -929,11 +929,10 @@ export async function addCommand(ctx: CommandContext, argv: readonly string[]): 
 		}
 		return EXIT_OK
 	} catch (error) {
-		if (error instanceof ScheduleUsageError) throw error
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
-		return error instanceof JobRequestError ? EXIT_USAGE : 1
+		return error instanceof JobRequestError || error instanceof ScheduleUsageError ? EXIT_USAGE : 1
 	}
 }
 
@@ -1090,11 +1089,10 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 		})
 		return EXIT_OK
 	} catch (error) {
-		if (error instanceof ScheduleUsageError) throw error
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
-		return error instanceof JobRequestError ? EXIT_USAGE : 1
+		return error instanceof JobRequestError || error instanceof ScheduleUsageError ? EXIT_USAGE : 1
 	}
 }
 
@@ -1158,6 +1156,6 @@ export async function confirmCommand(
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
-		return error instanceof JobRequestError ? EXIT_USAGE : 1
+		return error instanceof JobRequestError || error instanceof ScheduleUsageError ? EXIT_USAGE : 1
 	}
 }

@@ -329,7 +329,6 @@ describe.skipIf(process.platform === 'win32')('runtime sockets', () => {
 			await close(server)
 		}
 	})
-	})
 })
 
 it('recognizes the compile cache and scheduled jobs in the application home', async () => {

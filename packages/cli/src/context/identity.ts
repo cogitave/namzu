@@ -23,10 +23,7 @@ export const AGENT_LAUNCH_TOOL = 'Agent'
 const bash = BashTool.name
 const agent = AGENT_LAUNCH_TOOL
 
-export function composeIdentity(
-	toolOffered: (name: string) => boolean,
-	hostName?: string,
-): string {
+export function composeIdentity(toolOffered: (name: string) => boolean, hostName?: string): string {
 	const bashOffered = toolOffered(bash)
 	const shellFallback = bashOffered
 		? `; use \`${bash}\` for what the dedicated file tools do not cover.`

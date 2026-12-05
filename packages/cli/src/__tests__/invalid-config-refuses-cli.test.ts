@@ -97,7 +97,7 @@ describe('invalid explicit config reaches the real CLI refusal', () => {
 		})
 
 		expect(result.status).toBe(0)
-		expect(result.stderr).toContain('namzu needs no central server')
+		expect(result.stdout).toContain('namzu needs no central server')
 	})
 
 	const BROKEN = '{\n  "format": "json",\n  oops: 1\n}'

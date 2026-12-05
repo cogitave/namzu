@@ -471,7 +471,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			const layers = runtime().launchLayersFor({ ...launchValues, ...execConfig })
 			if ('error' in layers) {
 				if (execConfig.strictConfig)
-					throw new rt.ConfigLoadError(launchValues.settings ?? '--settings', layers.error, {
+					throw new rt.ConfigLoadError(launchValues.settings?.[0] ?? '--settings', layers.error, {
 						complete: true,
 					})
 				return command.error(layers.error, {
@@ -547,7 +547,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					let message = `${flags.join(', ')} ${verb} to the interactive TUI, not this subcommand.`
 					if (flags.length === 1 && flags[0] === '--worktree' && name === 'drain') {
 						message =
-							'--worktree starts a session or a one-shot run in a worktree; it does not apply to this command. Run namzu worktree create <name> and use that folder.'
+							'The --worktree flag works with the interactive session, -p and exec, not this command. To work in a worktree here, run namzu worktree create <name> and use that folder.'
 					} else if (flags.length === 1 && flags[0] === '--worktree') {
 						message =
 							'The --worktree flag works with the interactive session, -p and exec, not this command.'

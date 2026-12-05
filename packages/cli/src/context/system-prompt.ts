@@ -259,8 +259,9 @@ export function composeSessionSystemPrompt(input: SessionPromptInput): string | 
 		input.closingSummary === false ? NAMZU_WORKING_DOCTRINE_WITHOUT_CLOSING : NAMZU_WORKING_DOCTRINE
 	const toolOffered = input.toolOffered
 	const sections: (string | null | undefined)[] = [
-		composeIdentity((name) =>
-			name === AGENT_LAUNCH_TOOL ? input.delegationAvailable : (toolOffered?.(name) ?? true),
+		composeIdentity(
+			(name) =>
+				name === AGENT_LAUNCH_TOOL ? input.delegationAvailable : (toolOffered?.(name) ?? true),
 			input.hostName,
 		),
 		toolOffered ? filterFileToolGuidance(doctrine, toolOffered) : doctrine,

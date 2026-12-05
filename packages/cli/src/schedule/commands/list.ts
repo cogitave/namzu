@@ -496,10 +496,9 @@ export async function historyCommand(
 		)
 		return EXIT_OK
 	} catch (error) {
-		if (error instanceof ScheduleUsageError) throw error
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
-		return error instanceof JobRequestError ? EXIT_USAGE : 1
+		return error instanceof JobRequestError || error instanceof ScheduleUsageError ? EXIT_USAGE : 1
 	}
 }

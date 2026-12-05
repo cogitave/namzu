@@ -27,6 +27,7 @@ const { runCli } = await import('../cli.js')
 
 const roots: string[] = []
 const originalIsTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+const originalInputTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
 let stderr = ''
 let writeStderr: typeof process.stderr.write
 let cwd = ''
@@ -47,6 +48,7 @@ beforeEach(() => {
 	vi.stubEnv('NAMZU_HOME', home)
 	vi.spyOn(process, 'cwd').mockReturnValue(cwd)
 	Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
+	Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true })
 })
 
 afterEach(() => {
@@ -57,6 +59,8 @@ afterEach(() => {
 	vi.unstubAllEnvs()
 	if (originalIsTTY) Object.defineProperty(process.stdout, 'isTTY', originalIsTTY)
 	else Reflect.deleteProperty(process.stdout, 'isTTY')
+	if (originalInputTTY) Object.defineProperty(process.stdin, 'isTTY', originalInputTTY)
+	else Reflect.deleteProperty(process.stdin, 'isTTY')
 	for (const root of roots.splice(0)) removeTempDir(root)
 })
 
@@ -107,7 +111,17 @@ it('names the conversation from -n and --name', async () => {
 })
 
 it('takes the new flags after resume as it does the others', async () => {
-	await runCli({ argv: argv('resume', 'abc', '--tools', '', '--system-prompt', 'x', '--bare') })
+	await runCli({
+		argv: argv(
+			'resume',
+			'321be44d-6691-4832-b399-013abc59d851',
+			'--tools',
+			'',
+			'--system-prompt',
+			'x',
+			'--bare',
+		),
+	})
 	const ctx = launched()
 	expect(ctx.onlyTools).toEqual([])
 	expect(ctx.replaceSystem).toBe('x')
@@ -286,12 +300,12 @@ it('moves --bare, --settings and --debug-file written after exec in front of it'
 	expect(execHandler.mock.calls[0]?.[0].rawArgs).toEqual(['--bare'])
 })
 
-it('keeps a launch flag used as an exec option value', async () => {
-	await expect(runCli({ argv: argv('exec', '--system-prompt', '--bare', 'P') })).resolves.toBe(0)
-	expect(parseExecFlags(execHandler.mock.calls[0]?.[0].rawArgs ?? [])).toMatchObject({
-		systemPrompt: '--bare',
-		rest: ['P'],
-	})
+it('keeps a launch flag used as an exec option value where it stands', async () => {
+	// `--bare` here is the option's value, not a launch flag to hoist: it stays in place
+	// and exec itself then refuses it as a missing value (exit 64).
+	await runCli({ argv: argv('exec', '--system-prompt', '--bare', 'P') })
+	expect(execHandler.mock.calls[0]?.[0].rawArgs).toEqual(['--system-prompt', '--bare', 'P'])
+	expect(() => parseExecFlags(['--system-prompt', '--bare', 'P'])).toThrow('takes a value')
 })
 
 it('passes the config option terminator through to the command', async () => {
