@@ -79,6 +79,7 @@ const configRoutes = {
 	authorizationGate: 'query',
 	backgroundJobs: 'query',
 	backgroundJobOwner: 'query',
+	backgroundJobAdoptOnTimeout: 'query',
 	sandboxProvider: 'query',
 	sandboxTeardownTimeoutMs: 'query',
 	outsideRootAccess: 'query',

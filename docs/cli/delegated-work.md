@@ -318,7 +318,10 @@ delivered "at its next tool round"). The hand-over needs the session's
 background job registry and a command the bash tool has offered for it; with a
 child under a sandbox, with `NAMZU_DISABLE_BACKGROUND_TASKS` set, with no
 registry, or for a command that has not run long enough to be offered, nothing
-moves and the message waits at the child's next tool boundary instead. A moved
+moves and the message waits at the child's next tool boundary instead. The
+hand-over does not change the command's deadline: a command that runs past its
+timeout in a delegated child is still killed, as it was before the child had a
+registry, and only a person's hand-over or a message keeps it running. A moved
 command becomes a job of the session: it is listed and stoppable with the
 session's other shells, and its exit reaches the person and the model's next
 turn like any other. Acceptance confirms queuing, not delivery

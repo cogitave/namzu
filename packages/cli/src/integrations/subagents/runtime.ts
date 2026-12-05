@@ -1987,6 +1987,10 @@ export async function createSubagentRuntime(
 				? {
 						backgroundJobs: opts.backgroundJobs,
 						backgroundJobOwner: childJobOwner(tracker.viewId),
+						// The registry is here so a message can move a running command;
+						// a command past its timeout is still killed, as it was before
+						// this child had a registry at all.
+						backgroundJobAdoptOnTimeout: false,
 					}
 				: {}),
 			// The parent turn's tool-result screens, so a sub-agent judges a
@@ -3731,6 +3735,7 @@ export async function createSubagentRuntime(
 								? {
 										backgroundJobs: opts.backgroundJobs,
 										backgroundJobOwner: childJobOwner(viewId),
+										backgroundJobAdoptOnTimeout: false,
 									}
 								: {}),
 							...turnConfigFields(resolveTurnGuards(opts, opts.resolveLimits?.(turnId)), {
@@ -5044,6 +5049,21 @@ function buildDefinition(
 					? { effort: selection?.effort ?? file?.effort ?? opts.defaultEffort }
 					: {}),
 				toolsets: resolvedToolsets,
+				// The host's job registry, when the launcher passed it: a long
+				// foreground command can be offered for hand-over, and a message
+				// to this child moves it before the message is queued. The
+				// deadline still kills a command that runs past its timeout.
+				...(options.backgroundJobs
+					? {
+							backgroundJobs: options.backgroundJobs,
+							...(options.backgroundJobOwner
+								? { backgroundJobOwner: options.backgroundJobOwner }
+								: {}),
+							...(options.backgroundJobAdoptOnTimeout === false
+								? { backgroundJobAdoptOnTimeout: false }
+								: {}),
+						}
+					: {}),
 				systemPrompt: [
 					base,
 					// A fork continues the caller's conversation under the caller's own

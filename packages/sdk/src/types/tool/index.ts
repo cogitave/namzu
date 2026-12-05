@@ -290,6 +290,15 @@ export interface BackgroundJobRegistryRef {
 		initialOutput?: readonly { readonly stream: 'stdout' | 'stderr'; readonly text: string }[]
 	}): { id: string; status: string; outputFile?: string }
 	/**
+	 * Whether a command that reaches its timeout is moved to the background
+	 * rather than killed. Absent means yes: a host that gave this turn a
+	 * registry wants the work kept. A host that hands the registry over only
+	 * so a message can move a running command sets this false, and a command
+	 * past its deadline keeps the kill. Hand-over for a person's request or a
+	 * message is not affected: that still asks `adopt`.
+	 */
+	adoptOnTimeout?: boolean
+	/**
 	 * Offer a foreground command this call is waiting on for hand-over to the
 	 * background, until the returned function is called. `background` is asked
 	 * to take the command over (`user`: the person asked; `message`: a message

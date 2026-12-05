@@ -296,6 +296,12 @@ export interface QueryParams {
 	 */
 	backgroundJobOwner?: string
 	/**
+	 * Whether a command that runs past its timeout is kept as a background job
+	 * instead of killed. The default, when `backgroundJobs` is given, is to keep
+	 * it. See `BaseAgentConfig.backgroundJobAdoptOnTimeout`.
+	 */
+	backgroundJobAdoptOnTimeout?: boolean
+	/**
 	 * Called with job ids only when their exit notices enter model context:
 	 * a tool result or a recorded job-exit message. An exit event alone does not
 	 * mean the model saw it. A host can carry unacknowledged exits to its next turn.
@@ -1740,6 +1746,9 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 					: {}),
 				...(params.backgroundJobs ? { backgroundJobs: params.backgroundJobs } : {}),
 				...(params.backgroundJobOwner ? { backgroundJobOwner: params.backgroundJobOwner } : {}),
+				...(params.backgroundJobAdoptOnTimeout === false
+					? { backgroundJobAdoptOnTimeout: false }
+					: {}),
 				...(awaitedJobs ? { onJobAwaited: (id: string) => awaitedJobs.expect(id) } : {}),
 				...(awaitedJobs ? { onJobCollected: collectJob } : {}),
 				...(awaitedJobs ? { onMonitorStarted: (id: string) => awaitedJobs.expectMonitor(id) } : {}),

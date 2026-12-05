@@ -201,4 +201,46 @@ describe('a foreground command that outruns its timeout', () => {
 		child.finish(null)
 		expect((await pending).success).toBe(false)
 	})
+
+	it('is still stopped when the turn keeps the timeout kill, though a message can still move it', async () => {
+		vi.useFakeTimers()
+		const registry = new BackgroundJobRegistry()
+		const child = runningCommand()
+		// A delegated child is given the session's registry only so a message can
+		// move its command; the deadline keeps the kill it had without one.
+		const context = turn(registry, {
+			backgroundJobs: bindOwner(registry, 'turn-1', {
+				workingDirectory: '/workspace',
+				adoptOnTimeout: false,
+			}),
+		})
+		const pending = BashTool.execute({ command: 'make all', timeout: 1000 }, context)
+		vi.advanceTimersByTime(1000)
+		expect(stopTree).toHaveBeenCalledWith(expect.anything(), 'SIGTERM')
+		child.finish(null)
+		const result = await pending
+		expect(result.success).toBe(false)
+		expect(result.error).toContain('timed out after 1000ms')
+		expect(registry.list('turn-1')).toHaveLength(0)
+	})
+
+	it('still offers its command for hand-over when the turn keeps the timeout kill', async () => {
+		vi.useFakeTimers()
+		const registry = new BackgroundJobRegistry()
+		const child = runningCommand()
+		const context = turn(registry, {
+			backgroundJobs: bindOwner(registry, 'turn-1', {
+				workingDirectory: '/workspace',
+				adoptOnTimeout: false,
+			}),
+		})
+		const pending = BashTool.execute({ command: 'make all', timeout: 120_000 }, context)
+		vi.advanceTimersByTime(2_000)
+		expect(registry.foregroundCommands('turn-1')).toHaveLength(1)
+		expect(registry.backgroundForeground('turn-1', 'message')).toBe(1)
+		const result = await pending
+		expect(result.data).toMatchObject({ backgroundedBy: 'message', movedToBackground: true })
+		expect(stopTree).not.toHaveBeenCalled()
+		child.finish(0)
+	})
 })

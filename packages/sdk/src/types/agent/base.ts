@@ -100,6 +100,14 @@ export interface BaseAgentConfig {
 	 * messaging layer can find the command holding the task.
 	 */
 	backgroundJobOwner?: string
+	/**
+	 * Whether a command that runs past its timeout is kept as a background job
+	 * instead of killed. The default, when `backgroundJobs` is given, is to keep
+	 * it. A host that supplies the registry only so a message can move a
+	 * running command — a delegated child handed the session's registry — sets
+	 * this false and keeps the timeout kill it had before.
+	 */
+	backgroundJobAdoptOnTimeout?: boolean
 
 	/**
 	 * The tools this turn may use, narrowing whatever its registry holds.

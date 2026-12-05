@@ -1464,6 +1464,13 @@ export function bindOwner(
 		 */
 		readonly monitorTimeoutCapMs?: number
 		/**
+		 * Whether a command past its timeout is kept as a job (the default) or
+		 * killed. See `BackgroundJobRegistryRef.adoptOnTimeout`; `false` is for
+		 * a turn given a registry only so a message can move its running
+		 * command, and that turn keeps the kill it had before it had one.
+		 */
+		readonly adoptOnTimeout?: boolean
+		/**
 		 * Be told that this binding started a monitor. The turn passes its own
 		 * recorder here when the monitor belongs to the turn itself, which is
 		 * what makes the turn stay open for it; a session-owned monitor is not
@@ -1585,6 +1592,7 @@ export function bindOwner(
 			command: string
 			background: (reason: ForegroundHandoffReason) => boolean
 		}) => registry.registerForeground(owner, entry),
+		...(defaults.adoptOnTimeout === false ? { adoptOnTimeout: false } : {}),
 		get: (id: string) => mine(id),
 		awaitStarted: (id: string) => {
 			mine(id)

@@ -146,7 +146,7 @@ Where the host has background jobs, a call that opens with `sleep` for 25 second
 
 ## Moving a running command to the background
 
-A foreground command can also be handed to the job registry by the person, wherever the call could be moved at its timeout (a registry with `adopt`, no sandbox, `NAMZU_DISABLE_BACKGROUND_TASKS` unset). Three things move it, none of them stopping it:
+A foreground command can also be handed to the job registry by the person, wherever the call could be moved at its timeout (a registry with `adopt`, no sandbox, `NAMZU_DISABLE_BACKGROUND_TASKS` unset). A turn given `backgroundJobAdoptOnTimeout: false` keeps the kill on a deadline — a command that runs past its timeout is stopped, not kept — while still offering the command here and on a message. Three things move it, none of them stopping it:
 
 - **The person asks.** After the command has run for two seconds (`FOREGROUND_HANDOFF_AFTER_MS`) the call offers itself through `context.backgroundJobs.registerForeground`; the registry's `foregroundCommands(owner)` lists the offers, `backgroundForeground(owner, 'user')` takes them over and `onForegroundChange` says when the list changed. The CLI binds this to Ctrl+B.
 - **A message must reach the model.** `backgroundForeground(owner, 'message')`; the CLI does it when the person sends a message while the command runs, so the message is not held until the command ends. A delegated child works the same way: a host that gives `createSubagentRuntime` its registry passes it to every child turn under an owner of its own, and `send_message` moves that child's open command before it queues the message, so the child reads the message at its next turn instead of after the command returns.

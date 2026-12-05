@@ -57,6 +57,8 @@ export interface ToolingBootstrapConfig {
 	backgroundJobs?: BackgroundJobRegistry
 	/** See `QueryParams.backgroundJobOwner`. */
 	backgroundJobOwner?: string
+	/** See `QueryParams.backgroundJobAdoptOnTimeout`. */
+	backgroundJobAdoptOnTimeout?: boolean
 	/** Where `wait_for_job` records wait-intent; see the executor's own field. */
 	onJobAwaited?: (id: string) => void
 	onJobCollected?: (id: string) => void
@@ -136,6 +138,9 @@ export class ToolingBootstrap {
 				...(config.teammate ? { teammate: config.teammate } : {}),
 				...(config.backgroundJobs ? { backgroundJobs: config.backgroundJobs } : {}),
 				...(config.backgroundJobOwner ? { backgroundJobOwner: config.backgroundJobOwner } : {}),
+				...(config.backgroundJobAdoptOnTimeout === false
+					? { backgroundJobAdoptOnTimeout: false }
+					: {}),
 				...(config.onJobAwaited ? { onJobAwaited: config.onJobAwaited } : {}),
 				...(config.onJobCollected ? { onJobCollected: config.onJobCollected } : {}),
 				...(config.monitorTimeoutCapMs !== undefined

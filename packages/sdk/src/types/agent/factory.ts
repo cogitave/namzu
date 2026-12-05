@@ -54,6 +54,16 @@ export interface AgentFactoryOptions {
 	env?: Record<string, string>
 	permissionMode?: 'plan' | 'auto'
 	sandbox?: BaseAgentConfig['sandbox']
+	/**
+	 * The host's background job registry for the child, carried into the
+	 * child config's `backgroundJobs`. Absent means the child can start no
+	 * jobs and offers no running command for hand-over.
+	 */
+	backgroundJobs?: BaseAgentConfig['backgroundJobs']
+	/** See `BaseAgentConfig.backgroundJobOwner`. */
+	backgroundJobOwner?: string
+	/** See `BaseAgentConfig.backgroundJobAdoptOnTimeout`. */
+	backgroundJobAdoptOnTimeout?: boolean
 
 	systemPrompt?: string
 
