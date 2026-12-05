@@ -61,6 +61,10 @@ does not overwrite Gemini CLI's file or copy the Google sign-in into its own
 credential store. Concurrent requests share a refresh within one resolver; an
 individual cancelled waiter does not cancel a sibling's refresh.
 
+If an expired sign-in cannot be renewed, the turn stops with an authentication
+error and tells you how to refresh the sign-in or configure the renewal
+variables. Namzu does not retry the turn for this credential failure.
+
 The Google refresh request is bounded by a 15-second deadline. Failures report
 HTTP status and sign-in guidance without including Google's response body. Owner
 files are read with a size limit and nonblocking file access.

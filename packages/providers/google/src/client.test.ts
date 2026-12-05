@@ -1,6 +1,7 @@
 import {
 	InMemorySessionLog,
 	ProviderRequestError,
+	classifyProviderError,
 	createAssistantMessage,
 	createToolMessage,
 	createUserMessage,
@@ -22,6 +23,87 @@ async function collect(provider: GoogleProvider, messages = [createUserMessage('
 	return chunks
 }
 describe('native Gemini transport', () => {
+	it.each(['stream', 'credential probe'] as const)(
+		'treats resolver failures during %s as non-retryable auth errors',
+		async (operation) => {
+			const detail = 'Sign-in has expired. Refresh it in the owning CLI.'
+			const secret = 'abcdef0123456789ABCDEF'
+			const fetch = vi.fn<typeof globalThis.fetch>()
+			const getAccessToken = vi
+				.fn()
+				.mockRejectedValue(new Error(`${detail} Authorization: Bearer ${secret}`))
+			const provider = new GoogleProvider({ getAccessToken, fetch })
+			const result = operation === 'stream' ? collect(provider) : provider.probeCredential()
+			const error = await result.catch((cause: unknown) => cause)
+			expect(error).toMatchObject({
+				kind: 'auth',
+				providerId: 'google',
+				detail: expect.stringContaining(detail),
+				message: expect.stringContaining(detail),
+			})
+			expect(JSON.stringify(error)).not.toContain(secret)
+			expect(classifyProviderError(error).retryable).toBe(false)
+			expect(getAccessToken).toHaveBeenCalledTimes(1)
+			expect(fetch).not.toHaveBeenCalled()
+		},
+	)
+
+	it('lists the bundled OAuth models without resolving credentials', async () => {
+		const getAccessToken = vi.fn()
+		const fetch = vi.fn<typeof globalThis.fetch>()
+		const provider = new GoogleProvider({ getAccessToken, fetch })
+		expect(await provider.listModels()).toContainEqual(expect.objectContaining({ id: model }))
+		expect(getAccessToken).not.toHaveBeenCalled()
+		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	it('preserves a classified resolver error', async () => {
+		const error = new ProviderRequestError({ kind: 'throttle', providerId: 'google' })
+		const provider = new GoogleProvider({ getAccessToken: vi.fn().mockRejectedValue(error) })
+		await expect(collect(provider)).rejects.toBe(error)
+	})
+
+	it('preserves caller cancellation during token resolution', async () => {
+		const caller = new AbortController()
+		const reason = new Error('stop')
+		const fetch = vi.fn<typeof globalThis.fetch>()
+		const provider = new GoogleProvider({
+			fetch,
+			getAccessToken: async (signal) => {
+				caller.abort(reason)
+				signal?.throwIfAborted()
+				throw new Error('Expected cancellation')
+			},
+		})
+		const stream = provider.chatStream({ model, messages: [], signal: caller.signal })
+		await expect(stream[Symbol.asyncIterator]().next()).rejects.toBe(reason)
+		expect(fetch).not.toHaveBeenCalled()
+	})
+
+	it('classifies a deadline during token resolution as a timeout', async () => {
+		vi.useFakeTimers()
+		try {
+			const fetch = vi.fn<typeof globalThis.fetch>()
+			const provider = new GoogleProvider({
+				fetch,
+				timeoutMs: 20,
+				getAccessToken: (signal) =>
+					new Promise((_resolve, reject) => {
+						signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+					}),
+			})
+			const outcome = expect(collect(provider)).rejects.toMatchObject({
+				kind: 'network',
+				detail: 'the request timed out',
+			})
+			await vi.advanceTimersByTimeAsync(20)
+			await outcome
+			expect(fetch).not.toHaveBeenCalled()
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
 	it('discovers existing Code Assist account and sends native envelope without API key', async () => {
 		const fetch = vi
 			.fn<typeof globalThis.fetch>()

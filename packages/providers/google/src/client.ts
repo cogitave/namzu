@@ -121,6 +121,22 @@ export class GoogleProvider implements LLMProvider {
 			})
 		return providerVendorError({ providerId: this.id, error })
 	}
+	private async resolveToken(signals: RequestSignals): Promise<string | undefined> {
+		const { signal } = signals
+		try {
+			return await this.config.getAccessToken?.(signal)
+		} catch (error) {
+			if (signal.aborted) throw this.transportError(signal.reason, signals)
+			if (isProviderRequestError(error)) throw error
+			if (error instanceof Error && error.name === 'TimeoutError')
+				throw this.transportError(error, signals)
+			throw new ProviderRequestError({
+				kind: 'auth',
+				providerId: this.id,
+				detail: providerVendorError({ providerId: this.id, error }).detail,
+			})
+		}
+	}
 	private async request(
 		url: string,
 		signals: RequestSignals,
@@ -134,7 +150,7 @@ export class GoogleProvider implements LLMProvider {
 			'Content-Type': 'application/json',
 		}
 		if (this.config.getAccessToken)
-			headers.Authorization = `Bearer ${accessToken ?? (await this.config.getAccessToken(signal))}`
+			headers.Authorization = `Bearer ${accessToken ?? (await this.resolveToken(signals))}`
 		else headers['x-goog-api-key'] = this.config.apiKey as string
 		const serializedBody = body === undefined ? undefined : JSON.stringify(body)
 		let res: Response
@@ -266,11 +282,11 @@ export class GoogleProvider implements LLMProvider {
 		try {
 			res = await timeout.run(async (signal) => {
 				const oauth = Boolean(this.config.getAccessToken)
-				const accessToken = await this.config.getAccessToken?.(signal)
+				const op: RequestSignals = { signal, caller: p.signal }
+				const accessToken = oauth ? await this.resolveToken(op) : undefined
 				const url = oauth
 					? `${ASSIST}:streamGenerateContent?alt=sse`
 					: `${API}/models/${encodeURIComponent(p.model)}:streamGenerateContent?alt=sse`
-				const op: RequestSignals = { signal, caller: p.signal }
 				const payload = oauth
 					? {
 							model: p.model,
