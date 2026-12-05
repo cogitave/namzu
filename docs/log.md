@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Browser panes](sdk/browser-host.md#a-desktop-apps-browser-pane) reuse a matching tab or navigate the active tab when the pane cannot create tabs. .changeset/browser-pane-reuse-tabs.md.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
