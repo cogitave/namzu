@@ -2,21 +2,16 @@
 
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import {
-	chmod,
-	lstat,
-	mkdir,
-	mkdtemp,
-	readdir,
-	realpath,
-	rm,
-} from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const TEST_ROOT_PREFIX = "namzu-sdk-tests-";
+import {
+	createTestScratchRoot,
+	TEST_ROOT_PREFIX,
+} from "./test-scratch-root.mjs";
+
 const TEST_ROOT_ENV = "NAMZU_SDK_TEST_ROOT";
 const WORKER_VERIFIED_ENV = "NAMZU_SDK_TEST_WORKER_VERIFIED";
 const DEBUG_ROOT_ENV = "NAMZU_SDK_TEST_DEBUG_ROOT";
@@ -263,8 +258,8 @@ async function main() {
 	let outcome;
 	let childFailure;
 	try {
-		temporaryRoot = await realpath(tmpdir());
-		const created = await mkdtemp(join(temporaryRoot, TEST_ROOT_PREFIX));
+		const { root: created, parent, temporaryFiles } = createTestScratchRoot();
+		temporaryRoot = parent;
 		ownedRoot = created;
 		const identity = await lstat(created);
 		ownedRootIdentity = { dev: identity.dev, ino: identity.ino };
@@ -277,13 +272,6 @@ async function main() {
 		// inside the owned root and removed with it.
 		const namzuHome = join(ownedRoot, "namzu-home");
 		await mkdir(namzuHome);
-		// Every temporary file a test makes goes inside the owned root too, so
-		// a test that never removes its `mkdtemp(tmpdir())` folder, a session's
-		// scratch folder and a crashed child's leftovers all go with the root.
-		// Kept short (`t`): a socket path made under it must stay within the
-		// platform's limit.
-		const temporaryFiles = join(ownedRoot, "t");
-		await mkdir(temporaryFiles, { mode: 0o700 });
 
 		if (!requestedSignal) {
 			// macOS commonly exposes the temporary directory as `/var/...` while

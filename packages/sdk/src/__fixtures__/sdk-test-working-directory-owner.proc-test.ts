@@ -1,11 +1,12 @@
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { realpath, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify, stripVTControlCharacters } from 'node:util'
 import { describe, expect, it } from 'vitest'
+
+import { TEST_ROOT_PREFIX, testScratchBases } from '../../../../scripts/test-scratch-root.mjs'
 
 const execFileAsync = promisify(execFile)
 const runner = fileURLToPath(new URL('../../../../scripts/run-sdk-tests.mjs', import.meta.url))
@@ -99,8 +100,11 @@ function reportedRoot(result: RunnerResult): string {
 
 async function removeLeakedProbe(path: string): Promise<void> {
 	if (!path || !existsSync(path)) return
-	const [canonical, temporaryRoot] = await Promise.all([realpath(path), realpath(tmpdir())])
-	if (dirname(canonical) !== temporaryRoot || !basename(canonical).startsWith('namzu-sdk-tests-')) {
+	const canonical = await realpath(path)
+	const bases = await Promise.all(
+		testScratchBases().map((base) => realpath(base).catch(() => null)),
+	)
+	if (!bases.includes(dirname(canonical)) || !basename(canonical).startsWith(TEST_ROOT_PREFIX)) {
 		throw new Error(`Refusing to clean a probe path outside the SDK test boundary: ${canonical}`)
 	}
 	await rm(canonical, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })

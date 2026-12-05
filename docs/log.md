@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Creation** [SDK and CLI test scratch directories](test-scratch-directories.md) documents the short temporary roots used for Unix socket fixtures.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
