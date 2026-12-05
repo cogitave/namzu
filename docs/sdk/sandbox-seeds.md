@@ -182,3 +182,10 @@ clone, and each URL refusal. The contract suite
 (`src/testing/sandbox-conformance.ts`) has a `seed` case that runs when a
 caller passes `seed: { url, root }`; no caller in this repository passes one yet,
 so it has not been run against a live backend.
+
+
+## Running the seed tests
+
+The installer integration tests run the guest shell on the host and require
+Linux with GNU `mv -T`. The seed definition and digest tests run independently
+of the installer.

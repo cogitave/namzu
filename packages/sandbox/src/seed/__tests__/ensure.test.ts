@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import type { Sandbox, SandboxExecOptions, SandboxExecResult } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { IS_NOT_LINUX } from '../../__tests__/fixtures/host-platform.js'
 import {
 	type SandboxSeed,
 	SandboxSeedError,
@@ -121,7 +122,8 @@ function fakeSandbox(
 	return sandbox as unknown as FakeSandbox
 }
 
-describe('ensureSandboxSeed', () => {
+// The seed installer runs on the host here and requires GNU mv -T.
+describe.skipIf(IS_NOT_LINUX)('ensureSandboxSeed', () => {
 	let work: string
 	let remotes: string
 	let root: string
@@ -562,7 +564,7 @@ describe('ensureSandboxSeed', () => {
 		expect(sandbox.scripts.join('\n')).not.toContain('$$')
 	})
 
-	it.skipIf(!unshareWorks())(
+	it.skipIf(IS_NOT_LINUX || !unshareWorks())(
 		'lets concurrent calls from separate PID namespaces write the marker',
 		async () => {
 			// Every exec runs as PID 1 in a namespace of its own, as in containers.

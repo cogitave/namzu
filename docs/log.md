@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Kubernetes sandbox tests](sdk/kubernetes-sandbox.md#running-sandbox-tests-locally) and [seed tests](sdk/sandbox-seeds.md#running-the-seed-tests) document their host requirements. `.changeset/sandbox-host-test-requirements.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

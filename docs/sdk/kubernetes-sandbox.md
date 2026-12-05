@@ -5385,3 +5385,15 @@ design; see [Ingress](#what-no-test-here-can-prove) and
 `config.egress` set to the kind being probed, and it does not cover the
 `static`/`resolver` hostname allowlist, which is enforced at L7 by one CNI's
 own agent and which nothing here has measured.
+
+
+## Running sandbox tests locally
+
+Run `pnpm --filter @namzu/sandbox test` from the checkout. The entrypoint
+execution cases, PTY slave discovery, and live workspace session tests require
+Linux guest facilities such as `/proc` and util-linux `script`. The entrypoint
+syntax and source checks run independently of those cases.
+
+The agent address and workspace resume tests use secondary loopback addresses
+to verify which pod accepted a real connection. On other hosts, the tests probe
+the required addresses and skip cases that need an unavailable address.

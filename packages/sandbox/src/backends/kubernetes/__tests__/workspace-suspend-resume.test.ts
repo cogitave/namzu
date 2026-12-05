@@ -31,6 +31,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { hasLoopbackAlias } from '../../../__tests__/fixtures/host-platform.js'
 // Through the package's own entry point rather than the backend-local one:
 // the public `createKubernetesWorkspace` is the surface a host calls, and it
 // maps the exported config shape onto the backend's own.
@@ -63,6 +64,9 @@ const FIRST_POD_UID = '11111111-1111-4111-8111-111111111111'
 const SECOND_POD_UID = '22222222-2222-4222-8222-222222222222'
 const FIRST_ADDRESS = '127.0.0.1'
 const SECOND_ADDRESS = '127.0.0.2'
+
+// A real reconnect to the replacement pod needs the second loopback IP.
+const itWithSecondAddress = it.skipIf(!(await hasLoopbackAlias(SECOND_ADDRESS)))
 
 const TEMPLATE = {
 	metadata: { name: 'namzu-workspace', namespace: NAMESPACE },
@@ -337,35 +341,38 @@ describe('suspend', () => {
 		expect(server.requests.filter((r) => r.method === 'PATCH')).toHaveLength(1)
 	})
 
-	it('waits for the pod, not for the Suspended condition or a deletionTimestamp', async () => {
-		// The condition cannot be the signal: upstream never clears it on a
-		// resume, so from the second suspend onwards it reads True before the
-		// patch is even sent. And a deletionTimestamp is not the signal either
-		// — it appears the moment the DELETE is accepted, with the guest still
-		// running and still writing to the block device the caller is being
-		// promised is quiesced.
-		const workspace = await openWorkspace()
-		if (!server || !agent) throw new Error('fixtures not started')
+	itWithSecondAddress(
+		'waits for the pod, not for the Suspended condition or a deletionTimestamp',
+		async () => {
+			// The condition cannot be the signal: upstream never clears it on a
+			// resume, so from the second suspend onwards it reads True before the
+			// patch is even sent. And a deletionTimestamp is not the signal either
+			// — it appears the moment the DELETE is accepted, with the guest still
+			// running and still writing to the block device the caller is being
+			// promised is quiesced.
+			const workspace = await openWorkspace()
+			if (!server || !agent) throw new Error('fixtures not started')
 
-		// Round one, so that there is a condition to go stale.
-		await workspace.suspend()
-		dnsAddress = SECOND_ADDRESS
-		agent.setToken(SECOND_POD_UID)
-		await workspace.resume()
-		staleSuspendedCondition = true
-		// Round two, against a guest that rides out three polls' worth of its
-		// termination grace period.
-		drainingPodGets = 3
-		const podGetsBefore = server.matching('GET', '/pods/').length
+			// Round one, so that there is a condition to go stale.
+			await workspace.suspend()
+			dnsAddress = SECOND_ADDRESS
+			agent.setToken(SECOND_POD_UID)
+			await workspace.resume()
+			staleSuspendedCondition = true
+			// Round two, against a guest that rides out three polls' worth of its
+			// termination grace period.
+			drainingPodGets = 3
+			const podGetsBefore = server.matching('GET', '/pods/').length
 
-		await workspace.suspend()
+			await workspace.suspend()
 
-		expect(drainingPodGets).toBe(0)
-		// Three drains and the 404 that ended it: the stale True bought the
-		// wait nothing, and neither did the deletionTimestamp on each drain.
-		expect(server.matching('GET', '/pods/').length - podGetsBefore).toBeGreaterThanOrEqual(4)
-		expect(workspace.suspended).toBe(true)
-	})
+			expect(drainingPodGets).toBe(0)
+			// Three drains and the 404 that ended it: the stale True bought the
+			// wait nothing, and neither did the deletionTimestamp on each drain.
+			expect(server.matching('GET', '/pods/').length - podGetsBefore).toBeGreaterThanOrEqual(4)
+			expect(workspace.suspended).toBe(true)
+		},
+	)
 
 	it('does not record a suspend whose pod outlived the wait', async () => {
 		const workspace = await openWorkspace({ readyTimeoutMs: 1_000 })
@@ -441,7 +448,7 @@ describe('suspend', () => {
 })
 
 describe('resume', () => {
-	it('dials a different address and presents a different token', async () => {
+	itWithSecondAddress('dials a different address and presents a different token', async () => {
 		const workspace = await openWorkspace()
 		if (!server || !agent) throw new Error('fixtures not started')
 
@@ -488,53 +495,59 @@ describe('resume', () => {
 		expect(new Set(tokensAfterResume)).toEqual(new Set([SECOND_POD_UID]))
 	})
 
-	it('skips the terminating pod that still answers to the sandbox name', async () => {
-		const workspace = await openWorkspace()
-		if (!server || !agent) throw new Error('fixtures not started')
-		await workspace.suspend()
-		dnsAddress = SECOND_ADDRESS
-		agent.setToken(SECOND_POD_UID)
-		await workspace.resume()
+	itWithSecondAddress(
+		'skips the terminating pod that still answers to the sandbox name',
+		async () => {
+			const workspace = await openWorkspace()
+			if (!server || !agent) throw new Error('fixtures not started')
+			await workspace.suspend()
+			dnsAddress = SECOND_ADDRESS
+			agent.setToken(SECOND_POD_UID)
+			await workspace.resume()
 
-		// The GET by name answered with the outgoing pod, so the read had to
-		// fall through to the selector list — and then pick the live pod out
-		// of it rather than the first entry, which is the terminating one.
-		expect(server.matching('GET', '/pods/').at(-1)?.path).toContain(WORKSPACE_NAME)
-		expect(server.matching('GET', '/pods?')).toHaveLength(1)
-		expect(server.matching('GET', '/pods?')[0]?.path).toContain(encodeURIComponent(SELECTOR))
-		expect(presentedTokens().at(-1)).toBe(SECOND_POD_UID)
-	})
+			// The GET by name answered with the outgoing pod, so the read had to
+			// fall through to the selector list — and then pick the live pod out
+			// of it rather than the first entry, which is the terminating one.
+			expect(server.matching('GET', '/pods/').at(-1)?.path).toContain(WORKSPACE_NAME)
+			expect(server.matching('GET', '/pods?')).toHaveLength(1)
+			expect(server.matching('GET', '/pods?')[0]?.path).toContain(encodeURIComponent(SELECTOR))
+			expect(presentedTokens().at(-1)).toBe(SECOND_POD_UID)
+		},
+	)
 
-	it('keeps reading the pod until the old uid is gone, not until Ready says so', async () => {
-		// Ready is not a transition signal. The controller leaves the condition
-		// True across a resume, so the first poll after the Running patch can
-		// come back Ready while the only pod under that name is still the one
-		// the workspace was suspended from — no deletionTimestamp, phase
-		// Running, and a uid the new agent will refuse. A handle that read the
-		// token once would bind it and fail later with a flat `unauthorized`.
-		const workspace = await openWorkspace()
-		if (!server || !agent) throw new Error('fixtures not started')
-		await workspace.suspend()
+	itWithSecondAddress(
+		'keeps reading the pod until the old uid is gone, not until Ready says so',
+		async () => {
+			// Ready is not a transition signal. The controller leaves the condition
+			// True across a resume, so the first poll after the Running patch can
+			// come back Ready while the only pod under that name is still the one
+			// the workspace was suspended from — no deletionTimestamp, phase
+			// Running, and a uid the new agent will refuse. A handle that read the
+			// token once would bind it and fail later with a flat `unauthorized`.
+			const workspace = await openWorkspace()
+			if (!server || !agent) throw new Error('fixtures not started')
+			await workspace.suspend()
 
-		dnsAddress = SECOND_ADDRESS
-		agent.setToken(SECOND_POD_UID)
-		// Two polls' worth of a perfectly live old pod.
-		stalePodReads = 2
-		const requestsBeforeResume = agent.requests.length
-		await workspace.resume()
+			dnsAddress = SECOND_ADDRESS
+			agent.setToken(SECOND_POD_UID)
+			// Two polls' worth of a perfectly live old pod.
+			stalePodReads = 2
+			const requestsBeforeResume = agent.requests.length
+			await workspace.resume()
 
-		expect(stalePodReads).toBe(0)
-		// It bound the new pod, not the one it kept being handed.
-		const tokensAfterResume = agent.requests
-			.slice(requestsBeforeResume)
-			.map((request) => request.token)
-			.filter((token): token is string => typeof token === 'string')
-		expect(tokensAfterResume.length).toBeGreaterThan(0)
-		expect(new Set(tokensAfterResume)).toEqual(new Set([SECOND_POD_UID]))
-		expect((await workspace.exec('true')).exitCode).toBe(0)
-	})
+			expect(stalePodReads).toBe(0)
+			// It bound the new pod, not the one it kept being handed.
+			const tokensAfterResume = agent.requests
+				.slice(requestsBeforeResume)
+				.map((request) => request.token)
+				.filter((token): token is string => typeof token === 'string')
+			expect(tokensAfterResume.length).toBeGreaterThan(0)
+			expect(new Set(tokensAfterResume)).toEqual(new Set([SECOND_POD_UID]))
+			expect((await workspace.exec('true')).exitCode).toBe(0)
+		},
+	)
 
-	it('waits out the drain of a suspend whose own wait ran out', async () => {
+	itWithSecondAddress('waits out the drain of a suspend whose own wait ran out', async () => {
 		// That suspend's patch LANDED — it only ran out of time watching the
 		// pod go — so the controller is taking that pod away and the resume
 		// behind it must still see it replaced. It arrives mid-drain, when
@@ -626,49 +639,53 @@ describe('a pod that stops being able to say what happened to a command', () => 
 		expect(workspace.status).not.toBe('destroyed')
 	}, 20_000)
 
-	it('names the fenced agent on the next call instead of a wire-shape error', async () => {
-		// A fenced agent refuses every op but `healthz` and `cancel-execution`
-		// with `agent_retiring`. Unmapped, the reserve that meets it is parsed
-		// as a reservation and rejected as "an invalid execution reservation"
-		// — a message about a wire shape, for a pod telling the truth about
-		// itself, handed to a SECOND holder that did nothing wrong.
-		const workspace = await openWorkspace()
-		if (!server || !agent) throw new Error('fixtures not started')
-		agent.setLosingExecutions(true)
-		await workspace.exec('sleep', ['30']).catch(() => undefined)
-		agent.setLosingExecutions(false)
+	itWithSecondAddress(
+		'names the fenced agent on the next call instead of a wire-shape error',
+		async () => {
+			// A fenced agent refuses every op but `healthz` and `cancel-execution`
+			// with `agent_retiring`. Unmapped, the reserve that meets it is parsed
+			// as a reservation and rejected as "an invalid execution reservation"
+			// — a message about a wire shape, for a pod telling the truth about
+			// itself, handed to a SECOND holder that did nothing wrong.
+			const workspace = await openWorkspace()
+			if (!server || !agent) throw new Error('fixtures not started')
+			agent.setLosingExecutions(true)
+			await workspace.exec('sleep', ['30']).catch(() => undefined)
+			agent.setLosingExecutions(false)
 
-		const refused = await workspace.exec('true').catch((err: unknown) => err)
+			const refused = await workspace.exec('true').catch((err: unknown) => err)
 
-		expect(refused).toBeInstanceOf(KubernetesAgentRetiringError)
-		expect((refused as Error).message).not.toMatch(/invalid execution reservation/)
-		// It says what actually fixes it, in the order it has to be done.
-		expect((refused as Error).message).toMatch(/suspend\(\).*resume\(\)/)
-		// And it does not promise what it cannot: the fence is the guest's and
-		// `dispatch` gates it ahead of read-file, write-file, terminal and
-		// tcp-connect, so telling a host "this handle still works for every
-		// other call" would send it round a loop of identical refusals. What
-		// was left alone is the CLUSTER and this handle's retirement, which is
-		// a different claim.
-		expect((refused as Error).message).toMatch(/every call except healthz and cancel-execution/)
-		expect((refused as Error).message).not.toMatch(/works for every other call/)
-		await expect(workspace.readFile('/workspace/anything')).rejects.toThrow()
-		// And it did not retire the handle: the workspace still admits calls,
-		// still reports itself running, and still wrote nothing.
-		expect(workspace.suspended).toBe(false)
-		expect(server.matching('PATCH', '/sandboxes/')).toHaveLength(0)
+			expect(refused).toBeInstanceOf(KubernetesAgentRetiringError)
+			expect((refused as Error).message).not.toMatch(/invalid execution reservation/)
+			// It says what actually fixes it, in the order it has to be done.
+			expect((refused as Error).message).toMatch(/suspend\(\).*resume\(\)/)
+			// And it does not promise what it cannot: the fence is the guest's and
+			// `dispatch` gates it ahead of read-file, write-file, terminal and
+			// tcp-connect, so telling a host "this handle still works for every
+			// other call" would send it round a loop of identical refusals. What
+			// was left alone is the CLUSTER and this handle's retirement, which is
+			// a different claim.
+			expect((refused as Error).message).toMatch(/every call except healthz and cancel-execution/)
+			expect((refused as Error).message).not.toMatch(/works for every other call/)
+			await expect(workspace.readFile('/workspace/anything')).rejects.toThrow()
+			// And it did not retire the handle: the workspace still admits calls,
+			// still reports itself running, and still wrote nothing.
+			expect(workspace.suspended).toBe(false)
+			expect(server.matching('PATCH', '/sandboxes/')).toHaveLength(0)
 
-		// The cure is the one the error names, and it is the HOST's to choose:
-		// it takes the live terminals in that pod down with it.
-		dnsAddress = SECOND_ADDRESS
-		agent.setToken(SECOND_POD_UID)
-		await workspace.suspend()
-		await workspace.resume()
+			// The cure is the one the error names, and it is the HOST's to choose:
+			// it takes the live terminals in that pod down with it.
+			dnsAddress = SECOND_ADDRESS
+			agent.setToken(SECOND_POD_UID)
+			await workspace.suspend()
+			await workspace.resume()
 
-		expect(workspace.suspended).toBe(false)
-		expect((await workspace.exec('true')).exitCode).toBe(0)
-		expect(presentedTokens().at(-1)).toBe(SECOND_POD_UID)
-	}, 30_000)
+			expect(workspace.suspended).toBe(false)
+			expect((await workspace.exec('true')).exitCode).toBe(0)
+			expect(presentedTokens().at(-1)).toBe(SECOND_POD_UID)
+		},
+		30_000,
+	)
 
 	it('reports an agent it could not reach at all, and keeps the workspace', async () => {
 		// The other outcome, and the one the old `healthz()` boolean could not
