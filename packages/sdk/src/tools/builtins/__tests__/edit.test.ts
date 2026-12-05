@@ -187,6 +187,21 @@ describe('EditTool', () => {
 		expect(readFileSync(join(dir, 'doc.md'), 'utf-8')).toBe('alpha\nomega\n')
 	})
 
+	it('preserves the line break after deleting a line suffix', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		writeFileSync(join(dir, 'f.txt'), 'const total = price // TODO\nconsole.log(total)\n')
+
+		const result = await EditTool.execute(
+			{ path: 'f.txt', old_string: ' // TODO', new_string: '' },
+			makeContext(dir),
+		)
+
+		expect(result.success).toBe(true)
+		expect(readFileSync(join(dir, 'f.txt'), 'utf-8')).toBe(
+			'const total = price\nconsole.log(total)\n',
+		)
+	})
+
 	it('replaces every exact occurrence only when replace_all is true', async () => {
 		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
 		writeFileSync(join(dir, 'doc.md'), 'alpha alpha alpha')
