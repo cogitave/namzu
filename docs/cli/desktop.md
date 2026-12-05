@@ -2812,8 +2812,8 @@ window gets the focus.
 
 Closing the window and the tray: `window-all-closed`, the close handler of a window and
 `finishWindowClose` all ask one function, `staysRunningWithoutWindows` (macOS, or the tray icon is up).
-Quitting from the tray runs the same quit as the menu: the reply guard asks first when a reply would be cut
-off, then the graceful shutdown.
+Quitting from the tray uses the same confirmation as quitting from the menu or with Ctrl+Q
+(Cmd+Q on macOS). Namzu asks before stopping a running reply or a known running background task.
 
 **Not added.**
 
@@ -5445,9 +5445,11 @@ person's message) or "Received at ..." (a reply). The "Edited
 *file*" card keeps the file name whole and moves its buttons to a second line before the
 name loses a letter.
 
-Closing the last window on Windows or Linux, or quitting, while a reply runs asks "A reply is
-still running" with **Keep working** (the default) and **Quit and stop**; replies that were
-running are marked `closedWhileRunning` in the saved conversation, and the next launch ends
+When quitting, including when closing the last window ends the app, Namzu asks before stopping
+a running reply or a known running background task. The question says "A reply is still running"
+or "A background task is still running" for a single item and lists both counts when both kinds
+of work are active. **Keep working** (the default) leaves the work running. **Quit and stop**
+ends it. Replies that were running are marked `closedWhileRunning` in the saved conversation, and the next launch ends
 that conversation with "Stopped because Namzu was closed." until a new message is sent. The line shows whether the engine wrote the stop itself (`cancelled`), went away first and the next start closed the turn as failed (`error`), or went away before anything recorded an end (`interrupted`): the closing, not the engine's timing, is what the person is told.
 Under that line the conversation says in one line what the reply's own actions did (for example "1 action
 finished before it stopped; 1 did not"; an action that failed is counted as failed, never as finished) when it took any, and offers one button, **Ask Namzu to continue**,
