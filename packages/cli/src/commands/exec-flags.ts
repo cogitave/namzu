@@ -687,6 +687,7 @@ export function resolveWorkingDirectory(raw: string | null): { cwd: string } | {
 export function resolveAddDirs(
 	raw: readonly string[],
 	cwd: string,
+	launchCwd = process.cwd(),
 ): { dirs: string[] } | { error: string } {
 	const dirs: string[] = []
 	let realCwd: string
@@ -696,7 +697,7 @@ export function resolveAddDirs(
 		realCwd = resolve(cwd)
 	}
 	for (const entry of raw) {
-		const absolute = resolve(process.cwd(), entry)
+		const absolute = resolve(launchCwd, entry)
 		let real: string
 		try {
 			if (!statSync(absolute).isDirectory())
@@ -931,6 +932,7 @@ export function launchMcpServers(
 	strict = false,
 	refuseLaunchSources = false,
 	strictConfig = false,
+	launchCwd = process.cwd(),
 ): { readonly servers: McpServersConfig | undefined } | { readonly error: string } {
 	if (refuseLaunchSources && files.length > 0)
 		return { error: '--mcp-config is turned off by your organization settings.' }
@@ -946,7 +948,7 @@ export function launchMcpServers(
 			servers: mergeLaunchMcpServers(
 				strict ? undefined : configured,
 				files,
-				(file) => resolve(process.cwd(), file),
+				(file) => resolve(launchCwd, file),
 				strictConfig,
 			),
 		}

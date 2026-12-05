@@ -6,6 +6,8 @@ import type { ActionHelp } from './action-help.js'
 export interface CommandContext {
 	readonly formatter: Formatter
 	readonly config: NamzuCliConfig
+	/** Base for explicit launch paths when a headless worktree changes the process directory. */
+	readonly launchCwd?: string
 	/** Explicit global profile, when supplied. */
 	readonly selectedProfile?: string
 	/**
