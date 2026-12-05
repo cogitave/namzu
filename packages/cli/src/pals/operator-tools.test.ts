@@ -195,7 +195,7 @@ describe('a normal conversation and the owner’s Pals', () => {
 		expect(snapshot?.routes[0]).toMatchObject({ phase: 'reserved' })
 
 		// The owner's inbox command shows it as the owner's conversation, not a Pal.
-		const ctx: CommandContext = { config: {}, formatter: createFormatter('text', { quiet: false }) }
+		const ctx: CommandContext = { config: {}, formatter: createFormatter('json', { quiet: false }) }
 		const print = vi.spyOn(ctx.formatter, 'print').mockImplementation(() => {})
 		expect(await runPalMessageCommand(ctx, 'inbox', [review.id])).toBe(EXIT_OK)
 		expect(print).toHaveBeenCalledWith([
