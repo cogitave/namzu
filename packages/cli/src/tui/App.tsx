@@ -11062,7 +11062,7 @@ function AppBody({
 		const store = session?.checkpoints
 		void (async () => {
 			if (store) await store.open().catch(() => undefined)
-			const rows = buildRewindRows(candidates, store ? store.list() : undefined, history)
+			const rows = buildRewindRows(candidates, store?.list({ includeSkipped: true }), history)
 			const generation = rewindGenRef.current + 1
 			rewindGenRef.current = generation
 			setEditList(candidates)

@@ -1,9 +1,17 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { createUserMessage } from '@namzu/sdk'
+import { Box } from 'ink'
 import { render } from 'ink-testing-library'
 import { describe, expect, it } from 'vitest'
 
+import { FileCheckpointStore } from '../../checkpoints/store.js'
 import { RewindPicker } from '../RewindPicker.js'
-import { buildRewindRows, openRewind, rewindOptions } from '../rewind.js'
+import { buildRewindRows, openRewind, optionsFor, rewindKey, rewindOptions } from '../rewind.js'
+import { choiceDisplayWidth } from '../terminal-choice-text.js'
+import { renderToScreen } from './support/screen.js'
 
 const prompt = (userOrdinal: number, text: string) => ({
 	userOrdinal,
@@ -12,6 +20,68 @@ const prompt = (userOrdinal: number, text: string) => ({
 })
 
 describe('the rewind picker', () => {
+	it.each([40, 100])('names sandboxed files and aligns the picker at %i columns', async (cols) => {
+		const historyDir = await mkdtemp(join(tmpdir(), 'namzu-rewind-'))
+		try {
+			const store = new FileCheckpointStore(historyDir, '/workspace')
+			const message = prompt(0, 'Yaz şı 📁 文件')
+			const turnId = store.beginTurn(message.displayText, 'sandboxed', { promptOrdinal: 0 })
+			const filename = 'şı📁文件.txt'
+			await store.recordSkip(filename, 'sandbox', turnId)
+			const rows = buildRewindRows([message], store.list({ includeSkipped: true }), [
+				message.message,
+			])
+			const env = { rows, canSummarize: true }
+			const list = { ...openRewind(rows.length), selected: 0 }
+			const picker = (state: typeof list) => (
+				<Box paddingX={1}>
+					<RewindPicker
+						rows={rows}
+						state={state}
+						options={optionsFor(state, env)}
+						checkpointing
+						now={0}
+					/>
+				</Box>
+			)
+			const screen = await renderToScreen(picker(list), { cols, rows: 32 })
+			try {
+				await screen.waitForRender()
+				const listLines = screen.viewport()
+				expect(listLines.join('\n')).toContain('1 file cannot be restored')
+				expect(listLines.join('\n')).not.toContain('No code changes')
+				expect(listLines.find((line) => line.includes(message.displayText))).toMatch(/^ │ › /)
+				expect(listLines.find((line) => line.includes('1 file cannot'))).toMatch(/^ │ {3}/)
+
+				screen.rerender(picker(rewindKey(list, '', { return: true }, env).state))
+				await screen.waitForRender()
+				const confirmLines = screen.viewport()
+				const confirmation = confirmLines.join('\n')
+				expect(confirmation).toContain(`/workspace/${filename}`)
+				expect(confirmLines.map((line) => line.slice(2, -1).trim()).join(' ')).toMatch(
+					/edited\s+in\s+the\s+sandbox/,
+				)
+				expect(confirmation).not.toContain('The code will be unchanged.')
+				expect(confirmation).not.toContain('Restore code')
+				expect(confirmLines.find((line) => line.includes('Restore conversation'))).toMatch(/^ │ › /)
+				for (const lines of [listLines, confirmLines]) {
+					const border = lines.find((line) => line.startsWith(' ╭')) ?? ''
+					const width = choiceDisplayWidth(border)
+					expect(width).toBeGreaterThan(0)
+					expect(width).toBeLessThan(cols)
+					for (const line of lines.filter((line) => line.startsWith(' │'))) {
+						expect(line.endsWith('│'), line).toBe(true)
+						expect(choiceDisplayWidth(line), line).toBe(width)
+					}
+				}
+			} finally {
+				await screen.unmount()
+			}
+		} finally {
+			await rm(historyDir, { recursive: true, force: true })
+		}
+	})
+
 	it('says there is nothing to rewind to when no prompt qualifies', () => {
 		const rows = buildRewindRows([], undefined, [])
 		const harness = render(
