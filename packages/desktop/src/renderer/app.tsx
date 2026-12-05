@@ -109,7 +109,10 @@ import {
 	type ConversationActionEntry,
 	type ConversationActionId,
 	type ConversationActionInput,
+	type ConversationBatchAction,
+	archiveBlockedReason,
 	conversationActionGroups,
+	conversationBatchMessage,
 	conversationShortcut,
 	conversationSources,
 	forkBlockedReason,
@@ -1299,7 +1302,12 @@ export function App({
 	)
 	const pal = pals.find((item) => item.id === project?.palId)
 	// A Pal row shows a marker from the moment the person messages it until they open it.
-	const { collapsed: collapsedSections, setSectionCollapsed } = useSidebarSections(api)
+	const {
+		collapsed: collapsedSections,
+		setSectionCollapsed,
+		filter,
+		setRecentsFilter,
+	} = useSidebarSections(api)
 	const { ids: unreadConversations, set: setConversationUnread } = useConversationUnread(api)
 	const [unreadPals, setUnreadPals] = useState<ReadonlySet<string>>(() => new Set())
 	const countedPalSends = useRef(new Set<string>())
@@ -4452,10 +4460,13 @@ export function App({
 	// Archives and offers Undo through the same host path whether a menu, a shortcut or a row button asked.
 	const archiveBatch = useRef<ArchiveBatch | undefined>(undefined)
 	const archiveNoticeId = useRef('')
-	const showArchiveNotice = (batch: ArchiveBatch) => {
+	const showArchiveNotice = (
+		batch: ArchiveBatch,
+		message = archiveNoticeText(batch.ids.length),
+	) => {
 		archiveBatch.current = batch
 		const mine = { id: '' }
-		mine.id = notify(archiveNoticeText(batch.ids.length), {
+		mine.id = notify(message, {
 			tone: 'success',
 			// A notice rebuilt after a restore keeps the time that was left, not a fresh window.
 			timeoutMs: Math.max(batch.until - Date.now(), 1000),
@@ -4508,18 +4519,30 @@ export function App({
 		else if (!after && archiveNoticeId.current) dismissNotice(archiveNoticeId.current)
 		if (!after) archiveNoticeId.current = ''
 	}
-	const archiveConversation = async (value: ConversationView) => {
+	const archiveConversation = async (value: ConversationView, report = true) => {
 		if (!api.removeConversation) throw new Error('Conversation removal is unavailable.')
 		const result = await api.removeConversation(value.id)
 		if (result.sessionId !== value.id || result.removed !== true)
 			throw new Error('Conversation removal was not confirmed. Try again.')
+		if (!result.archived) return false
 		archived.add(value)
 		// The row added here does not say whether this engine can delete it; the host's answer does.
 		if (api.deleteConversation) archived.refresh()
 		// Archiving again while the notice is up merges into it: one notice, one Undo for all.
-		showArchiveNotice(
-			addToArchiveBatch(archiveBatch.current, value.id, Date.now(), ARCHIVE_UNDO_MS),
-		)
+		if (report)
+			showArchiveNotice(
+				addToArchiveBatch(archiveBatch.current, value.id, Date.now(), ARCHIVE_UNDO_MS),
+			)
+		return true
+	}
+	const restoreConversation = async (value: ConversationView) => {
+		const restored = await api.restoreConversation?.(value.id)
+		if (!restored) return false
+		unblockRestoredConversation(restored.id)
+		upsertConversation(restored)
+		archived.remove(restored.id)
+		withdrawFromArchiveNotice(restored.id)
+		return true
 	}
 	// A row's Restore in the archived view: the conversation returns to Recents and its project.
 	const restoreArchivedConversation = (value: ConversationView) => {
@@ -4527,13 +4550,10 @@ export function App({
 		setRestoringArchived(value.id)
 		void act(async () => {
 			try {
-				const restored = await api.restoreConversation?.(value.id)
-				if (!restored) return
-				unblockRestoredConversation(restored.id)
-				upsertConversation(restored)
-				archived.remove(restored.id)
-				withdrawFromArchiveNotice(restored.id)
-				setArchivedPreview((current) => (current?.view.id === restored.id ? undefined : current))
+				const restored = await restoreConversation(value)
+				if (restored) {
+					setArchivedPreview((current) => (current?.view.id === value.id ? undefined : current))
+				}
 			} finally {
 				setRestoringArchived('')
 			}
@@ -4643,6 +4663,64 @@ export function App({
 				unread: Boolean(api.setConversationUnread),
 			},
 		}
+	}
+	const runSidebarBatch = async (action: ConversationBatchAction, rows: ConversationView[]) => {
+		await act(() =>
+			confirmedRemoval(async () => {
+				const archivedIds: string[] = []
+				let succeeded = 0
+				let running = 0
+				let other = 0
+				for (const view of rows) {
+					const input = conversationActionInput(view)
+					const live = threadsRef.current[view.id]
+					const activity = live
+						? {
+								...input,
+								running: live.running,
+								queued: live.queued.length,
+								permissions: live.permissions.length,
+							}
+						: input
+					if (action === 'archive' && archiveBlockedReason(activity)) {
+						if (activity.running && activity.permissions === 0) running += 1
+						else other += 1
+						continue
+					}
+					try {
+						if (input.isPal || context.current.frozen) throw new Error('Conversation unavailable.')
+						if (action === 'archive' && api.restoreConversation) {
+							if (!(await archiveConversation(view, false))) {
+								other += 1
+								continue
+							}
+							archivedIds.push(view.id)
+						} else if (action === 'restore') {
+							if (!(await restoreConversation(view))) {
+								other += 1
+								continue
+							}
+						} else if (action === 'pin' || action === 'unpin') {
+							const next = await api.setConversationPinned?.(view.id, action === 'pin')
+							if (!next) throw new Error('Pin change was not confirmed.')
+							upsertConversation(next)
+						} else {
+							throw new Error('Conversation action was not confirmed.')
+						}
+						succeeded += 1
+					} catch {
+						other += 1
+					}
+				}
+				const message = conversationBatchMessage(action, succeeded, running, other)
+				if (archivedIds.length > 0) {
+					let batch = archiveBatch.current
+					const now = Date.now()
+					for (const id of archivedIds) batch = addToArchiveBatch(batch, id, now, ARCHIVE_UNDO_MS)
+					if (batch) showArchiveNotice(batch, message)
+				} else notify(message, { tone: running || other ? 'warning' : 'success' })
+			}),
+		)
 	}
 	// An edit card names the path the tool wrote; the host maps it to the project's own path.
 	const openChangedFile = (path: string) => {
@@ -6638,7 +6716,7 @@ export function App({
 			setDiscardingDraft(view)
 			return Promise.resolve()
 		}
-		return onAction({ kind: 'close', groupId: group.id, tabId })
+		return onAction({ kind: 'close', groupId: group.id, tabId, remember: true })
 	}
 	// With the strip hidden the chords step through the conversation in front (and the one behind a
 	// terminal), the terminals, and blank conversations kept for unsent work, which have no sidebar
@@ -6665,6 +6743,9 @@ export function App({
 		const stripIds = chordIds()
 		const at = stripIds.indexOf(frontTabId)
 		switch (chord.kind) {
+			case 'reopen':
+				void onAction({ kind: 'reopen' }).catch((failure) => showError(failure, 'reopen the tab'))
+				return true
 			case 'close':
 				if (!frontTabId) return false
 				void closeConversationTab(frontTabId).catch((failure) =>
@@ -7143,6 +7224,14 @@ export function App({
 			keywords: ['tab', 'close'],
 			disabled: !frontTabId,
 			onAction: () => void runTabChord({ kind: 'close' }),
+		},
+		{
+			id: 'reopen-closed-tab',
+			label: 'Reopen closed tab',
+			group: 'Tabs',
+			shortcut: paletteKeys('reopen-closed-tab'),
+			keywords: ['tab', 'restore'],
+			onAction: () => void runTabChord({ kind: 'reopen' }),
 		},
 		{
 			id: 'toggle-conversation-tabs',
@@ -8313,7 +8402,12 @@ export function App({
 										for (const file of files) await api.removeAttachment(target.id, file.id)
 										if (files.length > 0) await attached.reload(target.id)
 									})
-									await onAction({ kind: 'close', groupId: group.id, tabId: target.id })
+									await onAction({
+										kind: 'close',
+										groupId: group.id,
+										tabId: target.id,
+										remember: true,
+									})
 								}}
 							/>
 						)}
@@ -8383,6 +8477,9 @@ export function App({
 							projectsLoaded={projectsLoaded}
 							activeProject={project}
 							collapsedSections={collapsedSections}
+							filter={filter}
+							onFilterChange={setRecentsFilter}
+							onBatch={runSidebarBatch}
 							onSectionCollapsedChange={setSectionCollapsed}
 							initialExpandedProjects={initialExpanded}
 							onExpandedProjectsChange={reportExpanded}

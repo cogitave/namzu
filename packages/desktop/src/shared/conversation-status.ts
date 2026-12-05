@@ -49,6 +49,24 @@ export function conversationGlyph(facts: ConversationGlyphFacts): ConversationGl
 	return { kind, label: LABELS[kind] }
 }
 
+/** The sidebar's marks and filters read the same projected turn and unread state. */
+export function conversationThreadGlyph(
+	thread:
+		| (Pick<ConversationGlyphFacts, 'permissions' | 'running'> & {
+				stopReason?: string
+				error?: string
+		  })
+		| undefined,
+	unread: boolean,
+): ConversationGlyph {
+	return conversationGlyph({
+		permissions: thread?.permissions ?? [],
+		running: !!thread?.running && thread.stopReason === undefined,
+		error: !!thread?.error,
+		unread,
+	})
+}
+
 function glyphKind(facts: ConversationGlyphFacts): ConversationGlyphKind {
 	if (facts.permissions.length > 0)
 		return facts.permissions.some((request) =>

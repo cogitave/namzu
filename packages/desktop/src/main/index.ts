@@ -1658,6 +1658,18 @@ function register(): void {
 	})
 	handleWindow('workspaceAction', async ({ id, window }, action: WorkspaceAction) => {
 		if (!action || typeof action !== 'object') throw new Error('Invalid workspace action.')
+		if (action.kind === 'reopen') {
+			const owner = await workspace.reopen(id, (tabId, alreadyOpen) =>
+				operator.admitClosedConversation(tabId, alreadyOpen),
+			)
+			const target = windows.entries().find(([windowId]) => windowId === owner)?.[1]
+			if (target && !target.isDestroyed()) {
+				if (target.isMinimized()) target.restore()
+				if (!target.isVisible()) target.show()
+				target.focus()
+			}
+			return workspace.view(id)
+		}
 		if (action.kind === 'detach') {
 			const bounds = clampWorkspaceBounds(
 				action.bounds ?? {
@@ -1727,6 +1739,7 @@ function register(): void {
 				launch,
 				sidebar: sidebarSnapshot.get(),
 				collapsedSections: operator.sidebarCollapsed(),
+				sidebarFilter: operator.sidebarFilter(),
 				notice,
 			} satisfies DesktopBoot
 		} catch (error) {
@@ -2196,6 +2209,7 @@ function register(): void {
 	})
 	handle('projects', () => operator.projectsForWindow())
 	handle('pals', () => operator.listPals())
+	handle('setSidebarFilter', (value: unknown) => operator.setSidebarFilter(value))
 	handle('sidebarCollapsed', () => operator.sidebarCollapsed())
 	handle('acknowledgeNotice', (id: unknown) => {
 		const damagedAcknowledged = damagedNotices.acknowledge(id)
@@ -3634,7 +3648,10 @@ void app
 		const restorePaths = [
 			...new Set([
 				...operator.restoredProjectPaths(
-					tabs,
+					[
+						...tabs,
+						...saved.flatMap((item) => item.closedTabs?.map((tab) => tab.conversationId) ?? []),
+					],
 					terminals.list().map((tab) => tab.projectId),
 				),
 				...priorPaths,

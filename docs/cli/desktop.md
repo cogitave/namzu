@@ -1211,6 +1211,8 @@ A conversation window spends 36 px on one bar (the same height as the strip of t
 
 **The buttons** are the pane grid's: Session, a thin divider, Terminal, Changes, Browser, Files and "…" (View options), then the window buttons ([the top bar](#the-pane-grid)). The Changes button's accessible name says the file count ("Changes, 4 changed files, 35 added, 3 removed"), read from the same `changeTotals` as the result line and the pane. The title takes the room its text needs, with the "∨" right after it and the project's name after that; when the bar is too narrow the project's name shrinks first (and goes below 300 px of bar), then the title is cut with an ellipsis. When the conversation bar has less than 328 px available, View options stays in the header and lists the pane controls with their current open or closed state. The title is text until it is clicked: then it is a field (Enter saves, Esc puts the old name back, leaving the field saves, an empty name asks for the automatic title), and a "∨" button right after it, "More options for <title>", opens the conversation's menu (Open in, Rename, Fork, Copy, Pin, Mark as unread, Move to right pane, Move to new window, Archive: the sidebar's items in the sidebar's order).
 
+**Reopen closed tab** in the command palette (Ctrl+Shift+T, or Cmd+Shift+T on a Mac) restores the most recently closed conversation. Each window keeps up to 20 closed conversations across restarts. A tab returns to its original pane and position when the pane still exists, or opens in the focused pane. If the conversation is already open, Desktop focuses its tab, including in another window. Archived and removed conversations are skipped.
+
 **Conversation tabs** are hidden by default. **View > Show conversation tabs** (a checkbox), **Settings > Appearance > Show conversation tabs** and the command palette's **Show conversation tabs** / **Hide conversation tabs** switch them; the choice is `showConversationTabs` in `desktop-settings.json`, shared by the windows and by the menu's checkbox, and the window remembers the last answer for the first paint. With the switch on, the top of the window is as it was: the strip, in the same 36 px. The context read-out stays in the composer's row either way. A Pal's conversation always keeps the strip, because the Pal's computer is a tab in it.
 
 With the strip hidden, every way of moving still works:
@@ -2529,6 +2531,7 @@ command palette and menu and tooltip hints use the active bindings.
 | Toggle Browser pane | Ctrl+Shift+B |
 | Toggle Files pane | Ctrl+Shift+F |
 | Rename conversation | Ctrl+Alt+R |
+| Reopen closed tab | Ctrl+Shift+T (Cmd+Shift+T on macOS) |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Open Settings | Ctrl+, |
 
@@ -2544,16 +2547,15 @@ The actions menu offers Rename… (Ctrl+Alt+R), Pin or Unpin (Ctrl+Alt+P), New s
 chat (Ctrl+Alt+S), Fork, Copy, Move to right pane, Move to new window and Archive…
 (Ctrl+Shift+A), with Cmd and Option on a Mac. One component draws it for the header
 and for each tab's "…" menu, so the two cannot drift; the tab menu adds Split down.
-Items show only what the conversation's engine supports: Rename, New side chat, Fork
-and Copy as Markdown are for Namzu-engine conversations, Pin and the rest work for
-Codex and the second external engine too, and a Pal tab offers only its move items. An item that
+New side chat, Fork and Copy as Markdown are for Namzu-engine conversations. Rename and Pin
+are also available for external engines. A Pal tab offers only its move items. An item that
 cannot run is shown dimmed with the reason as its tooltip (a running reply blocks
 Fork and Archive, queued messages, a pending approval and background work block
 Archive, and a pane holding one conversation cannot move it right). Shortcuts match
 the physical key and are ignored for AltGr (which many layouts, Turkish Q among them,
 report as Ctrl+Alt), during IME composition and while a dialog is open.
-Rename opens a dialog prefilled with the title; Enter saves, and an empty name
-restores the automatic title. Pinned conversations lead their project list and
+For an external engine, Rename saves a title in Desktop. The dialog starts with the current
+title. Enter saves, and an empty name restores the automatic title. Pinned conversations lead their project list and
 Recents with a small pin glyph after the title, and in the conversation's tab. Rename, Pin, Fork and Copy as Markdown also work on a sidebar row that has no open tab, because the app adopts the conversation first; only a tab held by another window refuses them. A chord with nothing to do (a Pal conversation, an action the engine lacks) is left to the system; a chord whose action is blocked announces the reason. Fork copies the history into a new conversation in
 the same project and opens it as a tab in this pane. Use **Fork from here** beneath
 a prompt to copy only the history before it. The new tab opens with that prompt
@@ -4836,6 +4838,20 @@ of the file, and a saved `pals` only applies while the group exists (more than t
 `e2e/sidebar-sections.test.mjs` checks 0, 1 and 3 Pals have no heading, four make a group that folds, shows
 the dot for a Pal message while folded and stays folded after a restart, Projects folds from the keyboard
 with its + separate, and Recents has no toggle.
+**Recents filters and selection.** The control beside the archive button cycles through **All**,
+**Needs you**, and **Running**. Needs you shows approvals, questions, running conversations, errors
+and unread replies in that order. Running shows the rows with a running mark. Both filters look
+across projects, including folded projects, and show every match. Click the attention dot on the folded
+Projects heading to go straight to Needs you. The app remembers the filter with the sidebar folds.
+If the saved filter is unknown, Recents opens in All.
+
+Ctrl-click or Cmd-click a conversation to start selecting, or press Ctrl+Space on a focused row.
+Shift-click extends the selection between visible rows, starting from the open conversation when
+there is no selection yet. Use the checkboxes to adjust it and press
+Escape to leave selection mode. The footer offers Pin or Unpin and Archive, or Restore in the archived
+view. Each conversation keeps its usual action checks. The app reports skipped items in the batch
+notice, and one Undo brings back the conversations archived by the batch.
+
 **Status mark, unread and days.** A conversation row shows one status mark in the slot where its age is,
 and the mark is derived from facts the app holds, never from what the model wrote. From the one that needs the
 person most: a request waiting for an answer (the shield for an approval; a question mark for a question the model
@@ -4874,15 +4890,16 @@ carries one quiet icon button at its right edge, on the same right edge as the P
 (`e2e/ux-sidebar-archive-toggle.test.mjs` measures it to 1px). Its tooltip reads "Show archived
 conversations"; pressing it changes the heading to **Archived** (a short slide, none under reduced motion)
 and the list to the archived conversations of every project, newest first, each drawn like a Recents row
-with its project's name. The button stays pressed, with the tooltip "Back to recents". **Show more**
-adds the next page. **Restore** returns a conversation to Recents and its project. The **Delete**
-icon beside Restore opens a confirmation. Deletion is permanent and leaves project files and worktrees
-untouched. While the list loads there are placeholder rows; a read
+with its project's name. The button stays pressed, with the tooltip "Back to recents". An archived row is not a link
+(the app cannot open an archived conversation without bringing it back): **Restore**, a quiet icon with a tooltip where
+the pin and archive icons sit on a Recents row, returns a conversation to Recents and its project. **Show more**
+adds the next page. The **Delete** icon beside Restore opens a confirmation. Deletion is permanent and leaves project
+files and worktrees untouched. While the list loads there are placeholder rows; a read
 that fails is one plain sentence with a retry icon; with nothing archived the list says "Nothing is
 archived."; the notes ("Nothing is archived.", "No recent conversations.", a failed read) start where the row titles
 start; a project that cannot be read says so and does not hide the others. The project menu's "Archived conversations" switches the view and moves
 focus to the list, as the palette entry and the details menu do. The section shows whenever
-there is a recent or an archived conversation (with only archived ones, the Recents view says "No recent
+there are conversations to filter or restore (with only archived ones, the Recents view says "No recent
 conversations."), and always while the archived view is on. Each project's archive is read once, as that project
 connects and is trusted (main refuses the archive of a folder that is still connecting or not trusted), so the button
 knows whether to appear; a project that drops or stops being trusted is read again when it can answer once more, and every project
@@ -6024,7 +6041,7 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/jobs/read` | `sessionId`, `jobId` | retained chunk, offsets and dropped-byte count |
 | `namzu/jobs/stop` | `sessionId`, `jobId` | stopped job |
 
-The desktop main process wraps these for the renderer. `renameConversation`, `forkConversation` and `conversationMarkdown` need a trusted folder, a host that advertises all three methods (older hosts answer "Update Namzu…"), and an ordinary Namzu-engine conversation; Pal and external-engine conversations get a plain refusal. Rename sets the title on the host, then the in-memory view, the project catalogue and `desktop-conversations.json`, and emits `conversation-updated`. `setConversationPinned` is desktop-local: it stores `pinned: true` on the saved conversation view (the strict validator accepts only `true`, never on a Pal conversation), keeps it across catalogue refreshes and emits `conversation-updated`. `forkConversation` refuses a conversation that is running, queued, awaiting review or never prompted, registers the copy in the same project with the source's draft settings and model choice (its history loads when it is first opened) and returns its view. A prompt fork takes a displayed user position and message ID,
+The desktop main process wraps these for the renderer. Host-backed rename, fork and Markdown export require a trusted folder, a host that advertises the methods, and an ordinary Namzu-engine conversation. For an external engine, `renameConversation` keeps a local title in `desktop-conversations.json` and overlays it on the project catalogue. An empty name clears the override. Both rename paths emit `conversation-updated`. `setConversationPinned` is desktop-local: it stores `pinned: true` on the saved conversation view (the strict validator accepts only `true`, never on a Pal conversation), keeps it across catalogue refreshes and emits `conversation-updated`. `forkConversation` refuses a conversation that is running, queued, awaiting review or never prompted, registers the copy in the same project with the source's draft settings and model choice (its history loads when it is first opened) and returns its view. A prompt fork takes a displayed user position and message ID,
 checks them against the current conversation and journal, and includes
 `composerText` in the returned view. Main saves that text as the new conversation’s
 draft before the renderer opens it. The history route accepts
