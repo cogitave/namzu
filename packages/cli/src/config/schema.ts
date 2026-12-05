@@ -568,6 +568,8 @@ export interface CompactionCliConfig {
 
 /** See `NamzuCliConfig.computerUse`. */
 export interface ComputerUseConfig {
+	/** Show stage timings in the operator report. Defaults to true. */
+	readonly timings?: boolean
 	/**
 	 * Offer the computer tools (screen, mouse, keyboard on this computer) in the
 	 * terminal app and in Desktop conversations that use this computer. Default

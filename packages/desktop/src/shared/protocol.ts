@@ -10,7 +10,11 @@ import type {
 import type { BackgroundWorkStatus, BackgroundWorkStatusEvent } from './background-work-protocol.js'
 import type { BrowserPaneRequest, BrowserPaneState } from './browser-pane.js'
 import type { CommitOutcomeView, CommitPreviewView, CommitRequestView } from './commit-protocol.js'
-import type { ComputerAppsView, ComputerFrameView } from './computer-protocol.js'
+import type {
+	ComputerAppsView,
+	ComputerBackendView,
+	ComputerFrameView,
+} from './computer-protocol.js'
 import type {
 	EngineBrowserView,
 	InstalledSkillsView,
@@ -878,6 +882,7 @@ export type DesktopEvent = (
 	/** What a finished turn changed and what checked it; see `OutcomeNotice`. */
 	| ({ kind: 'outcome' } & OutcomeNotice)
 	/** What the model saw after a computer action, small, with where a click landed. */
+	| { kind: 'computer-backend'; sessionId: string; backend: ComputerBackendView }
 	| { kind: 'computer-frame'; sessionId: string; frame: ComputerFrameView }
 	/** The applications this conversation has allowed and the ones it has used. */
 	| ({ kind: 'computer-apps'; sessionId: string } & ComputerAppsView)

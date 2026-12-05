@@ -154,3 +154,41 @@ export function keepFrames(
 	]
 	return kept.slice(-MAX_COMPUTER_FRAMES)
 }
+
+export const COMPUTER_BACKEND_NOTIFICATION = 'namzu/session/computer-backend'
+
+export interface ComputerBackendView {
+	sessionId: string
+	backend: string
+	version?: string
+	fallbackReason?: string
+	capabilities: { windowInput: boolean; uiTree: boolean; regionCapture: boolean }
+}
+
+export function readComputerBackend(value: unknown): ComputerBackendView | undefined {
+	if (!value || typeof value !== 'object') return undefined
+	const raw = value as Record<string, unknown>
+	const sessionId = plain(raw.sessionId, MAX_ID)
+	const backend = plain(raw.backend, MAX_TEXT)
+	const version = plain(raw.version, MAX_TEXT)
+	const fallbackReason =
+		typeof raw.fallbackReason === 'string'
+			? plain(raw.fallbackReason.slice(0, 1000), 1000)
+			: undefined
+	if (!sessionId || !backend || !raw.capabilities || typeof raw.capabilities !== 'object')
+		return undefined
+	const { windowInput, uiTree, regionCapture } = raw.capabilities as Record<string, unknown>
+	if (
+		typeof windowInput !== 'boolean' ||
+		typeof uiTree !== 'boolean' ||
+		typeof regionCapture !== 'boolean'
+	)
+		return undefined
+	return {
+		sessionId,
+		backend,
+		...(version ? { version } : {}),
+		...(fallbackReason ? { fallbackReason } : {}),
+		capabilities: { windowInput, uiTree, regionCapture },
+	}
+}

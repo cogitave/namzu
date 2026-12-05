@@ -1,4 +1,5 @@
 import { CallAbortedError, abortable } from '../util/call-scope.js'
+import { timeStage } from '../util/stage-timing.js'
 import { type LeaseAttempt, ScreenLease } from './lease.js'
 import {
 	type BurstContext,
@@ -405,7 +406,9 @@ export class ForegroundLadder {
 			let startedAt: number
 			let beginSent = false
 			try {
-				state = await this.gate(monitor.monitor, subject, signal)
+				state = await timeStage('foreground_gate', () =>
+					this.gate(monitor.monitor, subject, signal),
+				)
 				if ('block' in state) return { kind: 'blocked', block: state.block }
 				startedAt = this.clock.now()
 				beginSent = true

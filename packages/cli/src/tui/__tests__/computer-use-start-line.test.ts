@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { ComputerUseBackendNotice } from '@namzu/computer-use'
 import { type LogRecord, ToolManager, type Toolset } from '@namzu/sdk'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
@@ -22,6 +23,7 @@ import { SCREEN_NEEDS_PERSON } from '../computer-use-screen-approval.js'
 
 const desktop = vi.hoisted(() => ({
 	failInitialize: false,
+	fallbackReason: undefined as string | undefined,
 	started: 0,
 	approvers: [] as Array<(subject: { app: string }, signal?: AbortSignal) => Promise<unknown>>,
 }))
@@ -39,16 +41,24 @@ vi.mock('@namzu/computer-use', () => ({
 			windowCapture: false,
 			windows: false,
 		}
-		constructor(options?: {
-			foreground?: {
-				approve?: (subject: { app: string }, signal?: AbortSignal) => Promise<unknown>
-			}
-		}) {
+		constructor(
+			private readonly options?: {
+				onBackend?: (notice: ComputerUseBackendNotice) => void
+				foreground?: {
+					approve?: (subject: { app: string }, signal?: AbortSignal) => Promise<unknown>
+				}
+			},
+		) {
 			if (options?.foreground?.approve) desktop.approvers.push(options.foreground.approve)
 		}
 		async initialize() {
 			desktop.started += 1
 			if (desktop.failInitialize) throw new Error('no display answered')
+			this.options?.onBackend?.({
+				backend: desktop.fallbackReason ? 'powershell' : 'cua-driver',
+				...(desktop.fallbackReason ? { fallbackReason: desktop.fallbackReason } : {}),
+				capabilities: { windowInput: false, uiTree: false, regionCapture: false },
+			})
 		}
 		async dispose() {}
 		execute = vi.fn()
@@ -103,6 +113,7 @@ beforeEach(() => {
 	queryToolNames = []
 	queryPrompt = ''
 	desktop.failInitialize = false
+	desktop.fallbackReason = undefined
 	desktop.started = 0
 	desktop.approvers = []
 })
@@ -192,6 +203,20 @@ describe('the start line names the real state of computer use', () => {
 		expect(seen.tools).toContain('computer_use')
 		expect(desktop.started).toBe(1)
 	})
+
+	it.each([undefined, 'Pinned build was missing'])(
+		'tells the terminal only about fallback %s',
+		async (reason) => {
+			desktop.fallbackReason = reason
+			const { session } = await startLine({
+				enableComputerUse: true,
+				computerUseSwitch: () => true,
+			})
+			expect(
+				session.configNotices.filter((notice) => notice.startsWith('Computer use is using')),
+			).toEqual(reason ? [`Computer use is using powershell. ${reason}`] : [])
+		},
+	)
 
 	it('says unavailable, with the reason, when the setting is on and the desktop did not start', async () => {
 		desktop.failInitialize = true

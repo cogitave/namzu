@@ -1,5 +1,6 @@
 export { SubprocessComputerUseHost } from './SubprocessComputerUseHost.js'
 export type {
+	ComputerUseBackendNotice,
 	SubprocessComputerUseHostOptions,
 	SubprocessComputerUseHostWindowsOptions,
 } from './SubprocessComputerUseHost.js'
