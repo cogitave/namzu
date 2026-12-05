@@ -18,6 +18,7 @@
 - **Update** [Launch flags](cli/launch-flags.md#--tools) explains when a restricted tool list offers `search_tools`. `--tools "read"` now offers only `read`.
 - **Update** [File checkpoints](cli/file-checkpoints.md#rewind), [Turn undo](cli/turn-undo.md#not-covered) describe how the rewind dialog counts skipped files and lists their paths and reasons.
 - **Update** [Desktop Customize](cli/desktop-customize.md) adds Edit and Copy for custom skills. Edit saves changes in place, and Copy creates an independent skill with its supporting files.
+- **Update** [Kubernetes sandboxes](sdk/kubernetes-sandbox.md#limit-guest-replies-on-the-host) and [Firecracker sandboxes](sdk/firecracker-sandbox.md#limit-guest-replies) document host caps for incoming frames, command output and file slices, and the typed error returned when a cap is exceeded.
 
 ## 2026-12-04
 - **Update** [Model prices](sdk/model-prices.md) covers Haiku 5.5 offline availability and both prompt-length pricing tiers, including cache reads and writes.

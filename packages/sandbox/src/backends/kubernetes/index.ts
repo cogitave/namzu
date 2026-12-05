@@ -109,6 +109,7 @@ import type { Sandbox, SandboxNetworkPolicy } from '@namzu/sdk'
 import { generateSandboxId } from '@namzu/sdk'
 
 import type { SandboxBackend, SandboxBackendOptions } from '../../index.js'
+import { validateReceiveLimits } from '../firecracker/transport.js'
 import {
 	OperationDeadline,
 	OperationDeadlineExpired,
@@ -296,6 +297,10 @@ export interface KubernetesBackendInternalConfig {
 	 * pre-heartbeat behaviour exactly. See {@link resolveStreamHeartbeatMs}.
 	 */
 	readonly streamHeartbeatMs?: number
+	/** Maximum announced guest reply payload, in bytes. */
+	readonly maxReceiveFrameBytes?: number
+	/** Maximum buffered guest reply frame, including its nine-byte wire header. */
+	readonly maxReceiveBufferBytes?: number
 	/**
 	 * Extra labels written onto every `SandboxClaim` this backend POSTs —
 	 * `metadata.labels`, and nowhere else. Never merged into
@@ -585,6 +590,7 @@ export function assertRuntimeClassIsApplicable(config: {
  * happens on the first `create()`.
  */
 export function buildKubernetesBackend(config: KubernetesBackendInternalConfig): SandboxBackend {
+	validateReceiveLimits(config)
 	const readiness = resolveKubernetesReadiness(config)
 	assertRuntimeClassIsApplicable(config)
 	// A hostname allowlist with no FQDN-capable engine declared is a
@@ -2656,6 +2662,12 @@ async function admitProbedSandbox(
 			// The backend opts in to the stream heartbeat; the transport
 			// option it sets stays undefined for every other tier.
 			heartbeatMs: resolveStreamHeartbeatMs(config.streamHeartbeatMs),
+			...(config.maxReceiveFrameBytes !== undefined
+				? { maxReceiveFrameBytes: config.maxReceiveFrameBytes }
+				: {}),
+			...(config.maxReceiveBufferBytes !== undefined
+				? { maxReceiveBufferBytes: config.maxReceiveBufferBytes }
+				: {}),
 			...(acquisition.refreshAgent !== undefined
 				? { refreshHandle: acquisition.refreshAgent }
 				: {}),

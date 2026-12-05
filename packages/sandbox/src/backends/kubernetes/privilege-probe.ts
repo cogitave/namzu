@@ -52,6 +52,7 @@
  * execution controller's five-minute generic default.
  */
 
+import { SandboxLimitError } from '@namzu/sdk'
 import type { SandboxExecResult } from '@namzu/sdk'
 
 /**
@@ -207,6 +208,7 @@ export async function runPrivilegeProbe(
 	try {
 		result = await run(PRIVILEGE_PROBE_COMMAND, [...PRIVILEGE_PROBE_ARGS])
 	} catch (error) {
+		if (error instanceof SandboxLimitError) throw error
 		throw new KubernetesPrivilegeProbeError(
 			'probe-failed',
 			`the privilege probe could not run in kubernetes sandbox ${sandboxName}: ${
