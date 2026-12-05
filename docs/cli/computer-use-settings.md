@@ -122,6 +122,9 @@ request is not served from the prompt cache.
 
 The *Share your screen* box and the confirmation when you turn the switch on are unchanged.
 
+An empty user settings document can receive the switch even if it contains a YAML document marker
+or an explicit `null`. Saving keeps any comments in the file.
+
 ### What the model is told
 
 In a surface that offers the tool, the environment block carries one fixed line: computer use is a switch

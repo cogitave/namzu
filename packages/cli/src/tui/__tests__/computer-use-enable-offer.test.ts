@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { writeSetting } from '../../config/desktop-settings.js'
+import { loadConfig } from '../../config/load.js'
+import { planSettingChange } from '../../config/setting-cli.js'
 import type { QuestionFn } from '../agent.js'
 import {
 	COMPUTER_USE_ENABLE_QUESTION_ID,
@@ -36,6 +39,39 @@ async function call(tool: ReturnType<typeof createComputerUseEnableTool>) {
 }
 
 describe('request_computer_use', () => {
+	it.each([
+		[
+			'the conversation prompt',
+			(load: ReturnType<typeof setup>['load']) => {
+				expect(enableComputerUse(load).kind).toBe('enabled')
+			},
+		],
+		[
+			'Settings',
+			(load: ReturnType<typeof setup>['load']) => {
+				writeSetting({ path: 'computerUse.enabled', value: true }, load)
+			},
+		],
+		[
+			'/config',
+			(load: ReturnType<typeof setup>['load']) => {
+				const plan = planSettingChange('computerUse.enabled', 'on', load)
+				if (!plan.ok) throw new Error(plan.error)
+				expect(plan.confirm).toBeDefined()
+				plan.apply()
+			},
+		],
+	])('saves from %s when the user config is an empty YAML document', (_name, enable) => {
+		const { home, load } = setup()
+		const file = join(home, 'config.yaml')
+		writeFileSync(file, '---\n# My settings\n')
+
+		expect(loadConfig(load).computerUse?.enabled).toBeUndefined()
+		enable(load)
+		expect(loadConfig(load).computerUse?.enabled).toBe(true)
+		expect(readFileSync(file, 'utf8')).toContain('# My settings')
+	})
+
 	it('writes only the person own file after a yes, and tells the live switch', async () => {
 		const { home, load } = setup()
 		const told: boolean[] = []
