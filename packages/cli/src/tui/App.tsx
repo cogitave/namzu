@@ -1033,7 +1033,7 @@ import {
 import { theme, tokenColor } from './theme.js'
 import { useTitleFrame } from './title-frame.js'
 import { type ToolRow, formatToolCall, interruptedCallHeads, toolEndRows } from './tool-end-rows.js'
-import { toolServerRow } from './tool-server-rows.js'
+import { toolServerRows } from './tool-server-rows.js'
 import {
 	PAUSED_TURN_LINES,
 	describeTurnStop,
@@ -8083,17 +8083,19 @@ function AppBody({
 				const reportToolServer = (name: string) => {
 					if (reportedToolServers.has(name)) return
 					if (appLifetime.signal.aborted || previousSessionRef.current !== s) return
-					const row = toolServerRow(
+					const rows = toolServerRows(
 						name,
 						s.mcpStatus?.() ?? {
 							connected: s.mcpConnected,
 							failed: s.mcpFailed,
 						},
 					)
-					if (!row) return
+					if (rows.length === 0) return
 					reportedToolServers.add(name)
-					if (row.level === 'warning') pushSystem('warning', row.text)
-					else pushMessage('system', row.text)
+					for (const row of rows) {
+						if (row.level === 'warning') pushSystem('warning', row.text)
+						else pushMessage('system', row.text)
+					}
 				}
 				s.onMcpSettled?.(reportToolServer)
 				for (const server of s.mcpConnected) reportToolServer(server.name)

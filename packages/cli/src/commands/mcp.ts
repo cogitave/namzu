@@ -707,7 +707,11 @@ async function testMcpServer(
 			toolCount = connected ? (connection.toolsets[0]?.tools().length ?? 0) : 0
 			resourceHelperCount = connected ? (connection.toolsets[1]?.tools().length ?? 0) : 0
 			if (!connected) reason = 'server did not reach a connected state'
-			else if (toolCount === 0) warning = 'No server tools or prompts were exposed.'
+			else {
+				const warnings = [...(connected.nameWarnings ?? [])]
+				if (toolCount === 0) warnings.push('No server tools or prompts were exposed.')
+				warning = warnings.join(' ') || undefined
+			}
 		}
 	} catch {
 		reason = 'MCP connection or tool discovery failed; inspect the server logs'

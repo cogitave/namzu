@@ -81,8 +81,15 @@ The result reports `connected` or `unavailable`, transport (`stdio` or `http`),
 and `toolCount`: the number of admitted server tools and prompts. It reports
 deferred resource helper definitions separately as `resourceHelperCount`; two
 helpers do not establish that the server published any resources. A connected
-server with zero server tools or prompts succeeds and carries a warning. A
-connection, discovery or configuration failure
+server with zero server tools or prompts succeeds and carries a warning.
+The test also reports any tool name changes in `warning`, using the same
+validation as session startup. Characters outside `[a-zA-Z0-9_-]` in the
+provider-facing `mcp__<server>__<tool>` name become underscores. A numeric
+suffix distinguishes names that would collide. Startup notices identify
+the server, the original name and the alias. Use the alias in session
+tool-name rules and the server-reported tool name in that server's
+`allow` and `deny` lists. Calls use the original tool name on the wire.
+A connection, discovery or configuration failure
 returns a nonzero exit code with a named, bounded reason. `--format json` and
 `--format yaml` expose the same fields. Neither output includes the endpoint URL,
 command arguments, header values, environment values or untrusted server error

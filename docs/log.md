@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [MCP servers](cli/mcp-servers.md) explains provider-safe tool aliases and the warnings shown by startup and `namzu mcp test`. `.changeset/cli-mcp-tool-names.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

@@ -3,10 +3,12 @@ import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ToolManager } from '@namzu/sdk'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { runCli } from '../../cli.js'
+import { connectMcpServers } from '../../integrations/mcp/servers.js'
 import { safeTestReason } from '../mcp.js'
 
 const initialCwd = process.cwd()
@@ -41,6 +43,7 @@ afterEach(async () => {
 	process.chdir(initialCwd)
 	vi.restoreAllMocks()
 	vi.unstubAllEnvs()
+	vi.unstubAllGlobals()
 	await Promise.all(
 		origins.splice(0).map(
 			(server) =>
@@ -104,7 +107,8 @@ it('refuses an untrusted project before starting its configured command', async 
 	expect(existsSync(marker)).toBe(false)
 })
 
-const WORKING_SERVER = `
+function stdioServer(names: string[]): string {
+	return `
 let buffer = ''
 process.stdin.on('data', (chunk) => {
   buffer += chunk
@@ -121,10 +125,16 @@ process.stdin.on('data', (chunk) => {
         capabilities: { tools: {} },
       }})
     } else if (msg.method === 'tools/list') {
-      send({ jsonrpc: '2.0', id: msg.id, result: { tools: [
-        { name: 'first', inputSchema: { type: 'object', properties: {} } },
-        { name: 'second', inputSchema: { type: 'object', properties: {} } },
-      ]}})
+      send({ jsonrpc: '2.0', id: msg.id, result: { tools: ${JSON.stringify(
+				names.map((name) => ({
+					name,
+					inputSchema: { type: 'object', properties: {} },
+				})),
+			)}}})
+    } else if (msg.method === 'tools/call') {
+      send({ jsonrpc: '2.0', id: msg.id, result: {
+        content: [{ type: 'text', text: msg.params.name }],
+      }})
     } else if (msg.id !== undefined) {
       send({ jsonrpc: '2.0', id: msg.id, result: {} })
     }
@@ -132,12 +142,13 @@ process.stdin.on('data', (chunk) => {
 })
 function send(value) { process.stdout.write(JSON.stringify(value) + '\\n') }
 `
+}
 
 it('probes only the selected effective profile server and reports its usable tools', async () => {
 	const serverPath = join(root, 'working-server.cjs')
 	const siblingPath = join(root, 'sibling.cjs')
 	const siblingMarker = join(root, 'sibling-started')
-	writeFileSync(serverPath, WORKING_SERVER)
+	writeFileSync(serverPath, stdioServer(['first', 'second']))
 	writeFileSync(
 		siblingPath,
 		`require('node:fs').writeFileSync(${JSON.stringify(siblingMarker)}, 'started')`,
@@ -171,6 +182,82 @@ it('probes only the selected effective profile server and reports its usable too
 	})
 	expect(result.output).not.toHaveProperty('reason')
 	expect(existsSync(siblingMarker)).toBe(false)
+})
+
+const TOOL_NAMES = ['echo', 'a.b', 'a_b', 'bad name/slash']
+
+it.each([
+	['stdio', 'w_dot'],
+	['http', 'w_dot'],
+	['http', 'araç界🙂'],
+] as const)('admits provider-safe aliases over %s for %s', async (transport, name) => {
+	const serverPath = join(root, 'names.cjs')
+	writeFileSync(serverPath, stdioServer(TOOL_NAMES))
+	if (transport === 'http') {
+		vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+			const message = JSON.parse(String(init.body))
+			switch (message.method) {
+				case 'server/discover':
+					return Response.json({
+						jsonrpc: '2.0',
+						id: message.id,
+						error: { code: -32601, message: 'method not found' },
+					})
+				case 'initialize':
+					return respond({
+						protocolVersion: message.params.protocolVersion,
+						serverInfo: { name: 'fixture', version: '1' },
+						capabilities: { tools: {} },
+					})
+				case 'tools/list':
+					return respond({
+						tools: TOOL_NAMES.map((name) => ({ name, inputSchema: { type: 'object' } })),
+					})
+				case 'tools/call':
+					return respond({ content: [{ type: 'text', text: message.params.name }] })
+			}
+			return new Response(null, { status: 202 })
+
+			function respond(result: unknown): Response {
+				return Response.json({ jsonrpc: '2.0', id: message.id, result })
+			}
+		})
+	}
+	const servers = {
+		[name]:
+			transport === 'stdio'
+				? { command: process.execPath, args: [serverPath] }
+				: { url: 'https://fixture.invalid/mcp' },
+	}
+	writeFileSync(join(project, 'namzu.config.json'), JSON.stringify({ mcpServers: servers }))
+
+	const connection = await connectMcpServers(servers, { cwd: project })
+	try {
+		const manager = new ToolManager({ toolsets: connection.toolsets, messages: () => [] })
+		const prefix = `mcp__${name.replace(/[^a-zA-Z0-9_-]/gu, '_')}__`
+		expect(manager.get(`${prefix}echo`)).toBeDefined()
+		for (const [alias, original] of [
+			['a_b_2', 'a.b'],
+			['a_b', 'a_b'],
+			['bad_name_slash', 'bad name/slash'],
+		]) {
+			const tool = manager.get(`${prefix}${alias}`)
+			expect(tool).toBeDefined()
+			expect(await tool?.execute({}, {} as never)).toMatchObject({
+				success: true,
+				output: expect.stringContaining(`\n${original}\n`),
+			})
+		}
+		expect(await connection.callTool(name, 'a.b', {})).toMatchObject({ ok: true, output: 'a.b' })
+	} finally {
+		await connection.close()
+	}
+	const result = await testServer(name)
+	expect(result.code).toBe(0)
+	expect(result.output).toMatchObject({ status: 'connected', toolCount: 4 })
+	expect(result.output.warning).toEqual(expect.stringContaining(name))
+	expect(result.output.warning).toEqual(expect.stringContaining('"a.b"'))
+	expect(result.output.warning).toEqual(expect.stringContaining('"bad name/slash"'))
 })
 
 it('returns a safe, named reason when a local command cannot start', async () => {
