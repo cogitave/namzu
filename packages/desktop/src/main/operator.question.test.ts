@@ -315,6 +315,10 @@ it('opens and answers a project server approval card while the conversation is i
 	expect(() => owner.respondPermission(session.id, request.id, { outcome: 'approve' })).toThrow(
 		'is a question',
 	)
+	// The open card is the host's, not a running turn's, so it does not hold a plugin change.
+	await owner.setPluginEnabled(session.id, 'fixture', true).catch((error: unknown) => {
+		expect(String(error)).not.toContain('Stop this conversation')
+	})
 	await owner.answerQuestion(session.id, request.id, {
 		kind: 'answer',
 		answers: [{ questionId, selectedOptionIds: ['approve'] }],

@@ -5718,7 +5718,9 @@ export class Operator {
 		if (
 			session.running ||
 			session.admitting ||
-			session.permissions.size ||
+			// A question the host raised outside a turn (a project's tool server waiting for approval)
+			// is not active work; only a request that belongs to a running turn holds a plugin change.
+			[...session.permissions.keys()].some((id) => !this.questionRequests.get(id)?.host) ||
 			this.changingPlugins.has(sessionId)
 		)
 			throw new ExpectedHostAnswer('Stop this conversation’s active work before changing plugins.')
