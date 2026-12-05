@@ -968,9 +968,15 @@ describe('@namzu/http — anthropic dialect usage', () => {
 	})
 })
 
-it('cancels a non-streaming success response before reading its body', async () => {
+it('cancels a non-streaming success response instead of parsing it as a stream', async () => {
 	const cancel = vi.fn()
-	const body = new ReadableStream({ cancel })
+	// The body opens with JSON, which is how a non-stream is told from a stream.
+	const body = new ReadableStream({
+		start(controller) {
+			controller.enqueue(new TextEncoder().encode('{"ok":true}'))
+		},
+		cancel,
+	})
 	vi.stubGlobal(
 		'fetch',
 		vi
