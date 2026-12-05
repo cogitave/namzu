@@ -1353,31 +1353,34 @@ export function Picker({
 	}
 
 	if (modelPhase) {
+		// A column of its own: the dialog takes the terminal's width, not its content's.
 		return (
-			<ModelStepView
-				providerLabel={modelPhase.provider.entry.label}
-				otherProviders={detected
-					.filter(
-						(provider) =>
-							provider.entry.constructible && provider.entry.id !== modelPhase.provider.entry.id,
-					)
-					.map((provider) => provider.entry.label)}
-				step={modelPhase.step}
-				notice={notice}
-				query={modelQuery}
-				currentModel={
-					auto?.active
-						? AUTO_CHOICE_ID
-						: currentProvider == null || currentProvider === modelPhase.provider.entry.id
-							? currentModel
-							: undefined
-				}
-				cursor={cursor}
-				errorHint={errorHint}
-				returnToProviders={modelPhase.returnToProviders}
-				cancelExits={cancelExits}
-				sessionOnly={modelPhase.provider.source.kind === 'session'}
-			/>
+			<Box flexDirection="column">
+				<ModelStepView
+					providerLabel={modelPhase.provider.entry.label}
+					otherProviders={detected
+						.filter(
+							(provider) =>
+								provider.entry.constructible && provider.entry.id !== modelPhase.provider.entry.id,
+						)
+						.map((provider) => provider.entry.label)}
+					step={modelPhase.step}
+					notice={notice}
+					query={modelQuery}
+					currentModel={
+						auto?.active
+							? AUTO_CHOICE_ID
+							: currentProvider == null || currentProvider === modelPhase.provider.entry.id
+								? currentModel
+								: undefined
+					}
+					cursor={cursor}
+					errorHint={errorHint}
+					returnToProviders={modelPhase.returnToProviders}
+					cancelExits={cancelExits}
+					sessionOnly={modelPhase.provider.source.kind === 'session'}
+				/>
+			</Box>
 		)
 	}
 
