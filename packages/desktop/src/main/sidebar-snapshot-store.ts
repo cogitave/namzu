@@ -38,7 +38,7 @@ export class SidebarSnapshotStore {
 		if (!this.timer) this.timer = setTimeout(() => this.flush(), this.options.delayMs ?? 750)
 		return true
 	}
-	flush(): void {
+	flush(throwOnError = false): void {
 		if (this.timer) clearTimeout(this.timer)
 		this.timer = undefined
 		const pending = this.waiting
@@ -49,6 +49,7 @@ export class SidebarSnapshotStore {
 			writeFileSync(`${this.file}.tmp`, JSON.stringify(pending), { mode: 0o600 })
 			renameSync(`${this.file}.tmp`, this.file)
 		} catch (error) {
+			if (throwOnError) throw error
 			this.options.onError?.(error)
 		}
 	}

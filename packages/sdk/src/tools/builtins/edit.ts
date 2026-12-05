@@ -20,12 +20,12 @@ import {
 	normalizeEditInput,
 } from './edit-apply.js'
 import { withFileMutationLock } from './file-mutation-lock.js'
-import { decodeFileText, unreadableFileText } from './file-text.js'
 import { jsonStringEscapes } from './json-string-hint.js'
 import { lineDiff } from './line-diff.js'
 import { notebookRefusal } from './notebook-guard.js'
 import { readRegularFileBytes } from './read-regular-file.js'
 import { staleBeforeReview } from './stale-before-review.js'
+import { decodeUtf8ForEdit } from './utf8-file.js'
 
 type RawEditInput = {
 	path: string
@@ -38,8 +38,10 @@ type RawEditInput = {
 	edits?: { old_string: string; new_string: string; replace_all?: boolean }[]
 }
 
-const ONE_SHAPE_EACH =
-	'Single edit: {"path":"file.md","old_string":"exact unique text","new_string":"replacement text"}\nSeveral edits: {"path":"file.md","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":"d"}]}'
+const INSERT_EXAMPLE = '{"path":"file.md","insertLine":"end","new_string":"text to add"}'
+const INSERT_HINT = `To insert, send ${INSERT_EXAMPLE}. Use "end" or a non-negative line number for insertLine.`
+
+const ONE_SHAPE_EACH = `Single edit: {"path":"file.md","old_string":"exact unique text","new_string":"replacement text"}\nInsert: ${INSERT_EXAMPLE}\nSeveral edits: {"path":"file.md","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":"d"}]}`
 
 const hasTopLevelEdit = (value: RawEditInput): boolean =>
 	value.old_string !== undefined ||
@@ -66,7 +68,7 @@ function restatesTheBatch(value: RawEditInput): boolean {
 }
 
 /**
- * Which of the two shapes this call is, and what to say when it is neither.
+ * Check the required fields and reject conflicting edit shapes.
  *
  * An empty `edits` beside a top-level edit, and a one-entry `edits` that restates
  * the top-level edit, are the single edit: the intent is not in doubt and nothing
@@ -84,14 +86,17 @@ function checkEditShape(value: RawEditInput): string | undefined {
 	}
 	if (batch) return undefined
 	if (typeof value.new_string !== 'string' && typeof value.newStr !== 'string') {
-		return 'Either new_string or newStr is required.'
+		return value.insertLine !== undefined ||
+			(value.old_string === undefined && value.oldStr === undefined)
+			? `Either new_string or newStr is required. ${INSERT_HINT}`
+			: 'Either new_string or newStr is required.'
 	}
 	if (
 		value.insertLine === undefined &&
 		typeof value.old_string !== 'string' &&
 		typeof value.oldStr !== 'string'
 	) {
-		return 'Either old_string/oldStr or insertLine is required.'
+		return `Either old_string/oldStr or insertLine is required. ${INSERT_HINT}`
 	}
 	return undefined
 }
@@ -109,6 +114,24 @@ function canonicalEditInput(value: RawEditInput): RawEditInput {
 	return { ...kept, edits }
 }
 
+// Recover a misplaced insert payload before validating the canonical fields.
+function recoverInsertText(input: unknown): unknown {
+	if (typeof input !== 'object' || input === null || Array.isArray(input)) return input
+	const { content, text, new_str, ...rest } = input as Record<string, unknown>
+	if (
+		rest.insertLine === undefined ||
+		rest.old_string !== undefined ||
+		rest.oldStr !== undefined ||
+		rest.new_string !== undefined ||
+		rest.newStr !== undefined
+	) {
+		return input
+	}
+	const candidates = [content, text, new_str].filter((value) => value !== undefined)
+	if (candidates.length !== 1 || typeof candidates[0] !== 'string') return input
+	return { ...rest, new_string: candidates[0] }
+}
+
 /**
  * Two schemas, on purpose.
  *
@@ -122,7 +145,7 @@ function canonicalEditInput(value: RawEditInput): RawEditInput {
  * is to STRIP an unknown key, so a hallucinated or misspelled field is
  * silently dropped and the edit proceeds against an input nobody wrote.
  */
-const inputSchema = z
+const editSchema = z
 	.object({
 		path: z
 			.string()
@@ -207,6 +230,8 @@ const inputSchema = z
 	})
 	.transform(canonicalEditInput)
 
+const inputSchema = z.preprocess(recoverInsertText, editSchema)
+
 export type EditInput = z.output<typeof inputSchema>
 
 /**
@@ -253,7 +278,7 @@ export function dryRunEdit(
 /**
  * What a capable provider constrains the model to emit: one shape, closed.
  *
- * The aliases above exist for hosts, not for models. A model offered
+ * The model-facing schema advertises canonical fields. A model offered
  * `old_string` and `oldStr` as separate optional fields has to guess which
  * one this deployment wants, and `additionalProperties: false` is what turns
  * an invented field into a generation-time refusal rather than a silent drop.
@@ -273,7 +298,7 @@ const modelInputSchema: Record<string, unknown> = {
 		new_string: {
 			type: 'string',
 			description:
-				'Exact replacement text. May be empty to delete old_string. Keep it under 12000 characters, because a longer one can be cut off mid-call and fail.',
+				'Required for a single replacement or insertion. May be empty to delete old_string. Keep it under 12000 characters, because a longer one can be cut off mid-call and fail.',
 		},
 		insertLine: {
 			// The union the execution schema already accepts, stated so a
@@ -483,8 +508,7 @@ function admitAgainstRead(
 	return { success: true, result: applied }
 }
 
-const EDIT_SHAPES =
-	'Three shapes. Replace: {"path":"file.md","old_string":"exact unique text","new_string":"replacement text"} (optional "replace_all": true). Insert: {"path":"file.md","insertLine":"end","new_string":"text to add"} where insertLine is a non-negative line number or "end". Batch: {"path":"file.md","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":"d"}]} applied in order, all or nothing. Exactly one of old_string, insertLine or edits — a call carrying more than one of them is refused rather than resolved.'
+const EDIT_SHAPES = `Three shapes. Replace: {"path":"file.md","old_string":"exact unique text","new_string":"replacement text"} (optional "replace_all": true). Insert: ${INSERT_EXAMPLE} where insertLine is a non-negative line number or "end". Batch: {"path":"file.md","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":"d"}]} applied in order, all or nothing. Exactly one of old_string, insertLine or edits — a call carrying more than one of them is refused rather than resolved.`
 
 /**
  * What the person is told about a finished edit: the counts and hunks of a real
@@ -505,6 +529,11 @@ function editFacts(path: string, replacements: number, before: string, after: st
 			...(diff.truncated ? { hunksTruncated: true as const } : {}),
 		},
 	}
+}
+
+/** A file whose bytes are not UTF-8, refused before anything is written. */
+function refusedUndecodable(error: string) {
+	return { success: false as const, output: '' as const, error }
 }
 
 /** A refused edit, with the kind of refusal when the text said it. */
@@ -559,9 +588,9 @@ async function refuseEditBeforeReview(
 			return staleBeforeReview(context, parsed.data.path, 'edit')
 		key = allowed ?? (await resolveWithinAnyReal(toolRoots(context), parsed.data.path))
 		const bytes = await readRegularFileBytes(key, 'Edit')
-		const decoded = decodeFileText(bytes)
-		if (decoded === undefined) return { error: unreadableFileText(bytes.length) }
-		content = decoded
+		const decoded = decodeUtf8ForEdit(bytes, key)
+		if (!decoded.ok) return { error: decoded.error }
+		content = decoded.text
 	} catch {
 		return undefined
 	}
@@ -730,10 +759,9 @@ export const EditTool = defineTool({
 			if (sandbox) {
 				refuseSandboxHomePath(parsed.data.path)
 				const buffer = await sandbox.readFile(parsed.data.path)
-				const content = decodeFileText(buffer)
-				if (content === undefined) {
-					return { success: false as const, output: '', error: unreadableFileText(buffer.length) }
-				}
+				const decoded = decodeUtf8ForEdit(buffer, parsed.data.path)
+				if (!decoded.ok) return refusedUndecodable(decoded.error)
+				const content = decoded.text
 				const admitted = admitAgainstRead(context, parsed.data.path, content, normalized.operations)
 				if (!admitted.success) return admitted
 				const result = admitted.result
@@ -758,10 +786,9 @@ export const EditTool = defineTool({
 
 			const hostPath = filePath as string
 			const buffer = await readRegularFileBytes(hostPath, 'Edit')
-			const content = decodeFileText(buffer)
-			if (content === undefined) {
-				return { success: false as const, output: '', error: unreadableFileText(buffer.length) }
-			}
+			const decoded = decodeUtf8ForEdit(buffer, hostPath)
+			if (!decoded.ok) return refusedUndecodable(decoded.error)
+			const content = decoded.text
 
 			const admitted = admitAgainstRead(context, hostPath, content, normalized.operations)
 			if (!admitted.success) return admitted

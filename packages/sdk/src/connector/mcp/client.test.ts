@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { MCP_MODERN_VERSIONS } from '../../constants/mcp/index.js'
 import type {
+	MCPIssuedTask,
 	MCPJsonRpcMessage,
 	MCPTransport,
 	MCPTransportUnion,
 } from '../../types/connector/index.js'
 import { MCPClient } from './client.js'
 import { createMcpEraCache } from './era.js'
+import { MCP_TASKS_EXTENSION } from './tasks.js'
 
 /**
  * `client.ts` had zero test coverage, and three ways to hang a turn:
@@ -34,7 +37,14 @@ interface Harness {
 }
 
 function harness(
-	opts: { autoInitialize?: boolean; requestTimeoutMs?: number; instructions?: string } = {},
+	opts: {
+		autoInitialize?: boolean
+		requestTimeoutMs?: number
+		instructions?: string
+		/** Answer `server/discover` as a 2026-07-28 server that awards the tasks extension. */
+		modernTasks?: boolean
+		tasks?: boolean | 'inline'
+	} = {},
 ): Harness {
 	const sent: MCPJsonRpcMessage[] = []
 	let onMessage: ((m: MCPJsonRpcMessage) => void) | undefined
@@ -55,7 +65,18 @@ function harness(
 				// probe reads this as a fast, clean "legacy" rather than
 				// waiting out the probe timeout for silence — this harness's
 				// own `eraCache` never sees another test's answer.
-				queueMicrotask(() => onMessage?.({ jsonrpc: '2.0', id: message.id, result: {} }))
+				queueMicrotask(() =>
+					onMessage?.({
+						jsonrpc: '2.0',
+						id: message.id,
+						result: opts.modernTasks
+							? {
+									supportedVersions: [...MCP_MODERN_VERSIONS],
+									capabilities: { extensions: { [MCP_TASKS_EXTENSION]: {} } },
+								}
+							: {},
+					}),
+				)
 				return
 			}
 			// Answer `initialize` so `connect()` can complete.
@@ -93,6 +114,7 @@ function harness(
 		// that already resolved 'noop' to an era.
 		eraCache: createMcpEraCache(),
 		...(opts.requestTimeoutMs !== undefined ? { requestTimeoutMs: opts.requestTimeoutMs } : {}),
+		...(opts.tasks !== undefined ? { tasks: opts.tasks } : {}),
 	})
 	// Swap in the fake transport; `createTransport` would spawn a process.
 	;(client as unknown as { transport: MCPTransport }).transport = transport
@@ -213,5 +235,191 @@ describe('MCPClient — legacy `initialize` instructions', () => {
 		await h.client.connect()
 
 		expect(h.client.getState().serverInstructions).toBeUndefined()
+	})
+})
+
+describe('MCPClient — a task the host keeps runs outside the call', () => {
+	it('hands the task to onTask, returns what the handler answers, and polls nothing', async () => {
+		const h = harness({ modernTasks: true })
+		await h.client.connect()
+		h.sent.length = 0
+
+		let issued: MCPIssuedTask | undefined
+		const pending = h.client.callTool(
+			'long',
+			{},
+			{
+				onTask: (task) => {
+					issued = task
+					return { content: [{ type: 'text', text: 'started' }] }
+				},
+			},
+		)
+		const call = h.sent.find((m) => m.method === 'tools/call')
+		if (!call) throw new Error('tools/call was never sent')
+		h.receive({
+			jsonrpc: '2.0',
+			id: call.id,
+			result: {
+				resultType: 'task',
+				taskId: 'T-1',
+				status: 'working',
+				statusMessage: 'indexing',
+			},
+		})
+
+		await expect(pending).resolves.toEqual({ content: [{ type: 'text', text: 'started' }] })
+		expect(issued?.taskId).toBe('T-1')
+		expect(issued?.status).toBe('working')
+		expect(issued?.statusMessage).toBe('indexing')
+		// Handing it over is not waiting for it: the call polled nothing.
+		expect(h.sent.some((m) => m.method === 'tasks/get')).toBe(false)
+	})
+
+	it('follow polls tasks/get to the result the call would have returned', async () => {
+		vi.useFakeTimers()
+		try {
+			const h = harness({ modernTasks: true })
+			await h.client.connect()
+			h.sent.length = 0
+
+			let issued: MCPIssuedTask | undefined
+			const started = h.client.callTool(
+				'long',
+				{},
+				{
+					onTask: (task) => {
+						issued = task
+						return 'started'
+					},
+				},
+			)
+			const call = h.sent.find((m) => m.method === 'tools/call')
+			if (!call) throw new Error('tools/call was never sent')
+			h.receive({
+				jsonrpc: '2.0',
+				id: call.id,
+				result: { resultType: 'task', taskId: 'T-2', status: 'working', pollIntervalMs: 100 },
+			})
+			await started
+			if (!issued) throw new Error('onTask was never called')
+
+			const following = issued.follow()
+			await vi.advanceTimersByTimeAsync(150)
+			const poll = h.sent.find((m) => m.method === 'tasks/get')
+			if (!poll) throw new Error('tasks/get was never sent')
+			expect(poll.params).toMatchObject({ taskId: 'T-2' })
+			h.receive({
+				jsonrpc: '2.0',
+				id: poll.id,
+				result: {
+					taskId: 'T-2',
+					status: 'completed',
+					result: { content: [{ type: 'text', text: 'the answer' }] },
+				},
+			})
+
+			await expect(following).resolves.toEqual({
+				content: [{ type: 'text', text: 'the answer' }],
+			})
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('a stop ends the follow and cancels the task at the server', async () => {
+		vi.useFakeTimers()
+		try {
+			const h = harness({ modernTasks: true })
+			await h.client.connect()
+			h.sent.length = 0
+
+			let issued: MCPIssuedTask | undefined
+			const started = h.client.callTool(
+				'long',
+				{},
+				{
+					onTask: (task) => {
+						issued = task
+						return 'started'
+					},
+				},
+			)
+			const call = h.sent.find((m) => m.method === 'tools/call')
+			if (!call) throw new Error('tools/call was never sent')
+			h.receive({
+				jsonrpc: '2.0',
+				id: call.id,
+				result: { resultType: 'task', taskId: 'T-4', status: 'working', pollIntervalMs: 100 },
+			})
+			await started
+			if (!issued) throw new Error('onTask was never called')
+
+			const stop = new AbortController()
+			const following = issued.follow({ signal: stop.signal })
+			await vi.advanceTimersByTimeAsync(150)
+			stop.abort(new Error('the job was stopped'))
+
+			await expect(following).rejects.toThrow('the job was stopped')
+			await vi.advanceTimersByTimeAsync(0)
+			const cancel = h.sent.find((m) => m.method === 'tasks/cancel')
+			if (!cancel) throw new Error('tasks/cancel was never sent')
+			expect(cancel.params).toMatchObject({ taskId: 'T-4' })
+			// Answer it, so the best-effort cancel leaves no timer behind.
+			h.receive({ jsonrpc: '2.0', id: cancel.id, result: {} })
+			await vi.advanceTimersByTimeAsync(0)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('waits inside the call when the host gives no onTask', async () => {
+		vi.useFakeTimers()
+		try {
+			const h = harness({ modernTasks: true })
+			await h.client.connect()
+			h.sent.length = 0
+
+			const pending = h.client.callTool('long', {})
+			const call = h.sent.find((m) => m.method === 'tools/call')
+			if (!call) throw new Error('tools/call was never sent')
+			h.receive({
+				jsonrpc: '2.0',
+				id: call.id,
+				result: { resultType: 'task', taskId: 'T-3', status: 'working', pollIntervalMs: 100 },
+			})
+			await vi.advanceTimersByTimeAsync(150)
+			const poll = h.sent.find((m) => m.method === 'tasks/get')
+			if (!poll) throw new Error('tasks/get was never sent')
+			h.receive({
+				jsonrpc: '2.0',
+				id: poll.id,
+				result: {
+					taskId: 'T-3',
+					status: 'completed',
+					result: { content: [{ type: 'text', text: 'done' }] },
+				},
+			})
+
+			await expect(pending).resolves.toEqual({
+				content: [{ type: 'text', text: 'done' }],
+			})
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('backgrounds tasks only when the host did not ask for the in-call wait', async () => {
+		const background = harness({ modernTasks: true })
+		await background.client.connect()
+		expect(background.client.backgroundsTasks()).toBe(true)
+
+		const inline = harness({ modernTasks: true, tasks: 'inline' })
+		await inline.client.connect()
+		expect(inline.client.backgroundsTasks()).toBe(false)
+
+		const legacy = harness()
+		await legacy.client.connect()
+		expect(legacy.client.backgroundsTasks()).toBe(false)
 	})
 })

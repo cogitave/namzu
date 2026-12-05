@@ -4,6 +4,7 @@ import type {
 	ScheduleJobSummaryAnswer,
 	ScheduleServiceAnswer,
 } from '../shared/schedule-protocol.js'
+import { foldSearchText } from './text-fold.js'
 
 /**
  * What the Scheduled screen shows, as plain functions of the engine's answers: chips, lines, order,
@@ -431,13 +432,13 @@ export function listView(
 	jobs: readonly ScheduleJobSummaryAnswer[],
 	options: { query: string; filter: ScheduleFilter; sort: ScheduleSort; showCompleted: boolean },
 ): ListView {
-	const query = options.query.trim().toLowerCase()
+	const query = foldSearchText(options.query.trim())
 	const found = jobs.filter(
 		(job) =>
 			matchesFilter(job, options.filter) &&
 			(!query ||
-				job.name.toLowerCase().includes(query) ||
-				(job.folder ?? '').toLowerCase().includes(query)),
+				foldSearchText(job.name).includes(query) ||
+				foldSearchText(job.folder ?? '').includes(query)),
 	)
 	const hidden = options.showCompleted ? 0 : found.filter(isHiddenByDefault).length
 	const shown = options.showCompleted ? found : found.filter((job) => !isHiddenByDefault(job))

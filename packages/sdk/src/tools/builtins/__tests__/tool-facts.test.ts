@@ -411,3 +411,31 @@ describe('a shared file that is a generated image', () => {
 		).toEqual({ kind: 'shared', files: [{ path: '/x.png' }] })
 	})
 })
+
+it('samples search hits with bounded text and only project-relative paths', async () => {
+	const { dir, ctx } = project()
+	const outside = project().dir
+	for (let i = 0; i < 26; i++) writeFileSync(join(dir, `hit-${i}.txt`), 'match\n')
+	writeFileSync(join(dir, 'long.log'), `match ${'😀'.repeat(250)}\n`)
+	writeFileSync(join(outside, 'outside.txt'), 'match\n')
+
+	const grep = await GrepTool.execute(
+		GrepTool.inputSchema.parse({ pattern: 'match', include: '*.log' }),
+		ctx,
+	)
+	expect(grep.facts).toMatchObject({
+		kind: 'search',
+		sample: [{ path: 'long.log', line: 1, text: `match ${'😀'.repeat(154)}` }],
+	})
+	const glob = await GlobTool.execute({ pattern: '*.txt' }, ctx)
+	expect(glob.facts?.kind === 'list' ? glob.facts.sample : undefined).toHaveLength(20)
+	const external = await GlobTool.execute(
+		{ pattern: '*.txt', path: outside },
+		{
+			...ctx,
+			additionalDirectories: [outside],
+		},
+	)
+	expect(external.facts).toMatchObject({ kind: 'list', count: 1 })
+	expect(external.facts).not.toHaveProperty('sample')
+})

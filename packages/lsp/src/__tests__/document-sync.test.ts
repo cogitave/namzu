@@ -18,7 +18,7 @@ interface Message {
 	params: { textDocument?: { uri: string; text?: string } }
 }
 
-function fakeServer(symbolProvider: string): Message[] {
+function fakeServer(symbolProvider: string, definitionUri?: string): Message[] {
 	const messages: Message[] = []
 	const opened = new Map<string, string | undefined>()
 	const child = Object.assign(new EventEmitter(), {
@@ -38,6 +38,15 @@ function fakeServer(symbolProvider: string): Message[] {
 		if (document && method === 'textDocument/didOpen') opened.set(document.uri, document.text)
 		if (document && method === 'textDocument/didClose') opened.delete(document.uri)
 		if (id === undefined) return
+		const send = (payload: object) => {
+			const body = JSON.stringify({ jsonrpc: '2.0', id, ...payload })
+			child.stdout.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+		}
+		if (method === 'textDocument/definition' && definitionUri) {
+			send({ method: 'workspace/configuration' })
+			send({ result: { uri: definitionUri, range: { start: { line: 0, character: 0 } } } })
+			return
+		}
 		const reply =
 			document && !opened.has(document.uri)
 				? { error: { code: -32602, message: 'Document is not open' } }
@@ -49,8 +58,7 @@ function fakeServer(symbolProvider: string): Message[] {
 									? { contents: opened.get(document.uri) }
 									: [],
 					}
-		const body = JSON.stringify({ jsonrpc: '2.0', id, ...reply })
-		child.stdout.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
+		send(reply)
 	})
 	void once(child.stdin, 'end').then(() => child.emit('exit', 0, null))
 	return messages
@@ -144,3 +152,21 @@ it.each(['documentSymbolProvider', 'workspaceSymbolProvider'])(
 		}
 	},
 )
+
+it('keeps waiting for a definition when a server request reuses its id', async () => {
+	const rootDir = await mkdtemp(join(tmpdir(), 'namzu-lsp-collision-'))
+	const source = join(rootDir, 'source.ts')
+	const target = join(rootDir, 'place.ts')
+	fakeServer('definitionProvider', pathToFileURL(target).href)
+	const provider = new StdioCodeNavigationProvider({ command: process.execPath, rootDir })
+	try {
+		await writeFile(source, 'const value = 1')
+		expect(await provider.definition(source, 0, 6)).toEqual({
+			kind: 'locations',
+			locations: [{ path: expect.stringMatching(/\/place\.ts$/), line: 0, character: 0 }],
+		})
+	} finally {
+		await provider.dispose()
+		await rm(rootDir, { recursive: true, force: true })
+	}
+})

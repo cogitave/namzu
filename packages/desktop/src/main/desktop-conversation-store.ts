@@ -15,7 +15,12 @@ import type { ImageAttachment } from '@namzu/sdk'
 import { MAX_ATTACHMENT_BYTES } from '../shared/attachment-limits.js'
 import type { AttachmentView, ConversationView, DraftSettings } from '../shared/protocol.js'
 import { isReviewModeId } from '../shared/review-modes.js'
-import { type SidebarSectionId, collapsedSectionsFrom } from '../shared/sidebar-sections.js'
+import {
+	type SidebarFilter,
+	type SidebarSectionId,
+	collapsedSectionsFrom,
+	sidebarFilterFrom,
+} from '../shared/sidebar-sections.js'
 import { type AdmittedAttachment, admitAttachment, validateAttachmentBatch } from './attachments.js'
 import { projectDraftOwner } from './project-draft-owner.js'
 
@@ -48,6 +53,7 @@ export interface DesktopConversationSnapshot {
 	conversations: SavedDesktopConversation[]
 	projectDrafts: SavedDesktopProjectDraft[]
 	archivedDrafts?: SavedArchivedDraft[]
+	conversationTitles?: Record<string, string>
 	attachments: SavedDesktopAttachment[]
 	/** The model last picked per engine, so a new conversation continues from it. */
 	lastModels?: Record<string, SavedLastModel>
@@ -55,6 +61,7 @@ export interface DesktopConversationSnapshot {
 	unreadPals?: string[]
 	/** Sidebar sections the person folded away; absent means every section is open. */
 	collapsedSections?: SidebarSectionId[]
+	sidebarFilter?: SidebarFilter
 }
 export interface SavedLastModel {
 	provider: string
@@ -105,8 +112,12 @@ function array(value: unknown, maximum: number): unknown[] {
 	return value
 }
 function settings(input: unknown): DraftSettings {
-	const value = record(input, ['choice', 'options', 'autoRouting'])
+	const value = record(input, ['choice', 'options', 'autoRouting', 'modelPending'])
 	const result: DraftSettings = {}
+	if (value.modelPending !== undefined) {
+		if (value.modelPending !== true) throw new Error('Invalid saved pending model choice.')
+		result.modelPending = true
+	}
 	if (value.autoRouting !== undefined) {
 		if (typeof value.autoRouting !== 'boolean') throw new Error('Invalid saved Auto choice.')
 		result.autoRouting = value.autoRouting
@@ -121,14 +132,18 @@ function settings(input: unknown): DraftSettings {
 		}
 	}
 	if (value.options !== undefined) {
-		const options = record(value.options, ['effort', 'permissionMode', 'hypermode'])
+		const options = record(value.options, ['effort', 'permissionMode', 'hypermode', 'speed'])
 		if (options.effort !== undefined && !EFFORTS.includes(string(options.effort, 20)))
 			throw new Error('Invalid saved reasoning effort.')
 		if (options.permissionMode !== undefined && !isReviewModeId(string(options.permissionMode, 20)))
 			throw new Error('Invalid saved permission mode.')
 		if (options.hypermode !== undefined && typeof options.hypermode !== 'boolean')
 			throw new Error('Invalid saved hypermode choice.')
+		const { speed } = options
+		if (speed !== undefined && speed !== 'fast' && speed !== 'ultrafast')
+			throw new Error('Invalid saved speed choice.')
 		result.options = {
+			...(speed !== undefined ? { speed } : {}),
 			...(options.hypermode === undefined ? {} : { hypermode: options.hypermode }),
 			...(options.effort === undefined
 				? {}
@@ -268,6 +283,18 @@ function archivedDrafts(
 	}
 	return [...drafts.values()]
 }
+function conversationTitles(input: unknown): Record<string, string> {
+	if (typeof input !== 'object' || input === null || Array.isArray(input)) return {}
+	const titles = new Map<string, string>()
+	for (const [key, value] of Object.entries(input).slice(0, 16_384)) {
+		try {
+			if (typeof value === 'string' && value.trim()) titles.set(id(key), string(value, 200))
+		} catch {
+			// A malformed title must not prevent the rest of the conversation state from loading.
+		}
+	}
+	return Object.fromEntries(titles)
+}
 function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachments'> {
 	const value = record(input, [
 		'version',
@@ -275,9 +302,11 @@ function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachment
 		'conversations',
 		'projectDrafts',
 		'archivedDrafts',
+		'conversationTitles',
 		'lastModels',
 		'unreadPals',
 		'collapsedSections',
+		'sidebarFilter',
 		'attachments',
 	])
 	if (value.version !== 1) throw new Error('Unsupported saved desktop conversation version.')
@@ -323,14 +352,18 @@ function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachment
 		new Set(conversations.map((item) => item.view.id)),
 	)
 	const collapsed = collapsedSectionsFrom(value.collapsedSections)
+	const filter = sidebarFilterFrom(value.sidebarFilter)
+	const titles = conversationTitles(value.conversationTitles)
 	return {
 		version: 1,
 		projects,
 		conversations,
 		projectDrafts,
 		...(archived.length ? { archivedDrafts: archived } : {}),
+		...(Object.keys(titles).length ? { conversationTitles: titles } : {}),
 		...(value.lastModels === undefined ? {} : { lastModels: lastModels(value.lastModels) }),
 		...(value.unreadPals === undefined ? {} : { unreadPals: unreadPals(value.unreadPals) }),
+		...(filter === 'all' ? {} : { sidebarFilter: filter }),
 		...(collapsed.length ? { collapsedSections: collapsed } : {}),
 	}
 }
@@ -409,9 +442,11 @@ function parsed(input: unknown): DesktopConversationSnapshot {
 		'conversations',
 		'projectDrafts',
 		'archivedDrafts',
+		'conversationTitles',
 		'lastModels',
 		'unreadPals',
 		'collapsedSections',
+		'sidebarFilter',
 		'attachments',
 	])
 	const result = {
@@ -529,14 +564,17 @@ export class DesktopConversationStore {
 			'conversations',
 			'projectDrafts',
 			'archivedDrafts',
+			'conversationTitles',
 			'lastModels',
 			'unreadPals',
 			'collapsedSections',
+			'sidebarFilter',
 			'attachmentFile',
 		])
 		if (
 			(value.version === 1 && 'archivedDrafts' in value) ||
-			(value.version !== 1 && value.version !== 2)
+			(value.version !== 3 && 'conversationTitles' in value) ||
+			(value.version !== 1 && value.version !== 2 && value.version !== 3)
 		)
 			throw new Error('Unsupported saved desktop conversation version.')
 		let attachments: unknown[] = []
@@ -559,7 +597,9 @@ export class DesktopConversationStore {
 			lastModels: value.lastModels,
 			unreadPals: value.unreadPals,
 			collapsedSections: value.collapsedSections,
-			archivedDrafts: value.version === 2 ? value.archivedDrafts : undefined,
+			sidebarFilter: value.sidebarFilter,
+			archivedDrafts: value.version !== 1 ? value.archivedDrafts : undefined,
+			conversationTitles: value.conversationTitles,
 		})
 		const sessionIds = new Set([
 			...saved.conversations.map((item) => item.view.id),
@@ -583,9 +623,11 @@ export class DesktopConversationStore {
 			'conversations',
 			'projectDrafts',
 			'archivedDrafts',
+			'conversationTitles',
 			'lastModels',
 			'unreadPals',
 			'collapsedSections',
+			'sidebarFilter',
 			'attachments',
 		])
 		const incoming = array(value.attachments, 131_072)
@@ -611,7 +653,7 @@ export class DesktopConversationStore {
 			} else attachmentFile = undefined
 		}
 		const { attachments: _attachments, ...saved } = snapshot
-		const content = `${JSON.stringify({ ...saved, version: saved.archivedDrafts ? 2 : 1, ...(attachmentFile ? { attachmentFile } : {}) })}\n`
+		const content = `${JSON.stringify({ ...saved, version: saved.conversationTitles ? 3 : saved.archivedDrafts ? 2 : 1, ...(attachmentFile ? { attachmentFile } : {}) })}\n`
 		if (content !== this.committedMetadata) {
 			atomicWrite(join(this.directory, METADATA_FILE), content)
 			// Only a completed atomic commit can authorize skipping an identical write.

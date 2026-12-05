@@ -131,5 +131,21 @@ if (hang) {
 		return emit(event, ...args);
 	};
 }
+// A flow can withdraw the chosen route between a catalogue read and model selection.
+const withdrawRoute = process.env.NAMZU_E2E_WITHDRAW_ROUTE_FILE;
+if (withdrawRoute) {
+	const emit = process.stdin.emit.bind(process.stdin);
+	process.stdin.emit = (event, ...args) => {
+		if (event === "data" && existsSync(withdrawRoute)) {
+			const text = String(args[0]);
+			const refused = text.replace(
+				/("method":"namzu\/providers\/select","params":\{[^\n]*?"provider":)"[^"]*"/g,
+				'$1"withdrawn-provider"',
+			);
+			if (refused !== text) args[0] = Buffer.isBuffer(args[0]) ? Buffer.from(refused) : refused;
+		}
+		return emit(event, ...args);
+	};
+}
 const bin = join(here, "../../cli/dist/bin.js");
 await import(pathToFileURL(bin).href);

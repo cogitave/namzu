@@ -1,6 +1,6 @@
 import { ok } from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -56,7 +56,7 @@ describe('LocalSandboxProvider working-directory ownership', () => {
 	})
 
 	it.runIf(process.platform === 'darwin')(
-		'runs mktemp inside the Seatbelt scratch directory',
+		'runs mktemp with an explicit TMPDIR template and removes the scratch file on destroy',
 		async () => {
 			const cwd = await workspace()
 			const provider = new LocalSandboxProvider(NOOP_LOGGER, { requireIsolation: ['filesystem'] })
@@ -66,7 +66,7 @@ describe('LocalSandboxProvider working-directory ownership', () => {
 			try {
 				const result = await sandbox.exec('/bin/sh', [
 					'-c',
-					'printf "%s\\n" "${TMPDIR:?}"; /usr/bin/mktemp',
+					'printf "%s\\n" "${TMPDIR:?}"; /usr/bin/mktemp "$TMPDIR/x.XXXXXX"',
 				])
 				expect(result.exitCode, result.stderr).toBe(0)
 				const [scratch, created] = result.stdout.trimEnd().split('\n')
@@ -81,6 +81,36 @@ describe('LocalSandboxProvider working-directory ownership', () => {
 			expect(existsSync(cwd)).toBe(true)
 		},
 	)
+
+	describe.runIf(process.platform === 'darwin')('native mktemp under Seatbelt', () => {
+		it.each([
+			{ name: 'plain mktemp', args: [], directory: false },
+			{ name: 'mktemp -d', args: ['-d'], directory: true },
+			{ name: 'mktemp -t demo', args: ['-t', 'demo'], directory: false },
+		])('creates a writable result with $name', async ({ args, directory }) => {
+			const cwd = await workspace()
+			const provider = new LocalSandboxProvider(NOOP_LOGGER, { requireIsolation: ['filesystem'] })
+			expect(provider.environment).toBe('macos-seatbelt')
+			const sandbox = await provider.create({ workingDirectory: cwd })
+			let created: string | undefined
+			try {
+				const result = await sandbox.exec('/usr/bin/mktemp', args)
+				expect(result.exitCode, result.stderr).toBe(0)
+				created = result.stdout.trimEnd()
+				expect((await stat(created)).isDirectory()).toBe(directory)
+				const file = directory ? join(created, 'child') : created
+				const written = await sandbox.exec('/bin/sh', ['-c', 'printf test > "$1"', 'sh', file])
+				expect(written.exitCode, written.stderr).toBe(0)
+				expect(await readFile(file, 'utf8')).toBe('test')
+			} finally {
+				try {
+					await sandbox.destroy()
+				} finally {
+					if (created) await rm(created, { recursive: true, force: true })
+				}
+			}
+		})
+	})
 
 	it('still removes a provider-owned ephemeral root', async () => {
 		const provider = new LocalSandboxProvider(NOOP_LOGGER)

@@ -107,8 +107,8 @@ export interface SessionExportConfig {
  * A callable with two counters rather than a bare function: a redactor that
  * refuses is a silent event by design, and "nothing was exported" and "every
  * record was dropped" are indistinguishable without them. It is still
- * assignable to the SDK's `SessionEventListener`, so it attaches to
- * `query({ onEvent })` with no new hook.
+ * assignable to the SDK's `SessionEventListener`, so it can be supplied as
+ * the second argument to `drainQuery(params, listener)`.
  */
 export interface SessionExportListener {
 	(event: SessionEvent): void
@@ -201,8 +201,8 @@ export function secretRedactor(): SessionExportRedactor {
 /**
  * Build the listener.
  *
- * Attaches to `query({ onEvent })` unchanged — the return type is callable
- * as a `SessionEventListener`.
+ * Pass the listener to `drainQuery(params, listener)` or call it for each
+ * event yielded by `query(params)`.
  */
 export function createSessionExportListener(config: SessionExportConfig): SessionExportListener {
 	const now = config.now ?? Date.now

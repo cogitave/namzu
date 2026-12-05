@@ -7,7 +7,7 @@ import {
 import { userConfigPath } from '../../config/user-config.js'
 import { resolveNamzuHome } from '../state/home.js'
 import { approveShownMcpServers, fingerprintMcpServer } from './project-approval.js'
-import type { FailedMcpServer } from './servers.js'
+import type { FailedMcpServer, McpServerSpec } from './servers.js'
 import { readUserMcpServers, summarizeUserMcpServer } from './user-config.js'
 
 /** Where a tool server is defined, as the person would name it. */
@@ -27,6 +27,8 @@ export interface McpServerRow {
 	readonly plugin?: string
 	/** Why a server failed or needs setup, phrased for one line. Only on `failed` and `needs-setup`. */
 	readonly reason?: string
+	readonly needsAuthorization?: boolean
+	readonly hasSignIn?: boolean
 	/** What it starts or reaches: a command name or a web origin, never arguments, headers or secrets. */
 	readonly detail?: string
 	/** Only on `waiting`: what an approval is bound to. It comes back with the approval. */
@@ -68,6 +70,7 @@ export function listMcpServers(options: {
 	readonly cwd: string
 	readonly live: LiveMcpStatus
 	readonly configOptions?: LoadConfigOptions
+	readonly decorate?: (row: McpServerRow, spec: McpServerSpec) => McpServerRow
 }): McpServerListing {
 	const { cwd, live } = options
 	let effective: Record<string, unknown>
@@ -118,13 +121,14 @@ export function listMcpServers(options: {
 	for (const [name, spec] of Object.entries(effective)) {
 		const detail = detailOf(name, spec)
 		const failure = failures.get(name)
-		rows.push({
+		const row: McpServerRow = {
 			name,
 			origin: origin(name),
 			state: failure !== undefined ? 'failed' : connected.has(name) ? 'connected' : 'idle',
 			...(failure !== undefined ? { reason: clip(failure, 300) } : {}),
 			...(detail ? { detail } : {}),
-		})
+		}
+		rows.push(options.decorate?.(row, spec as McpServerSpec) ?? row)
 	}
 	for (const name of pending) {
 		if (rows.some((row) => row.name === name)) continue

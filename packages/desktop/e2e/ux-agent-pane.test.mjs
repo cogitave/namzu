@@ -197,6 +197,9 @@ test("the pane shows by itself for Namzu's tab, marks it, shows a call, and hand
 		await expect(world.page.locator(".pane-tabs .agent-mark")).toHaveCount(1);
 		await expect(world.page.getByTestId("agent-tab-bar")).toContainText("Namzu is using this tab");
 
+		await expect(pane(world).getByText("No page is open yet. Enter an address above.")).toBeVisible();
+		await expect(pane(world).getByRole("button", { name: "Back", exact: true })).toBeDisabled();
+
 		// It reads a page: the person sees it beside the conversation.
 		const loaded = await world.app.evaluate(
 			async (_, [conversation, tab, url]) => {

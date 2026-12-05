@@ -73,11 +73,14 @@ export class RuntimeClient extends EventEmitter {
 	}
 	private turnRetry = false
 	private turnUndo = false
+	turnRedo = false
+	turnRewind = false
 	private agents = false
 	supportsAgents(): boolean {
 		return this.agents
 	}
 	toolOutput = false
+	toolImage = false
 	private abandonPaused = false
 	/** An older runtime cannot close a paused turn without repeating it. */
 	supportsAbandonPaused(): boolean {
@@ -110,6 +113,10 @@ export class RuntimeClient extends EventEmitter {
 	supportsConversationActions(): boolean {
 		return this.conversationActions
 	}
+	private archiveManagement = false
+	supportsArchiveManagement(): boolean {
+		return this.archiveManagement
+	}
 	private archivedConversations = false
 	supportsArchivedConversations(): boolean {
 		return this.archivedConversations
@@ -136,6 +143,10 @@ export class RuntimeClient extends EventEmitter {
 	private projectGit = false
 	supportsProjectGit(): boolean {
 		return this.projectGit
+	}
+	private mcpActions = false
+	supportsMcpActions(): boolean {
+		return this.mcpActions
 	}
 	private mcpServers = false
 	/** A host that predates the tool server list answers neither of its methods. */
@@ -219,6 +230,10 @@ export class RuntimeClient extends EventEmitter {
 		return this.conversationSearch
 	}
 	private projectChanges = false
+	private customEndpoints = false
+	supportsCustomEndpoints(): boolean {
+		return this.customEndpoints
+	}
 	private providerSignIn = false
 	supportsProviderSignIn(): boolean {
 		return this.providerSignIn
@@ -466,13 +481,16 @@ export class RuntimeClient extends EventEmitter {
 		this.sideChat = offers('sideChat')
 		this.conversationActions = offers('conversationActions')
 		this.archivedConversations = offers('archivedConversations')
+		this.archiveManagement = offers('archiveManagement')
 		this.terminals = offers('terminals')
 		this.providerSetup = offers('providerSetup')
+		this.customEndpoints = offers('customEndpoints')
 		this.providerSignIn = offers('providerSignIn')
 		this.projectGit = offers('projectGit')
 		this.limits = offers('limits')
 		this.projectCommit = offers('projectCommit')
 		this.projectPr = offers('projectPr')
+		this.mcpActions = offers('mcpActions')
 		this.mcpServers = offers('mcpServers')
 		this.userMcpServers = offers('userMcpServers')
 		this.skillsList = offers('skillsList')
@@ -496,8 +514,11 @@ export class RuntimeClient extends EventEmitter {
 		this.retryLastTurn = offers('retryLastTurn')
 		this.abandonPaused = offers('abandonPaused')
 		this.turnUndo = offers('turnUndo')
+		this.turnRedo = offers('turnRedo')
+		this.turnRewind = offers('turnRewind')
 		this.agents = offers('agents')
 		this.toolOutput = offers('toolOutput')
+		this.toolImage = offers('toolImage')
 		this.liveInput = offers('liveInput')
 		this.livePermissionMode = offers('livePermissionMode')
 		this.questionAnswer = offers('questionAnswer')

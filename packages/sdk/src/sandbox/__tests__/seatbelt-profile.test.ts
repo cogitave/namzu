@@ -39,3 +39,42 @@ describe('the seatbelt profile and the Apple developer-tool shims', () => {
 		expect(lines).toContain('(deny network*)')
 	})
 })
+
+describe('the Seatbelt native temporary directory', () => {
+	it('allows temporary names and their contents only under the current user’s T directory', () => {
+		const tempDir = '/private/var/folders/ab/cdef123/T'
+		const rule = buildSeatbeltProfile([], tempDir)
+			.split('\n')
+			.find((line) => line.startsWith('(allow file-write* (regex') && line.includes(tempDir))
+		expect(rule).toBeDefined()
+		const pattern = new RegExp(/#"(.*)"/.exec(rule ?? '')?.[1] ?? '')
+		for (const path of [
+			`${tempDir}/tmp.ABC123xy`,
+			`${tempDir}/demo.ABC123xy09`,
+			`${tempDir}/tmp.ABC123xy/child`,
+		]) {
+			expect(pattern.test(path), path).toBe(true)
+		}
+		for (const path of [
+			tempDir,
+			`${tempDir}/unrelated`,
+			`${tempDir}/unrelated/tmp.ABC123xy`,
+			`${tempDir}-sibling/tmp.ABC123xy`,
+			'/private/var/folders/ab/cdef123/C/tmp.ABC123xy',
+			'/private/var/folders/ab/other/T/tmp.ABC123xy',
+		]) {
+			expect(pattern.test(path), path).toBe(false)
+		}
+	})
+
+	it('omits the rule when the system path is unavailable or unexpected', () => {
+		for (const tempDir of [
+			undefined,
+			'/',
+			'/private/var/folders/ab/cdef123/C',
+			'/private/var/folders/ab/.* /T',
+		]) {
+			expect(buildSeatbeltProfile([], tempDir)).toBe(buildSeatbeltProfile())
+		}
+	})
+})

@@ -14,6 +14,9 @@ file on this computer. This page covers the ones that are downloaded: a Git
 repository or a hosted `marketplace.json`, and the plugins their catalogs
 point at.
 
+In Desktop, **Discover** searches plugin names and descriptions regardless of
+case or accents and treats I, İ, ı and i as equivalent.
+
 ```
 namzu plugin marketplace add <owner/repo | https://… | git@host:path | folder | file.json>
                              [--ref <ref>] [--sparse <path>...] [--scope user|project|local]

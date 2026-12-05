@@ -261,3 +261,20 @@ it('keeps an edited server waiting when a person answers the earlier card', asyn
 	expect(pendingProjectMcpServers({ cwd: dir }).pending).toEqual([])
 	review.close()
 })
+
+it('connects again a server that failed at startup, once, and reports it connected', async () => {
+	const broken = { command: process.execPath, args: ['-e', 'process.exit(1)'] }
+	const connection = track(startMcpServers({ tickets: broken }, { cwd: dir }))
+	await connection.ready
+	expect(connection.current().failed.map(({ name }) => name)).toEqual(['tickets'])
+	const spec = { command: process.execPath, args: [script('again.cjs', WORKING_SERVER)] }
+	const ready = settled(connection, 'tickets')
+	expect(connection.retryServer?.('tickets', spec)).not.toHaveLength(0)
+	// A second request while the first connects, or for a server that never failed, starts nothing.
+	expect(connection.retryServer?.('tickets', spec)).toEqual([])
+	await ready
+	const now = connection.current()
+	expect(now.failed).toEqual([])
+	expect(now.connected.map(({ name }) => name)).toEqual(['tickets'])
+	expect(connection.retryServer?.('tickets', spec)).toEqual([])
+}, 30_000)

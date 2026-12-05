@@ -64,6 +64,8 @@ export const HOOK_MADE_BRANCH = '(made by a worktree_create hook)'
 
 export interface CreatedWorktree extends ManagedWorktree {
 	readonly sourceDirty: boolean
+	/** Cleanup for a launch that stopped before using this new Git checkout. */
+	readonly discardIfUnused?: () => Promise<boolean>
 	/** A `worktree_create` hook made the folder; Namzu does not manage it and `list` does not show it. */
 	readonly madeByHook?: boolean
 }
@@ -456,12 +458,38 @@ export class ManagedWorktrees {
 				path: ref.meta.worktreePath,
 				branch: ref.meta.hookOwned === true ? HOOK_MADE_BRANCH : ref.meta.branch,
 				madeByHook: ref.meta.hookOwned === true,
+				...(ref.meta.hookOwned !== true && ref.meta.baseCommit !== undefined
+					? { discardIfUnused: () => this.discardUnused(ref) }
+					: {}),
 				dirty: inspection.isDirty,
 				sourceDirty,
 			}
 		} finally {
 			await rmdir(lockPath)
 		}
+	}
+
+	private async discardUnused(ref: WorkspaceRef): Promise<boolean> {
+		const { branch, worktreePath, baseCommit } = ref.meta
+		if (baseCommit === undefined) return false
+		const inspection = await this.driver.inspect(ref)
+		if (!inspection.exists || inspection.isDirty || inspection.hasNewCommits !== false) return false
+		// Git's ordinary worktree removal can delete ignored files.
+		if (await git(worktreePath, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard'))
+			return false
+		if ((await this.holds.holders(worktreePath)).length > 0) return false
+		// Git checks the files again at removal. Delete the branch only if its
+		// tip is still the commit recorded when this checkout was created.
+		await git(this.repoRoot, 'worktree', 'remove', '--', worktreePath)
+		await git(
+			this.repoRoot,
+			'update-ref',
+			'--no-deref',
+			'-d',
+			`refs/heads/${branch}`,
+			baseCommit,
+		).catch(() => this.options.onNotice?.(`branch ${branch} was left in place`))
+		return true
 	}
 
 	/**

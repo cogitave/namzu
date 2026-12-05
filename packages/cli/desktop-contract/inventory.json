@@ -74,6 +74,7 @@
       "namzu/conversations/archived",
       "namzu/conversations/unarchive"
     ],
+    "archiveManagement": ["namzu/conversations/delete"],
     "terminals": [
       "namzu/terminal/status",
       "namzu/terminal/create",
@@ -93,6 +94,13 @@
       "namzu/providers/test",
       "namzu/providers/refresh"
     ],
+    "customEndpoints": [
+      "namzu/providers/custom/list",
+      "namzu/providers/custom/add",
+      "namzu/providers/custom/change",
+      "namzu/providers/custom/remove",
+      "namzu/providers/custom/check"
+    ],
     "providerSignIn": [
       "namzu/providers/signin/available",
       "namzu/providers/signin/start",
@@ -105,6 +113,13 @@
     ],
     "projectPr": [
       "namzu/project/pr"
+    ],
+    "mcpActions": [
+      "namzu/mcp/login",
+      "namzu/mcp/login/status",
+      "namzu/mcp/login/cancel",
+      "namzu/mcp/logout",
+      "namzu/mcp/test"
     ],
     "mcpServers": [
       "namzu/mcp/servers",
@@ -203,8 +218,18 @@
       "namzu/agents/read",
       "namzu/agents/stop"
     ],
+    "toolImage": [
+      "namzu/tools/image"
+    ],
     "toolOutput": [
       "namzu/tools/output"
+    ],
+    "turnRedo": [
+      "namzu/turns/redo-preview",
+      "namzu/turns/redo"
+    ],
+    "turnRewind": [
+      "namzu/turns/rewind"
     ],
     "turnUndo": [
       "namzu/turns/undo-status",
@@ -323,6 +348,10 @@
       {
         "name": "namzu/session/computer-frame",
         "from": "cli COMPUTER_FRAME_NOTIFICATION"
+      },
+      {
+        "name": "namzu/session/activity",
+        "from": "cli ACTIVITY_NOTIFICATION"
       },
       {
         "name": "namzu/session/title",

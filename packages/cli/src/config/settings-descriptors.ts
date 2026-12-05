@@ -589,6 +589,14 @@ function d(
 const DECLARED: readonly SettingDescriptor[] = [
 	// Models
 	d(
+		'customEndpoints',
+		'models',
+		'Custom model endpoints',
+		'Name a model server and its models. In Desktop, use Add endpoint to manage connections.',
+		fileOnly,
+		{ group: 'choosing-models' },
+	),
+	d(
 		'model',
 		'models',
 		'Choose model automatically',

@@ -148,6 +148,7 @@ export function FileSection({
 	display,
 	dark,
 	fullContext,
+	comparison,
 	actions,
 	onToggle,
 	onToggleViewed,
@@ -161,6 +162,7 @@ export function FileSection({
 	display: { split: boolean; wrap: boolean; highlight: boolean }
 	dark: boolean
 	fullContext: boolean
+	comparison: string
 	actions: FileActions
 	onToggle: () => void
 	/** Absent where nothing is read from git, so there is nothing a later change could be told from. */
@@ -286,6 +288,7 @@ export function FileSection({
 							highlight={display.highlight}
 							dark={dark}
 							fullContext={fullContext}
+							comparison={comparison}
 						/>
 					) : null}
 				</div>

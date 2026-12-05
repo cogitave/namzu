@@ -20,7 +20,6 @@ import {
 	type ProviderId,
 	type ProviderRegistryEntry,
 	type SubscriptionProviderId,
-	type VendorId,
 	apiKeyLogoutWord,
 	signedInSubscriptionProviders,
 	unsupportedProviderMessage,
@@ -565,7 +564,7 @@ export function Picker({
 	// row would be the list as it looked on the keystroke that opened this screen.
 	// The screen is only ever reached from a row, so the lookup cannot come back
 	// empty while it is up.
-	const [pathVendor, setPathVendor] = useState<VendorId | null>(null)
+	const [pathVendor, setPathVendor] = useState<VendorRow['vendor'] | null>(null)
 	const pathRow =
 		pathVendor === null ? null : (rows.find((row) => row.vendor === pathVendor) ?? null)
 	const shownStepRef = useRef<ModelStep | undefined>(undefined)
@@ -1353,9 +1352,9 @@ export function Picker({
 	}
 
 	if (modelPhase) {
+		// A column of its own: the dialog takes the terminal's width, not its content's.
 		return (
 			<Box flexDirection="column">
-				{buildNoticeBox()}
 				<ModelStepView
 					providerLabel={modelPhase.provider.entry.label}
 					otherProviders={detected
@@ -1365,6 +1364,7 @@ export function Picker({
 						)
 						.map((provider) => provider.entry.label)}
 					step={modelPhase.step}
+					notice={notice}
 					query={modelQuery}
 					currentModel={
 						auto?.active
@@ -1800,6 +1800,7 @@ function ModelStepView({
 	providerLabel,
 	otherProviders,
 	step,
+	notice,
 	query,
 	currentModel,
 	cursor,
@@ -1811,6 +1812,7 @@ function ModelStepView({
 	readonly providerLabel: string
 	readonly otherProviders: readonly string[]
 	readonly step: ModelStep | undefined
+	readonly notice: string | null | undefined
 	readonly query: string | null
 	readonly currentModel?: string | null
 	readonly cursor: number
@@ -1835,21 +1837,26 @@ function ModelStepView({
 	const headed = sections.size > 0
 	const headings = new Map([...sections].map(([id, section]) => [id, sectionHeading(section)]))
 	const choices = step ? filterModelChoices(step.choices, query ?? '', headings) : []
-	const noticeRows = step?.notice ? wrapChoiceText(step.notice, width).length : 0
-	// "Free" and "API key" headings are lines between rows, never rows: the cursor and the digit
-	// shortcuts count choices only. They take screen lines, so the window gives them room: up to three at once (the repeated one, "API key", "Other models").
-	const rowBudget = Math.max(
-		1,
-		Math.min(7, (terminal.rows ?? 24) - 7 - noticeRows - (headed ? 3 : 0)),
-	)
-	// A row whose marks go under its id takes two lines, so when any would, the
-	// window holds half as many rows and still fits the lines it was given.
+	// Leave a row for the host footer and another for the live-region cap.
+	// Count the border, title, provider action, search and keys before the list.
+	const height = (terminal.rows || 24) - 2
+	const showScope = height >= 9
+	const showError = Boolean(errorHint) && height >= 8
+	const available = Math.max(1, height - 6 - Number(showScope) - Number(showError))
 	const anyWraps = choices.some((c, i) => modelRowNote(c, i, columns, currentModel, width).wraps)
-	const window = selectionWindow(
-		choices,
-		cursor,
-		anyWraps ? Math.max(1, Math.floor(rowBudget / 2)) : rowBudget,
+	const showHeadings = headed && available >= 2
+	const showWrappedNotes = anyWraps && available >= 2 + Number(showHeadings)
+	const rowHeight = showWrappedNotes ? 2 : 1
+	// At most three section headings can appear. Keep room for the focused
+	// row before giving any lines to notices.
+	const headingRoom = showHeadings ? Math.min(3, available - rowHeight) : 0
+	const noticeRoom = available - rowHeight - headingRoom
+	const notices = [notice, step?.notice].flatMap((message) =>
+		message ? wrapChoiceText(message, width) : [],
 	)
+	const displayedNotices = noticeRoom > 0 ? capChoiceLines(notices, noticeRoom, width) : []
+	const rowBudget = available - headingRoom - displayedNotices.length
+	const window = selectionWindow(choices, cursor, Math.min(7, Math.floor(rowBudget / rowHeight)))
 	const hiddenAbove = window.start
 	const hiddenBelow = choices.length - window.start - window.items.length
 	const position = `${choices.length > 0 ? cursor + 1 : 0}/${choices.length}`
@@ -1863,26 +1870,36 @@ function ModelStepView({
 					.filter(Boolean)
 					.join(' · ')
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.border.focus} paddingX={1}>
+		<Box
+			flexDirection="column"
+			flexShrink={0}
+			borderStyle="round"
+			borderColor={theme.border.focus}
+			paddingX={1}
+		>
 			<Box justifyContent="space-between">
 				<Box flexDirection="column" flexGrow={1} minWidth={0}>
 					<Text color={theme.accent.system} bold wrap="truncate-end">
 						Choose a model · {providerLabel}
 					</Text>
-					<Text color={theme.text.secondary} wrap="truncate-end">
-						{/* The same sentence at every width: a narrow row cuts it, it does not reword it. */}
-						{sessionOnly
-							? 'Applies to this conversation only (temporary credential).'
-							: 'Applies to this conversation and future launches.'}
-					</Text>
+					{showScope ? (
+						<Text color={theme.text.secondary} wrap="truncate-end">
+							{/* The same sentence at every width: a narrow row cuts it, it does not reword it. */}
+							{sessionOnly
+								? 'Applies to this conversation only (temporary credential).'
+								: 'Applies to this conversation and future launches.'}
+						</Text>
+					) : null}
 				</Box>
 				{step ? (
 					// A column of its own, so a title that fills the line still leaves one
 					// between itself and the count ("Ollama (local)3/3" was the capture).
 					<Box flexShrink={0} marginLeft={1}>
 						<Text color={theme.text.muted}>
-							{position}
-							{overflowHint ? `${columns < 70 ? '' : ' · '}${overflowHint}` : ''}
+							{truncateChoiceText(
+								`${position}${overflowHint ? `${columns < 70 ? '' : ' · '}${overflowHint}` : ''}`,
+								Math.max(1, Math.floor(width / 2)),
+							)}
 						</Text>
 					</Box>
 				) : null}
@@ -1890,7 +1907,9 @@ function ModelStepView({
 			{/* Use the former header spacer for a visible provider action. */}
 			<Box>
 				<Box flexShrink={0}>
-					<Text color={theme.accent.system}>{query === null ? 'p' : '←'} change provider</Text>
+					<Text color={theme.accent.system}>
+						{truncateChoiceText(`${query === null ? 'p' : '←'} change provider`, width)}
+					</Text>
 				</Box>
 				{otherProviders.length > 0 ? (
 					<Box minWidth={0} flexShrink={1}>
@@ -1902,19 +1921,24 @@ function ModelStepView({
 					</Box>
 				) : null}
 			</Box>
+			{displayedNotices.map((line, index) => (
+				// biome-ignore lint/suspicious/noArrayIndexKey: notice lines are positional
+				<Text key={index} color={theme.status.warn}>
+					{line || ' '}
+				</Text>
+			))}
 			{step === undefined ? (
-				<Text color={theme.text.muted}>Asking {providerLabel} what it has…</Text>
+				<Text color={theme.text.muted} wrap="truncate-end">
+					Asking {providerLabel} what it has…
+				</Text>
 			) : (
 				<>
 					<Text color={query === null ? theme.text.muted : theme.text.primary}>
 						{truncateChoiceText(`Search: ${query ?? 'type or / to filter'}`, width)}
 					</Text>
-					{step.notice ? (
-						<WrappedLines text={step.notice} width={width} color={theme.status.warn} />
-					) : null}
 					<Box flexDirection="column">
 						{choices.length === 0 ? (
-							<Text color={theme.text.muted}>
+							<Text color={theme.text.muted} wrap="truncate-end">
 								{step.choices.length === 0
 									? 'No selectable models for this access path'
 									: 'No matching models · Ctrl+U clears'}
@@ -1929,6 +1953,7 @@ function ModelStepView({
 							// section's so a scrolled window still says where it is.
 							const section = sections.get(c.id)
 							const heading =
+								showHeadings &&
 								section !== undefined &&
 								(visibleIndex === 0 || section !== sections.get(choices[index - 1]?.id ?? ''))
 									? sectionHeading(section)
@@ -1936,7 +1961,7 @@ function ModelStepView({
 							return (
 								<Box key={c.id} flexDirection="column">
 									{heading ? (
-										<Text color={theme.text.muted} bold>
+										<Text color={theme.text.muted} bold wrap="truncate-end">
 											{`  ${heading}`}
 										</Text>
 									) : null}
@@ -1947,9 +1972,9 @@ function ModelStepView({
 											: truncateChoiceText(c.label, labelWidth)}
 										{note && !wraps ? ` ${note}` : ''}
 									</Text>
-									{wraps ? (
+									{wraps && showWrappedNotes ? (
 										<Text color={index === cursor ? theme.accent.system : theme.text.muted}>
-											{`${' '.repeat(choiceDisplayWidth(prefix))}${note}`}
+											{`${' '.repeat(choiceDisplayWidth(prefix))}${truncateChoiceText(note, width - choiceDisplayWidth(prefix))}`}
 										</Text>
 									) : null}
 								</Box>
@@ -1984,7 +2009,9 @@ function ModelStepView({
 						pickerContentWidth(columns),
 					)}
 				</Text>
-				{errorHint ? <Text color={theme.status.warn}>{errorHint}</Text> : null}
+				{showError && errorHint ? (
+					<Text color={theme.status.warn}>{truncateChoiceText(errorHint, width)}</Text>
+				) : null}
 			</Box>
 		</Box>
 	)
@@ -2185,7 +2212,9 @@ function RowLine({
 		<Text>
 			<Text color={numberColor}>{cursor}</Text> <Text color={numberColor}>{number}</Text>{' '}
 			<Text color={labelColor} bold={labelBold} dimColor={dim}>
-				{stacked ? label : label.padEnd(ROW_LABEL_WIDTH)}
+				{stacked
+					? label
+					: `${label}${' '.repeat(Math.max(0, ROW_LABEL_WIDTH - choiceDisplayWidth(label)))}`}
 			</Text>
 			<Text color={sourceColor} dimColor={dim}>
 				{source}
@@ -2231,7 +2260,10 @@ function DetectedVendorRow({
 			<RowLine
 				cursor={selected ? '›' : ' '}
 				number={`${index + 1}.`}
-				label={row.label}
+				label={truncateChoiceText(
+					row.label,
+					shape.stacked ? Math.max(1, contentWidth - STACKED_INDENT_WIDTH) : ROW_LABEL_WIDTH - 1,
+				)}
 				labelColor={
 					usable ? (selected ? theme.border.focus : theme.text.primary) : theme.text.muted
 				}
@@ -2517,6 +2549,7 @@ function describePath(path: VendorPath): string {
 }
 
 function describeSource(d: DetectedProvider): string {
+	if (d.customEndpoint) return 'custom endpoint'
 	switch (d.source.kind) {
 		case 'env':
 			if (d.entry.id === 'zen' && !hasApiCredential(d.entry, d.apiKey))

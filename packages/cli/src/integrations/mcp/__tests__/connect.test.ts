@@ -379,6 +379,7 @@ describe('a declared server', () => {
 		[{ requireApproval: 'yes' }, /requireApproval must be true or false/],
 		[{ readOnlyHintTrusted: 'yes' }, /readOnlyHintTrusted must be true or false/],
 		[{ alwaysLoad: 'yes' }, /alwaysLoad must be true or false/],
+		[{ tasks: 'later' }, /tasks must be true, false or "inline"/],
 	] as const)(
 		'names an invalid server tool policy instead of silently skipping it',
 		async (policy, reason) => {

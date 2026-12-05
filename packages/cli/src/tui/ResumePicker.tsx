@@ -54,7 +54,7 @@ export function ResumePicker({
 					{mode === 'restore' ? 'Restore an archived conversation' : 'Resume a conversation'}
 				</Text>
 				<Text color={theme.text.muted}>
-					{selected + 1}/{conversations.length}
+					{`${conversations.length === 0 ? 0 : selected + 1}/${conversations.length}`}
 				</Text>
 			</Box>
 			{renaming !== null ? (

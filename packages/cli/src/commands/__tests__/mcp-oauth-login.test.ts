@@ -1,4 +1,5 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +12,9 @@ import {
 	hasMcpOAuthTokens,
 	mcpOAuthPath,
 } from '../../integrations/mcp/oauth-store.js'
+import { trustDir } from '../../integrations/trust/store.js'
+import type { CliAcpRuntime } from '../acp.js'
+import { createDesktopHostExtensions } from '../desktop-host.js'
 import { loginMcpServer } from '../mcp-oauth-login.js'
 
 const roots: string[] = []
@@ -152,6 +156,10 @@ async function startOAuthServer(options: OAuthFixtureOptions = {}): Promise<{
 				})
 				return
 			}
+			if (message.method === 'tools/list') {
+				json(response, 200, { jsonrpc: '2.0', id: message.id, result: { tools: [] } })
+				return
+			}
 			if (message.method === 'initialize') {
 				json(response, 200, {
 					jsonrpc: '2.0',
@@ -182,7 +190,8 @@ async function startOAuthServer(options: OAuthFixtureOptions = {}): Promise<{
 		response.end()
 	})
 	servers.push(server)
-	await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+	server.listen(0, '127.0.0.1')
+	await once(server, 'listening')
 	const address = server.address()
 	if (!address || typeof address === 'string') throw new Error('Fixture did not start')
 	issuer = `http://127.0.0.1:${address.port}`
@@ -396,4 +405,71 @@ it('does not fetch cleartext authorization-server metadata on a non-loopback add
 	).rejects.toThrow('MCP sign-in failed')
 	expect(output).toEqual([])
 	expect(fixture.registered()).toBe(0)
+})
+
+it('connects a failed Desktop tool server, then removes the URL-scoped credential', async () => {
+	const home = mkdtempSync(join(tmpdir(), 'namzu-desktop-mcp-'))
+	roots.push(home)
+	vi.stubEnv('NAMZU_HOME', home)
+	const fixture = await startOAuthServer()
+	trustDir(home)
+	writeFileSync(
+		join(home, 'config.yaml'),
+		`network: { enabled: false }\nmcpServers:\n  fixture:\n    url: ${fixture.endpoint}\n`,
+	)
+	const methods = createDesktopHostExtensions({} as CliAcpRuntime, home)
+	const test = methods['namzu/mcp/test']
+	const list = methods['namzu/mcp/servers']
+	const start = methods['namzu/mcp/login']
+	const status = methods['namzu/mcp/login/status']
+	const cancel = methods['namzu/mcp/login/cancel']
+	const logout = methods['namzu/mcp/logout']
+	if (!test || !start || !status || !cancel || !logout)
+		throw new Error('Tool server actions were not advertised')
+	expect(await test({ name: 'fixture' })).toEqual({ state: 'failed' })
+	expect(await list()).toMatchObject({ servers: [{ state: 'failed', needsAuthorization: true }] })
+	await expect(start({ name: 'fixture', extra: true })).rejects.toThrow(
+		'Invalid tool server request',
+	)
+	expect(() => status({ attemptId: 'another-attempt' })).toThrow('unavailable')
+
+	const first = await start({ name: 'fixture' })
+	expect(await cancel({ attemptId: first.attemptId })).toMatchObject({ state: 'cancelled' })
+	expect(hasMcpOAuthTokens(fixture.endpoint)).toBe(false)
+	const next = await start({ name: 'fixture' })
+	const auth = new URL(next.url)
+	const callback = new URL(auth.searchParams.get('redirect_uri') as string)
+	callback.searchParams.set('code', 'fixture-code')
+	callback.searchParams.set('state', auth.searchParams.get('state') ?? '')
+	callback.searchParams.set('iss', fixture.issuer)
+	expect((await fetch(callback)).status).toBe(200)
+	expect(status({ attemptId: next.attemptId })).toEqual({ state: 'connected' })
+	expect(await list()).toMatchObject({ servers: [{ state: 'connected', hasSignIn: true }] })
+	expect(await test({ name: 'fixture' })).toEqual({ state: 'connected' })
+	expect(JSON.stringify([next, await list()])).not.toMatch(/fixture-(access|refresh)/)
+	expect(await logout({ name: 'fixture' })).toEqual({ removed: true })
+	expect(hasMcpOAuthTokens(fixture.endpoint)).toBe(false)
+})
+
+it('refuses every Desktop action before a project server fingerprint is approved', async () => {
+	const home = mkdtempSync(join(tmpdir(), 'namzu-desktop-mcp-approval-'))
+	roots.push(home)
+	vi.stubEnv('NAMZU_HOME', home)
+	const cwd = join(home, 'project')
+	mkdirSync(cwd)
+	trustDir(cwd)
+	const fetch = vi.spyOn(globalThis, 'fetch')
+	writeFileSync(
+		join(cwd, '.mcp.json'),
+		JSON.stringify({ mcpServers: { fixture: { url: 'http://127.0.0.1:1/mcp' } } }),
+	)
+	const methods = createDesktopHostExtensions({} as CliAcpRuntime, cwd)
+	for (const action of ['login', 'logout', 'test'] as const) {
+		const method = methods[`namzu/mcp/${action}`]
+		if (!method) throw new Error('Tool server action was not advertised')
+		await expect(method({ name: 'fixture' })).rejects.toThrow(
+			'defined in this project’s .mcp.json and waiting for your approval',
+		)
+	}
+	expect(fetch).not.toHaveBeenCalled()
 })

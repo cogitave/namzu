@@ -15,6 +15,7 @@ export function ConfirmRemovalDialog({
 	details,
 	actionLabel,
 	pendingLabel = 'Removing…',
+	failureAction = 'remove it',
 	onConfirm,
 	onClose,
 	returnFocus,
@@ -27,6 +28,7 @@ export function ConfirmRemovalDialog({
 	details?: readonly (string | { text: string; title?: string })[]
 	actionLabel: string
 	pendingLabel?: string
+	failureAction?: string
 	onConfirm: () => Promise<void>
 	onClose: () => void
 	returnFocus: () => HTMLElement | null
@@ -60,7 +62,7 @@ export function ConfirmRemovalDialog({
 			await onConfirm()
 			if (mounted.current) onClose()
 		} catch (failure) {
-			if (mounted.current) setError(plainErrorText(failure, 'remove it'))
+			if (mounted.current) setError(plainErrorText(failure, failureAction))
 		} finally {
 			inFlight.current = false
 			if (mounted.current) setPending(false)
@@ -111,7 +113,7 @@ export function ConfirmRemovalDialog({
 									onClick={() => {
 										setError('')
 										action.run().catch((failure: unknown) => {
-											if (mounted.current) setError(plainErrorText(failure, 'remove it'))
+											if (mounted.current) setError(plainErrorText(failure, failureAction))
 										})
 									}}
 								>

@@ -34,7 +34,7 @@ Applied when a conversation is opened, oldest turn first:
 - a turn expires 30 days after its last edit;
 - while the bodies the live turns name total more than 512 MiB, the oldest live turn expires.
 
-An expired turn keeps its manifest, marked `pruned`, and loses the bodies nothing else needs; undo of it reports that it has expired. These are defaults of the store; no configuration key sets them yet.
+An expired turn keeps its manifest, marked `pruned`, and loses the bodies nothing else needs. Undo and Redo are unavailable once their history expires. Undo already keeps the reply's saved file bodies under the same limits. Redo uses those bodies and checks the age limit even while the conversation stays open. These are defaults of the store; no configuration key sets them yet.
 
 ## The plan
 
@@ -57,17 +57,24 @@ An apply re-reads each file immediately before writing it and leaves it alone if
 
 ## ACP methods
 
-`namzu acp --desktop` registers three extension methods. A client detects support by finding all three in the `extensions` list of the `initialize` result, exactly as it does for Retry; an older CLI lacks them and the client hides the button.
+`namzu acp --desktop` advertises the methods below in the `extensions` list of the `initialize` result. Desktop requires all three Undo methods for Undo, both Redo methods for Redo, and the rewind method for the Rewind menu.
 
 | Method | Request and result |
 | --- | --- |
 | `namzu/turns/undo-status` | `{sessionId, turnIds?}` returns `{turns: [{turnId, status, files, created, deleted, uncoveredShell, skipped}]}`; `files` is how many files the reply changed, `created` and `deleted` how many of those it created and deleted (counts of files, never of lines; an earlier CLI named them `added` and `removed`, which the Desktop still accepts). `status` is `applied`, `undone`, `partially_undone`, `none` (the reply changed nothing covered, or the id is unknown) or `expired`. Reads manifests only, never the disk, so it is cheap on open; without `turnIds` it lists every reply the history knows. |
 | `namzu/turns/undo-preview` | `{sessionId, turnId, alsoUndoLater?}` returns `{turnId, status, planToken, files: [{turnId, path, rel, action, reason?, blockedBy?, source?}], skipped, uncoveredShell, laterTurnsOnSameFiles}`. Hashes the disk and writes nothing. The optional `source` is `shell` or `child`. The existing `uncoveredShell` field also signals incomplete delegated work. `action` is `restore`, `delete`, `noop` or `conflict`. |
 | `namzu/turns/undo` | `{sessionId, turnId, planToken, resolutions?, alsoUndoLater?}` returns `{turnId, status, files, later, copies}` with each file `restored`, `removed`, `skipped`, `failed` or `noop`. `resolutions` maps a path to `skip` (the default) or `keep_copy`, which saves the file as it is now before the turn's version goes back. |
+| `namzu/turns/redo-preview` | `{sessionId, turnId}` returns the preview shape above for the paths Undo actually changed. `redoAvailable: true` on an undo-status row indicates an undone reply still has recorded changes eligible for preview. |
+| `namzu/turns/redo` | `{sessionId, turnId, planToken}` returns the same result shape as Undo. It reapplies the saved content and mode, including file creation or deletion. |
+| `namzu/turns/rewind` | `{sessionId, userOrdinal, expectedText}` restores covered files from the selected prompt onward. Returns `{changed, kept, uncovered}` with counts of files changed and files kept, and whether some changes fell outside coverage. The ordinal is zero-based among durable user messages. |
 
 `undo` plans again on the server. If the disk or the history moved since the preview, nothing is written and the result is `{status: 'plan-changed', files: {}, replan}` with the new preview, so a client shows it instead of applying a plan the operator never saw. Unknown parameters, a malformed turn id or resolution, a conversation this project does not own and an untrusted folder are refused. `undo` is also refused while a reply is running or being constructed, while a background command is running, while another undo is writing, while the Pal is paused or busy, and no prompt starts under an undo.
 
-None of the three builds a model session: a conversation nobody has opened in this process is read and undone from `file-history/` and the disk alone. When the conversation is open, its own store is used so the two cannot disagree.
+Redo requires each file to match the state Undo left. If any path has changed or its saved body is missing, the apply returns `plan-changed` with the current preview and writes nothing. A fresh preview containing a conflict still cannot be applied. The same per-file checks protect against a race while writing. If a write fails after other files were redone, the reply is partly undone and Redo can retry the remaining paths. A file protected by Undo's **keep my copy** remains in history after Redo.
+
+Rewind checks the selected prompt against the saved conversation and uses the terminal's file restore path. It walks replies from newest to oldest and keeps conflicting files. For conversation history, Desktop reuses the existing fork action. **Both** runs file restoration first and then opens the fork, even if some files were kept. The original conversation remains available.
+
+These methods do not build a model session: a conversation nobody has opened in this process is read and undone from `file-history/` and the disk alone. When the conversation is open, its own store is used so the two cannot disagree.
 
 After a successful undo that wrote or removed files, the open session's observation ledger is told those paths are behind the disk, so the model's next edit of one is refused until it reads the file again, and the next prompt carries a short system note naming the files. The note is held in the CLI process: an undo done while the host then restarts before the next prompt loses the note (the ledger refusal still holds, because the ledger is rebuilt from history against the new disk).
 

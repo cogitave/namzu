@@ -52,6 +52,10 @@ export type ToolBody =
 	| { kind: 'notice'; text: string }
 	| { kind: 'text'; text: string }
 	| {
+			kind: 'matches'
+			entries: NonNullable<Extract<ToolFacts, { kind: 'search' }>['sample']>
+	  }
+	| {
 			kind: 'streams'
 			/** The command when its headline had to cut it short, so the whole line can still be read. */
 			command?: string
@@ -553,6 +557,9 @@ function searchRow(
 		main,
 		kind: 'search',
 		...(tail ? { tail } : {}),
+		...(state === 'completed' && facts.sample?.length
+			? { body: { kind: 'matches', entries: facts.sample } }
+			: {}),
 		tooltip: clip(
 			`${grep ? 'Searched for' : 'Listed'} ${facts.pattern} in ${folder ?? 'this folder'}`,
 			200,
@@ -852,6 +859,13 @@ export function toolTranscriptPresentation(
 	const callCaption = caption(tool.callView)
 	const title = nonBlank(tool.title)
 	let label = callCaption || caption(view) || title || 'Tool action'
+	if (title === 'search_tools' && state !== 'running' && state !== 'waiting')
+		label =
+			state === 'completed'
+				? (view.kind === 'generic' && view.presentation !== 'activity'
+						? caption(view)
+						: undefined) || 'Loaded tools'
+				: 'Tool lookup'
 	let detailView: ToolCallView | undefined = view
 	let kind: ActionKind = 'other'
 	let lead: string | undefined

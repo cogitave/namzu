@@ -242,6 +242,16 @@ describe('the list', () => {
 		expect(shown.rows.map((j) => j.name)).toContain('gamma')
 	})
 
+	it.each(['iş', 'RAPORLARI', 'raporlari'])('finds a Turkish folder with %s', (query) => {
+		const task = job({ folder: '/home/me/İş Raporları' })
+		expect(listView([...all, task], { ...options, query }).rows).toEqual([task])
+	})
+
+	it('finds a Turkish task name without accents', () => {
+		const task = job({ name: 'Günlük Özet', folder: undefined })
+		expect(listView([...all, task], { ...options, query: '  gunluk ozet  ' }).rows).toEqual([task])
+	})
+
 	it('searches name and folder, and filters by state', () => {
 		expect(listView(all, { ...options, query: 'ALP' }).rows.map((j) => j.name)).toEqual(['alpha'])
 		expect(listView(all, { ...options, query: 'shop' }).rows).toHaveLength(3)

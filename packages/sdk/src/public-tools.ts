@@ -12,6 +12,11 @@
 // ─── Tool definition primitive ───────────────────────────────────────────
 
 export { defineTool } from './tools/defineTool.js'
+export {
+	type ToolImageReference,
+	admitToolImageReferences,
+	toolImageAt,
+} from './tools/tool-images.js'
 export { admitToolFacts } from './tools/admit-facts.js'
 // Containment, for a host or sibling package that resolves caller-supplied
 // paths against a root. Both were internal while three call sites outside

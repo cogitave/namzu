@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { type ComputerFrameView, appLabel } from '../shared/computer-protocol.js'
+import { copyImageDataUrl } from './output-card.js'
 import './computer-frame-thumb.css'
 
 /** The picture as an address the page can draw; the host's bytes are already checked to be base64 PNG. */
@@ -31,7 +32,100 @@ function Marker({ frame }: { frame: ComputerFrameView }) {
  * when the action was a click. A click opens it large; Escape or another click closes it.
  */
 export function ComputerFrameThumb({ frame }: { frame: ComputerFrameView }) {
+	return (
+		<ToolImageThumb
+			src={source(frame)}
+			description={frameDescription(frame)}
+			caption={frame.app ? `${appLabel(frame.app)}: ${frame.action}` : frame.action}
+			width={frame.width}
+			height={frame.height}
+			marker={<Marker frame={frame} />}
+			frame
+		/>
+	)
+}
+
+/** Fetch the picture only when its placeholder enters the visible transcript. */
+export function ToolImageAttachment({ read }: { read: () => Promise<string> }) {
+	const placeholder = useRef<HTMLDivElement>(null)
+	const readImage = useRef(read)
+	const [attempt, setAttempt] = useState(0)
+	const [src, setSrc] = useState<string>()
+	const [failed, setFailed] = useState(false)
+	useEffect(() => {
+		const node = placeholder.current
+		if (!node) return
+		let current = true
+		const load = () => {
+			void readImage.current().then(
+				(image) => {
+					if (current) setSrc(image)
+				},
+				() => {
+					if (current) setFailed(true)
+				},
+			)
+		}
+		const observer = new IntersectionObserver((entries) => {
+			if (!entries.some((entry) => entry.isIntersecting)) return
+			observer.disconnect()
+			load()
+		})
+		if (attempt) load()
+		else observer.observe(node)
+		return () => {
+			current = false
+			observer.disconnect()
+		}
+	}, [attempt])
+	return (
+		<div ref={placeholder} className="tool-image-attachment">
+			{failed ? (
+				<button
+					type="button"
+					onClick={() => {
+						setFailed(false)
+						setSrc(undefined)
+						setAttempt(attempt + 1)
+					}}
+				>
+					Retry image
+				</button>
+			) : src ? (
+				<ToolImageThumb
+					src={src}
+					description="Tool result image"
+					caption="Tool result image"
+					onError={() => setFailed(true)}
+				/>
+			) : (
+				<output>Loading image…</output>
+			)}
+		</div>
+	)
+}
+
+export function ToolImageThumb({
+	src,
+	description,
+	caption,
+	marker,
+	frame,
+	width,
+	height,
+	onError,
+}: {
+	src: string
+	description: string
+	caption: string
+	marker?: ReactNode
+	frame?: boolean
+	width?: number
+	height?: number
+	onError?: () => void
+}) {
 	const [open, setOpen] = useState(false)
+	const [copyStatus, setCopyStatus] = useState('')
 	const titleId = useId()
 	const closeButton = useRef<HTMLButtonElement>(null)
 	const opener = useRef<HTMLButtonElement>(null)
@@ -54,17 +148,20 @@ export function ComputerFrameThumb({ frame }: { frame: ComputerFrameView }) {
 				ref={opener}
 				type="button"
 				className="computer-frame-thumb"
-				data-testid="computer-frame-thumb"
-				aria-label={`${frameDescription(frame)} Open larger.`}
+				data-testid={frame ? 'computer-frame-thumb' : 'tool-image-thumb'}
+				aria-label={`${description} Open larger.`}
 				onClick={() => setOpen(true)}
 			>
 				<span className="computer-frame-box">
-					<img src={source(frame)} alt="" width={frame.width} height={frame.height} />
-					<Marker frame={frame} />
+					<img src={src} alt="" width={width} height={height} onError={onError} />
+					{marker}
 				</span>
 			</button>
 			{open && (
-				<div className="computer-frame-backdrop" data-testid="computer-frame-large">
+				<div
+					className="computer-frame-backdrop"
+					data-testid={frame ? 'computer-frame-large' : 'tool-image-large'}
+				>
 					<button
 						type="button"
 						className="computer-frame-scrim"
@@ -79,13 +176,28 @@ export function ComputerFrameThumb({ frame }: { frame: ComputerFrameView }) {
 						aria-labelledby={titleId}
 					>
 						<p id={titleId} className="computer-frame-caption">
-							{frame.app ? `${appLabel(frame.app)}: ` : ''}
-							{frame.action}
+							{caption}
 						</p>
 						<span className="computer-frame-box computer-frame-large-box">
-							<img src={source(frame)} alt={frameDescription(frame)} />
-							<Marker frame={frame} />
+							<img src={src} alt={description} onError={onError} />
+							{marker}
 						</span>
+						{!frame && (
+							<div>
+								<button
+									type="button"
+									onClick={() => {
+										void copyImageDataUrl(src).then(
+											() => setCopyStatus('Image copied'),
+											() => setCopyStatus('Could not copy image'),
+										)
+									}}
+								>
+									Copy image
+								</button>
+								<output>{copyStatus}</output>
+							</div>
+						)}
 						<button
 							ref={closeButton}
 							type="button"

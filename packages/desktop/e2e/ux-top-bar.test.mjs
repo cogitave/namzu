@@ -97,7 +97,7 @@ test("hidden by default: one 36 px bar, sidebar and chords still move between co
 		await expect(w.page.getByRole("textbox", { name: "Message Namzu" })).toBeVisible({ timeout: T });
 
 		// The palette offers the switch, and the other conversations by name.
-		await w.page.keyboard.press("Control+k");
+		await w.page.keyboard.press("ControlOrMeta+k");
 		await w.page.keyboard.type("conversation tabs");
 		await expect(w.page.locator(".command-palette-popup .command-palette-label", { hasText: "Show conversation tabs" })).toBeVisible({ timeout: T });
 		await w.page.keyboard.press("Escape");

@@ -312,7 +312,7 @@ function browserWaysForward(name: string, setting: BrowserWindowsSetting): strin
 	const first =
 		setting === 'look'
 			? `change Browser windows in Settings (computerUse.browserWindows) to Ask, so Namzu may click and type in ${name} once they allow it`
-			: `allow Namzu to click and type in ${name} for this conversation`
+			: `select Allow for this conversation on the approval card to let Namzu click and type in ${name}`
 	return `Ways forward to offer the person, in plain words: ${first}; or continue in Namzu's own browser (the browser tool), where they sign in once; or they click in ${name} themselves while you guide them from screenshots.`
 }
 
@@ -323,7 +323,7 @@ export function browserWindowsGuidance(setting: BrowserWindowsSetting): string {
 	if (setting === 'act')
 		return `Browser windows are worked like any other application. The browser tool is Namzu's own browser, where the person signs in once; the person's own open browser is here. ${care}`
 	if (setting === 'ask')
-		return `A browser window is only looked at until the person allows more: the first action aimed at one asks them whether Namzu may click and type in that browser for this conversation, and only their answer allows it. If it is refused or not asked yet, offer the person the ways forward in plain words: allow it for this conversation; continue in Namzu's own browser (the browser tool), where they sign in once; or they click while you guide them from screenshots. ${care}`
+		return `A browser window is only looked at until the person allows more: the first action that needs this access asks them whether Namzu may click and type in that browser for this conversation. Tell them to select Allow for this conversation on the browser-window approval card. A message in chat does not grant access. Do not claim to have verified their current Browser windows setting. If approval is missing or refused, offer the person the ways forward in plain words: answer the card when it is available; continue in Namzu's own browser (the browser tool), where they sign in once; or they click while you guide them from screenshots. ${care}`
 	return "A browser window is only looked at: act on a page with the browser tool, which is Namzu's own browser, where the person signs in once. To work in the browser window the person already has open, they can allow it in Settings (Browser windows), or click there themselves while you guide them from screenshots."
 }
 
@@ -898,6 +898,14 @@ function buildDescription(
 				: `Unavailable on this host: ${unavailable.join(', ')}.`,
 		)
 	}
+	if (available.includes('ui_act'))
+		lines.push(
+			`ui_act {ref, action, value} acts on one control: ${UI_ACTIONS.join(', ')}. Use invoke to press a button or open a menu item, and set_value to replace a field's text with value.`,
+		)
+	if (available.includes('ui_do'))
+		lines.push(
+			'ui_do {target, action, value, window_id} acts on a control named in words ("the Save button") among those the latest ui_snapshot showed. A unique exact name is chosen locally. When there is no unique match, a second model ranks the controls. The tool says which control it acted on. When it is not sure it acts on nothing and lists the closest controls: then use ui_act on one of their refs. Use ui_act with a ref whenever you already have one.',
+		)
 	if (!available.includes('screenshot')) return finish(lines, caps, available)
 	if (available.includes('ui_snapshot'))
 		lines.push(
@@ -928,10 +936,6 @@ function buildDescription(
 		lines.push(
 			'To start a Windows program, a shell command (Start-Process <program>, or cmd.exe /c start <program>) is surest when you have a shell tool. The Start menu searches by display names in the system language, and ENTER on a name it does not find opens a web search in the browser.',
 		)
-	if (available.includes('ui_do'))
-		lines.push(
-			'ui_do {target, action, value, window_id} acts on a control named in words ("the Save button") among those the latest ui_snapshot showed: a second model chooses it and the tool says which control it acted on. When it is not sure it acts on nothing and lists the closest controls: then use ui_act on one of their refs. Use ui_act with a ref whenever you already have one.',
-		)
 	if (available.includes('list_windows'))
 		lines.push(
 			'list_windows names the open windows with their ids; focus_window brings one to the front.',
@@ -942,7 +946,7 @@ function buildDescription(
 		)
 	if (available.includes('ui_snapshot'))
 		lines.push(
-			`ui_snapshot {window_id} reads a window's controls (its accessibility tree) as text, each control you can act on with a ref such as e12; without window_id it reads the window in front. A large window comes back as an outline: a region ends with "(+N more inside)" and has a ref; ui_snapshot {root: <that ref>} reads that region alone (a long one in pages: offset) and keeps every other ref usable, and ui_snapshot {query: <text>} lists only the controls whose text matches, and ui_snapshot {role: "Button"} only those of that type (both keep the elements above them). A window you have read before comes back as what changed since (+ added, ~ changed, - gone, or "no change"), with every earlier ref still usable; ui_snapshot {full: true} lists the whole tree. The result ends with the focused control and any selected text. A window screenshot of a window not yet read comes with its controls. ui_act {ref, action, value} acts on one control: invoke (press a button, open a menu item), set_value (replace a field's text with value), toggle, select, expand, collapse. A batch of ui_act steps (for example pressing several buttons) runs in one call. A ref names its control and stays usable after later snapshots and after you act: the control is found again by its id, its place and its name before anything is sent. If it cannot be found the step fails with STALE_REF, and if several controls fit it fails with AMBIGUOUS_TARGET; in both nothing was sent, so take a ui_snapshot and choose again.`,
+			`ui_snapshot {window_id} reads a window's controls (its accessibility tree) as text, each control you can act on with a ref such as e12; without window_id it reads the window in front. A large window comes back as an outline: a region ends with "(+N more inside)" and has a ref; ui_snapshot {root: <that ref>} reads that region alone (a long one in pages: offset) and keeps every other ref usable, and ui_snapshot {query: <text>} lists only the controls whose text matches, and ui_snapshot {role: "Button"} only those of that type (both keep the elements above them). A window you have read before comes back as what changed since (+ added, ~ changed, - gone, or "no change"), with every earlier ref still usable; ui_snapshot {full: true} lists the whole tree. The result ends with the focused control and any selected text. A window screenshot of a window not yet read comes with its controls. A batch of ui_act steps (for example pressing several buttons) runs in one call. A ref names its control and stays usable after later snapshots and after you act: the control is found again by its id, its place and its name before anything is sent. If it cannot be found the step fails with STALE_REF, and if several controls fit it fails with AMBIGUOUS_TARGET; in both nothing was sent, so take a ui_snapshot and choose again.`,
 			'Each ui_act says what is known. "done, verified" means the control was read back and matches. "sent, not confirmed" means the input went out and nothing could check it: look (ui_snapshot, or a window screenshot) before repeating it, because repeating can act twice. A failure that says "not delivered" means nothing reached the control, so trying again, or another way, is safe. set_value on a control that does not take the value fails with that reason instead of being typed in; select on a list row selects it without opening it (invoke opens it).',
 			...(available.includes('wait_for')
 				? [
@@ -1508,6 +1512,7 @@ interface PlannedStep {
 
 /** What a step that ran says about itself, beyond "done". */
 interface StepOutcome {
+	readonly observedTree?: WindowInputResult['observedTree']
 	readonly note: string
 	readonly delivery?: ActionDelivery
 	readonly retrySafety?: ActionRetrySafety
@@ -1740,6 +1745,25 @@ function safeRole(role: string): string {
 	return /^[A-Za-z][\w-]{0,39}$/.test(role) ? role : 'Element'
 }
 
+/** Ignore accelerator markers, keeping escaped ampersands and spaced conjunctions. */
+function normalizeControlName(text: string): string {
+	return text
+		.trim()
+		.toLowerCase()
+		.replace(/&&|&(?=\S)/g, (mark) => (mark === '&&' ? '&' : ''))
+}
+
+function matchesControlName(target: string, element: UiElement): boolean {
+	const name = normalizeControlName(element.name)
+	const role = element.role.trim().toLowerCase()
+	return (
+		name !== '' &&
+		[target, target.replace(/^the\s+/, '')].some(
+			(words) => words === name || words === `${name} ${role}`,
+		)
+	)
+}
+
 /** `Button "Beş"`: the control's role and name, one line, cut to fit. */
 function uiElementText(element: UiElement): string {
 	const name = element.name.trim()
@@ -1879,21 +1903,23 @@ export function createComputerUseTool(
 	}
 	const label = (input: BatchItem | ActionInput): string => itemLabel(input, describeUiRef)
 
-	/** The controls of a window's latest reading that offer an action (any, when none is named), as an advisor is shown them. */
+	/** Controls from a window's latest reading that offer the requested action. */
+	function* actionableRefs(windowId: string | undefined, action?: UiElementAction) {
+		for (const ref of shownRefs.get(windowKey(windowId)) ?? []) {
+			const entry = uiRefs.get(ref)
+			const offered = entry?.element.actions
+			if (entry && offered?.length && (action === undefined || offered.includes(action)))
+				yield { ref, element: entry.element }
+		}
+	}
+
 	const advisedCandidates = (
 		windowId: string | undefined,
 		action?: UiElementAction,
 	): ComputerUseAdvisorCandidate[] => {
-		const shown = shownRefs.get(windowKey(windowId))
 		const out: ComputerUseAdvisorCandidate[] = []
-		if (!shown) return out
-		for (const ref of shown) {
-			const entry = uiRefs.get(ref)
-			if (!entry) continue
-			const offered = entry.element.actions ?? []
-			if (offered.length === 0) continue
-			if (action !== undefined && !offered.includes(action)) continue
-			const text = uiElementText(entry.element)
+		for (const { ref, element } of actionableRefs(windowId, action)) {
+			const text = uiElementText(element)
 			out.push({
 				ref,
 				description: text.length > 80 ? `${text.slice(0, 79)}…` : text,
@@ -1901,6 +1927,21 @@ export function createComputerUseTool(
 			if (out.length >= MAX_ADVISED_CANDIDATES) break
 		}
 		return out
+	}
+
+	const exactControlRef = (
+		windowId: string | undefined,
+		action: UiElementAction,
+		target: string,
+	) => {
+		const words = normalizeControlName(target)
+		let match: string | undefined
+		for (const { ref, element } of actionableRefs(windowId, action)) {
+			if (!matchesControlName(words, element)) continue
+			if (match !== undefined) return undefined
+			match = ref
+		}
+		return match
 	}
 
 	const refusal = (type: string): string | null => {
@@ -2098,7 +2139,13 @@ export function createComputerUseTool(
 					action as WindowInputAction,
 					callSignal,
 				)
-				return hostOutcome(verdict ?? undefined)
+				const outcome = hostOutcome(verdict ?? undefined)
+				const observedTree =
+					verdict?.delivery === 'delivered_verified' &&
+					(!('delivery_mode' in action) || action.delivery_mode !== 'foreground')
+						? verdict.observedTree
+						: undefined
+				return observedTree ? { ...outcome, observedTree } : outcome
 			}
 			const result = await host.execute(action, callSignal)
 			if (result.type === 'cursor_position') {
@@ -2371,47 +2418,56 @@ export function createComputerUseTool(
 						'no ui_snapshot has been taken yet; take one, because ui_do chooses among the controls it showed',
 					)
 				const windowId = item.window_id ?? uiSnapshotWindowId
-				const candidates = advisedCandidates(windowId, item.action)
-				if (candidates.length === 0)
+				const target = item.target
+				const exact = exactControlRef(windowId, item.action, target)
+				const candidates = exact === undefined ? advisedCandidates(windowId, item.action) : []
+				if (exact === undefined && candidates.length === 0)
 					throw new StepFailure(
 						`no control in the latest ui_snapshot${windowId ? ` of window ${windowId}` : ''} offers ${item.action}; take a ui_snapshot and act with ui_act on a ref`,
 					)
-				const target = item.target
 				return step(async (signal) => {
-					let advice: ComputerUseAdvice | undefined
-					try {
-						advice = await advisor.pick({ intent: target, candidates }, signal)
-					} catch {
-						if (signal?.aborted) throw new StepFailure('cancelled')
+					let ref: string
+					let prefix: string
+					if (exact !== undefined) {
+						ref = exact
+						prefix = `ui_do chose ${ref} by exact name`
+					} else {
+						let advice: ComputerUseAdvice | undefined
+						try {
+							advice = await advisor.pick({ intent: target, candidates }, signal)
+						} catch {
+							if (signal?.aborted) throw new StepFailure('cancelled')
+						}
+						const [best, next] = advice?.ranked ?? []
+						const sure =
+							best !== undefined &&
+							best.confidence >= ADVICE_MIN_CONFIDENCE &&
+							best.confidence - (next?.confidence ?? 0) >= ADVICE_MIN_MARGIN &&
+							uiRefs.has(best.ref)
+						if (!best || !sure) {
+							const close = (advice?.ranked ?? [])
+								.filter((entry) => uiRefs.has(entry.ref))
+								.slice(0, 3)
+								.map((entry) => describeUiRef(entry.ref))
+							throw deliveryFailure({
+								delivery: 'not_delivered',
+								retrySafety: 'safe',
+								detail: `ui_do was not sure which control is ${quotedText(target)}, so it acted on nothing.${close.length > 0 ? ` Closest: ${close.join('; ')}.` : ''} Use ui_act on one of the refs, or ui_snapshot {query: ...} to find it.`,
+							})
+						}
+						ref = best.ref
+						const chosen = describeUiRef(ref) ?? ref
+						prefix = `chose ${chosen} for ${quotedText(target)} (${Math.round(best.confidence * 100)}% sure)`
 					}
-					const [best, next] = advice?.ranked ?? []
-					const sure =
-						best !== undefined &&
-						best.confidence >= ADVICE_MIN_CONFIDENCE &&
-						best.confidence - (next?.confidence ?? 0) >= ADVICE_MIN_MARGIN &&
-						uiRefs.has(best.ref)
-					if (!best || !sure) {
-						const close = (advice?.ranked ?? [])
-							.filter((entry) => uiRefs.has(entry.ref))
-							.slice(0, 3)
-							.map((entry) => describeUiRef(entry.ref))
-						throw deliveryFailure({
-							delivery: 'not_delivered',
-							retrySafety: 'safe',
-							detail: `ui_do was not sure which control is ${quotedText(target)}, so it acted on nothing.${close.length > 0 ? ` Closest: ${close.join('; ')}.` : ''} Use ui_act on one of the refs, or ui_snapshot {query: ...} to find it.`,
-						})
-					}
-					const chosen = describeUiRef(best.ref) ?? best.ref
 					const ran = await plan(
 						{
 							type: 'ui_act',
-							ref: best.ref,
+							ref,
 							action: item.action,
 							...(item.value !== undefined ? { value: item.value } : {}),
 						},
 						undefined,
 					).run(signal)
-					const prefix = `chose ${chosen} for ${quotedText(target)} (${Math.round(best.confidence * 100)}% sure)`
 					return typeof ran === 'string'
 						? `${prefix}: ${ran}`
 						: { ...ran, note: `${prefix}: ${ran.note}` }
@@ -2423,6 +2479,7 @@ export function createComputerUseTool(
 	/** Read one window's controls, number the ones the model can act on, and show them. */
 	const uiSnapshot = async (
 		input: Extract<ActionInput, { type: 'ui_snapshot' }>,
+		observedTreeSequence?: number,
 	): Promise<ToolResult> => {
 		let snapshot: UiSnapshot
 		let rootRef: UiRef | undefined
@@ -2435,6 +2492,7 @@ export function createComputerUseTool(
 		}
 		const windowId = input.window_id ?? rootRef?.windowId
 		const options: UiSnapshotOptions = {
+			...(observedTreeSequence !== undefined ? { observedTreeSequence } : {}),
 			...(rootRef ? { root: rootRef.hostRef } : {}),
 			...(rootRef && input.offset !== undefined ? { offset: input.offset } : {}),
 			...(input.query !== undefined ? { query: input.query } : {}),
@@ -3347,11 +3405,22 @@ export function createComputerUseTool(
 		}
 		if (treeEnding && postWindowId !== undefined) {
 			try {
-				await settle(postWindowId, signal)
-				const read = await uiSnapshot({
-					type: 'ui_snapshot',
-					window_id: postWindowId,
-				} as Extract<ActionInput, { type: 'ui_snapshot' }>)
+				const input = { type: 'ui_snapshot', window_id: postWindowId } as const
+				const last = records.at(-1)
+				const observed = last?.status === 'done' ? last.observedTree : undefined
+				let read: ToolResult | undefined
+				if (observed && windowKey(observed.windowId) === windowKey(postWindowId)) {
+					try {
+						read = await uiSnapshot(input, observed.sequence)
+					} catch (error) {
+						if (signal?.aborted) throw error
+						// A newer operation invalidated the host's observation.
+					}
+				}
+				if (!read) {
+					await settle(postWindowId, signal)
+					read = await uiSnapshot(input)
+				}
 				const block = Array.isArray(read.content)
 					? read.content.find((entry) => entry.type === 'text')
 					: undefined
@@ -3793,7 +3862,7 @@ export function createComputerUseTool(
 			browserDeclined.set(key, String(context.turnId))
 			return `The person said not now to clicking and typing in ${name}. Nothing was done. ${ways('ask')}`
 		}
-		return `computer_use only looks at ${name}, a browser: the question whether Namzu may act there was not answered. Nothing was done. ${ways('ask')}`
+		return `The question to allow clicking and typing in ${name} was not answered. The approval card may not have been shown. Nothing was done. If the person still wants this, try again on the next turn so they can answer the card. ${ways('ask')}`
 	}
 
 	/**

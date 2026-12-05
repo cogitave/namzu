@@ -3,9 +3,26 @@ import type { DesktopApi, McpServersView } from '../shared/protocol.js'
 import { waitingServers } from './mcp-servers-model.js'
 import { plainErrorText } from './plain-error.js'
 
-type Bridge = Pick<DesktopApi, 'mcpServers' | 'approveMcpServers'>
+type Bridge = Pick<
+	DesktopApi,
+	| 'mcpServers'
+	| 'approveMcpServers'
+	| 'startMcpSignIn'
+	| 'mcpSignInStatus'
+	| 'cancelMcpSignIn'
+	| 'mcpServerAction'
+>
+
+export interface McpRowActions {
+	projectId: string
+	start(name: string): Promise<{ attemptId: string; expiresAt: number }>
+	status: NonNullable<DesktopApi['mcpSignInStatus']>
+	cancel: NonNullable<DesktopApi['cancelMcpSignIn']>
+	run(name: string, action: 'test' | 'logout'): Promise<McpServersView | null>
+}
 
 export interface McpServersControls {
+	rowActions?: McpRowActions
 	view?: McpServersView
 	loading: boolean
 	error?: string
@@ -132,7 +149,25 @@ export function useMcpServers(
 			if (live.current) setApproving(false)
 		}
 	}, [api, projectId, reader, view])
+	const { startMcpSignIn, mcpSignInStatus, cancelMcpSignIn, mcpServerAction } = api ?? {}
+	const rowActions =
+		view?.actionsSupported &&
+		projectId &&
+		startMcpSignIn &&
+		mcpSignInStatus &&
+		cancelMcpSignIn &&
+		mcpServerAction
+			? {
+					projectId,
+					start: (name: string) => startMcpSignIn(projectId, name),
+					status: mcpSignInStatus,
+					cancel: cancelMcpSignIn,
+					run: (name: string, action: 'test' | 'logout') =>
+						mcpServerAction(projectId, name, action),
+				}
+			: undefined
 	return {
+		rowActions,
 		view,
 		loading: supported && (shownRead?.loading ?? true),
 		error: approveError ?? shownRead?.error,

@@ -31,6 +31,10 @@ name rather than ignored. With `--output-schema <file>` the settled answer in
 `error` event and exit 0, because the caller can fix it. See
 [Exit codes of `namzu exec`](exec-exit-codes.md#a-structured-answer---output-schema).
 
+An empty or whitespace-only value for `--permission-mode`, `--output-schema`,
+`--resume` (`-r`), `--model`, `--provider`, or `--cwd` emits an `error`
+event followed by `done` and exits 64 before starting a model session.
+
 ## Settings for unattended runs
 
 `namzu exec` and `namzu -p` accept two settings flags in every output mode.
@@ -48,6 +52,11 @@ is already headless. `--output-format text` prints the final text,
 formatter as `namzu --format json exec` and `namzu --format json -p`), and `--output-format stream-json`
 is an alias for the existing `--json` event stream. Conflicting `--json` and
 non-streaming output formats are refused.
+
+If `preferences.json` cannot be loaded, `exec` exits 78 before starting a
+turn. Streaming output writes an `error` event naming the file and the
+problem, followed by `done`. With `--output-format json`, the diagnostic
+is written as JSON to stderr and stdout stays empty.
 
 `--format yaml` prints that same result object as YAML (the way `--format yaml`
 prints the object of any other command), also for a partial result after a
@@ -127,6 +136,11 @@ stream and a host can parse every stderr line as JSON.
 | `paused` | The turn parked with a checkpoint (a provider wait or a decision): `turnId`, `checkpointId`, `reason`, and any retry guidance. |
 | `error` | A failure, in band. A refusal to start a turn in a busy session has `code: "turn_in_progress"` and names the active turn. An invocation stopped by SIGTERM, SIGHUP or SIGINT writes one with `code: "terminated"` just before its last `done` (see below). |
 | `done` | Always last. `text` is the settled answer — use it, not the concatenated deltas. Carries `sessionId`, `turnId` and `stopReason`, and `outcome` when the turn kept a [record of what it changed and what checked it](../sdk/turn-outcome.md), and `claimMismatch` when the answer says a check passed and that record says otherwise ([the answer against the record](../sdk/turn-outcome.md#the-answer-against-the-record)): `claim`, `said`, `quote`, `record` and `recordSays`. It is absent in every other case, and shadow only. `backgroundWait` (`finished`, `ceiling` or `interrupted`) when the run stayed open for [background work still running after the last turn](background-jobs.md#learning-that-it-ended) (absent when it did not wait; at `ceiling` a `notice` event carries the line saying the work was stopped). `handedBack` (`kind`, `blocker`, `tried`, `needed`) when the model [handed the task back to a person](../sdk/hand-back.md) (only with `--hand-back` or `handBack.enabled`; the process still exits 0 here, and `namzu exec` exits 3). `goalEnding` (`goalId`, `ending`, `sentence`, `refusals`, and `handedBack` when the goal ended because the model handed the round back) when a goal confirmed by the record [ended in the command](goals.md#what-you-see-and-scripts); `exec` sets no goals today, so it is not yet present. |
+
+If a started turn ends with an `error` and supplies no settled answer event,
+its final `done` carries `stopReason: "error"` and the error message in `text`.
+With `--output-schema`, a failed turn leaves `text` absent. The `error` event
+carries the failure details in either case.
 
 ## History: `--session`
 
@@ -212,6 +226,7 @@ caller can reach the turn it asked for by changing what it sends.
 | 64 | A skill named by `--skills` is unknown, disabled, or unreadable (the stream emits an `error` event for each and ends with `done` before the turn starts); or a flag value is missing, the gate retry count is invalid, or a lone `-` was supplied as the prompt. |
 | 75 | The session already has an active turn. Try again later, or resume or abandon that turn first. |
 | 77 | The folder has not been trusted; only a person can change that. |
+| 78 | `preferences.json` could not be loaded. Repair the file named in the `error` event. |
 | killed by the signal | Stopped by SIGTERM, SIGHUP or SIGINT. The last two lines are `{"kind":"error","code":"terminated",…}` and the stream's only `done` (when stdout is still there to write to); no event after those two is written. The session's lease was given back first. Mid-turn, the `done` is `{"kind":"done","sessionId":…}` and the turn is left interrupted, so the next call on the session closes it (when it never reached a checkpoint), or `namzu drain` continues it (when it did), at once. After the turn settled, while the session is still closing (a slow `session_end` hook, say), the error's message says the turn ended and is recorded, and the `done` is the turn's own, with its `turnId`, `text` and `stopReason`. |
 
 See [Exit codes of `namzu exec`](exec-exit-codes.md) for the default mode,

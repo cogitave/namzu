@@ -13,6 +13,7 @@ import {
 	closePanelTab,
 	emptyPanelTabs,
 	ensurePanelTab,
+	fileDraftKey,
 	filePaths,
 	fileTab,
 	openFileTab,
@@ -23,6 +24,7 @@ import {
 	readPanelWidth,
 	serializePanelTabs,
 	shownTab,
+	updateFileDraft,
 	writePanelTabs,
 	writePanelWidth,
 } from './file-tabs.js'
@@ -230,5 +232,26 @@ describe('the Outputs tab', () => {
 		const back = parsePanelTabs(serializePanelTabs(state))
 		expect(back.tabs.map((tab) => tab.kind)).toEqual(['changes', 'outputs', 'activity'])
 		expect(back.active).toEqual(outputsTab)
+	})
+})
+
+describe('file drafts', () => {
+	it('keeps only dirty text and clears it on revert or discard', () => {
+		const key = fileDraftKey('project', 'folder/a.txt')
+		const draft = { original: 'old', text: 'new', revision: 'one' }
+		const dirty = updateFileDraft(new Map(), key, draft)
+		expect(dirty.get(key)).toEqual(draft)
+		expect(updateFileDraft(dirty, key, { ...draft, text: 'old' }).has(key)).toBe(false)
+		expect(updateFileDraft(dirty, key, undefined).has(key)).toBe(false)
+		expect(dirty.get(key)).toEqual(draft)
+	})
+
+	it('keeps drafts by project and path across conversation tab state', () => {
+		const draft = { original: 'old', text: 'new', revision: 'one' }
+		const key = fileDraftKey('project:one', 'folder/a.txt')
+		const drafts = updateFileDraft(new Map(), key, draft)
+		expect(drafts.get(fileDraftKey('project:one', 'folder/a.txt'))).toEqual(draft)
+		expect(drafts.get(fileDraftKey('project', 'one:folder/a.txt'))).toBeUndefined()
+		expect(drafts.get(fileDraftKey('project:one', 'other/a.txt'))).toBeUndefined()
 	})
 })

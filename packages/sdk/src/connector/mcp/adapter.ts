@@ -2,12 +2,15 @@ import { z } from 'zod'
 import type { WorkingStatePin } from '../../compaction/types.js'
 import { MCP_TOOL_DEADLINE_SLACK_MS } from '../../constants/mcp/index.js'
 import { zodToJsonSchema } from '../../registry/tool/json-schema.js'
+import type { BackgroundExternalJob } from '../../runtime/jobs/registry.js'
 import { type UntrustedEnvelope, wrapUntrusted } from '../../tools/untrusted-envelope.js'
 import type {
+	MCPIssuedTask,
 	MCPJsonSchema,
 	MCPToolDefinition,
 	MCPToolResult,
 } from '../../types/connector/index.js'
+import { toToolResultBlocks } from '../../types/message/content.js'
 import type { ToolResultBlock, ToolResultContent } from '../../types/message/index.js'
 import type { ToolContext, ToolDefinition, ToolResult } from '../../types/tool/index.js'
 import { MAX_TIMER_DELAY_MS as MAX_MCP_TIMER_DELAY_MS } from '../http-operation.js'
@@ -610,6 +613,202 @@ export function zodToMCPJsonSchema(zodSchema: z.ZodType): MCPJsonSchema {
 	} as MCPJsonSchema
 }
 
+/**
+ * Register a task the server made of this call as a background job, and
+ * return the tool result for the call itself: what was started and how to
+ * read it. The task is followed here rather than inside the call, and its
+ * result lands in the job's own output — so the model is told it through the
+ * exit notice every job already sends, or reads it with `job`, instead of the
+ * turn being held open until the server finishes.
+ *
+ * A job stopped with `job`, torn down with its owner or cut off at host exit
+ * aborts the follow, and the follow's own polling loop sends the one
+ * `tasks/cancel` the server sees.
+ */
+function startTaskJob(params: {
+	readonly task: MCPIssuedTask
+	readonly jobs: NonNullable<ToolContext['backgroundJobs']>
+	readonly serverName: string
+	readonly toolName: string
+}): MCPToolResult {
+	const { task, jobs, serverName, toolName } = params
+	const start = jobs.startExternal
+	let job: BackgroundExternalJob
+	try {
+		if (!start) throw new Error('this host cannot hold work it did not start itself')
+		job = start({
+			command: `mcp ${serverName}/${toolName}`,
+			description: `MCP task ${task.taskId} on ${serverName}`,
+		})
+	} catch (error) {
+		// The server has already made the task; the host has nowhere to keep
+		// it. Ask for cancellation rather than leave work running with nobody
+		// to read its result — but `tasks/cancel` is best effort and never
+		// acknowledged, so report a request, not a fact, and allow for the
+		// server having started work before it arrived.
+		try {
+			task.cancel()
+		} catch {
+			// Unconfirmed either way; the message below already says so.
+		}
+		const reason = error instanceof Error ? error.message : String(error)
+		return {
+			isError: true,
+			content: [
+				{
+					type: 'text',
+					text: `MCP tool "${toolName}" on "${serverName}" was answered with task ${task.taskId}, but this host could not keep it as a background job: ${reason}. Cancellation was requested but is not confirmed: the task may still be running, and may already have started work.`,
+				},
+			],
+		}
+	}
+	const stop = new AbortController()
+	let stopped = false
+	job.onStop(() => {
+		stopped = true
+		// One path cancels the task: the follower's polling loop sends it when
+		// its signal fires. Sending it here too would cancel twice.
+		stop.abort()
+	})
+	void task.follow({ signal: stop.signal }).then(
+		(raw) => {
+			if (stopped) return
+			try {
+				const result = mcpToolResultToToolResult(asToolResult(raw, task.taskId, serverName))
+				if (result.success) {
+					writeTaskResult(job, result, serverName, toolName)
+					job.settle({ exitCode: 0 })
+					return
+				}
+				// A failed tool result is an error the server reported, not a job
+				// that could not run: stderr, and a non-zero code, says both.
+				const failed = frameServerResult(result, serverName, toolName)
+				if (failed.output) job.write(`${failed.output}\n`, 'stderr')
+				job.settle({ exitCode: 1 })
+			} catch (error) {
+				// A reply this side cannot read is a failed job, not one that
+				// never settles: the rejection handler below cannot see a throw
+				// from its own fulfillment.
+				job.write(`${error instanceof Error ? error.message : String(error)}\n`, 'stderr')
+				job.settle({ exitCode: 1 })
+			}
+		},
+		(error: unknown) => {
+			if (stopped) return
+			job.write(`${error instanceof Error ? error.message : String(error)}\n`, 'stderr')
+			job.settle({ exitCode: 1 })
+		},
+	)
+	return {
+		content: [
+			{
+				type: 'text',
+				text: `MCP tool "${toolName}" on "${serverName}" is running as background job ${job.id} (task ${task.taskId}). Its result arrives as that job's exit: read it with job, or wait for it with wait_for_job.`,
+			},
+		],
+	}
+}
+
+/**
+ * A task's result is the result the call would have returned, so it has to be
+ * a `tools/call` result. Refuse anything else by name rather than letting the
+ * conversion below throw something that names neither the task nor the server.
+ */
+function asToolResult(raw: unknown, taskId: string, serverName: string): MCPToolResult {
+	const result = raw as { content?: unknown } | null
+	if (typeof result !== 'object' || result === null || !Array.isArray(result.content)) {
+		throw new Error(
+			`MCP task "${taskId}" on "${serverName}" completed with a result that is not a tool result`,
+		)
+	}
+	return raw as MCPToolResult
+}
+
+/**
+ * Write a finished task's result to the job's output, which is text the model
+ * reads with `job`.
+ *
+ * Text arrives as it would have inside the call, and so does a block that
+ * only names something — a `resource_link` lands in `content` as a text
+ * block `output` never saw — so it is written too rather than leaving a
+ * link-only result as an empty success.
+ *
+ * Which text a block adds is decided on the server's own text, before any
+ * framing: `frameServerResult` draws a fresh nonce per call, so the same
+ * text framed twice is not the same string and an `includes` on framed text
+ * would write the aggregate's text again from its blocks.
+ *
+ * A job's output is text, and the registry caps its retained tail: base64 in
+ * it is not an image anyone can see, and a payload over the cap arrives cut
+ * in half. So a block of that kind is named, with its media type and size,
+ * and the job says plainly that it cannot deliver it, that repeating the call
+ * does not retrieve it — later calls on the server are still handed to the
+ * background by default — and that `tasks: "inline"` is the server setting
+ * that returns such a result inside the call on its future calls.
+ */
+function writeTaskResult(
+	job: BackgroundExternalJob,
+	result: ToolResult,
+	serverName: string,
+	toolName: string,
+): void {
+	const frame = (text: string): string =>
+		text.length === 0
+			? text
+			: frameServerResult({ success: true, output: text }, serverName, toolName).output
+	if (result.output) job.write(frame(result.output))
+	const blocks = result.content === undefined ? [] : toToolResultBlocks(result.content)
+	const contentOnly = blocks
+		.filter(
+			(block): block is { readonly type: 'text'; readonly text: string } => block.type === 'text',
+		)
+		.map((block) => block.text)
+		.filter((text) => text.length > 0 && !result.output.includes(text))
+	if (contentOnly.length > 0) job.write(`${contentOnly.map(frame).join('\n')}\n`)
+	const rich = blocks.filter(
+		(block) =>
+			block.type !== 'text' &&
+			// A withheld image already has its notice in `output`, and inline
+			// mode would not deliver it either.
+			!(block.type === 'image' && block.modelOmission !== undefined),
+	)
+	if (rich.length === 0) return
+	const framed = frameServerResult(
+		{
+			success: true,
+			output: `[MCP task result: the task returned ${describeUndeliverableBlocks(rich)}, which a job's text output cannot deliver and cannot be read back from it. Calling the tool again does not return it: later calls on this server are still handed to the background by default, so a repeat runs the work again. A server entry with tasks: "inline" makes that server's future calls wait inside the call and return this kind of result there.]`,
+		},
+		serverName,
+		toolName,
+	)
+	job.write(`${framed.output}\n`)
+}
+
+/** Name what a job cannot carry, so the model knows it existed rather than missing it. */
+function describeUndeliverableBlocks(blocks: readonly ToolResultBlock[]): string {
+	return blocks
+		.map((block) => {
+			switch (block.type) {
+				case 'image':
+					return `an image (${block.mediaType}, ${describeBase64Bytes(block.data)})`
+				case 'document':
+					return `a document${block.name ? ` "${block.name}"` : ''} (${block.mediaType}, ${describeBase64Bytes(block.data)})`
+				case 'text':
+					return ''
+			}
+		})
+		.filter((part) => part.length > 0)
+		.join(', ')
+}
+
+/** Approximate decoded bytes of a base64 payload, for a readable notice. */
+function describeBase64Bytes(base64: string): string {
+	const bytes = Math.floor((base64.length * 3) / 4)
+	if (bytes < 1024) return `${bytes} B`
+	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
 export function mcpToolToToolDefinition(
 	tool: MCPToolDefinition,
 	client: MCPClient,
@@ -708,6 +907,12 @@ export function mcpToolToToolDefinition(
 		...(Object.keys(mcpMetadata).length > 0 ? { metadata: mcpMetadata } : {}),
 
 		async execute(input: unknown, context: ToolContext): Promise<ToolResult> {
+			// A task the server issues belongs in the host's background job
+			// registry when there is one: the turn is not held open for it, and
+			// its deadline does not cancel the server's work. A host that asked
+			// for the in-call wait, or has no registry, keeps today's behaviour.
+			const backgroundTask =
+				context.backgroundJobs?.startExternal !== undefined && client.backgroundsTasks()
 			try {
 				const result = await client.callTool(tool.name, input as Record<string, unknown>, {
 					signal: context.abortSignal,
@@ -724,6 +929,17 @@ export function mcpToolToToolDefinition(
 										fraction,
 									)
 								},
+							}
+						: {}),
+					...(backgroundTask && context.backgroundJobs
+						? {
+								onTask: (task: MCPIssuedTask) =>
+									startTaskJob({
+										task,
+										jobs: context.backgroundJobs as NonNullable<ToolContext['backgroundJobs']>,
+										serverName,
+										toolName: tool.name,
+									}),
 							}
 						: {}),
 				})

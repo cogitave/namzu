@@ -24,3 +24,5 @@ export interface ComputerFrameNotification {
 }
 
 export const COMPUTER_BACKEND_NOTIFICATION = 'namzu/session/computer-backend'
+/** What the engine is waiting on between steps; the app shows it on the activity line. */
+export const ACTIVITY_NOTIFICATION = 'namzu/session/activity'

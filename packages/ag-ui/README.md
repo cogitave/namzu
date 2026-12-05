@@ -7,16 +7,13 @@ interoperability tests exercise the official `@ag-ui/client` `HttpAgent` at the
 same version.
 
 ```bash
-pnpm add @namzu/ag-ui @namzu/sdk zod@^4
+pnpm add @namzu/ag-ui @namzu/sdk 'zod@^4.6.6'
 ```
 
-`@namzu/ag-ui` 3.0 requires Node.js 20 or later, `@namzu/sdk >=48.0.0`,
-and `zod` 4.6.6 or later.
+`@namzu/ag-ui` 6.x requires Node.js 20 or later, `@namzu/sdk >=70.1.0`, and
+`zod ^4.6.6`. Supply `QueryParams.toolsets` in your `createQuery` result.
 
-**Compatibility.** Use `@namzu/ag-ui` 2.x with SDK 45.1–47. Version 3.0
-expects `QueryParams.toolsets` from SDK 48; replace a `ToolRegistry` in your
-`createQuery` result with `toolsets: [toolset(source, definitions)]`.
-`@namzu/ag-ui` 2 ends a paused turn's run with an AG-UI
+**Historical compatibility.** `@namzu/ag-ui` 2 ends a paused turn's run with an AG-UI
 interrupt (`RUN_FINISHED` with `outcome.type: "interrupt"`) and serves
 `resume`; 1.x ended it with `RUN_ERROR` code `NAMZU_TURN_PAUSED`.
 `@namzu/ag-ui` before 1.0.0 breaks on `@namzu/sdk >=44`, where the kernel's

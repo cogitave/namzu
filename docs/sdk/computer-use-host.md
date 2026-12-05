@@ -706,3 +706,16 @@ The stage keys are `list_windows`, `ui_snapshot`, `capture_encode`,
 Stage values describe measured work. Total elapsed time also includes
 planning, result construction and other work outside these stages. Records
 carry no window titles, UI text, input payloads or images.
+
+## Reusing the post-input tree
+
+A window-input verdict can include `observedTree: { sequence, windowId }`
+when a tree read verified the effect. A host that returns this field accepts
+the sequence as `UiSnapshotOptions.observedTreeSequence` with that window id.
+It returns the saved tree or rejects the request if the read is no longer
+current. The sequence is meaningful only to the host that issued it.
+
+When a batch ends with a control-tree observation, the tool can use the final
+step's verified tree for the diff and skip the extra settle and tree walk.
+It still lists windows to report new ones. A later step, a stale sequence,
+or explicit foreground delivery uses the usual observation path.

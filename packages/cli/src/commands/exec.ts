@@ -47,9 +47,10 @@ import { execResultSubtype } from './exec-result-subtype.js'
 
 import { pendingProjectMcpServers, takeConfigWarnings } from '../config/load.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
-import { EXIT_HANDED_BACK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
+import { EXIT_BAD_CONFIG, EXIT_HANDED_BACK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
 import { pendingServersMessage } from '../integrations/mcp/project-approval.js'
 import type { DetectedProvider, Preferences } from '../integrations/providers/index.js'
+import { PreferencesError } from '../integrations/providers/preferences.js'
 import {
 	closeSessions,
 	forkConversation,
@@ -117,6 +118,7 @@ import {
 	monitorReportMessage,
 	watchMonitors,
 } from './exec-monitors.js'
+import { markExecTurnStarted } from './exec-turn.js'
 import { MAX_REPORT_TURNS, commandSpend, reportMessage, watchWorkflows } from './exec-workflows.js'
 import { duration, pauseWait } from './provider-wait.js'
 import { resolveResume } from './resume.js'
@@ -187,13 +189,14 @@ function stoppedBy(
 
 /**
  * `--output-schema <file>`, loaded, or the reason it could not be. Resolved
- * against the process's directory, like every other path on the command line.
+ * against the directory the command was started in.
  */
 function loadExecOutputSchema(
 	path: string | null,
+	launchCwd = process.cwd(),
 ): StructuredOutputConfig | { readonly error: string } | undefined {
 	if (path === null) return undefined
-	const absolute = resolve(process.cwd(), path)
+	const absolute = resolve(launchCwd, path)
 	try {
 		return loadOutputSchema(absolute)
 	} catch (error) {
@@ -209,6 +212,7 @@ async function execPrint(
 	termination: TerminationHandling,
 	flags: ExecFlags,
 	structuredOutput: StructuredOutputConfig | { readonly error: string } | undefined,
+	onTurnStart: () => void,
 ): Promise<number> {
 	let ctx = bootstrapCtx
 	// The turn's leash: the config file's limits, with a flag overriding each.
@@ -293,7 +297,7 @@ async function execPrint(
 		return EXIT_UNTRUSTED
 	}
 	const cwd = trust.cwd
-	const addDirs = resolveAddDirs(flags.addDirs, cwd)
+	const addDirs = resolveAddDirs(flags.addDirs, cwd, bootstrapCtx.launchCwd)
 	if ('error' in addDirs) {
 		ctx.formatter.error({ message: addDirs.error })
 		return EXIT_USAGE
@@ -305,6 +309,7 @@ async function execPrint(
 		flags.strictMcpConfig,
 		ctx.config.plugins?.disableLaunchSources === true,
 		flags.strictConfig,
+		bootstrapCtx.launchCwd,
 	)
 	if ('error' in mcpServers) {
 		ctx.formatter.error({ message: mcpServers.error })
@@ -357,7 +362,14 @@ async function execPrint(
 		'exec_setup.agent_import',
 		() => import('../tui/agent.js'),
 	)
-	const probe = await probeAgentSession()
+	let probe: Awaited<ReturnType<typeof probeAgentSession>>
+	try {
+		probe = await probeAgentSession()
+	} catch (error) {
+		if (!(error instanceof PreferencesError)) throw error
+		ctx.formatter.error({ message: error.message })
+		return EXIT_BAD_CONFIG
+	}
 	let prefs = probe.preferences ?? defaultPrefs(probe.detected)
 	if (!prefs) {
 		ctx.formatter.error({
@@ -374,7 +386,7 @@ async function execPrint(
 	prefs = launched
 	// The appended instructions, the tool lists and the fallback chain: read
 	// before anything is opened, so a typo costs nothing.
-	const run = resolveRunFlags(flags, prefs)
+	const run = resolveRunFlags(flags, prefs, bootstrapCtx.launchCwd)
 	if ('error' in run) {
 		ctx.formatter.error({ message: run.error })
 		return EXIT_USAGE
@@ -926,6 +938,7 @@ async function execPrint(
 				typedInput: expansion.kind === 'expanded' ? prompt : finalPrompt,
 			}),
 		)
+	onTurnStart()
 	await startFirstTurn()
 	// The conversation's last turn was interrupted before its first checkpoint
 	// (a Ctrl+C in the first seconds, a crash): nothing can continue it and nobody
@@ -1402,7 +1415,7 @@ export const execCommand: CommandDef = {
 			writeJsonLine({ kind: 'done' })
 			return EXIT_USAGE
 		}
-		const structuredOutput = loadExecOutputSchema(flags.outputSchema)
+		const structuredOutput = loadExecOutputSchema(flags.outputSchema, args.ctx.launchCwd)
 		const formatted =
 			flags.outputFormat === 'text' || flags.outputFormat === 'json'
 				? {
@@ -1441,9 +1454,10 @@ export const execCommand: CommandDef = {
 		// dropped again at the run's first await, which is the opposite of holding
 		// it for as long as the run lasts.
 		try {
+			const onTurnStart = () => markExecTurnStarted(args.ctx)
 			return flags.json
-				? await execJson(formatted, termination, flags, structuredOutput, turnAbort)
-				: await execPrint(formatted, termination, flags, structuredOutput)
+				? await execJson(formatted, termination, flags, structuredOutput, turnAbort, onTurnStart)
+				: await execPrint(formatted, termination, flags, structuredOutput, onTurnStart)
 		} finally {
 			if (heldCheckout) await heldCheckout().catch(() => undefined)
 		}

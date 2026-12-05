@@ -17,7 +17,7 @@ import dns from 'node:dns'
 import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import net from 'node:net'
-import { type AddressInfo, type Server, type Socket, createServer } from 'node:net'
+import { type AddressInfo, type Server, type Socket, createServer, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -37,6 +37,8 @@ import {
 } from '../transport.js'
 
 const IS_WINDOWS = process.platform === 'win32'
+// macOS does not assign the whole 127/8 range to loopback by default (#1479).
+const SECOND_LOOPBACK = process.platform === 'darwin' ? '::1' : '127.0.0.2'
 const require_ = createRequire(import.meta.url)
 const AGENT_PATH = '../../../../agent/agent.cjs'
 
@@ -482,7 +484,7 @@ describe.skipIf(IS_WINDOWS)('a connect failure follows a replaced pod', () => {
 		await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
 		const { port } = probe.address() as AddressInfo
 		portReservations.push(probe)
-		return { host: '127.0.0.2', port }
+		return { host: SECOND_LOOPBACK, port }
 	}
 
 	/**
@@ -886,7 +888,7 @@ describe('KubernetesAgentTransport DNS re-resolution', () => {
 		const sharedPort = (serverA.address() as AddressInfo).port
 		await new Promise<void>((resolve, reject) => {
 			serverB?.once('error', reject)
-			serverB?.listen(sharedPort, '127.0.0.2', resolve)
+			serverB?.listen(sharedPort, SECOND_LOOPBACK, resolve)
 		})
 
 		// Alternating rather than "first call here, everything after there":
@@ -902,11 +904,12 @@ describe('KubernetesAgentTransport DNS re-resolution', () => {
 		dns.lookup = ((_hostname: string, options: any, callback?: any) => {
 			call += 1
 			const cb = typeof options === 'function' ? options : callback
-			const address = call % 2 === 1 ? '127.0.0.1' : '127.0.0.2'
+			const address = call % 2 === 1 ? '127.0.0.1' : SECOND_LOOPBACK
+			const family = isIP(address)
 			if (options && typeof options === 'object' && options.all) {
-				cb(null, [{ address, family: 4 }])
+				cb(null, [{ address, family }])
 			} else {
-				cb(null, address, 4)
+				cb(null, address, family)
 			}
 		}) as any
 

@@ -1,4 +1,5 @@
 import type {
+	MarketplacePluginView,
 	MarketplacePreviewView,
 	MarketplaceReviewView,
 	MarketplaceRowView,
@@ -8,6 +9,7 @@ import type {
 	PluginUpdateCheckView,
 } from '../shared/customize-protocol.js'
 import type { ComposerPlugin } from './composer-plugins.js'
+import { foldSearchText } from './text-fold.js'
 
 /**
  * The words and rules of the plugin actions on the Customize page, as plain data: no React and no
@@ -195,6 +197,18 @@ export const TURN_OFF_BODY =
 /** The plugins installed from one marketplace, by name. */
 export const installedFrom = (plugins: readonly ComposerPlugin[], marketplace: string): string[] =>
 	plugins.filter((p) => p.marketplace === marketplace).map((p) => p.name)
+
+export function filterMarketplacePlugins(
+	plugins: readonly MarketplacePluginView[],
+	query: string,
+): readonly MarketplacePluginView[] {
+	const needle = foldSearchText(query.trim())
+	return needle
+		? plugins.filter((plugin) =>
+				foldSearchText(`${plugin.name} ${plugin.description ?? ''}`).includes(needle),
+			)
+		: plugins
+}
 
 export interface ConsentRow {
 	text: string

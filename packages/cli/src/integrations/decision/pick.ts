@@ -39,6 +39,34 @@ function optionText(ref: string, description: string): string {
 	return `${ref} ${printable(description).trim()}`.slice(0, 120)
 }
 
+/** Match the whole name and optional trailing role, as the SDK does with the uncut control. */
+function matchesSingleControl(intent: string, description: string): boolean {
+	const parts = /^([\w-]+) (".*")$/.exec(description)
+	if (!parts) return false
+	const [, role, quotedName] = parts
+	if (!role || !quotedName) return false
+	const normalize = (text: string) =>
+		text
+			.trim()
+			.toLowerCase()
+			.replace(/&&|&(?=\S)/g, (mark) => (mark === '&&' ? '&' : ''))
+	try {
+		const label = JSON.parse(quotedName) as string
+		// The SDK ends a clipped name or description with an ellipsis.
+		if (label.endsWith('…')) return false
+		const name = normalize(label)
+		const target = normalize(intent)
+		return (
+			name !== '' &&
+			[target, target.replace(/^the\s+/, '')].some(
+				(words) => words === name || words === `${name} ${role.toLowerCase()}`,
+			)
+		)
+	} catch {
+		return false
+	}
+}
+
 /**
  * The computer tool's advisor for this point, or undefined when the point is off, so a tool
  * built with it is exactly the tool without one.
@@ -49,6 +77,11 @@ export function createPickAdvisor(points: DecisionPoints): ComputerUseAdvisor | 
 	return {
 		acts: mode === 'on',
 		async pick(request: ComputerUseAdvisorRequest, signal?: AbortSignal) {
+			const [only] = request.candidates
+			if (only && request.candidates.length === 1 && request.chosen === undefined)
+				return matchesSingleControl(request.intent, only.description)
+					? { ranked: [{ ref: only.ref, confidence: 1 }] }
+					: undefined
 			const byOption = new Map<string, string>()
 			for (const candidate of request.candidates)
 				byOption.set(optionText(candidate.ref, candidate.description), candidate.ref)

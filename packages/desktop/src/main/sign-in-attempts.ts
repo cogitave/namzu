@@ -6,8 +6,9 @@ export interface SignInTransport {
 	start(providerId: string): Promise<unknown>
 	status(attemptId: string): Promise<unknown>
 	cancel(attemptId: string): Promise<unknown>
-	complete(attemptId: string, code: string): Promise<unknown>
-	refresh(): Promise<unknown>
+	complete?(attemptId: string, code: string): Promise<unknown>
+	refresh?(): Promise<unknown>
+	browserRequired?: boolean
 }
 
 interface Scheduler {
@@ -119,7 +120,15 @@ export class SignInAttempts {
 		)
 		this.poll(attempt)
 		// The URL stays available to copy if the system browser could not be opened.
-		if (start.expiresAt > this.scheduler.now()) void open(start.url).catch(() => {})
+		if (start.expiresAt > this.scheduler.now()) {
+			void open(start.url).catch(() => {
+				if (transport.browserRequired)
+					return this.end(attempt, {
+						state: 'failed',
+						reason: 'Could not open your browser. Try again.',
+					})
+			})
+		}
 		return start
 	}
 
@@ -141,7 +150,12 @@ export class SignInAttempts {
 
 	async complete(id: unknown, code: unknown): Promise<void> {
 		const attempt = this.owned(id)
-		if (attempt.status.state !== 'pending' || attempt.settling || attempt.start.kind !== 'url')
+		if (
+			!attempt.transport.complete ||
+			attempt.status.state !== 'pending' ||
+			attempt.settling ||
+			attempt.start.kind !== 'url'
+		)
 			throw new ExpectedHostAnswer('This sign-in is no longer waiting for a code.')
 		if (typeof code !== 'string' || !code.trim() || code.length > 8192)
 			throw new ExpectedHostAnswer('Paste the code or address from the browser.')
@@ -179,7 +193,7 @@ export class SignInAttempts {
 	}
 
 	private async publish(attempt: Attempt, status: SignInStatus): Promise<void> {
-		if (status.state === 'connected') {
+		if (status.state === 'connected' && attempt.transport.refresh) {
 			try {
 				await attempt.transport.refresh()
 			} catch {

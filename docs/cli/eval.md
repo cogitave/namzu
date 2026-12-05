@@ -24,7 +24,7 @@ namzu eval compare a.json b.json
 - **`--dir <path>`**: where to look for suites (default `packages/evals`).
 - **`--tag <tag>`**: run only suites that export this tag.
 - **`--out <file>`**: write the whole report as JSON. The file has `schemaVersion: 2`, a `run` object with the numbers for every suite together, and a `suites` list with each suite's full report. An empty or whitespace-only path is refused rather than resolved against the working directory.
-- **`--timeout-ms <ms>`**: how long one suite may run before it counts as inconclusive.
+- **`--timeout-ms <ms>`**: how long one suite may run before it counts as inconclusive. Takes a whole number from 1 to 2147483647 milliseconds. Default 300000.
 - **`--repeat <n>`**: run every case `n` times, from 1 to 100. Default 1. It reaches every suite, including one written before the option existed, because the runner opens a scope that `runExperiment` reads; a suite that sets `repeats` in its own config is overridden by the flag.
 - **`--seed <n>`**: the seed for the intervals, an integer from 0 to 4294967295. Default 1. The seed is written into the report.
 

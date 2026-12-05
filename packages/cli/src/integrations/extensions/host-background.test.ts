@@ -342,7 +342,9 @@ describe('who supervises: the runner for switch-on extensions, the app for the r
 	})
 	it('attaches to what the runner runs: the card says the runner has it, and the app starts nothing', async () => {
 		const rec = recordingSpawn()
-		const h = await two({ spawn: rec.spawn, ensureRunner: async () => true })
+		const token = 'runner-start'
+		const startTokens = createStartTokens({ slow: true, readAsync: async () => token })
+		const h = await two({ spawn: rec.spawn, ensureRunner: async () => true, startTokens })
 		h.enable(ID)
 		// The runner's own state file, as another live process of this person left it.
 		const ppid = process.ppid
@@ -351,13 +353,15 @@ describe('who supervises: the runner for switch-on extensions, the app for the r
 			join(home, 'extensions', ID, 'run', 'state.json'),
 			JSON.stringify({
 				hostPid: ppid,
-				token: startToken(ppid),
+				token,
 				addr: 'x',
 				kind: 'daemon',
 				snapshot: { state: 'collecting', restartsLastHour: 0, since: T0 },
 			}),
 		)
 		await settle()
+		expect(h.view(ID).background?.hostedBy).toBe('none')
+		await startTokens.settled()
 		expect(h.view(ID).background?.hostedBy).toBe('runner')
 		expect(h.view(ID).running).toBe(true)
 		expect(rec.runs().filter((c) => c.spec?.env.NAMZU_EXT_ID === ID)).toHaveLength(0)

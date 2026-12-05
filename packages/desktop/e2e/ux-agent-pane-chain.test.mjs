@@ -30,7 +30,7 @@ import {
 const T = 120000;
 const SHOTS = process.env.NAMZU_E2E_SHOTS;
 const SHOP =
-	'<title>Fixture shop</title><body style="font-family:sans-serif;margin:24px"><h1>Fixture shop</h1><p>A page Namzu is reading.</p><button>Add to basket</button></body>';
+	'<title>Fixture shop</title><body style="font-family:sans-serif;margin:24px"><h1>Fixture shop</h1><p>A page Namzu is reading.</p><button>Add to basket</button><p><a href="/welcome">Visit welcome page</a></p></body>';
 const FORM =
 	'<title>Sign in</title><body style="font-family:sans-serif;margin:24px"><h1>Sign in</h1><form><input name="u" aria-label="User"><input type="password" name="p" aria-label="Password"></form></body>';
 const WELCOME =
@@ -42,6 +42,13 @@ async function site() {
 	const clicks = [];
 	const server = createServer((request, response) => {
 		const path = request.url ?? "/";
+		if (path === "/alert") {
+			response.setHeader("content-type", "text/html");
+			response.end(`<title>Order alert</title>
+				<button onclick="fetch('/click/alert'); alert('Order ready')">Open alert</button>
+				<p>Waiting</p>`);
+			return;
+		}
 		if (path === "/reorder") {
 			response.setHeader("content-type", "text/html");
 			response.end(`<title>Changing list</title>
@@ -373,11 +380,11 @@ const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH
 	: {};
 
 chain(
-	"the agent reads a page in a tab of the Browser pane, the whole way from the model's call to the model's result",
+	"the agent reads a page in a tab of the Browser pane, then reads the new document after Hand back",
 	(fixture) => ({
 		rules: [
 			{
-				match: /read the shop/i,
+				match: /^read the shop page$/i,
 				steps: [
 					SEARCH,
 					{
@@ -386,6 +393,14 @@ chain(
 					},
 					{ tool: "browser", args: { action: "snapshot" } },
 					{ text: "I read the shop page in the pane.", hold: "finish" },
+				],
+			},
+			{
+				match: /^read the current page$/i,
+				steps: [
+					SEARCH,
+					{ tool: "browser", args: { action: "snapshot" } },
+					{ text: "I checked the current page." },
 				],
 			},
 		],
@@ -437,10 +452,44 @@ chain(
 		);
 
 		await pictures(w, "chain-working");
+		const bar = w.page.getByTestId("agent-tab-bar");
+		await bar.getByRole("button", { name: "Take over" }).click();
+		await expect(bar).toHaveAttribute("data-control", "person");
+		await settled(w);
+		// Send mouse input to the visible native guest. A DOM click would skip native input handling.
+		await w.app.evaluate(async ({ BrowserWindow }, url) => {
+			const view = BrowserWindow.getAllWindows()[0].contentView.children.find(
+				(child) => child.webContents?.getURL() === url,
+			);
+			if (!view?.getVisible()) throw new Error("The Browser page is hidden");
+			const guest = view.webContents;
+			const point = await guest.executeJavaScript(`(() => {
+				const box = document.querySelector('a[href="/welcome"]').getBoundingClientRect();
+				return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+			})()`);
+			for (const type of ["mouseDown", "mouseUp"]) {
+				guest.sendInputEvent({ type, ...point, button: "left", clickCount: 1 });
+			}
+		}, `${fixture.base}/`);
+		const browser = w.page.locator("[data-browser-pane]");
+		const address = browser.getByRole("textbox", { name: "Address" });
+		await expect(address).toHaveValue(`${fixture.base}/welcome`);
+		await expect(w.page.locator(".pane-tabs")).toContainText("Welcome back");
+		await bar.getByRole("button", { name: "Hand back" }).click();
+		await expect(bar).toHaveAttribute("data-control", "agent");
 		w.model.release("finish");
 		await expect(
 			w.page.getByText("I read the shop page in the pane.").first(),
 		).toBeVisible({ timeout: T });
+		const before = w.model.requests.length;
+		await send(w, "read the current page");
+		await expect(w.page.getByText("I checked the current page.", { exact: true })).toBeVisible({
+			timeout: T,
+		});
+		const results = w.model.requests.slice(before).flatMap((request) =>
+			(request.messages ?? []).filter((message) => message.role === "tool"),
+		);
+		assert.match(JSON.stringify(results), /You are signed in to the fixture\./);
 		await shot(w, "chain-done-1280-dark");
 	},
 );
@@ -592,6 +641,36 @@ chain(
 		},
 	);
 }
+
+chain(
+	"the model receives a pane alert in the click result, and the click ran exactly once",
+	(fixture) => ({
+		seed: (world) => allowFixture(world, fixture),
+		rules: [{
+			match: /report the order alert/i,
+			steps: [
+				{ tool: "search_tools", args: { query: "browser navigate snapshot browser_act click dialog" } },
+				{ tool: "browser", args: { action: "navigate", url: `${fixture.base}/alert` } },
+				{ tool: "browser_act", args: { action: "click", text: "Open alert", origin: fixture.base } },
+				{ text: "The order alert reached the model." },
+			],
+		}],
+	}),
+	async (w, fixture) => {
+		// The test's own Playwright connection is a second client of the same page, and Chromium
+		// hands a held dialog to the first client that asks, so answering is covered by the pane
+		// channel test in packages/browser. This listener only stops the harness from dismissing it.
+		w.app.context().on("dialog", () => undefined);
+		await send(w, "report the order alert");
+		await expect(w.page.getByText("The order alert reached the model.").first())
+			.toBeVisible({ timeout: T });
+		assert.match(w.model.requests.map(requestText).join("\n"), /Dialog \(alert\): Order ready/);
+		assert.match(w.model.requests.map(requestText).join("\n"), /Call browser_act dialog/);
+		assert.deepEqual(fixture.clicks, ["/click/alert"]);
+		const tabs = await paneTabs(w, await conversationId(w));
+		assert.equal(tabs.find((tab) => tab.owner === "agent")?.title, "Order alert");
+	},
+);
 
 chain(
 	"with the setting on a window of its own the app offers no pane, and the engine says so on the card",

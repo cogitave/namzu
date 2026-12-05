@@ -29,6 +29,11 @@ describe('provider replies', () => {
 			'OpenAI took too long to answer. Try again.',
 		],
 		[
+			'test-provider — could not reach the provider: stream idle for 300s — aborting so the turn lifecycle can settle it',
+			'timeout',
+			'Test-provider took too long to answer. Try again.',
+		],
+		[
 			'openai (HTTP 404) — the provider rejected the request as invalid: The model gpt-9 does not exist',
 			'model-missing',
 			'OpenAI doesn’t offer that model to your account. Choose another model.',

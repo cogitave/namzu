@@ -80,6 +80,10 @@ export function useDraftSettings(
 		(target: string, value: DraftSettings) => state.save(target, value),
 		[state],
 	)
+	const applyModel = useCallback(
+		(target: string, apply: () => Promise<void>) => state.applyModel(target, apply),
+		[state],
+	)
 	const refresh = useCallback((target: string) => state.reload(target), [state])
 	const retry = useCallback(() => {
 		if (enabled)
@@ -96,6 +100,7 @@ export function useDraftSettings(
 		retry,
 		get,
 		save,
+		applyModel,
 		refresh,
 	}
 }

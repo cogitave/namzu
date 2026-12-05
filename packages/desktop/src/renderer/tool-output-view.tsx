@@ -1,5 +1,6 @@
-import { useId, useState } from 'react'
+import { useContext, useId, useState } from 'react'
 import './tool-output.css'
+import { ActivityActionsContext, searchMatchTarget } from './activity-actions.js'
 import {
 	COLLAPSED_HEAD_LINES,
 	COLLAPSED_TAIL_LINES,
@@ -155,6 +156,30 @@ export function TextBlock({ text }: { text: string }) {
 
 /** What a row opens to when the tool reported typed facts. */
 export function ToolBodyView({ body }: { body: ToolBody }) {
+	const openFile = useContext(ActivityActionsContext)?.onOpenChangedFile
+	if (body.kind === 'matches') {
+		return (
+			<ul className="tool-content" aria-label="Search matches">
+				{body.entries.map(({ path, line, text }, index) => {
+					const target = searchMatchTarget(path, line)
+					const label = target ?? path
+					return (
+						// biome-ignore lint/suspicious/noArrayIndexKey: repeated matches at the same line are positional
+						<li key={index}>
+							{target && openFile ? (
+								<button type="button" onClick={() => openFile(target)}>
+									{label}
+								</button>
+							) : (
+								<span>{label}</span>
+							)}
+							{text && <span> {plainTerminalText(text)}</span>}
+						</li>
+					)
+				})}
+			</ul>
+		)
+	}
 	if (body.kind === 'notice')
 		return (
 			<div className="tool-content">

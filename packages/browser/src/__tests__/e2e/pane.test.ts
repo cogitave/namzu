@@ -55,6 +55,7 @@ describe.skipIf(!E2E)('PlaywrightBrowserHost on a pane channel', { timeout: 60_0
 				snapshot: true,
 			})
 			expect(clicked.snapshot?.page.url).toBe(`${server.allowed}/form.html`)
+			expect(clicked.effect).toMatchObject({ dispatched: true, navigationCommitted: true })
 			// The tab count did not change: the host used the pane's tab, it did not open one.
 			expect((await host.observe({ action: 'tabs', op: 'list' })).tabs).toHaveLength(1)
 			expect((await pane.listTabs()).length).toBe(1)
@@ -250,6 +251,50 @@ describe.skipIf(!E2E)('PlaywrightBrowserHost on a pane channel', { timeout: 60_0
 			})
 			expect(answered.message ?? '').not.toMatch(/dialog is open/)
 		} finally {
+			await host.dispose()
+			await pane.shutdown()
+		}
+	})
+
+	it('reports an alert before it is answered and distinguishes an in-flight fetch', async () => {
+		const pane = await startChromiumPane({ initialTabs: 1 })
+		const host = hostOn(pane)
+		try {
+			await host.observe({ action: 'navigate', url: `${server.allowed}/action-state.html` })
+			const text = (await host.observe({ action: 'snapshot' })).snapshot?.text ?? ''
+			const started = performance.now()
+			const clicked = await host.act({
+				action: 'click',
+				ref: refOf(text, /button "Open alert"/),
+				origin: server.allowed,
+			})
+			process.stdout.write(
+				`Pane alert structured result took ${Math.round(performance.now() - started)} ms\n`,
+			)
+			expect(clicked.dialog).toEqual({ type: 'alert', message: 'Order ready' })
+			expect(clicked.effect).toMatchObject({ dispatched: true, dialogPending: true })
+			expect(clicked.effect?.settle).toBeUndefined()
+			const answered = await host.act({
+				action: 'dialog',
+				accept: true,
+				origin: server.allowed,
+				snapshot: true,
+			})
+			expect(answered.snapshot?.text).toContain('Alert answered')
+			const fetching = await host.act({
+				action: 'click',
+				ref: refOf(answered.snapshot?.text ?? '', /button "Start fetch"/),
+				origin: server.allowed,
+			})
+			expect(fetching.dialog).toBeUndefined()
+			expect(fetching.effect).toMatchObject({ dispatched: true, settle: { quiet: false } })
+			server.releaseActionFetch()
+			await host.observe({ action: 'wait_for', text: 'Fetch finished' })
+			expect((await host.observe({ action: 'snapshot' })).snapshot?.text).toContain(
+				'Fetch finished',
+			)
+		} finally {
+			server.releaseActionFetch()
 			await host.dispose()
 			await pane.shutdown()
 		}

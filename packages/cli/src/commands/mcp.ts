@@ -447,18 +447,11 @@ export const mcpCommand: CommandDef = {
 				// `mcp` uses a recovery context so list/add/remove can repair a
 				// broken config. Login and logout need the effective server entry,
 				// including a project/profile override, so load it only here.
-				const configured = loadConfig(commandConfigOptions(ctx)).mcpServers?.[action.name]
-				// A plugin's remote server signs in through the same store, under the name `namzu mcp servers` shows.
-				const fromPlugin =
-					configured === undefined
-						? (
-								await readFolderRemoteServers({
-									cwd: process.cwd(),
-									plugins: loadConfig(commandConfigOptions(ctx)).plugins,
-								})
-							).servers.find((server) => server.runtimeName === action.name)
-						: undefined
-				const spec = configured ?? fromPlugin?.spec
+				const { spec, fromPlugin } = await resolveMcpActionServer(
+					action.name,
+					process.cwd(),
+					commandConfigOptions(ctx),
+				)
 				// A plugin's server is contacted only after the person approved it as it reads now.
 				if (
 					fromPlugin &&
@@ -487,19 +480,9 @@ export const mcpCommand: CommandDef = {
 					})
 					return EXIT_OK
 				}
-				const resolved = transportFor(spec, process.cwd())
-				if (typeof resolved === 'string' || resolved.type !== 'streamable-http') {
-					ctx.formatter.error({
-						message: `MCP server "${oneLine(action.name)}" cannot start OAuth: ${typeof resolved === 'string' ? oneLine(resolved) : 'it is not an HTTP server'}.`,
-					})
-					return EXIT_BAD_CONFIG
-				}
-				if (
-					Object.keys(resolved.headers ?? {}).some((key) => key.toLowerCase() === 'authorization')
-				) {
-					ctx.formatter.error({
-						message: `MCP server "${oneLine(action.name)}" already has an Authorization header. Remove that header before OAuth sign-in.`,
-					})
+				const resolved = mcpLoginTransport(action.name, spec, process.cwd())
+				if (typeof resolved === 'string') {
+					ctx.formatter.error({ message: resolved })
 					return EXIT_BAD_CONFIG
 				}
 				await loginMcpServer({
@@ -645,6 +628,38 @@ function changeProjectFile(
 	}
 }
 
+/** Resolve the same effective entry for terminal and Desktop actions. */
+export async function resolveMcpActionServer(
+	name: string,
+	cwd: string,
+	options?: Parameters<typeof loadConfig>[0],
+) {
+	const config = loadConfig({ ...options, cwd })
+	const configured = Object.hasOwn(config.mcpServers ?? {}, name)
+		? config.mcpServers?.[name]
+		: undefined
+	const fromPlugin =
+		configured === undefined
+			? (await readFolderRemoteServers({ cwd, plugins: config.plugins })).servers.find(
+					(server) => server.runtimeName === name,
+				)
+			: undefined
+	return { spec: configured ?? fromPlugin?.spec, fromPlugin }
+}
+
+export function mcpLoginTransport(name: string, spec: McpServerSpec, cwd: string) {
+	const resolved = transportFor(spec, cwd)
+	if (typeof resolved === 'string' || resolved.type !== 'streamable-http')
+		return `MCP server "${oneLine(name)}" cannot start OAuth: ${typeof resolved === 'string' ? oneLine(resolved) : 'it is not an HTTP server'}.`
+	if (Object.keys(resolved.headers ?? {}).some((key) => key.toLowerCase() === 'authorization'))
+		return `MCP server "${oneLine(name)}" already has an Authorization header. Remove that header before OAuth sign-in.`
+	return resolved
+}
+
+export function mcpApprovalReason(source: string, name: string): string {
+	return `defined in ${source} and waiting for your approval. In your own terminal, run \`namzu mcp approve ${shellWord(oneLine(name))}\``
+}
+
 /** Probe only the named effective server; a test must not start its siblings. */
 async function testMcpServer(
 	name: string,
@@ -734,7 +749,7 @@ async function testMcpServer(
 			'invalid',
 			[],
 			waiting
-				? `defined in ${waiting} and waiting for your approval. In your own terminal, run \`namzu mcp approve ${shellWord(oneLine(name))}\``
+				? mcpApprovalReason(waiting, name)
 				: hidden
 					? "user server is hidden by the project's .mcp.json"
 					: 'no server with this name in effective MCP configuration',
@@ -750,13 +765,31 @@ async function testMcpServer(
 	const hasUrl = typeof spec.url === 'string' && spec.url.trim().length > 0
 	const transport =
 		hasCommand && hasUrl ? 'invalid' : hasCommand ? 'stdio' : hasUrl ? 'http' : 'invalid'
+	const { reason, toolNames, warning, resourceHelperCount } = await probeMcpServer(
+		name,
+		spec,
+		trust.cwd,
+	)
+	report(
+		reason ? 'unavailable' : 'connected',
+		transport,
+		toolNames,
+		reason,
+		warning,
+		resourceHelperCount,
+	)
+	return reason ? EXIT_FAIL : EXIT_OK
+}
+
+/** Connect, discover and close only the requested server. */
+export async function probeMcpServer(name: string, spec: McpServerSpec, cwd: string) {
 	let toolNames: string[] = []
 	let resourceHelperCount = 0
 	let reason: string | undefined
 	let warning: string | undefined
 	let connection: Awaited<ReturnType<typeof connectMcpServers>> | undefined
 	try {
-		connection = await connectMcpServers({ [name]: spec }, { cwd: trust.cwd })
+		connection = await connectMcpServers({ [name]: spec }, { cwd })
 		const current = connection.current()
 		const failed = current.failed.find((server) => server.name === name)
 		if (failed) {
@@ -787,15 +820,7 @@ async function testMcpServer(
 			reason = 'MCP connection shutdown failed; inspect the server process'
 		}
 	}
-	report(
-		reason ? 'unavailable' : 'connected',
-		transport,
-		toolNames,
-		reason,
-		warning,
-		resourceHelperCount,
-	)
-	return reason ? EXIT_FAIL : EXIT_OK
+	return { reason, toolNames, warning, resourceHelperCount }
 }
 
 /** Never print a transport's raw error: it can contain URLs, credentials or server stderr. */
@@ -824,6 +849,7 @@ export function safeTestReason(reason: string, spec: McpServerSpec): string {
 		'readOnlyHintTrusted',
 		'instructions',
 		'alwaysLoad',
+		'tasks',
 	]) {
 		if (reason.startsWith(`${field} `)) return `invalid ${field} setting`
 	}

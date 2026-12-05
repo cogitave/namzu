@@ -18,6 +18,13 @@ bounded diff and terminal views. Older event producers without a presentation
 keep the text-based presenter fallback. Clients do not infer changes from tool
 arguments or names.
 
+A completed `tool_call` update may include `attachments` containing up to four
+image descriptors. Each carries the tool result block's zero-based `index`,
+`mediaType`, and decoded byte `size`. Only PNG, JPEG, WebP and GIF images up to
+2 MiB each are eligible. The engine sends image bytes only when an authorized
+host reads a descriptor. The computer screen preview continues to use its own
+notification. Search and file list completions can carry a bounded `facts.sample`.
+
 Tool progress uses the existing `tool_call` update with optional `progress`
 (`message` and an optional completion fraction). A client preserves the prior
 presentation while updating progress. `turn_ended` may carry the actual `error`
@@ -221,6 +228,12 @@ session's actual provider menu, including its configured fallbacks, and applies
 the captured review mode to that message's turn. These options do not rewrite
 saved global preferences or change a currently running turn.
 
+The CLI's `namzu/providers/settings` response includes `speedTiers` for the
+requested model, each with `tier` and a human-readable `cost`. An empty list
+means the host cannot confirm any accelerated tier. Clients can pass a tier
+from that list in `options.speed` (`fast` or `ultrafast`). Omitting it uses
+standard speed. The CLI checks support again before sending the prompt.
+
 Of the review modes, `bypass` and `classify` are accepted in prompt options only when the host lists them in `AcpServerOptions.promptPermissionModes`, advertised at initialization as `promptPermissionModes`. Without that, a prompt that asks for either fails with `INVALID_PARAMS` (`This agent does not accept the "bypass" permission mode in prompt settings.`) before a turn starts. The empty list is advertised as `[]` (the host closes both), which a client tells apart from an older host that sends no list. The CLI declares only the modes its configuration leaves open (`permissions.disableAutoMode` drops `classify`, `permissions.disableBypassMode` or the root guard drops `bypass`) and then applies `permissions.disableBypassMode`, the root guard and the auto-mode model check to the turn. The list is read from the configuration of the folder the host was started in (Desktop starts one host per project, in the project's folder, so each project advertises its own); a session opened in a different folder is still checked against that folder's configuration when a turn starts.
 
 `AcpSessionPromptParams.pasted` optionally lists the stretches of `prompt` the person pasted, as `{ start, end }` in UTF-16 units. The host opts in with `supportsPromptPasted: true`, advertised as `promptPasted: true`. A list that is not in order, overlaps, is empty, reaches past the prompt or holds more than 64 entries fails with `INVALID_PARAMS`, and a host that did not opt in refuses the field. The gateway sets those stretches apart in the model request ([Pasted text](pasted-text.md)); a prompt that arrives as plain text, with no ranges, stays as it is. The CLI opts in.
@@ -290,6 +303,7 @@ input and returns the normal prompt result.
 | `namzu/sessions/retry-status` | `{sessionId}` returns `{retry?: {turnId, checkpointId, original?: {provider, model}}, notice?: string, closable?: true, unknownUsage?: number}`. Truly idle conversations return `{}`; an active turn without a safe Retry has a notice. A turn that was never paused or resumed and has no live writer lease, or whose lease is held by a process on this machine that no longer exists (its host is gone) is closed first, so it is never reported as a turn to wait for. `original` is the provider and model that stopped; a retry runs on the model the conversation has selected now. `closable` says the turn stopped on a provider failure and waits for no decision, so `namzu/sessions/abandon-paused` may close it before a new message. That method withdraws the closed turn's messages from the history the next turn carries, because its client puts the person's message back in its message box; a client that goes on with a different message sends `withdrawMessages: false` to keep them. |
 | `namzu/sessions/retry` | `{sessionId, turnId, checkpointId, options?}` returns `AcpSessionPromptResult` while streaming existing `session/update` notifications. Extra prompt/attachment fields are refused. |
 | `namzu/sessions/retry-last-turn` | `{sessionId, options?}` starts a fresh turn using the last failed turn’s saved input and returns `AcpSessionPromptResult`. The user message and attachments come from the owned session journal and are kept once in the transcript. Desktop history marks the new turn with `repeated: true` and anchors it to the original user message ID. |
+| `namzu/tools/image` | Reads a retained tool image for an owned conversation in a trusted folder. See [Desktop host methods](../cli/desktop.md). |
 | `namzu/tools/output` | Paged retained shell output for an owned conversation in a trusted folder. See [Desktop host methods](../cli/desktop.md). |
 | `namzu/turns/undo-status`, `namzu/turns/undo-preview`, `namzu/turns/undo` | Per-reply file undo; see [Turn undo](../cli/turn-undo.md#acp-methods). |
 

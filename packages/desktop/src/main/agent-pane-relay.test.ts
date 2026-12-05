@@ -121,6 +121,7 @@ function setup(workFolders: Record<string, string> = { a: '/work/a', b: '/work/b
 				debugger: page.dbg,
 				getURL: () => page.loaded.at(-1) ?? '',
 				on: () => undefined,
+				once: () => undefined,
 				setWindowOpenHandler: (handler: FakePage['openHandler']) => {
 					page.openHandler = handler
 				},
@@ -757,6 +758,41 @@ describe('the relay', () => {
 		expect(pane.relay.takeOver('b', tabId)).toBe(false)
 	})
 
+	it('suspends the driver’s request interception during take-over and restores it at hand-back', async () => {
+		const pane = setup()
+		const { tabId } = await pane.relay.open({ conversationId: 'a' })
+		const dbg = (pane.pages[0] as FakePage).dbg
+		dbg.message('Target.attachedToTarget', { sessionId: 'frame' })
+		const params = { patterns: [{ urlPattern: '*' }] }
+		await pane.relay.cdp({ conversationId: 'a', tabId, method: 'Fetch.enable', params })
+		await pane.relay.cdp({
+			conversationId: 'a',
+			tabId,
+			sessionId: 'frame',
+			method: 'Fetch.enable',
+			params,
+		})
+		await pane.relay.cdp({
+			conversationId: 'a',
+			tabId,
+			method: 'Input.setIgnoreInputEvents',
+			params: { ignore: true },
+		})
+
+		dbg.calls.length = 0
+		expect(pane.relay.takeOver('a', tabId)).toBe(true)
+		expect(dbg.calls).toEqual([
+			{ method: 'Fetch.disable', params: {} },
+			{ method: 'Fetch.disable', params: {}, sessionId: 'frame' },
+			{ method: 'Input.setIgnoreInputEvents', params: { ignore: false } },
+		])
+
+		dbg.message('Target.detachedFromTarget', { sessionId: 'frame' })
+		dbg.calls.length = 0
+		expect(pane.relay.handBack('a', tabId)).toBe(true)
+		expect(dbg.calls).toEqual([{ method: 'Fetch.enable', params }])
+	})
+
 	it('reports a detach and then refuses calls until the tab is opened again', async () => {
 		const pane = setup()
 		const { tabId } = await pane.relay.open({ conversationId: 'a' })
@@ -804,7 +840,7 @@ describe('the relay', () => {
 		expect(pane.events[2]).toMatchObject({ sessionId: 'CHILD' })
 	})
 
-	it('tells the engine nothing but where the page is while the person holds the tab, and never what a form sent', async () => {
+	it('forwards document lifecycle events during take-over while withholding page contents and form data', async () => {
 		const pane = setup()
 		const { tabId } = await pane.relay.open({ conversationId: 'a' })
 		const dbg = (pane.pages[0] as FakePage).dbg
@@ -828,33 +864,103 @@ describe('the relay', () => {
 		expect(pane.events[0]).toMatchObject({
 			params: { request: { url: 'http://x/post', hasPostData: true } },
 		})
-		pane.events.length = 0
+		dbg.message('Target.attachedToTarget', { sessionId: 'S' })
 		pane.relay.takeOver('a', tabId)
 		pane.events.length = 0
 		dbg.message('Network.requestWillBeSent', form)
+		dbg.message('Fetch.requestPaused', form)
 		dbg.message('Runtime.consoleAPICalled', {
 			type: 'log',
 			args: [{ value: 'hunter2PASS' }],
 		})
 		dbg.message('Input.dragIntercepted', {})
 		dbg.message('Page.screencastFrame', { data: 'FRAME', sessionId: 1 })
-		dbg.message('Page.frameNavigated', { frame: { id: 'F' } })
-		dbg.message('Page.loadEventFired', { timestamp: 1 })
-		dbg.message('Target.attachedToTarget', {
-			sessionId: 'S',
-			targetInfo: {},
-			waitingForDebugger: false,
-		})
-		expect(pane.events.map((event) => (event.kind === 'cdp' ? event.method : event.kind))).toEqual([
-			'Page.frameNavigated',
-			'Page.loadEventFired',
-			'Target.attachedToTarget',
+		dbg.message('Runtime.executionContextDestroyed', { executionContextId: 1 })
+		dbg.message('Runtime.executionContextsCleared', {})
+		dbg.message('Page.frameAttached', { frameId: 'F', parentFrameId: 'main' })
+		dbg.message('Page.frameNavigated', { frame: { id: 'F' } }, 'S')
+		dbg.message('Runtime.executionContextCreated', { context: { id: 2 } }, 'S')
+		dbg.message('Page.loadEventFired', { timestamp: 1 }, 'S')
+		dbg.message('Page.frameDetached', { frameId: 'F', reason: 'remove' })
+		dbg.message('Target.detachedFromTarget', { sessionId: 'S' })
+		expect(pane.events).toMatchObject([
+			{ method: 'Runtime.executionContextDestroyed', params: { executionContextId: 1 } },
+			{ method: 'Runtime.executionContextsCleared' },
+			{ method: 'Page.frameAttached' },
+			{ method: 'Page.frameNavigated', sessionId: 'S' },
+			{ method: 'Runtime.executionContextCreated', sessionId: 'S', params: { context: { id: 2 } } },
+			{ method: 'Page.loadEventFired', sessionId: 'S' },
+			{ method: 'Page.frameDetached' },
+			{ method: 'Target.detachedFromTarget' },
 		])
 		expect(JSON.stringify(pane.events)).not.toMatch(/hunter2|FRAME/)
 		pane.relay.handBack('a', tabId)
 		pane.events.length = 0
 		dbg.message('Runtime.consoleAPICalled', { type: 'log' })
 		expect(pane.events).toHaveLength(1)
+	})
+
+	it('resumes new child sessions for the person and announces surviving sessions after hand-back', async () => {
+		const pane = setup()
+		const { tabId } = await pane.relay.open({ conversationId: 'a' })
+		const dbg = (pane.pages[0] as FakePage).dbg
+		dbg.message('Target.attachedToTarget', { sessionId: 'parent' })
+		pane.relay.takeOver('a', tabId)
+		pane.events.length = 0
+		dbg.calls.length = 0
+		dbg.message('Target.attachedToTarget', { sessionId: 'removed', waitingForDebugger: true })
+		dbg.message('Target.detachedFromTarget', { sessionId: 'removed' })
+		dbg.message(
+			'Target.attachedToTarget',
+			{ sessionId: 'frame', waitingForDebugger: true },
+			'parent',
+		)
+		expect(pane.events).toEqual([])
+		await expect(
+			pane.relay.cdp({
+				conversationId: 'a',
+				tabId,
+				sessionId: 'frame',
+				method: 'Runtime.enable',
+			}),
+		).rejects.toMatchObject({ code: 'human-in-control' })
+		expect(dbg.calls).toEqual([
+			{ method: 'Runtime.runIfWaitingForDebugger', params: {}, sessionId: 'removed' },
+			{ method: 'Runtime.runIfWaitingForDebugger', params: {}, sessionId: 'frame' },
+		])
+		pane.relay.handBack('a', tabId)
+		expect(pane.events).toMatchObject([
+			{ kind: 'state', state: 'agent' },
+			{
+				kind: 'cdp',
+				method: 'Target.attachedToTarget',
+				params: { sessionId: 'frame', waitingForDebugger: false },
+				sessionId: 'parent',
+			},
+		])
+		await pane.relay.cdp({
+			conversationId: 'a',
+			tabId,
+			sessionId: 'frame',
+			method: 'Runtime.enable',
+		})
+	})
+
+	it('keeps a popup opened during take-over under the person’s control', async () => {
+		const pane = setup()
+		const { tabId } = await pane.relay.open({ conversationId: 'a' })
+		pane.relay.takeOver('a', tabId)
+		const opener = pane.pages[0] as FakePage
+		expect(opener.openHandler?.({ url: 'http://127.0.0.1:9/popup' })).toMatchObject({
+			action: 'allow',
+		})
+		expect(pane.host.handle('a', { kind: 'state' }).tabs.map((tab) => tab.owner)).toEqual([
+			'agent',
+			'person',
+		])
+		expect(pane.pages[1]?.partition).toBe(opener.partition)
+		expect(pane.host.agentTabs('a')).toHaveLength(1)
+		expect(pane.events.some((event) => event.kind === 'tab-added')).toBe(false)
 	})
 
 	it('ends a call in flight, a running script and the agent’s own page scripts when the person takes over', async () => {
@@ -870,6 +976,22 @@ describe('the relay', () => {
 			method: 'Page.addScriptToEvaluateOnNewDocument',
 			params: { source: 'setInterval(()=>0,10)' },
 		})
+		dbg.message('Target.attachedToTarget', { sessionId: 'frame' })
+		dbg.answers.set('Page.addScriptToEvaluateOnNewDocument', () => ({ identifier: 'S2' }))
+		await pane.relay.cdp({
+			conversationId: 'a',
+			tabId,
+			sessionId: 'frame',
+			method: 'Page.addScriptToEvaluateOnNewDocument',
+			params: { source: 'setInterval(()=>0,10)' },
+		})
+		dbg.answers.set('Page.addScriptToEvaluateOnNewDocument', () => ({ identifier: 'world' }))
+		await pane.relay.cdp({
+			conversationId: 'a',
+			tabId,
+			method: 'Page.addScriptToEvaluateOnNewDocument',
+			params: { source: '', worldName: 'utility' },
+		})
 		dbg.answers.set('Runtime.evaluate', () => new Promise(() => undefined))
 		const waiting = pane.relay
 			.cdp({
@@ -884,10 +1006,16 @@ describe('the relay', () => {
 		expect(await waiting).toMatchObject({ code: 'human-in-control' })
 		const sent = dbg.calls.map((call) => call.method)
 		expect(sent).toContain('Runtime.terminateExecution')
-		expect(dbg.calls).toContainEqual({
-			method: 'Page.removeScriptToEvaluateOnNewDocument',
-			params: { identifier: 'S1' },
-		})
+		expect(
+			dbg.calls.filter((call) => call.method === 'Page.removeScriptToEvaluateOnNewDocument'),
+		).toEqual([
+			{ method: 'Page.removeScriptToEvaluateOnNewDocument', params: { identifier: 'S1' } },
+			{
+				method: 'Page.removeScriptToEvaluateOnNewDocument',
+				params: { identifier: 'S2' },
+				sessionId: 'frame',
+			},
+		])
 	})
 
 	it('refuses an oversize request, shrinks an oversize screenshot and refuses any other oversize answer', async () => {

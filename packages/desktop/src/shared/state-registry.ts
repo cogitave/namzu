@@ -44,6 +44,11 @@ const after = (prefix: string) => (key: string) => key.slice(prefix.length) || u
 
 const KIB = 1024
 
+const BROWSER_TABS_PREFIX = 'browser.tabs.'
+
+export const browserTabsKey = (conversationId: string): string =>
+	`${BROWSER_TABS_PREFIX}${conversationId}`
+
 export const STATE_KEYS: readonly StateKeyDef[] = [
 	{
 		id: 'ui.sidebar.collapsed',
@@ -154,6 +159,15 @@ export const STATE_KEYS: readonly StateKeyDef[] = [
 		maxEntries: 500,
 		restore: 'soft',
 		ownerOf: after('namzu.changes.position.'),
+	},
+	{
+		id: 'browser.tabs',
+		scope: 'conversation',
+		match: { prefix: BROWSER_TABS_PREFIX },
+		maxBytes: 128 * KIB,
+		maxEntries: 500,
+		restore: 'always',
+		ownerOf: after(BROWSER_TABS_PREFIX),
 	},
 	{
 		id: 'conv.presentation',

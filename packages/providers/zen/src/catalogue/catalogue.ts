@@ -30,7 +30,7 @@ import {
 	isDirectAnonymousZenId,
 	isDisplayableName,
 	parsePage,
-	parseServed,
+	parseServedModels,
 	pinnedProtocolForGo,
 } from './derive.js'
 
@@ -126,8 +126,9 @@ export function buildZenCatalogue(
 	const stale: string[] = []
 	const orphanPrices: string[] = []
 	for (const { service, page, provider } of ZEN_SERVICES) {
-		const parsed = parsePage(sources.docs[service], { page, service })
-		const served = parseServed(service, sources.served[service])
+		const servedModels = parseServedModels(service, sources.served[service])
+		const parsed = parsePage(sources.docs[service], { page, service }, servedModels)
+		const served = new Set(servedModels.keys())
 		const entry =
 			modelsDev !== null && typeof modelsDev === 'object'
 				? (modelsDev as Record<string, unknown>)[provider]

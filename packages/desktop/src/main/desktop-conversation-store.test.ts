@@ -188,6 +188,16 @@ describe('durable desktop conversation schema', () => {
 		expect(parsed?.conversations[0]?.draftSettings?.choice?.model).toBe('model')
 		expect(parsed?.attachments[0]?.view.name).toBe('notes.txt')
 	})
+	it('loads older drafts and round-trips a pending model and speed', () => {
+		const original = snapshot()
+		expect(parseDesktopConversationSnapshot(original)).toEqual(original)
+		const draft = original.conversations[0]!.draftSettings!
+		draft.modelPending = true
+		draft.options = { ...draft.options, speed: 'ultrafast' }
+		expect(parseDesktopConversationSnapshot(original)).toEqual(original)
+		draft.options.speed = 'invalid' as never
+		expect(parseDesktopConversationSnapshot(original)).toBeNull()
+	})
 	it('keeps the default-model preset and refuses any other value', () => {
 		const original = snapshot()
 		original.conversations[0]!.draftSettings!.choice = {
@@ -559,4 +569,42 @@ it('reads unknown archived drafts as empty while preserving active drafts and at
 	if (!recovered) throw new Error('Expected the active drafts to load.')
 	store.write(recovered)
 	expect(new DesktopConversationStore(root).read()).toEqual(active)
+})
+
+it('remembers the Recents filter with folds and tolerates unknown filters', () => {
+	const dir = directory()
+	const store = new DesktopConversationStore(dir)
+	store.write({ ...snapshot(), collapsedSections: ['projects'], sidebarFilter: 'needs-you' })
+	expect(new DesktopConversationStore(dir).read()).toMatchObject({
+		collapsedSections: ['projects'],
+		sidebarFilter: 'needs-you',
+	})
+	const file = join(dir, 'desktop-conversations.json')
+	const saved = JSON.parse(readFileSync(file, 'utf8'))
+	writeFileSync(file, JSON.stringify({ ...saved, sidebarFilter: 'unknown' }))
+	const reopened = new DesktopConversationStore(dir).read()
+	expect(reopened?.sidebarFilter).toBeUndefined()
+	expect(reopened?.collapsedSections).toEqual(['projects'])
+	expect(reopened?.conversations).toEqual(snapshot().conversations)
+})
+
+it('persists local titles and skips malformed titles without losing the rest of the snapshot', () => {
+	const root = directory()
+	const store = new DesktopConversationStore(root)
+	const active = snapshot()
+	const conversationTitles = { [active.conversations[0]!.view.id]: 'Local title' }
+	store.write({ ...active, conversationTitles })
+	const path = join(root, 'desktop-conversations.json')
+	const metadata = JSON.parse(readFileSync(path, 'utf8'))
+	expect(metadata.version).toBe(3)
+	writeFileSync(
+		path,
+		JSON.stringify({
+			...metadata,
+			conversationTitles: { ...conversationTitles, invalid: false, oversized: 'x'.repeat(201) },
+		}),
+	)
+	expect(store.read()).toEqual({ ...active, conversationTitles })
+	writeFileSync(path, JSON.stringify({ ...metadata, conversationTitles: ['future format'] }))
+	expect(store.read()).toEqual(active)
 })

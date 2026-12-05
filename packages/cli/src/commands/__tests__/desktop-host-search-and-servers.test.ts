@@ -200,7 +200,8 @@ it('shows a server that connected or failed in a conversation of this project', 
 	const owner = runtime()
 	vi.spyOn(owner, 'mcpStatus').mockReturnValue({
 		connected: ['notes'],
-		failed: [{ name: 'broken', reason: 'The server did not answer.' }],
+		// A transport's raw error can carry a URL or a credential; the list shows a safe summary of it.
+		failed: [{ name: 'broken', reason: 'connect ECONNREFUSED 127.0.0.1:1 token=raw-secret' }],
 	})
 	const host = createDesktopHostExtensions(owner, cwd)
 	host['namzu/project/trust']({ confirmed: true, cwd })
@@ -213,9 +214,10 @@ it('shows a server that connected or failed in a conversation of this project', 
 			expect.objectContaining({
 				name: 'broken',
 				state: 'failed',
-				reason: 'The server did not answer.',
+				reason: 'connection refused by the server',
 			}),
 		])
+		expect(JSON.stringify(servers)).not.toContain('raw-secret')
 	} finally {
 		await owner.close()
 	}
@@ -255,7 +257,7 @@ it('does not show a failure from before the server’s settings changed', async 
 		failed: [
 			{
 				name: 'broken',
-				reason: 'The server did not answer.',
+				reason: 'connection refused by the server',
 				config: JSON.stringify({ command: 'broken-server' }),
 			},
 		],

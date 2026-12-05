@@ -33,6 +33,10 @@ token usage from the finish frame or from a separate frame with
 `choices: []` before the stream ends. A usage-only frame does not replace the
 finish reason required to complete the stream.
 
+The routing driver (`@namzu/openrouter`) also reads token usage from a choice
+frame or a separate frame with empty or omitted `choices`, including on custom
+endpoints configured through `baseUrl`. The stream still requires a finish reason.
+
 Both dialects of the generic HTTP driver and the routing driver accept SSE
 events with LF, CRLF, or CR line endings. A blank line ends an event. The
 drivers ignore comments and metadata fields, accept a space immediately after

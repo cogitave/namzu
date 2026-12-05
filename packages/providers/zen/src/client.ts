@@ -5,6 +5,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import {
 	APICallError,
+	JSONParseError,
 	type LanguageModelV3,
 	type LanguageModelV3Content,
 	type LanguageModelV3Prompt,
@@ -778,6 +779,12 @@ export class ZenProvider implements LLMProvider {
 		} catch (error) {
 			if (params.signal?.aborted) throw params.signal.reason
 			if (isProviderRequestError(error)) throw error
+			if (isStreamJSONParseError(error))
+				throw new ProviderRequestError({
+					providerId: this.id,
+					kind: 'server',
+					detail: `model "${model}": the provider stream returned malformed JSON`,
+				})
 			throw this.failure(error, model)
 		} finally {
 			controller.abort()
@@ -969,6 +976,27 @@ export class ZenProvider implements LLMProvider {
 export class ZenGoProvider extends ZenProvider {
 	constructor(config: ZenGoConfig) {
 		super(config, 'go')
+	}
+}
+
+function isStreamJSONParseError(error: unknown): boolean {
+	if (JSONParseError.isInstance(error)) return true
+	// The Messages adapter serializes a parser error in the first SSE frame
+	// into an API call error. Inspect its marker without exposing the body.
+	if (!APICallError.isInstance(error) || error.statusCode !== 500 || !error.responseBody)
+		return false
+	const mediaType = error.responseHeaders?.['content-type']?.split(';')[0]?.trim().toLowerCase()
+	if (mediaType !== 'text/event-stream') return false
+	try {
+		const body: unknown = JSON.parse(error.responseBody)
+		return (
+			typeof body === 'object' &&
+			body !== null &&
+			'name' in body &&
+			body.name === 'AI_JSONParseError'
+		)
+	} catch {
+		return false
 	}
 }
 

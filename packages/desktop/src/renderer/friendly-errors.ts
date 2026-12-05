@@ -307,7 +307,11 @@ export function describeFailure(raw: string, providerLabel?: string): FriendlyFa
 		const status = matched[2] ? Number(matched[2]) : undefined
 		const body = matched[4] ?? ''
 		if (sentence.includes('could not reach')) {
-			if (status === 408 || /time[ds]? ?out/i.test(body))
+			if (
+				status === 408 ||
+				/time[ds]? ?out/i.test(body) ||
+				/^stream idle for \d+(?:ms|s)\b/.test(body)
+			)
 				return withDetails(
 					{
 						kind: 'timeout',

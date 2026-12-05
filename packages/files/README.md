@@ -41,9 +41,27 @@ No peer dependency on the kernel — the contracts stand alone.
 
 ## Usage
 
+The root export defines `BlobStore` for bytes and `FileRegistry` for file metadata
+and scope links. A blob store supports `put`, `get`, `head`, and `delete`. Use
+`isSafeRelativePath` to check relative paths supplied by a caller.
+
 ```ts
-import { isSafeRelativePath } from '@namzu/files'
+import { InMemoryBlobStore } from '@namzu/files/inmem'
+import { LocalFsBlobStore } from '@namzu/files/local'
+
+const temporary = new InMemoryBlobStore()
+const onDisk = new LocalFsBlobStore({ root: '/var/lib/namzu/files' })
 ```
+
+- `@namzu/files/inmem` keeps blobs in process memory for tests or temporary sessions.
+- `@namzu/files/local` stores blobs under the supplied filesystem root.
+- `@namzu/files/azure-blob` exports `AzureBlobStore`, configured with a
+  `connectionString` and optional `container` and `keyPrefix`.
+- `@namzu/files/http` exports `createFilesRouter({ registry, blobStore, authz })`.
+  Mount its Fetch-compatible `handlers` in your server and supply resolved route
+  parameters. The host's `authz` callback checks access to the requested scope.
+  Handlers list project or thread files, serve content, and read project storage
+  metadata.
 
 ### Download by path
 
@@ -55,6 +73,12 @@ configuration order, it tries the root's final directory plus the relative
 path, then the relative path alone. For example,
 `/mnt/user-data/outputs/report.txt` can serve a blob stored as
 `outputs/report.txt` or `report.txt`.
+
+If those lookups miss, the router accepts a storage key ending in a slash
+followed by one of the relative forms. Both `/outputs/report.txt` and
+`/mnt/user-data/outputs/report.txt` can resolve to
+`tenant-1/outputs/report.txt`. If multiple eligible records match by
+suffix, the router returns `404 not_found`.
 
 ## Documentation
 

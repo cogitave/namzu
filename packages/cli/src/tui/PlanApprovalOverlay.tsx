@@ -30,7 +30,8 @@ import { approvalIsDeliberate } from './consent-timing.js'
 import { isSessionPlanPath } from './display-path.js'
 import { markdownRows } from './fullscreen/markdown-rows.js'
 import { boxedHintWidth, fitHints } from './key-hints.js'
-import { terminalDisplayText } from './terminal-display.js'
+import { displayWidth } from './markdown-wrap.js'
+import { scriptText, terminalDisplayText } from './terminal-display.js'
 import { theme } from './theme.js'
 
 export interface PlanApprovalOverlayProps {
@@ -44,32 +45,28 @@ export interface PlanApprovalOverlayProps {
 	readonly now?: () => number
 }
 
-/**
- * Rows the box spends on everything but the plan: the blank row above it, the
- * two border rows, the title, the blank row above the plan, the paging line,
- * the blank row above the question, the question, the key line, and three
- * answers. Extra answers cost one row each.
- */
-const BOX_ROWS = 12
+/** Two borders, the plan paging line, the question and the key hints. */
+const FIXED_ROWS = 5
+/** The title, top margin and two blank rows in the full layout. */
+const SPACING_ROWS = 4
 /** The path line under the title, shown only for a plan that is not in the session's own folder. */
 const PATH_ROWS = 1
-/** Rows the conversation keeps above the box: the waiting line and the blank row under it, plus one for the cursor row. */
+/** Terminal rows reserved outside the card for the conversation and cursor. */
 const ABOVE_ROWS = 4
 
-/** How many rows of the plan fit on a screen `terminalRows` tall. */
-export function planPageRows(
-	terminalRows: number | undefined,
-	showsPath = false,
-	answers = 3,
-): number {
-	const chrome = BOX_ROWS + (answers - 3) + ABOVE_ROWS + (showsPath ? PATH_ROWS : 0)
-	return Math.max(1, Math.min(30, (terminalRows ?? 24) - chrome))
+function planApprovalLayout(terminalRows: number, showsPath: boolean, answers: number) {
+	const contentRows = terminalRows - ABOVE_ROWS - FIXED_ROWS - (showsPath ? PATH_ROWS : 0)
+	const spacious = contentRows >= answers + SPACING_ROWS + 1
+	const remaining = contentRows - (spacious ? SPACING_ROWS : 0)
+	const pageRows = Math.max(1, Math.min(30, remaining - answers))
+	const choiceCount = Math.max(1, Math.min(answers, remaining - pageRows))
+	return { spacious, pageRows, choiceCount }
 }
 
 export function PlanApprovalOverlay({
 	request,
 	columns,
-	rows: terminalRows,
+	rows: terminalRows = 24,
 	onAnswer,
 	onInterrupt,
 	now = Date.now,
@@ -91,7 +88,20 @@ export function PlanApprovalOverlay({
 	const shownAt = useRef(now())
 
 	const showsPath = !isSessionPlanPath(request.planPath)
-	const pageRows = planPageRows(terminalRows, showsPath, choices.length)
+	const { spacious, pageRows, choiceCount } = planApprovalLayout(
+		terminalRows,
+		showsPath,
+		choices.length,
+	)
+	const firstChoice = Math.max(0, cursor - choiceCount + 1)
+	const choicesScroll = choiceCount < choices.length
+	const question = choicesScroll
+		? choosingMode
+			? 'New session permissions'
+			: 'Start this plan?'
+		: choosingMode
+			? 'Permissions for the new session'
+			: 'Do you want to start on this plan?'
 	// The plan as the transcript draws it, laid out to the width the box has
 	// (border 2, padding 2, indent 2); the pager counts these rows, not the lines
 	// of the source, so a table or a wrapped bullet is paged by what is on screen.
@@ -205,18 +215,20 @@ export function PlanApprovalOverlay({
 			borderStyle="round"
 			borderColor={theme.accent.plan}
 			paddingX={1}
-			marginTop={1}
+			marginTop={spacious ? 1 : 0}
 			flexShrink={0}
 		>
-			<Text color={theme.accent.plan} bold>
-				Plan ready for review
-			</Text>
-			{isSessionPlanPath(request.planPath) ? null : (
+			{spacious ? (
+				<Text color={theme.accent.plan} bold wrap="truncate-end">
+					Plan ready for review
+				</Text>
+			) : null}
+			{showsPath ? (
 				<Text color={theme.text.secondary} wrap="truncate-start">
 					{terminalDisplayText(request.planPath)}
 				</Text>
-			)}
-			<Box flexDirection="column" paddingLeft={2} paddingTop={1}>
+			) : null}
+			<Box flexDirection="column" paddingLeft={2} paddingTop={spacious ? 1 : 0}>
 				{visible.map((row, index) => (
 					// biome-ignore lint/suspicious/noArrayIndexKey: the rows of a page have no identity of their own
 					<Box key={top + index} width="100%" flexShrink={0}>
@@ -241,42 +253,53 @@ export function PlanApprovalOverlay({
 				))}
 			</Box>
 			{paged ? (
-				<Text color={theme.text.muted}>
+				<Text color={theme.text.muted} wrap="truncate-end">
 					rows {top + 1}-{Math.min(planRows.length, top + pageRows)}/{planRows.length} · PgUp/PgDn
 					page
 				</Text>
 			) : null}
-			<Box flexDirection="column" paddingTop={1}>
-				<Text color={theme.text.primary} bold>
-					{choosingMode ? 'Permissions for the new session' : 'Do you want to start on this plan?'}
+			<Box flexDirection="column" paddingTop={spacious ? 1 : 0}>
+				<Text color={theme.text.primary} bold wrap="truncate-end">
+					{question}
+					{choicesScroll
+						? ` · ${firstChoice + 1}-${firstChoice + choiceCount}/${choices.length}`
+						: ''}
 				</Text>
-				{choices.map((row, index) => {
+				{choices.slice(firstChoice, firstChoice + choiceCount).map((row, visibleIndex) => {
+					const index = firstChoice + visibleIndex
 					const selected = index === cursor
 					const color = selected ? theme.accent.user : theme.text.secondary
+					const label = `${selected ? '❯ ' : '  '}${index + 1}. ${choosingMode && row.mode ? permissionModeLabel(row.mode) : row.label}`
 					if (index !== textRow) {
 						return (
-							<Text key={row.id} color={color}>
-								{selected ? '❯ ' : '  '}
-								{index + 1}. {choosingMode && row.mode ? permissionModeLabel(row.mode) : row.label}
+							<Text key={row.id} color={color} wrap="truncate-end">
+								{label}
 							</Text>
 						)
 					}
+					const prefix = text || selected ? `${label}: ` : label
+					const feedbackWidth = Math.max(
+						1,
+						hintWidth - displayWidth([{ text: prefix }]) - (selected ? 1 : 0),
+					)
 					return (
-						<Text key={row.id} color={color}>
-							{selected ? '❯ ' : '  '}
-							{index + 1}. {choosingMode && row.mode ? permissionModeLabel(row.mode) : row.label}
-							{text.length > 0 || selected ? ': ' : ''}
-							{text.length > 0 ? (
-								<Text color={theme.text.primary}>{terminalDisplayText(text)}</Text>
+						<Text key={row.id} color={color} wrap="truncate-end">
+							{prefix}
+							{text ? (
+								<Text color={theme.text.primary}>
+									{scriptText(text, { maxCells: feedbackWidth })}
+								</Text>
 							) : selected ? (
-								<Text color={theme.text.muted}>{KEEP_PLANNING_PLACEHOLDER}</Text>
+								<Text color={theme.text.muted}>
+									{scriptText(KEEP_PLANNING_PLACEHOLDER, { maxCells: feedbackWidth })}
+								</Text>
 							) : null}
 							{selected ? <Text inverse> </Text> : null}
 						</Text>
 					)
 				})}
 			</Box>
-			<Text color={theme.text.muted}>
+			<Text color={theme.text.muted} wrap="truncate-end">
 				{fitHints(
 					[
 						{ text: '↑↓ select', rank: 5 },

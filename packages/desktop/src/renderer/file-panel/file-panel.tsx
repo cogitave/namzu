@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { DesktopApi } from '../../shared/protocol.js'
 import { FileTextIcon } from '../icons.js'
+import { LineFeedback } from '../line-feedback.js'
 import { isHtmlPage } from '../outputs-model.js'
 import { Button } from '../ui/button.js'
+import type { FileEdits } from './file-editor.js'
 import { FolderTreeIcon } from './file-icons.js'
 import { type FileMark, FileTree, type TreeReveal } from './file-tree.js'
 import { FileBreadcrumb, FileView } from './file-view.js'
@@ -27,11 +29,13 @@ export function FilePanelBody({
 	onNotice,
 	refreshToken,
 	previewRefreshToken,
+	edits,
 	onExpandedFolders,
 	marks,
 }: {
 	refreshToken?: number
 	previewRefreshToken?: number
+	edits: FileEdits
 	onExpandedFolders?: (folders: readonly string[]) => void
 	marks?: ReadonlyMap<string, FileMark>
 	api: DesktopApi
@@ -53,12 +57,20 @@ export function FilePanelBody({
 	// Until the person chooses, the tree is open when there is room beside the document.
 	const [treeChoice, setTreeChoice] = useState<boolean>()
 	const treeOpen = treeChoice ?? wide
-	const [showSource, setShowSource] = useState(false)
+	const jump = useContext(LineFeedback)?.jump
+	const reference = jump && !jump.reference.side && jump.reference.path === path ? jump : undefined
+	const [sourceChoice, setSourceChoice] = useState<{ sequence?: number; source: boolean }>()
+	const showSource =
+		sourceChoice?.sequence === reference?.sequence
+			? (sourceChoice?.source ?? false)
+			: Boolean(reference)
+	const setShowSource = (source: boolean) =>
+		setSourceChoice({ sequence: reference?.sequence, source })
 	const [reveal, setReveal] = useState<TreeReveal>()
 	const [focusFilter, setFocusFilter] = useState(0)
 	// A file's own source toggle never carries to the next file.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on every new file.
-	useEffect(() => setShowSource(false), [path])
+	useEffect(() => setSourceChoice(undefined), [path])
 	// Opening a file shows where it lives; "+" opens the tree with the filter ready.
 	const revealTick = useRef(0)
 	useEffect(() => {
@@ -150,6 +162,8 @@ export function FilePanelBody({
 				<div className="file-panel-main">
 					{path ? (
 						<FileView
+							key={reference ? `${path}:${reference.sequence}` : path}
+							edits={edits}
 							api={api}
 							projectId={projectId}
 							path={path}

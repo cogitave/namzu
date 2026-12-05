@@ -457,3 +457,31 @@ describe('a permission mode the engine refused', () => {
 		expect(failures).toEqual([])
 	})
 })
+
+it('keeps a pending model across a store restart and clears it only when applied', async () => {
+	let persisted: DraftSettings = {}
+	const makeStore = () =>
+		new DraftSettingsStore(
+			async () => structuredClone(persisted),
+			async (_owner, value) => {
+				persisted = structuredClone(value)
+			},
+			() => {},
+			() => {},
+		)
+	const pending = { ...otherChoice, modelPending: true as const }
+	await makeStore().save('conversation', pending)
+	const store = makeStore()
+	await store.load('conversation')
+	expect(store.get('conversation')).toEqual(pending)
+	await expect(
+		store.applyModel('conversation', async () => {
+			throw new Error('Wait for active work to finish.')
+		}),
+	).rejects.toThrow('Wait for active work to finish.')
+	expect(store.get('conversation')).toEqual(pending)
+	expect(persisted).toEqual(pending)
+	await store.applyModel('conversation', async () => {})
+	expect(store.get('conversation')).toEqual(otherChoice)
+	expect(persisted).toEqual(otherChoice)
+})

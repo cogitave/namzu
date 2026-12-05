@@ -30,13 +30,19 @@ beforeEach(() => {
 
 async function run(command: string, args: readonly string[]) {
 	const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+	const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
 	try {
 		const code = await runCli({
 			argv: ['node', 'namzu', command, '--trust', '--no-session-persistence', ...args],
 		})
-		return { code, stderr: stderr.mock.calls.map(([chunk]) => String(chunk)).join('') }
+		return {
+			code,
+			stderr: stderr.mock.calls.map(([chunk]) => String(chunk)).join(''),
+			stdout: stdout.mock.calls.map(([chunk]) => String(chunk)).join(''),
+		}
 	} finally {
 		stderr.mockRestore()
+		stdout.mockRestore()
 	}
 }
 
@@ -55,6 +61,32 @@ it.each([
 	expect(createAgentSession).not.toHaveBeenCalled()
 	expect(result.code).toBe(64)
 	expect(result.stderr).toContain(message)
+})
+
+it.each([
+	...['--permission-mode', '--output-schema', '--resume', '--model', '--provider', '--cwd'].flatMap(
+		(flag) => [
+			{ command: 'exec', args: ['--json', flag, ''], flag, json: true },
+			{ command: 'exec', args: [`${flag}=`], flag, json: false },
+			{ command: 'exec', args: ['--output-format=stream-json', flag, ' \t'], flag, json: true },
+		],
+	),
+	{ command: 'exec', args: ['-r='], flag: '--resume', json: false },
+	{ command: '-p', args: ['-r', ''], flag: '--resume', json: false },
+])('$command refuses blank values in $args', async ({ command, args, flag, json }) => {
+	const result = await run(command, ['hello', ...args])
+	expect(result.code).toBe(64)
+	expect(createAgentSession).not.toHaveBeenCalled()
+	const message = `${flag} takes a non-empty value`
+	if (json) {
+		const events = result.stdout.trim().split('\n')
+		expect(events.map((line) => JSON.parse(line))).toEqual([
+			{ kind: 'error', message },
+			{ kind: 'done' },
+		])
+	} else {
+		expect(result.stderr).toContain(message)
+	}
 })
 
 it.each([

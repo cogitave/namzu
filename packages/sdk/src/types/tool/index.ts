@@ -239,6 +239,20 @@ export interface BackgroundJobRegistryRef {
 		outputFile?: string
 	}
 	/**
+	 * Register work this host runs itself — a remote server's task, not a
+	 * command — as a job, so the model reads its result through the same id,
+	 * output and exit notice as any other. `write` appends to that output and
+	 * `settle` ends it; the returned `onStop` says when the job was killed or
+	 * its owner tore it down, so the work can be cancelled at its source.
+	 * Optional: a host that cannot hold work it did not spawn omits it.
+	 */
+	startExternal?(params: { command: string; description?: string }): {
+		readonly id: string
+		write(text: string, stream?: 'stdout' | 'stderr'): void
+		settle(params?: { readonly exitCode?: number }): void
+		onStop(listener: () => void): () => void
+	}
+	/**
 	 * Start a command whose stdout lines reach the model as events while it
 	 * runs, and which is stopped at `timeoutMs`. The host clamps the timeout to
 	 * its own ceiling and the clamped value comes back, so the caller reports
@@ -1700,4 +1714,5 @@ export type {
 	ToolPresentation,
 	ToolResultView,
 	ToolTextWindow,
+	SearchMatch,
 } from './presentation.js'

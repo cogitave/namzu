@@ -52,6 +52,8 @@ The object may instead be piped in: `namzu mcp add json <name> -` reads exactly 
 
 ### Sign in to an HTTP server
 
+In Desktop, open **Settings ▸ Tools** in the trusted project. A server that needs authorization offers **Sign in** and opens its authorization page in your browser. Complete the browser flow to see the row turn **Connected** and use its tools on the next turn. For a failed row, **Test** checks the server and discovers its tools now, and **Retry** checks whether the connection can be used again. **Sign out** removes saved authorization for that server URL immediately. Approve a waiting project or plugin entry before taking any of these actions.
+
 Run `namzu mcp login <name>` to authorize a configured HTTP server. This command resolves the active server entry, including project, profile, and managed overrides. It opens the authorization page in a browser and waits for a callback on a temporary loopback port. Use `--no-browser` to print the page URL without opening it; after authorization, paste the complete callback URL into the terminal if the browser cannot reach that loopback port. `--timeout <seconds>` changes the five-minute wait, up to one hour. The page URL is shown even when a browser launch was attempted, so a headless or remote terminal can complete the same flow.
 
 Namzu checks the callback's one-time state before exchanging its code, and the MCP client checks the authorization server's issuer and uses PKCE. Bearer and refresh tokens, client registration, and pending callback state are stored in private files under `~/.namzu/mcp-oauth/`, keyed by the **complete configured server URL**. A token for one path or query is not reused for another URL on the same host. `namzu mcp logout <name>` removes the saved credential for the server URL currently selected by config. These two commands do not edit the server declaration. An HTTP server with a configured `Authorization` header already has an explicit credential; remove that header before OAuth login. Stdio servers do not use this flow.
@@ -214,6 +216,7 @@ source `Plugin <name>` and an **Approve** button
 | `eraProbeTimeoutMs` | both | How long this server's era probe — see below — waits for an answer, in milliseconds. Defaults to the SDK's own `2000`, clamped to `connectTimeoutMs`. Must be a positive number; anything else is refused with a reason. |
 | `resetTimeoutOnProgress` | both | `true` makes `requestTimeoutMs` an idle deadline for a tool call whose server reports progress: each progress report whose value rose restarts it for that call, so a server that works for a minute and reports throughout is not cut off at `requestTimeoutMs`. Default `false`, which keeps one fixed deadline per request. Only tool calls are extended; every other request keeps the fixed deadline. Anything but `true` or `false` fails this server by name. |
 | `maxTotalTimeoutMs` | both | The most a progress-extended call may take in total, in milliseconds, counted from when the call was issued. Progress never extends it. A positive whole number, no greater than 2,147,483,647 and not below this server's `requestTimeoutMs`; anything else fails this server by name. Validated even when `resetTimeoutOnProgress` is off, but used only with it. Default ten times the request deadline, 300,000 ms (5 minutes) at the default 30,000 ms. A call that stops reporting fails after `requestTimeoutMs` of silence ("timed out after N ms with no progress"); one that never stops fails at the cap ("timed out at its total limit of N ms"). Either way the server is sent a cancellation. With `resetTimeoutOnProgress` on, the turn's tool window for the server is the larger of its tool deadline and this cap, so the 120-second default tool deadline does not cut the call first; the client still enforces the cap itself. |
+| `tasks` | both | How a `tools/call` this server answers with a task (the 2026-07-28 tasks extension) is handled. Default `true`: the call returns at once with a background job, and the model is told the task's result when it finishes (see [A call the server runs as a task](#a-call-the-server-runs-as-a-task)). `"inline"` keeps the older behaviour: the call waits inside itself under the deadlines above, and cancels the server's work when it runs out. `false` declares no tasks extension, so a server never returns a task. Anything else fails this server by name. |
 | `allow`, `deny` | both | Lists of server-reported tool, prompt or resource names, before the `mcp__` prefix. `deny` wins over `allow`; malformed lists fail that server by name. |
 | `maxRetries` | both | Nonnegative integer retry budget for calls the SDK classifies as safe to repeat. Unset leaves the SDK default. |
 | `requireApproval` | both | `true` asks for approval on every tool this server contributes, including prompts and resources. Default `false`. |
@@ -296,7 +299,24 @@ Bring it down for every server with `NAMZU_MCP_TOOL_TIMEOUT` (milliseconds, a wh
 
 `NAMZU_MCP_TIMEOUT` (milliseconds) sets how long a server without its own `connectTimeoutMs` has to connect, in place of the 10,000 ms default below.
 
+## A call the server runs as a task
+
+A 2026-07-28 server may answer a tool call with a task handle instead of a result: `resultType: "task"`, a `taskId`, a status and a polling interval. The server runs the work; the client asks `tasks/get` until it ends. A long task used to be polled inside the call, so the turn stayed open for it and the call's deadline cancelled the server's work when it ran out.
+
+Now the task becomes a **background job** the moment the call returns a handle. The call returns at once with the job's id; the task runs on and is polled outside the turn. When it finishes, the model is told through the same exit notice every job sends — the task's result inline when it fits — or reads it with `job`, or waits for it with `wait_for_job`. Stopping the job sends `tasks/cancel` to the server, best effort and unacknowledged. A result the job's text output cannot carry, such as an image or a document, is named with its media type and size, and the job says that it could not be delivered. Repeating the call does not return that finished result: a later call on the same server is still handed to the background by default, so it starts the work again. Only `"tasks": "inline"` in the server's entry makes future calls wait inside the call and return such a result there.
+
+In this session the job belongs to the session, not to the turn that started it. A task can finish after that turn ended, and its exit notice and output are still there to read; the job lives until you stop it or the session closes, and closing the session stops it.
+
+Two ways to keep the older behaviour. Per server, `"tasks": "inline"` in its entry makes that server's calls wait inside themselves under `requestTimeoutMs` and `maxTotalTimeoutMs`, as before. For every server at once, set `NAMZU_MCP_TASKS=inline`; a server's own `tasks` key still wins.
+
+What does not change: a task is only possible on a 2026-07-28 connection whose `server/discover` lists the `io.modelcontextprotocol/tasks` extension, and only when this client declared it. A task that asks for input this client cannot supply, fails, or is cancelled by the server ends the job with that answer — a non-zero code and the server's message in the job's output.
+
 ## The connect deadline
+
+A stdio server that exits or closes its pipes before completing the handshake
+fails as soon as the transport detects the closure. If `namzu mcp test` reports
+that the server did not start or closed before the handshake, check the command,
+its working directory, and the server logs.
 
 The default of ten seconds exists for a wedged server: a process that spawns, opens its pipe and never speaks would otherwise hold the whole session open before the first turn, with no error and no failure, just a namzu that does not start. The client's own per-request timeout cannot cover that case. The deadline covers connection and tool discovery together. If an in-flight handshake or discovery settles after the deadline, the CLI closes its late connection and toolsets instead of leaving an unreported server running.
 

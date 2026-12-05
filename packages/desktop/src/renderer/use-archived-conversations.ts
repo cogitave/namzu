@@ -26,6 +26,9 @@ export function useArchivedConversations(
 	const [load, setLoad] = useState<ArchiveLoad>({ status: 'idle' })
 	const [read, setRead] = useState<ReadonlySet<string>>(() => new Set())
 	const generation = useRef(0)
+	const [more, setMore] = useState<ReadonlySet<string>>(() => new Set())
+	const [loadingMore, setLoadingMore] = useState(false)
+	const paging = useRef(false)
 	const list = api.archivedConversations
 	const key = projects.map((project) => project.id).join('\0')
 	const projectsRef = useRef(projects)
@@ -50,6 +53,19 @@ export function useArchivedConversations(
 				const done = parts.filter(([, part]) => part.status === 'ready').map(([id]) => id)
 				for (const [id, part] of parts) if (part.status !== 'ready') requested.current.delete(id)
 				setRead((value) => new Set(replace ? done : [...value, ...done]))
+				setMore((value) => {
+					const next = new Set(replace ? [] : value)
+					for (const [id, part] of parts) {
+						if (
+							part.status === 'ready' &&
+							part.rows.length === 100 &&
+							part.rows.some((row) => row.canDeleteArchived)
+						)
+							next.add(id)
+						else next.delete(id)
+					}
+					return next
+				})
 			})
 		},
 		[list],
@@ -83,5 +99,42 @@ export function useArchivedConversations(
 		generation.current += 1
 		setLoad((current) => withoutArchived(current, id))
 	}, [])
-	return { load, read, refresh, add, remove }
+	const showMore = async () => {
+		if (!list || load.status !== 'ready' || paging.current) return
+		const targets = projects.filter((project) => more.has(project.id))
+		if (!targets.length) return
+		paging.current = true
+		setLoadingMore(true)
+		const mine = generation.current
+		try {
+			const parts = await Promise.all(
+				targets.map(async ({ id }) => {
+					const offset = load.rows.filter((row) => row.projectId === id).length
+					return [id, await loadArchived((projectId) => list(projectId, offset), [{ id }])] as const
+				}),
+			)
+			if (mine !== generation.current) return
+			setLoad((current) => mergeArchived(current, combineArchived(parts.map(([, part]) => part))))
+			setMore((current) => {
+				const next = new Set(current)
+				for (const [id, part] of parts)
+					if (part.status === 'ready' && part.rows.length < 100) next.delete(id)
+				return next
+			})
+			const failure = parts.find(([, part]) => part.status === 'error')?.[1]
+			if (failure?.status === 'error') throw new Error(failure.message)
+		} finally {
+			paging.current = false
+			setLoadingMore(false)
+		}
+	}
+	return {
+		load,
+		read: new Set([...read].filter((id) => !more.has(id))),
+		refresh,
+		add,
+		remove,
+		loadingMore,
+		showMore: more.size ? showMore : undefined,
+	}
 }

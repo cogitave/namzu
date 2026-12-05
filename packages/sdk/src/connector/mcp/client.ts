@@ -1176,7 +1176,7 @@ export class MCPClient {
 			{ name, arguments: args },
 			options,
 		)
-		if (this.declaresTasks() && isCreateTaskResult(raw)) return await this.awaitTask(raw, options)
+		if (this.declaresTasks() && isCreateTaskResult(raw)) return await this.resolveTask(raw, options)
 		const decoded = decodeResult(raw)
 		if (decoded.kind === 'complete') return decoded.result
 
@@ -1192,7 +1192,7 @@ export class MCPClient {
 				options,
 			)
 			if (this.declaresTasks() && isCreateTaskResult(retryRaw)) {
-				return await this.awaitTask(retryRaw, options)
+				return await this.resolveTask(retryRaw, options)
 			}
 			const retried = decodeResult(retryRaw)
 			if (retried.kind === 'complete') return retried.result
@@ -1248,6 +1248,19 @@ export class MCPClient {
 	}
 
 	/**
+	 * Does a task this server issues belong in a host's background job
+	 * registry rather than inside the call?
+	 *
+	 * Only with the extension declared, and only unless the host asked for the
+	 * in-call wait with `tasks: "inline"`. A tool host asks this before it
+	 * passes `MCPRequestOptions.onTask`; without a registry to put the task in,
+	 * the call waits inside itself exactly as before.
+	 */
+	backgroundsTasks(): boolean {
+		return this.config.tasks !== 'inline' && this.declaresTasks()
+	}
+
+	/**
 	 * Does this connection take part in the tasks extension?
 	 *
 	 * Only on a 2026-07-28 connection whose server advertised the extension in
@@ -1261,6 +1274,36 @@ export class MCPClient {
 			this.era?.kind === 'modern' &&
 			this.serverCapabilities?.extensions?.[MCP_TASKS_EXTENSION] !== undefined
 		)
+	}
+
+	/**
+	 * A task the server made out of a `tools/call`: hand it to the caller's
+	 * {@link MCPRequestOptions.onTask} when the host keeps it somewhere that
+	 * outlives the call — a registered background job — and otherwise wait
+	 * inside the call, which is the behaviour this client has always had.
+	 *
+	 * A host that backgrounds it gets {@link MCPIssuedTask.follow}: the same
+	 * polling loop, with no deadline of its own, ended only by the signal the
+	 * host passes. Its `cancel` is best effort, as every task cancellation is.
+	 */
+	private async resolveTask(raw: unknown, options?: MCPRequestOptions): Promise<unknown> {
+		const created = decodeTaskState(raw)
+		if (!created) {
+			throw new Error(
+				`MCP server "${this.config.serverName}" answered with a task that has no usable taskId or status`,
+			)
+		}
+		if (options?.onTask) {
+			return await options.onTask({
+				taskId: created.taskId,
+				status: created.status,
+				...(created.statusMessage !== undefined ? { statusMessage: created.statusMessage } : {}),
+				follow: (follow) =>
+					this.pumpTask(created, options, follow?.signal ? { signal: follow.signal } : {}),
+				cancel: () => this.cancelTask(created.taskId, options),
+			})
+		}
+		return await this.awaitTask(created, options)
 	}
 
 	/**
@@ -1282,26 +1325,42 @@ export class MCPClient {
 	 * is cancelled too: this client has no one to ask on a modern connection,
 	 * and the call ends with the same typed error as any other unmet request.
 	 */
-	private async awaitTask(raw: unknown, options?: MCPRequestOptions): Promise<unknown> {
-		const created = decodeTaskState(raw)
-		if (!created) {
-			throw new Error(
-				`MCP server "${this.config.serverName}" answered with a task that has no usable taskId or status`,
-			)
-		}
+	private async awaitTask(created: MCPTaskState, options?: MCPRequestOptions): Promise<unknown> {
+		const extendable = this.resetTimeoutOnProgress && options?.onProgress !== undefined
+		return await this.pumpTask(created, options, {
+			untilMs: extendable ? this.maxTotalTimeoutMs : this.fixedDeadlineMs('tools/call'),
+			idleOnProgress: extendable,
+			...(options?.signal ? { signal: options.signal } : {}),
+		})
+	}
+
+	/**
+	 * The one polling loop behind both waiters: the inline one, with its
+	 * deadline rules, and a host's own follower, whose `signal` is what ends
+	 * it. `untilMs` absent means no deadline.
+	 */
+	private async pumpTask(
+		created: MCPTaskState,
+		options: MCPRequestOptions | undefined,
+		limits: {
+			readonly untilMs?: number
+			readonly idleOnProgress?: boolean
+			readonly signal?: AbortSignal
+		},
+	): Promise<unknown> {
 		const taskId = created.taskId
 		const wait = new AbortController()
 		this.taskWaits.add(wait)
-		const extendable = this.resetTimeoutOnProgress && options?.onProgress !== undefined
 		const started = Date.now()
 		const totalDeadline =
-			started + (extendable ? this.maxTotalTimeoutMs : this.fixedDeadlineMs('tools/call'))
+			limits.untilMs === undefined ? Number.POSITIVE_INFINITY : started + limits.untilMs
+		const extendable = limits.idleOnProgress === true
 		let lastChange = started
 		let reports = 0
 		let seen: string | undefined
 		let state: MCPTaskState = created
 		const pollOptions: MCPRequestOptions = {
-			...(options?.signal ? { signal: options.signal } : {}),
+			...(limits.signal ? { signal: limits.signal } : {}),
 			...(options?.headers ? { headers: options.headers } : {}),
 			...(options?.bearerToken !== undefined ? { bearerToken: options.bearerToken } : {}),
 		}
@@ -1374,7 +1433,7 @@ export class MCPClient {
 				}
 				await this.pause(
 					Math.min(taskPollDelayMs(state.pollIntervalMs), deadline - now),
-					options?.signal ? AbortSignal.any([options.signal, wait.signal]) : wait.signal,
+					limits.signal ? AbortSignal.any([limits.signal, wait.signal]) : wait.signal,
 				)
 				const polled = decodeTaskState(await this.request('tasks/get', { taskId }, pollOptions))
 				if (!polled || polled.taskId !== taskId) {
@@ -1389,7 +1448,7 @@ export class MCPClient {
 			// deadline) leaves the work running on the server unless told. A server's
 			// own answer (failed, unknown task) has nothing left to cancel.
 			const stoppedHere =
-				options?.signal?.aborted === true || (err instanceof Error && err.name === 'TimeoutError')
+				limits.signal?.aborted === true || (err instanceof Error && err.name === 'TimeoutError')
 			if (stoppedHere) this.cancelTask(taskId, pollOptions)
 			throw err
 		} finally {

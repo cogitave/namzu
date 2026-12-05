@@ -85,7 +85,8 @@ describe.skipIf(!binding || process.platform === 'win32')('a real pseudo-termina
 		await manager.closeAll()
 	})
 
-	it('closing a terminal also ends a program that detached itself from the shell', async () => {
+	// This fixture uses Linux's setsid utility and /proc process state.
+	it.skipIf(process.platform !== 'linux')('ends a detached program on close', async () => {
 		const { manager, printed, until } = open()
 		const info = await manager.create({
 			command: '/bin/sh',

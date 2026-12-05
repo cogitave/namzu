@@ -154,6 +154,10 @@ The reason codes (`text_not_found`, `not_unique`) are unchanged. A `not_unique` 
 On the host and in a local sandbox, `edit`, `write`, and `notebook_edit` return a permission error when the file is read-only.
 The file contents and mode stay intact. Successful updates preserve the existing mode.
 
+### A file that is not UTF-8 text
+
+`edit` and `notebook_edit` read their target as bytes and refuse it when those bytes are not UTF-8, instead of decoding them lossily and writing the replacement characters back. A file is refused when it begins with a UTF-16 or UTF-32 byte-order mark or holds a byte that is not part of a valid UTF-8 sequence (a truncated sequence, for example). The refusal names the file and points at `bash` for the conversion (`iconv -f UTF-16 -t UTF-8 <file>`), and the file is left byte-for-byte unchanged. A UTF-8 byte-order mark is valid UTF-8 and round-trips, so it is kept and the edit goes ahead. The sandbox branch of `edit` applies the same rule to the bytes the backend returns.
+
 ### One shape per call
 
 An `edit` call is a single edit (`old_string` and `new_string`, or `insertLine` and `new_string`) or a batch
@@ -162,9 +166,14 @@ applied as the one edit they say: an empty `edits: []` beside a top-level edit (
 every optional field), and a one-entry `edits` that restates the top-level edit exactly, `replace_all` included (the first was seen in a bench run, the second is a precaution against the same habit). The
 input a review card, the classifier and the executor see is the canonical one, with the redundant half removed. A
 different top-level edit beside a batch, a longer list beside one, or an `insertLine` beside a list stays refused, and
-the message shows both accepted shapes, one per line, as `Single edit: {...}` and `Several edits: {...}`, and the required-fields hint follows on a line of its own so the last JSON line stays pure. An empty
+the message shows all three accepted shapes, one per line, as `Single edit: {...}`, `Insert: {...}` and `Several edits: {...}`, and the required-fields hint follows on a line of its own so the last JSON line stays pure. An empty
 `edits` with nothing beside it is refused the same way. The `edit` description tells the model to read the file with `read` first (a shell read does not count) and not to read it back after a successful edit, since the result is the confirmation. The read-before-edit rule, the uniqueness of `old_string`,
 path containment and the notebook check apply to the canonical edit exactly as before.
+
+An incomplete insertion gets a concrete example with `insertLine` and `new_string`.
+For an insertion with no `new_string` or `newStr`, a single string supplied as
+`content`, `text` or `new_str` is treated as `new_string`. Conflicting fields
+are refused.
 
 `insertLine` uses CRLF when the file contains any CRLF line break and LF otherwise. It normalizes
 existing and inserted line breaks to that ending, including in mixed-ending files. It preserves the
@@ -178,8 +187,11 @@ substring of the file, so the uniqueness rule still applies to it, and the same 
 `new_string` so the replacement matches the span it lands in. A whitespace or indentation difference is **not**
 recovered, so the error still tells the model to match whitespace and
 indentation exactly. This kernel additionally reconciles CRLF against LF when the file's line endings are
-consistent. A deletion (`new_string` empty) takes the matched line's trailing
-newline with it, so removing a whole line leaves no blank one behind.
+consistent. With an empty `new_string`, a match that starts at the beginning
+of a line and ends just before a line ending also removes that line ending.
+Deleting a substring at the end of a line preserves the line ending.
+`replace_all` checks these boundaries for each occurrence. A single deletion
+requires the matched text to be unique before extending the span.
 
 ### Notebooks
 

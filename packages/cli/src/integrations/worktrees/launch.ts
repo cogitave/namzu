@@ -2,7 +2,7 @@
  * The worktree behind `namzu --worktree [name]`: the managed worktree the interactive session
  * starts in. A name that already has a worktree reuses it, so the same flag comes back to the same
  * checkout; otherwise one is made the way `namzu worktree create` makes it (hooks, branch prefix,
- * base ref, sparse and linked folders). Nothing here removes a worktree, as for the command.
+ * base ref, sparse and linked folders).
  */
 
 import { decideHeadlessTrust } from '../../permissions/headless-trust.js'
@@ -17,6 +17,7 @@ export interface LaunchWorktree {
 	readonly branch: string
 	/** False when the name already had a worktree and it was reused. */
 	readonly created: boolean
+	readonly discardIfUnused?: () => Promise<boolean>
 }
 
 export class LaunchWorktreeError extends Error {}
@@ -58,7 +59,13 @@ export async function prepareLaunchWorktree(
 		}
 		try {
 			const made = await manager.create(name)
-			return { label: made.label, path: made.path, branch: made.branch, created: true }
+			return {
+				label: made.label,
+				path: made.path,
+				branch: made.branch,
+				created: true,
+				...(made.discardIfUnused ? { discardIfUnused: made.discardIfUnused } : {}),
+			}
 		} catch (cause) {
 			// Another launch with the same name won the race: use what it made.
 			if (name !== undefined && /already exists|already being created/.test(String(cause))) {

@@ -1,6 +1,6 @@
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { WebSocketServer } from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
 import type { WebSocket as ServerSocket } from 'ws'
 
 import { expiryNotice } from '../monitor-stream.js'
@@ -121,6 +121,7 @@ beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
 })
 afterEach(async () => {
+	vi.restoreAllMocks()
 	vi.useRealTimers()
 	for (const server of servers.splice(0)) {
 		for (const client of server.clients) client.terminate()
@@ -252,14 +253,17 @@ describe('a WebSocket monitor ends with a notice, and nothing follows it', () =>
 	})
 
 	it('closes the connection when a frame is over the limit, and says so', async () => {
+		const terminate = vi.spyOn(WebSocket.prototype, 'terminate')
 		const { log, start, exit } = setup()
 		const f = await fixture()
 		const job = start(f.url)
 		const socket = await f.next()
 
 		socket.send('x'.repeat(1_048_577))
-		await exit(job.id)
+		const ended = await exit(job.id)
 
+		expect(terminate).not.toHaveBeenCalled()
+		expect(ended.exitCode).toBe(1)
 		expect(log).toEqual([
 			'notice:[Dropped a frame larger than 1048576 bytes; closing]',
 			'exit:exited',

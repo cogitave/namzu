@@ -213,27 +213,30 @@ export class StateStore {
 	}
 
 	/** Writes pending changes now. Called on quit, on a window's close and when a renderer dies. */
-	flush(): void {
+	flush(throwOnError = false): void {
 		if (this.cancel) {
 			this.cancel()
 			this.cancel = undefined
 		}
 		if (!this.dirty) return
-		this.write(this.closed)
+		this.write(this.closed, throwOnError)
 	}
 
 	/** The last step of a quit: flush everything and record that the run ended cleanly. */
-	markCleanShutdown(): void {
+	markCleanShutdown(throwOnError = false): void {
 		if (this.cancel) {
 			this.cancel()
 			this.cancel = undefined
 		}
+		this.write(true, throwOnError)
 		this.closed = true
-		this.write(true)
 	}
 
-	private write(clean: boolean): void {
-		if (this.readOnly) return
+	private write(clean: boolean, throwOnError = false): void {
+		if (this.readOnly) {
+			if (throwOnError) throw new Error('View state is read-only.')
+			return
+		}
 		const { fs, file } = this.options
 		const body: StateFile = {
 			...emptyStateFile(this.options.now()),
@@ -250,6 +253,7 @@ export class StateStore {
 			this.dirty = false
 		} catch (error) {
 			// The old file is untouched; what is in memory is tried again at the next change.
+			if (throwOnError) throw error
 			this.options.onError?.(error)
 		}
 	}

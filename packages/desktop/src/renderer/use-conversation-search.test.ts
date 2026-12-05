@@ -75,3 +75,20 @@ it('keeps a conversation whose title misses but whose text matched', () => {
 	)
 	expect(matchesCommandOrText(item, 'total', contains, undefined)).toBe(true)
 })
+
+it('maps active and archived hits to separate palette entries with their excerpts', async () => {
+	const hits = [
+		{ conversationId: 'older', projectId: 'project', archived: false, excerpt: 'An older reply' },
+		{ conversationId: 'saved', projectId: 'project', archived: true, excerpt: 'An archived reply' },
+	]
+	const { controller, published } = setup(async () => hits)
+	controller.change('reply')
+	await vi.advanceTimersByTimeAsync(CONVERSATION_SEARCH_DELAY_MS)
+	expect(published.at(-1)?.hits).toEqual(hits)
+	expect(published.at(-1)?.excerpts).toEqual(
+		new Map([
+			['conversation:older', 'An older reply'],
+			['archived:saved', 'An archived reply'],
+		]),
+	)
+})

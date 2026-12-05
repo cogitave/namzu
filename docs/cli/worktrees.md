@@ -73,9 +73,21 @@ namzu -w
 same command comes back to the same checkout) and starts the interactive session in it, as
 `namzu worktree resume` does. With no name, one is made up (`work-<8 hex>`). The worktree is made the
 way `namzu worktree create` makes it: the same hooks, branch prefix, base ref, sparse folders and
-linked folders, and it is never removed afterwards; Namzu prints where it stayed when you leave. The
+linked folders, and Namzu prints where it stayed when you leave. The
 interactive session needs a terminal (a pipe makes nothing); `-p` and `exec` run their one turn in the
 same worktree and name it on stderr, and other subcommands refuse the flag.
+
+For `exec -w` and `-p -w`, relative paths in `--add-dir`, `--mcp-config`,
+`--output-schema`, `--plugin-dir`, `--settings`, `--debug-file` and the `@file`
+forms of `--system-prompt` and `--append-system-prompt` resolve from the folder
+where you started the command. This lets you use files that exist only in the
+original checkout. The agent works in the worktree by default. An explicit
+`--cwd` overrides that directory, and a relative `--cwd` starts from the worktree.
+
+If `-p` or `exec` exits before starting a turn, Namzu removes the new Git worktree
+and its branch when the checkout is unchanged and no other session holds it.
+Existing named worktrees, worktrees made by hooks, and checkouts containing
+ignored files are kept.
 
 ## Continue a conversation in a separate checkout
 
@@ -109,7 +121,7 @@ Namzu never removes a worktree that `namzu worktree create` or `fork` made. A
 checkout may contain uncommitted files or commits that exist nowhere else.
 Inspect its state before using Git's ordinary, non-forced
 `git worktree remove <path>` yourself; that command does not delete the branch.
-The one automatic removal is a delegated child's checkout (below): it is removed
+Automatic removal also applies to a delegated child's checkout (below): it is removed
 when the child ends with no changes and no new commits, and kept otherwise.
 
 A removal also refuses a checkout another live session or subagent is working

@@ -49,6 +49,8 @@ export function createWorkspacePaneApi(
 		reopenLastMessage,
 		undoStatus,
 		undoPreview,
+		turnRestoreSupport,
+		rewindCode,
 		undoTurn,
 		deletePal,
 		removeConversation,
@@ -64,6 +66,10 @@ export function createWorkspacePaneApi(
 		cancelSideChat,
 		conversationMarkdown,
 		projectGit,
+		startMcpSignIn,
+		mcpSignInStatus,
+		cancelMcpSignIn,
+		mcpServerAction,
 		mcpServers,
 		hooksView,
 		approveMcpServers,
@@ -75,6 +81,7 @@ export function createWorkspacePaneApi(
 		listProjectDirectory,
 		projectFileIndex,
 		readProjectFile,
+		writeProjectFile,
 		readSessionOutput,
 		openSessionOutput,
 		describeSessionOutputs,
@@ -84,6 +91,8 @@ export function createWorkspacePaneApi(
 		openProjectPath,
 		projectEditors,
 		archivedConversations,
+		openArchivedConversation,
+		deleteConversation,
 		restoreConversation,
 		sendCurrent,
 		localSpeechConfigure,
@@ -492,6 +501,17 @@ export function createWorkspacePaneApi(
 				}
 			: {}),
 		...(projectGit ? { projectGit: (id) => invoke(() => projectGit(id), []) } : {}),
+		...(startMcpSignIn
+			? { startMcpSignIn: (id, name) => invoke(() => startMcpSignIn(id, name), []) }
+			: {}),
+		...(mcpSignInStatus ? { mcpSignInStatus: (id) => invoke(() => mcpSignInStatus(id), []) } : {}),
+		...(cancelMcpSignIn ? { cancelMcpSignIn: (id) => invoke(() => cancelMcpSignIn(id), []) } : {}),
+		...(mcpServerAction
+			? {
+					mcpServerAction: (id, name, action) =>
+						invoke(() => mcpServerAction(id, name, action), []),
+				}
+			: {}),
 		...(mcpServers ? { mcpServers: (id) => invoke(() => mcpServers(id), []) } : {}),
 		...(hooksView ? { hooksView: (id) => invoke(() => hooksView(id), []) } : {}),
 		...(approveMcpServers
@@ -517,6 +537,12 @@ export function createWorkspacePaneApi(
 		...(readProjectFile
 			? {
 					readProjectFile: (id, path) => invoke(() => readProjectFile(id, path), []),
+				}
+			: {}),
+		...(writeProjectFile
+			? {
+					writeProjectFile: (id, path, contents, revision) =>
+						invoke(() => writeProjectFile(id, path, contents, revision), []),
 				}
 			: {}),
 		...(readSessionOutput
@@ -558,8 +584,15 @@ export function createWorkspacePaneApi(
 		...(projectEditors ? { projectEditors: () => invoke(() => projectEditors(), []) } : {}),
 		...(archivedConversations
 			? {
-					archivedConversations: (id) => invoke(() => archivedConversations(id), []),
+					archivedConversations: (id, offset) =>
+						invoke(() => archivedConversations(id, offset), []),
 				}
+			: {}),
+		...(openArchivedConversation
+			? { openArchivedConversation: (id) => invoke(() => openArchivedConversation(id), []) }
+			: {}),
+		...(deleteConversation
+			? { deleteConversation: (id) => invoke(() => deleteConversation(id), [], { global: true }) }
 			: {}),
 		...(restoreConversation
 			? {
@@ -609,6 +642,12 @@ export function createWorkspacePaneApi(
 			: {}),
 		...(undoStatus
 			? { undoStatus: (owner, turnIds) => invoke(() => undoStatus(owner, turnIds), [owner]) }
+			: {}),
+		...(turnRestoreSupport
+			? { turnRestoreSupport: (owner) => invoke(() => turnRestoreSupport(owner), [owner]) }
+			: {}),
+		...(rewindCode
+			? { rewindCode: (owner, before) => invoke(() => rewindCode(owner, before), [owner]) }
 			: {}),
 		...(undoPreview
 			? {

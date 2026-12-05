@@ -214,6 +214,24 @@ it('stops after four identical edit validation failures even as the arguments ch
 	).toBe(true)
 })
 
+it('gives a concrete insert example when a model repeatedly omits the text', async () => {
+	const { messages, result } = await runWithProvider({
+		toolset: testToolset(EditTool),
+		turns: Array.from({ length: 4 }, (_, index) => ({
+			toolCalls: [
+				{ id: `edit-${index}`, name: 'edit', args: { path: 'readonly.txt', insertLine: 'end' } },
+			],
+			finishReason: 'tool_calls',
+		})),
+	})
+
+	const hint = 'To insert, send {"path":"file.md","insertLine":"end","new_string":"text to add"}'
+	expect(result.status).toBe('failed')
+	expect(result.lastError).toContain(hint)
+	expect(toolText(messages)).toHaveLength(4)
+	expect(toolText(messages)[0]).toContain(hint)
+})
+
 describe('a model repeating itself is told, not stopped', () => {
 	it('says nothing for the first two identical calls and speaks on the third', async () => {
 		const same = { q: 'x' }

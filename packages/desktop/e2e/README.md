@@ -14,8 +14,9 @@ xvfb-run -a node --test e2e/flows.test.mjs
 xvfb-run -a node --test --test-name-pattern="archive" e2e/flows.test.mjs
 ```
 
-Run the files **one at a time**: `pnpm --filter @namzu/desktop test:e2e` runs `e2e/run-suite.mjs`: `xvfb-run -a node --test
---test-concurrency=1 --test-timeout=600000 --test-force-exit` over every file not in `quarantine.json`. `node --test` runs files in parallel by default, and several real Electron windows on
+Run the files **one at a time**: `pnpm --filter @namzu/desktop test:e2e` runs `e2e/run-suite.mjs`: `node --test --test-concurrency=1 --test-timeout=600000
+--test-force-exit` over every file outside `quarantine.json`. The runner uses `xvfb-run -a` on Linux
+and reports launcher errors. On macOS and Windows it launches Node directly. `node --test` runs files in parallel by default, and several real Electron windows on
 one Xvfb display steal focus and keyboard input from each other: that is the likely cause of the "element detached" and hover-card
 timeouts seen in a 32-process run (the same files pass one by one; five files in parallel on a quiet machine did
 not reproduce it, so the cause is removed rather than observed). The harness backs this up: it takes a lock

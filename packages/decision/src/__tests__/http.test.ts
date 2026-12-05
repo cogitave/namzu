@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DecisionError, HttpDecisionModel } from '../index.js'
+import { DecisionError, HttpDecisionModel, createDecisionTool } from '../index.js'
 
 interface Call {
 	url: string
@@ -91,6 +91,24 @@ describe('HttpDecisionModel', () => {
 			score: 0.1,
 		})
 		expect(score.calls[0]?.body.questions.q.criteria).toEqual(['lo', 'hi'])
+	})
+
+	it.each([
+		{ kind: 'yesno', answer: { noul: 7 } },
+		{ kind: 'yesno', answer: { noul: -1 } },
+		{ kind: 'choice', answer: { choice: 'c' } },
+		{ kind: 'choice', answer: { choice: 'a', probabilities: { a: 2 } } },
+		{ kind: 'score', answer: { score: 99, probabilities: {} } },
+		{ kind: 'score', answer: { score: 0, probabilities: { '99': 1 } } },
+	] as const)('fails open on invalid $kind answers ($answer)', async ({ kind, answer }) => {
+		const { f } = fake(200, { answers: { q: answer } })
+		const tool = createDecisionTool(new HttpDecisionModel({ url: 'http://h/d', fetch: f }))
+		await expect(
+			tool.execute(
+				{ kind, context: 's', question: 'q', options: ['a', 'b'], levels: ['lo', 'hi'] },
+				{} as Parameters<typeof tool.execute>[1],
+			),
+		).resolves.toMatchObject({ success: true, data: { kind: 'unavailable' } })
 	})
 
 	it('throws DecisionError with status and code on a non-2xx', async () => {

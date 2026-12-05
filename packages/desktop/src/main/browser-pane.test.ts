@@ -1,7 +1,8 @@
 import type { BrowserWindow, Input, Session, WebContentsView } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import type { BrowserCookieScope } from '../shared/settings-protocol.js'
-import { BrowserPaneHost, partitionOf } from './browser-pane.js'
+import { browserTabsKey } from '../shared/state-registry.js'
+import { type BrowserPaneDeps, BrowserPaneHost, partitionOf } from './browser-pane.js'
 
 type Before = (
 	details: { url: string; webContentsId?: number },
@@ -35,14 +36,19 @@ function fakeView(
 			if (event === 'destroyed') destroyedListeners.set(id, listener)
 		},
 		isDestroyed: () => false,
-		loadURL: () => Promise.resolve(),
+		setBackgroundThrottling: () => undefined,
+		loadURL: vi.fn().mockResolvedValue(undefined),
 		close: () => undefined,
 		navigationHistory: { canGoBack: () => false, canGoForward: () => false },
 	}
-	return { webContents: contents, setBounds: () => undefined } as unknown as WebContentsView
+	return {
+		webContents: contents,
+		setBounds: () => undefined,
+		setVisible: () => undefined,
+	} as unknown as WebContentsView
 }
 
-function setup(workFolders: Record<string, string>) {
+function setup(workFolders: Record<string, string>, tabState?: BrowserPaneDeps['tabState']) {
 	let scope: BrowserCookieScope = 'quit'
 	let next = 1
 	const requests = new Map<string, Before>()
@@ -72,6 +78,7 @@ function setup(workFolders: Record<string, string>) {
 		caseless: false,
 		send: () => undefined,
 		cookieScope: () => scope,
+		tabState,
 	})
 	return {
 		host,
@@ -86,6 +93,103 @@ function setup(workFolders: Record<string, string>) {
 			views.map((view) => (view.webContents as unknown as { partition: string }).partition),
 	}
 }
+
+it('reports when the requested tab is gone before control can change', () => {
+	const { host } = setup({})
+	const state = host.handle('a', { kind: 'takeover', tabId: 'closed-tab' })
+	expect(state.notice).toBe('Could not change control. The tab is no longer available.')
+})
+
+describe('restoring the person’s Browser tabs', () => {
+	function savedState(saved?: unknown) {
+		const entries = new Map<string, string>()
+		const key = browserTabsKey('a')
+		if (saved !== undefined) entries.set(key, JSON.stringify(saved))
+		return {
+			read: () => JSON.parse(entries.get(key) ?? 'null'),
+			deps: {
+				get: (key: string) => entries.get(key),
+				set: (key: string, value: string) => {
+					entries.set(key, value)
+					return 'ok' as const
+				},
+				remove: (key: string) => {
+					entries.delete(key)
+				},
+			},
+		}
+	}
+
+	it('restores selection and titles without loading a page until an explicit activation', () => {
+		const state = savedState({
+			tabs: [
+				{ title: 'First', url: 'https://example.test/first' },
+				{ title: 'Local', url: 'file:///work/page.html' },
+			],
+			active: 1,
+		})
+		const { host, views } = setup({ a: '/work' }, state.deps)
+		const restored = host.handle('a', { kind: 'state' })
+		const [first, local] = restored.tabs
+		expect(restored.active).toBe(local?.id)
+		expect(restored.tabs).toMatchObject([
+			{ title: 'First', address: 'https://example.test/first', dormant: true },
+			{ title: 'Local', address: '/work/page.html', dormant: true },
+		])
+		expect(host.handle('b', { kind: 'state' }).tabs).toEqual([])
+		host.handle('a', { kind: 'place', bounds: { x: 0, y: 0, width: 100, height: 100 } })
+		for (const view of views) expect(view.webContents.loadURL).not.toHaveBeenCalled()
+		if (!first || !local) throw new Error('Expected both restored tabs')
+		host.handle('a', { kind: 'select', tabId: local.id })
+		expect(views[1]?.webContents.loadURL).toHaveBeenCalledExactlyOnceWith('file:///work/page.html')
+		expect(views[0]?.webContents.loadURL).not.toHaveBeenCalled()
+		host.handle('a', { kind: 'switch', tabId: first.id })
+		expect(views[0]?.webContents.loadURL).toHaveBeenCalledExactlyOnceWith(
+			'https://example.test/first',
+		)
+		expect(state.read().active).toBe(0)
+	})
+
+	it('drops refused URLs, caps the restored tabs, and falls back if the active address is refused', () => {
+		const urls = [
+			'file:///outside/page.html',
+			'javascript:alert(1)',
+			'data:text/plain,contents',
+			'ftp://example.test',
+			...Array.from({ length: 8 }, (_, index) => `https://example.test/${index}`),
+		]
+		const state = savedState({ tabs: urls.map((url) => ({ url, title: '' })), active: 0 })
+		const { host } = setup({ a: '/work' }, state.deps)
+		const restored = host.handle('a', { kind: 'state' })
+		expect(restored.tabs.map((tab) => tab.address)).toEqual(urls.slice(4, 8))
+		expect(restored.active).toBe(restored.tabs[0]?.id)
+	})
+
+	it('reads malformed tab data as empty', () => {
+		const state = savedState({ tabs: [{ url: 5, title: 'Invalid' }], active: 0 })
+		expect(setup({}, state.deps).host.handle('a', { kind: 'state' }).tabs).toEqual([])
+	})
+
+	it('writes only person tabs with scrubbed addresses, even while an agent tab is selected', () => {
+		const state = savedState()
+		const { host, views } = setup({}, state.deps)
+		const person = host.handle('a', { kind: 'new' }).tabs[0]
+		const agent = host.newAgentTab('a')
+		if (!person || !agent) throw new Error('Expected a person tab and an agent tab')
+		Object.assign(views[0]?.webContents ?? {}, {
+			getURL: () => 'https://name:password@example.test/page?token=secret#fragment',
+		})
+		Object.assign(agent.contents, { getURL: () => 'https://example.test/agent' })
+		host.handle('a', { kind: 'select', tabId: person.id })
+		host.handle('a', { kind: 'select', tabId: agent.id })
+		expect(state.read()).toEqual({
+			tabs: [{ url: 'https://example.test/page', title: '' }],
+			active: 0,
+		})
+		host.handle('a', { kind: 'close', tabId: person.id })
+		expect(state.read()).toBeNull()
+	})
+})
 
 describe('the partition a browser tab lives in', () => {
 	it('is one shared partition until the app quits, a persistent one across restarts, one per conversation otherwise', () => {

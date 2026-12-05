@@ -10,25 +10,17 @@
  *
  * ## Where each field comes from
  *
- * Routes come from the service's own documentation page, as the pair
- * (endpoint, AI SDK package) that page states per model, except for three Go
- * rows whose gateway wire differs from the published pair. Their
- * exact ids and documented wires are pinned below. Both halves are read
- * and required to agree, because a page that changed shape must stop the run
- * rather than have one half guessed: the wire a model is served on is a routing
- * fact, and the wrong one is a request to the wrong endpoint rather than a
- * clean failure. A row may state its endpoint and no package, with the `-` the
- * page's own tables use for a cell that has no value: that row is read and
- * recorded with no wire, and `deriveService` reports it as a model it will not
- * carry. Losing a column, or carrying a marker that is not `-`, is the page
- * moving and stops the run.
+ * Zen routes come from its documentation table. Go can also read routes
+ * from its served model list when its page has a prose Endpoints section.
+ * Both sources are checked against the service's host, paths and supported
+ * protocols. Older route tables can explicitly list rows with no wire.
  *
- * Prices come from the same page's per-1M-token table, at the base tier: the
+ * Prices come from the page's per-1M-token table or the Go model list's base
+ * text rates. The table uses the base tier: the
  * unqualified row when a model has one, the "(Off-Peak)" row for the Go
  * DeepSeek entries that publish both, and the "(≤ n tokens)" row when a model
- * is only published as a tier pair. A model with no price row at all must
- * appear in that page's free-model list and is then zero — "no row" is never
- * quietly read as free.
+ * is only published as a tier pair. A model without a stated rate is only
+ * priced at zero when the page explicitly lists it as free.
  *
  * Limits, modalities, tool support and effort levels come from the matching
  * provider entry in models.dev. Its `npm` is deliberately NOT used as a route,
@@ -38,10 +30,7 @@
  * per-model `provider.npm` is stated for fewer than half the documented
  * models, so it cannot route the rest.
  *
- * The two services' own `/models` answers carry `id`, `object`, `created` and
- * `owned_by` and nothing else: they say a model EXISTS and nothing about how to
- * call it. An id served there and documented nowhere cannot be carried, only
- * reported.
+ * The services' `/models` lists also identify which ids are currently served.
  */
 
 import type { ModelInputModality, ReasoningEffort } from '@namzu/sdk'
@@ -97,8 +86,7 @@ export const ZEN_SERVICES: readonly {
 }[] = Object.freeze([
 	// The two pages moved out of `packages/web/src/content/docs` when the site
 	// moved under `services/www` and then `services/site`, and Zen's own page
-	// was renamed `models.mdx` inside a `console/` section. The tables the rules read — the route table,
-	// the price tables and the free-model list — are where they always were.
+	// was renamed `models.mdx` inside a `console/` section.
 	{ service: 'zen', page: 'console/models.mdx', provider: 'opencode' },
 	{ service: 'go', page: 'console/go.mdx', provider: 'opencode-go' },
 ])
@@ -191,6 +179,7 @@ export interface ZenRouteRow {
 	readonly id: string
 	readonly endpoint: string
 	readonly npm: string | undefined
+	readonly servedPrice?: ZenPriceRow
 }
 
 /** One price-table row, in USD per million tokens. */
@@ -215,6 +204,23 @@ export interface ZenParsedPage {
  * it as "nothing is served" would turn an outage into an empty roster.
  */
 export function parseServed(service: string, text: string): Set<string> {
+	return new Set(parseServedModels(service, text).keys())
+}
+
+interface ServedModel {
+	readonly name?: unknown
+	readonly api?: unknown
+	readonly recommended_api?: unknown
+	readonly type?: unknown
+	readonly cost?: {
+		readonly text?: {
+			readonly input?: { readonly price?: unknown }
+			readonly output?: { readonly price?: unknown }
+		}
+	}
+}
+
+export function parseServedModels(service: string, text: string): Map<string, ServedModel> {
 	let body: unknown
 	try {
 		body = JSON.parse(text)
@@ -230,7 +236,7 @@ export function parseServed(service: string, text: string): Set<string> {
 			`The ${service} /models answer has no \`data\` array. It is the field the served roster\n  is read from, so a service that changed shape stops here.`,
 		)
 	}
-	const ids = new Set<string>()
+	const models = new Map<string, ServedModel>()
 	for (const item of data) {
 		const id = item !== null && typeof item === 'object' ? (item as { id?: unknown }).id : undefined
 		if (typeof id !== 'string' || id.length === 0) {
@@ -238,14 +244,17 @@ export function parseServed(service: string, text: string): Set<string> {
 				`The ${service} /models answer has an entry with no string \`id\`. Every id it\n  serves is checked against the catalogue, so an entry that cannot be read is\n  an id nobody checked.`,
 			)
 		}
-		ids.add(id)
+		if (models.has(id)) {
+			unusable(`The ${service} /models data array repeats the id ${JSON.stringify(id)}.`)
+		}
+		models.set(id, item)
 	}
-	if (ids.size === 0) {
+	if (models.size === 0) {
 		unusable(
 			`The ${service} /models answer lists no models at all. That is a source that moved,\n  not a service that serves nothing, and accepting it would empty the roster\n  for as long as the outage lasted.`,
 		)
 	}
-	return ids
+	return models
 }
 
 /**
@@ -274,6 +283,7 @@ export function isRouteRowShaped(line: string): boolean {
 export function parsePage(
 	text: string,
 	{ page, service }: { readonly page: string; readonly service: string },
+	served?: ReadonlyMap<string, ServedModel>,
 ): ZenParsedPage {
 	const routes: ZenRouteRow[] = []
 	const prices: ZenPriceRow[] = []
@@ -364,7 +374,14 @@ export function parsePage(
 				.join('\n')}${unroutable.length > 5 ? `\n    … and ${unroutable.length - 5} more` : ''}`,
 		)
 	}
-	if (routes.length === 0) unusable(`${page} has no route table.`)
+	if (routes.length === 0) {
+		if (service !== 'go' || !served) unusable(`${page} has no route table.`)
+		for (const [id, model] of served) {
+			if (model.type === 'embedding' || model.type === 'decision') continue
+			routes.push(servedGoRoute(id, model, page, prices))
+		}
+		if (routes.length === 0) unusable(`${page} Endpoints and Go /models data contain no routes.`)
+	}
 	const seen = new Set<string>()
 	for (const route of routes) {
 		if (seen.has(route.id)) {
@@ -380,6 +397,64 @@ export function parsePage(
 		)
 	}
 	return { routes, prices, freeNames }
+}
+
+const GO_API_PROTOCOLS: ReadonlyMap<string, ZenProtocol> = new Map([
+	['chat-completions', 'chat'],
+	['messages', 'messages'],
+	['responses', 'responses'],
+	['generate-content', 'google'],
+])
+
+function servedGoRoute(
+	id: string,
+	model: ServedModel,
+	page: string,
+	prices: readonly ZenPriceRow[],
+): ZenRouteRow {
+	const source = `${page} Endpoints has no route table and Go /models data for ${JSON.stringify(id)}`
+	const api = model.api
+	const entries = api && typeof api === 'object' && !Array.isArray(api) ? Object.entries(api) : []
+	// A model may state several native APIs. Take the one it recommends when the
+	// catalogue supports it, otherwise the first supported one it states.
+	const supported = entries.filter(([key]) => GO_API_PROTOCOLS.has(key))
+	const recommended = model.recommended_api
+	const [protocolKey, config] = supported.find(([key]) => key === recommended) ?? supported[0] ?? []
+	const protocol = protocolKey === undefined ? undefined : GO_API_PROTOCOLS.get(protocolKey)
+	const route = ROUTES.find((candidate) => candidate.protocol === protocol)
+	if (!route) {
+		unusable(`${source} has no supported api protocol.`)
+	}
+
+	const base = config?.base_url
+	if (typeof base !== 'string' || !/^https:\/\/[^/?#]+\/[^?#]+$/.test(base)) {
+		unusable(`${source} has an invalid api.${protocolKey}.base_url.`)
+	}
+	const endpoint = `${base.replace(/\/$/, '')}${route.path}${route.kind === 'model' ? id : ''}`
+	const publishedPackage = config.sdk?.aisdk
+	if (publishedPackage !== undefined && publishedPackage !== route.npm) {
+		unusable(`${source} has an AI SDK package that disagrees with api.${protocolKey}.`)
+	}
+	const verdict = routeFor({ id, endpoint, npm: route.npm }, 'go')
+	if ('refusal' in verdict) {
+		unusable(`${source} has an invalid api.${protocolKey}.base_url ${verdict.refusal}.`)
+	}
+
+	const servedName = typeof model.name === 'string' && model.name.trim() ? model.name : id
+	const price = priceRowFor(prices, servedName) ?? priceRowFor(prices, id)
+	const name = routeName(
+		price?.name.replace(/\s*\((?:Off-Peak|≤[^)]*)\)$/i, '') ?? servedName,
+		source,
+	)
+	const input = model.cost?.text?.input?.price
+	const output = model.cost?.text?.output?.price
+	const servedPrice =
+		isTokenPrice(input) && isTokenPrice(output) ? { name, input, output } : undefined
+	return { id, name, endpoint, npm: route.npm, ...(servedPrice && { servedPrice }) }
+}
+
+function isTokenPrice(value: unknown): value is number {
+	return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
 /**
@@ -715,13 +790,12 @@ export function derive(
 			continue
 		}
 		const protocol = routed.protocol
+		const statedPrice = priceRowFor(parsed.prices, row.name) ?? row.servedPrice
 		const metadata = provider.models[row.id] as ModelsDevEntry | undefined
 		if (!metadata || typeof metadata !== 'object') {
 			// The route and the price are stated and the limits are not, yet: carry it
-			// with conservative limits when the service serves it AND the page states
-			// a price (a priced row or a free-list name). A price that cannot be read
-			// is never defaulted to zero.
-			const statedPrice = priceRowFor(parsed.prices, row.name)
+			// with conservative limits when the service serves it and a source
+			// states a price or the page lists it as free.
 			if (served.has(row.id) && (statedPrice || freeIds.has(row.id))) {
 				unverified.push({
 					id: row.id,
@@ -748,8 +822,7 @@ export function derive(
 		}
 		if (metadata.tool_call === undefined) silentOnTools += 1
 		modelsDevEntries += 1
-		const priceRow = priceRowFor(parsed.prices, row.name)
-		if (!priceRow && !freeIds.has(row.id)) {
+		if (!statedPrice && !freeIds.has(row.id)) {
 			undecided.push([`${service}/${row.id}`, 'the page neither prices it nor names it as free'])
 			continue
 		}
@@ -773,11 +846,9 @@ export function derive(
 			)
 			continue
 		}
-		// The page either prices the model or names it free; the guard above
-		// refused every model that is neither. So the zero written when there is
-		// no price row is a rate these rules KNOW, not a default.
-		const inputPrice = priceRow ? priceRow.input : 0
-		const outputPrice = priceRow ? priceRow.output : 0
+		// With no stated price, only an explicit free-list entry can reach here.
+		const inputPrice = statedPrice ? statedPrice.input : 0
+		const outputPrice = statedPrice ? statedPrice.output : 0
 		models.push({
 			id: row.id,
 			name: row.name,

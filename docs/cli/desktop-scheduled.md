@@ -34,8 +34,10 @@ The page is a serif title, **Scheduled tasks**, then the tabs **Yours** and **Te
 and sort buttons and **New task**. Under them one line says whether a schedule service is running (green dot) or
 not (warning dot, with `namzu schedule service install` to copy).
 
-- **Search** matches a name or a folder. **Filter**: All tasks, Active, Paused, Needs attention. **Sort**: Next run
-  (the default; tasks with no next run last) or Name.
+- **Search** matches a name or a folder regardless of case or accents. The letters I, İ, ı and i all match
+  each other, so `iş`, `RAPORLARI` and `raporlari` each find `İş Raporları`.
+- **Filter** offers All tasks, Active, Paused and Needs attention. **Sort** offers Next run
+  (the default, with tasks that have no next run last) or Name.
 - A **card** shows a tile (a warning or error colour for a run that waits or a task that failed), the name, a
   status chip (Active, Paused by you, Paused after failures, Held, Waiting for confirmation), Namzu's own chips
   (**Waiting for you**, **Script · 0 tokens**, **Script + agent**, **Gate**), the schedule in words with the folder,

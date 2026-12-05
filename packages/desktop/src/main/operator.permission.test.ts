@@ -3,10 +3,12 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { DesktopEvent, PermissionView } from '../shared/protocol.js'
 import { Operator } from './operator.js'
+import { RuntimeClient } from './rpc-client.js'
 
 const operators: Operator[] = []
 afterEach(async () => {
 	await Promise.all(operators.splice(0).map((owner) => owner.close()))
+	vi.restoreAllMocks()
 })
 
 function harness(env?: NodeJS.ProcessEnv) {
@@ -312,7 +314,7 @@ it('tells the agent not now for a browser and grants nothing', async () => {
 	await ended
 	expect(
 		(await owner.openConversation(project.id, session.id)).thread?.messages.at(-1)?.text,
-	).toContain('not now to clicking and typing in Brave')
+	).toContain('not now to clicking and typing in Brave for this action')
 	expect(owner.computerApps(session.id).granted).toEqual([])
 })
 
@@ -327,6 +329,40 @@ it('keeps the ordinary card for a browser the engine will not ask about', async 
 	const review = await asked
 	expect(review.appRequest).toEqual({ apps: ['Brave'] })
 	owner.respondPermission(session.id, review.id, { outcome: 'reject' })
+})
+
+it('reports an unanswered browser approval when the conversation is idle', async () => {
+	vi.spyOn(RuntimeClient.prototype, 'start').mockResolvedValue()
+	vi.spyOn(RuntimeClient.prototype, 'request').mockImplementation(async (method) => {
+		if (method === 'namzu/project/status') return { trusted: true }
+		if (method === 'session/new') return { sessionId: 'idle-session' }
+		throw new Error(`Unexpected request ${method}`)
+	})
+	const { owner, events } = harness()
+	const project = await owner.openProject(process.cwd())
+	const session = await owner.newConversation(project.id)
+	const { client, runtimeSessionId } = (
+		owner as unknown as {
+			session(id: string): { client: RuntimeClient; runtimeSessionId: string }
+		}
+	).session(session.id)
+	const answer = vi.spyOn(client, 'answer').mockImplementation(() => {})
+	const onEvent = vi.fn()
+	events.on('update', onEvent)
+	client.emit('frame', {
+		id: 'idle-browser-approval',
+		method: 'session/request_permission',
+		params: {
+			sessionId: runtimeSessionId,
+			toolCalls: [{ name: 'browser_window', input: { app: 'Chrome' }, alwaysAsk: true }],
+		},
+	})
+	expect(answer).toHaveBeenCalledWith('idle-browser-approval', {
+		outcome: 'reject',
+		feedback: expect.stringContaining('the approval request for this call could not be shown'),
+	})
+	expect(onEvent).not.toHaveBeenCalled()
+	expect(owner.computerApps(session.id).granted).toEqual([])
 })
 
 it('draws the engine’s browser question once, and a yes to it also allows the application', async () => {

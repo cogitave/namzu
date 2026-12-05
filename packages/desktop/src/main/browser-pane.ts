@@ -12,14 +12,17 @@ import {
 } from '../shared/browser-pane.js'
 import { BROWSER_PANE_FOCUS_EVENT, paneFocusChord } from '../shared/pane-keys.js'
 import type { BrowserCookieScope } from '../shared/settings-protocol.js'
+import { browserTabsKey } from '../shared/state-registry.js'
 import {
 	type AddressRules,
 	type SiteRules,
 	addressText,
 	fileAllowed,
 	resolveAddress,
+	restorableAddress,
 	siteAllowed,
 } from './browser-address.js'
+import type { StateStore } from './state-store/store.js'
 
 /**
  * The Browser pane's pages.
@@ -58,8 +61,10 @@ interface Tab {
 	view: View
 	title: string
 	loading: boolean
+	restored?: { url: string; dormant: boolean }
 	owner: BrowserTabOwner
 	control: BrowserTabControl
+	agentSiteRules?: boolean
 	/** The tab that asked for this one, for a popup of an agent's tab. */
 	opener?: string
 	/** Settles when a page is in the view that a debugger can talk to. */
@@ -83,8 +88,38 @@ export function siteRulesTighten(current: SiteRules, next: SiteRules): boolean {
 	return now.every((entry) => allowed.has(entry))
 }
 
+interface SavedTab {
+	url: string
+	title: string
+}
+
+interface SavedTabs {
+	tabs: SavedTab[]
+	active: number
+}
+
+function readSavedTabs(raw: string | undefined): SavedTabs | undefined {
+	if (!raw) return undefined
+	try {
+		const record = JSON.parse(raw)
+		if (!Array.isArray(record?.tabs) || !Number.isInteger(record.active)) return undefined
+		const tabs = record.tabs.slice(0, MAX_TABS) as SavedTab[]
+		if (!tabs.every((tab) => typeof tab?.url === 'string' && typeof tab.title === 'string'))
+			return undefined
+		return { tabs, active: record.active }
+	} catch {
+		return undefined
+	}
+}
+
+function tabUrl(tab: Tab): string {
+	return tab.restored?.url ?? tab.view.webContents.getURL()
+}
+
 interface Browser {
 	tabs: Tab[]
+	personActive?: string
+	saved?: string
 	/** The sites the agent's tabs here may reach, as passed when the agent opened its first tab. */
 	agentSites?: SiteRules
 	active?: string
@@ -128,6 +163,7 @@ export interface BrowserPaneDeps {
 	send: (state: BrowserPaneState) => void
 	/** How long sign-ins last, read each time a tab is made so a change reaches new tabs. */
 	cookieScope: () => BrowserCookieScope
+	tabState?: Pick<StateStore, 'get' | 'set' | 'remove'>
 }
 
 /** The partition of the built-in browser's tabs: where its cookies and storage live. */
@@ -188,8 +224,64 @@ export class BrowserPaneHost {
 		if (!browser) {
 			browser = { tabs: [] }
 			this.browsers.set(sessionId, browser)
+			this.restoreTabs(sessionId, browser)
 		}
 		return browser
+	}
+
+	private restoreTabs(sessionId: string, browser: Browser): void {
+		const saved = readSavedTabs(this.deps.tabState?.get(browserTabsKey(sessionId)))
+		saved?.tabs.forEach((entry, index) => {
+			const url = restorableAddress(entry.url, this.rules(sessionId))
+			if (!url) return
+			const tab = this.personTab(sessionId)
+			tab.title = entry.title.slice(0, 512)
+			tab.restored = { url, dormant: true }
+			browser.tabs.push(tab)
+			if (index === saved.active) browser.active = tab.id
+		})
+		browser.active ??= browser.tabs[0]?.id
+		this.saveTabs(sessionId, browser)
+	}
+
+	private saveTabs(sessionId: string, browser: Browser): void {
+		const store = this.deps.tabState
+		if (!store || this.disposed) return
+		const tabs: SavedTab[] = []
+		let active = -1
+		for (const tab of browser.tabs) {
+			if (tab.owner !== 'person' || tab.agentSiteRules || tab.view.webContents.isDestroyed())
+				continue
+			const url = restorableAddress(tabUrl(tab), this.rules(sessionId))
+			if (!url) continue
+			if (tab.id === browser.active) browser.personActive = tab.id
+			if (tab.id === browser.personActive) active = tabs.length
+			tabs.push({ url, title: tab.title.slice(0, 512) })
+		}
+		const saved = tabs.length ? JSON.stringify({ tabs, active: Math.max(0, active) }) : ''
+		if (saved === browser.saved) return
+		browser.saved = saved
+		const key = browserTabsKey(sessionId)
+		if (saved) store.set(key, saved)
+		else store.remove(key)
+	}
+
+	private activateRestored(sessionId: string, tab: Tab): boolean {
+		const restored = tab.restored
+		if (!restored?.dormant) return false
+		const url = restorableAddress(restored.url, this.rules(sessionId))
+		if (!url) {
+			this.closeTab(sessionId, tab.id)
+			return true
+		}
+		restored.dormant = false
+		void tab.view.webContents.loadURL(url).catch(() => {
+			if (tab.restored !== restored || !this.browsers.get(sessionId)?.tabs.includes(tab)) return
+			restored.dormant = true
+			this.refreshPlacement(sessionId)
+			this.emit(sessionId)
+		})
+		return true
 	}
 
 	private tabOfContents(
@@ -220,7 +312,7 @@ export class BrowserPaneHost {
 		const blocked =
 			details.url.startsWith('file:') && !fileAllowed(details.url, this.rules(asked.sessionId))
 		const shut =
-			asked.tab.owner === 'agent' &&
+			(asked.tab.owner === 'agent' || asked.tab.agentSiteRules === true) &&
 			(details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') &&
 			!siteAllowed(details.url, this.browser(asked.sessionId).agentSites)
 		return blocked || shut
@@ -267,12 +359,13 @@ export class BrowserPaneHost {
 			sessionId,
 			tabs: browser.tabs.map((tab): BrowserTabView => {
 				const contents = tab.view.webContents
-				const url = contents.getURL()
+				const url = tabUrl(tab)
 				return {
 					id: tab.id,
 					title: tab.title || addressText(url) || 'New tab',
 					address: addressText(url),
 					loading: tab.loading,
+					...(tab.restored?.dormant ? { dormant: true } : {}),
 					canGoBack: contents.navigationHistory.canGoBack(),
 					canGoForward: contents.navigationHistory.canGoForward(),
 					owner: tab.owner,
@@ -288,7 +381,7 @@ export class BrowserPaneHost {
 	}
 
 	private emit(sessionId: string): void {
-		if (!this.disposed) this.deps.send(this.view(sessionId))
+		if (!this.disposed && this.browsers.has(sessionId)) this.deps.send(this.view(sessionId))
 	}
 
 	private refuse(sessionId: string, reason: string): void {
@@ -326,9 +419,14 @@ export class BrowserPaneHost {
 				.catch(() => undefined)
 		})
 		const changed = () => this.emit(sessionId)
+		const save = () => {
+			const browser = this.browsers.get(sessionId)
+			if (tab.owner === 'person' && browser?.tabs.includes(tab)) this.saveTabs(sessionId, browser)
+			changed()
+		}
 		contents.on('page-title-updated', (_event, title) => {
 			tab.title = title
-			changed()
+			save()
 		})
 		contents.on('did-start-loading', () => {
 			tab.loading = true
@@ -339,10 +437,11 @@ export class BrowserPaneHost {
 			changed()
 		})
 		contents.on('did-navigate', () => {
-			tab.title = ''
-			changed()
+			if (tab.restored?.url !== contents.getURL()) tab.title = ''
+			tab.restored = undefined
+			save()
 		})
-		contents.on('did-navigate-in-page', changed)
+		contents.on('did-navigate-in-page', save)
 		const guardNavigation = (event: { preventDefault: () => void }, url: string) => {
 			if (url === 'about:blank') return
 			const found = resolveAddress(url, this.rules(sessionId))
@@ -350,7 +449,7 @@ export class BrowserPaneHost {
 				event.preventDefault()
 				this.refuse(sessionId, found.reason)
 			} else if (
-				tab.owner === 'agent' &&
+				(tab.owner === 'agent' || tab.agentSiteRules) &&
 				!siteAllowed(found.url, this.browser(sessionId).agentSites)
 			) {
 				event.preventDefault()
@@ -360,9 +459,9 @@ export class BrowserPaneHost {
 		contents.on('will-navigate', (event, url) => guardNavigation(event, url))
 		contents.on('will-redirect', (event, url) => guardNavigation(event, url))
 		// A page that asks for a window gets a tab in this pane, never a window.
-		// A page of an agent's tab opens an agent's tab, which the agent is told about by its opener.
+		// A popup follows whoever controls its opener when it is created.
 		contents.setWindowOpenHandler(({ url }) => {
-			if (tab.owner === 'agent') {
+			if (tab.owner === 'agent' && tab.control === 'agent') {
 				this.createAgent(sessionId, url, tab.id)
 				return { action: 'deny' }
 			}
@@ -377,12 +476,19 @@ export class BrowserPaneHost {
 					this.refuse(sessionId, found.reason)
 					return { action: 'deny' }
 				}
+				if (
+					(tab.owner === 'agent' || tab.agentSiteRules) &&
+					!siteAllowed(found.url, this.browser(sessionId).agentSites)
+				) {
+					this.refuse(sessionId, 'This site is not open to Namzu here.')
+					return { action: 'deny' }
+				}
 			}
-			const popup = this.create(sessionId, undefined)
+			const popup = this.create(sessionId, undefined, tab.owner === 'agent' || tab.agentSiteRules)
 			if (!popup) return { action: 'deny' }
 			// A page that closes its own window takes its tab with it.
 			popup.view.webContents.once('destroyed', () => {
-				if (this.browser(sessionId).tabs.includes(popup)) this.closeTab(sessionId, popup.id)
+				if (this.browsers.get(sessionId)?.tabs.includes(popup)) this.closeTab(sessionId, popup.id)
 			})
 			return { action: 'allow', createWindow: () => popup.view.webContents }
 		})
@@ -392,7 +498,7 @@ export class BrowserPaneHost {
 		})
 	}
 
-	private create(sessionId: string, address?: string): Tab | undefined {
+	private create(sessionId: string, address?: string, agentSiteRules = false): Tab | undefined {
 		const browser = this.browser(sessionId)
 		const found = address ? resolveAddress(address, this.rules(sessionId)) : undefined
 		if (found && !found.ok) {
@@ -403,21 +509,27 @@ export class BrowserPaneHost {
 			this.refuse(sessionId, 'Close a tab before opening another.')
 			return undefined
 		}
-		const view = this.deps.createView(this.guard(sessionId))
+		const tab = this.personTab(sessionId, agentSiteRules)
+		browser.tabs.push(tab)
+		browser.active = tab.id
+		browser.notice = undefined
+		if (found?.ok) void tab.view.webContents.loadURL(found.url).catch(() => undefined)
+		this.saveTabs(sessionId, browser)
+		this.emit(sessionId)
+		return tab
+	}
+
+	private personTab(sessionId: string, agentSiteRules = false): Tab {
 		const tab: Tab = {
 			id: randomUUID(),
-			view,
+			view: this.deps.createView(this.guard(sessionId, agentSiteRules ? 'agent' : 'person')),
 			title: '',
 			loading: false,
 			owner: 'person',
 			control: 'agent',
+			...(agentSiteRules ? { agentSiteRules } : {}),
 		}
-		browser.tabs.push(tab)
-		browser.active = tab.id
-		browser.notice = undefined
 		this.watch(sessionId, tab)
-		if (found?.ok) void view.webContents.loadURL(found.url).catch(() => undefined)
-		this.emit(sessionId)
 		return tab
 	}
 
@@ -549,7 +661,7 @@ export class BrowserPaneHost {
 		if (stale) this.browser(sessionId).still = undefined
 		this.placed = bounds ? { sessionId, bounds } : undefined
 		const tab = this.activeTab(sessionId)
-		if (!bounds || !tab || bounds.width < 2 || bounds.height < 2) {
+		if (!bounds || !tab || tab.restored?.dormant || bounds.width < 2 || bounds.height < 2) {
 			this.detach()
 			return
 		}
@@ -583,6 +695,7 @@ export class BrowserPaneHost {
 			void this.tell({ kind: 'closed', sessionId, tabId })
 		}
 		if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+		if (tab.owner === 'person') this.saveTabs(sessionId, browser)
 		this.emit(sessionId)
 	}
 
@@ -788,18 +901,14 @@ export class BrowserPaneHost {
 					break
 				}
 				// A page that is already open is read again; a new page takes the tab that has none, else a new tab.
-				const same = browser.tabs.find(
-					(tab) => tab.owner === 'person' && tab.view.webContents.getURL() === found.url,
-				)
+				const same = browser.tabs.find((tab) => tab.owner === 'person' && tabUrl(tab) === found.url)
 				const active = this.activeTab(sessionId)
-				const blank =
-					active && active.owner === 'person' && !active.view.webContents.getURL()
-						? active
-						: undefined
+				const blank = active && active.owner === 'person' && !tabUrl(active) ? active : undefined
 				const target = same ?? blank
 				if (same) {
 					browser.active = same.id
-					same.view.webContents.reloadIgnoringCache()
+					if (!this.activateRestored(sessionId, same)) same.view.webContents.reloadIgnoringCache()
+					this.saveTabs(sessionId, browser)
 				} else if (target) {
 					void target.view.webContents.loadURL(found.url).catch(() => undefined)
 				} else this.create(sessionId, found.url)
@@ -818,22 +927,32 @@ export class BrowserPaneHost {
 				const tab = this.activeTab(sessionId) ?? this.create(sessionId)
 				if (tab) {
 					browser.notice = undefined
+					if (tab.restored) {
+						tab.restored = undefined
+						tab.title = ''
+					}
 					void tab.view.webContents.loadURL(found.url).catch(() => undefined)
 				}
 				break
 			}
 			case 'switch':
-				if (browser.tabs.some((tab) => tab.id === request.tabId && tab.owner === 'person'))
-					browser.active = request.tabId
+			case 'select': {
+				const tab = browser.tabs.find((tab) => tab.id === request.tabId)
+				if (tab && (request.kind === 'select' || tab.owner === 'person')) {
+					browser.active = tab.id
+					this.activateRestored(sessionId, tab)
+					if (tab.owner === 'person') this.saveTabs(sessionId, browser)
+				}
 				break
-			case 'select':
-				if (browser.tabs.some((tab) => tab.id === request.tabId)) browser.active = request.tabId
-				break
+			}
 			case 'takeover':
-			case 'handback':
+			case 'handback': {
 				// The same call the relay's own take-over makes; asking twice changes nothing.
-				this.setControl(sessionId, request.tabId, request.kind === 'takeover' ? 'person' : 'agent')
+				const control = request.kind === 'takeover' ? 'person' : 'agent'
+				if (this.setControl(sessionId, request.tabId, control)) browser.notice = undefined
+				else this.refuse(sessionId, 'Could not change control. The tab is no longer available.')
 				break
+			}
 			case 'close':
 				this.closeTab(sessionId, request.tabId)
 				break
@@ -843,9 +962,11 @@ export class BrowserPaneHost {
 			case 'forward':
 				this.activeTab(sessionId)?.view.webContents.navigationHistory.goForward()
 				break
-			case 'reload':
-				this.activeTab(sessionId)?.view.webContents.reload()
+			case 'reload': {
+				const tab = this.activeTab(sessionId)
+				if (tab && !this.activateRestored(sessionId, tab)) tab.view.webContents.reload()
 				break
+			}
 			case 'place':
 				this.place(sessionId, request.bounds)
 				break
@@ -866,6 +987,20 @@ export class BrowserPaneHost {
 	/** Takes every page off the screen, such as while the app's own page reloads. */
 	hide(): void {
 		this.detach()
+	}
+
+	forgetConversation(sessionId: string): void {
+		const browser = this.browsers.get(sessionId)
+		if (!browser) return
+		if (this.placed?.sessionId === sessionId) this.placed = undefined
+		if (this.attached?.sessionId === sessionId) this.detach()
+		this.browsers.delete(sessionId)
+		for (const tab of browser.tabs) {
+			if (tab.workingTimer) clearTimeout(tab.workingTimer)
+			if (tab.owner === 'agent' && !this.deps.window.isDestroyed())
+				this.deps.window.contentView.removeChildView(tab.view)
+			if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
+		}
 	}
 
 	dispose(): void {

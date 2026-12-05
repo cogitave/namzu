@@ -8,6 +8,7 @@ import {
 	WAITING_FOR_YOU,
 	livePhaseLabel,
 	liveRecentSteps,
+	liveStep,
 	liveStepMs,
 	turnActiveMs,
 } from './transcript-motion.js'
@@ -83,6 +84,82 @@ describe('the step clock', () => {
 		)
 		expect(livePhaseLabel(thread)).toBe('Thinking')
 		expect(liveStepMs(thread, START + 12_000)).toBe(8_000)
+	})
+})
+
+describe('engine activity', () => {
+	it('moves from deferred lookup to the model, then to the next desktop action', () => {
+		const lookup = {
+			kind: 'tool_call',
+			toolCallId: 'load',
+			title: 'search_tools',
+		} as const
+		let thread = update(
+			started(),
+			{
+				...lookup,
+				status: 'pending',
+				view: { kind: 'generic', label: 'Loading tools', presentation: 'activity' },
+			},
+			START + 1_000,
+		)
+		expect(liveStep(thread, thread.timeline)?.label).toBe('Loading tools')
+		thread = update(
+			thread,
+			{
+				...lookup,
+				status: 'completed',
+				view: { kind: 'generic', label: 'Loaded tools: computer_use' },
+			},
+			START + 2_000,
+		)
+		expect(liveStep(thread, thread.timeline)).toBeUndefined()
+		thread = applyEvent(thread, {
+			kind: 'activity',
+			sessionId: 's',
+			phase: 'model',
+			at: START + 3_000,
+		})
+		expect(livePhaseLabel(thread)).toBe('Waiting for the model reply')
+		vi.setSystemTime(START + 63_000)
+		const waiting = render(thread)
+		expect(plain(waiting)).toContain('Still waiting for the model reply')
+		expect(waiting).toContain('data-live-step-clock="">1m 0s<')
+		expect(waiting).not.toContain('Loading tools')
+		vi.setSystemTime(START + 64_000)
+		thread = update(
+			thread,
+			{
+				kind: 'tool_call',
+				toolCallId: 'list',
+				title: 'computer_use',
+				status: 'pending',
+				view: { kind: 'generic', label: 'List windows' },
+			},
+			START + 64_000,
+		)
+		expect(liveStep(thread, thread.timeline)?.label).toBe('List windows')
+		expect(plain(render(thread))).not.toContain('Still waiting for the model reply')
+	})
+
+	it('uses the helper startup clock and ends the wait when startup settles', () => {
+		let thread = applyEvent(started(), {
+			kind: 'activity',
+			sessionId: 's',
+			phase: 'computer-start',
+			at: START + 2_000,
+		})
+		vi.setSystemTime(START + 61_999)
+		expect(plain(render(thread))).toContain('Starting the computer helper')
+		vi.advanceTimersByTime(1)
+		expect(plain(render(thread))).toContain('Still waiting for the computer helper to start')
+		thread = applyEvent(thread, {
+			kind: 'activity',
+			sessionId: 's',
+			phase: 'preparing',
+			at: START + 62_000,
+		})
+		expect(plain(render(thread))).toContain('Preparing the next step')
 	})
 })
 

@@ -47,7 +47,7 @@ export const workspacesCommand = lazyCommand(
 export const archiveCommand = lazyCommand(
 	{
 		name: 'archive',
-		description: 'List or restore archived conversations in this project',
+		description: 'List, archive or restore conversations in this project',
 		passThrough: true,
 	},
 	async () => (await import('./archive.js')).archiveCommand,

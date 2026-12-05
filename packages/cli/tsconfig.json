@@ -28,6 +28,7 @@
 		{ "path": "../providers/zen" },
 		{ "path": "../providers/google" },
 		{ "path": "../providers/openrouter" },
+		{ "path": "../providers/http" },
 		{ "path": "../providers/ollama" }
 	],
 	"include": ["src/**/*"]

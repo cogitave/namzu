@@ -287,3 +287,24 @@ export function clearPanelWidth(
 		// Nothing was kept, or it cannot be removed; the share comes back this session all the same.
 	}
 }
+
+/** Unsaved text belongs to a project file and can be resumed from any of its conversations. */
+export const fileDraftKey = (projectId: string, path: string) => JSON.stringify([projectId, path])
+
+export interface FileDraft {
+	original: string
+	text: string
+	revision: string
+	acknowledged?: string
+}
+
+export function updateFileDraft(
+	drafts: ReadonlyMap<string, FileDraft>,
+	key: string,
+	draft: FileDraft | undefined,
+): ReadonlyMap<string, FileDraft> {
+	const next = new Map(drafts)
+	if (draft && draft.text !== draft.original) next.set(key, draft)
+	else next.delete(key)
+	return next
+}
