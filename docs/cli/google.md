@@ -75,6 +75,14 @@ that the account cannot use. The model-specific effort menu advertises only
 controls mapped by the driver; no generic effort scale is inferred for unknown
 model IDs. See `packages/providers/google/README.md` for the SDK configuration.
 
+## Request errors and retry delays
+
+The driver reports errors sent in a streaming response even after partial text
+has arrived. A quota error with code 429 is classified as throttling and carries
+the provider's message. When the response has no `Retry-After` header, a valid
+`google.rpc.RetryInfo` detail supplies the retry delay in milliseconds through
+`ProviderRequestError.retryAfterMs`.
+
 ## Protocol sources
 
 The integration follows Google's [Gemini CLI authentication
