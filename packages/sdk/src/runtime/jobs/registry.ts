@@ -166,10 +166,10 @@ export interface BackgroundExternalJob {
 	write(text: string, stream?: 'stdout' | 'stderr'): void
 	/**
 	 * End the job. `exitCode` 0 is success; anything else is a failure the exit
-	 * notice shows. `error` says the work never ran at all. Ignored after the
-	 * first ending.
+	 * notice shows, and what went wrong is written with `write` before it.
+	 * Ignored after the first ending.
 	 */
-	settle(params?: { readonly exitCode?: number; readonly error?: string }): void
+	settle(params?: { readonly exitCode?: number }): void
 	/**
 	 * Be told that this job was stopped — `job` with `kill`, its owner's
 	 * teardown, or the host exiting — so the owner can cancel the work at its

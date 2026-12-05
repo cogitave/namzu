@@ -86,9 +86,8 @@ export interface BaseAgentConfig {
 	 * offer a long foreground command for hand-over to the background, so the
 	 * command keeps running while the turn reads the next message.
 	 *
-	 * See `AgentManager.continueTask`: a message held for a running task also
-	 * moves that task's open foreground command to the background when it is
-	 * given a reason of `message`.
+	 * A host that names `backgroundJobOwner` stops that owner's jobs itself when
+	 * the run ends: the turn only stops the jobs it owns under its own id.
 	 */
 	backgroundJobs?: import('../../runtime/jobs/registry.js').BackgroundJobRegistry
 	/**

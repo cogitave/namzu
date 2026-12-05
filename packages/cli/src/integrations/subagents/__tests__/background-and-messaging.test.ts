@@ -538,3 +538,26 @@ it('moves a running command to the background before queueing a message for the 
 		await turn.close()
 	}
 }, 30_000)
+
+it('stops the jobs a child handed to the background when the runtime closes', async () => {
+	const registry = new BackgroundJobRegistry()
+	const turn = await backgroundTurn(registry)
+	let jobId: string | undefined
+	try {
+		await turn.fourthRequestOrStop
+		const taskId = turn.taskId()
+		const row = turn.runtime.activity.getSnapshot().find((entry) => entry.taskId === taskId)
+		if (!row) throw new Error('the launched child never reached the monitor')
+		// A job under the child's owner is what a command handed over for a
+		// message becomes; nothing but this runtime knows to stop it.
+		jobId = registry.registerExternal({
+			owner: childJobOwner(row.viewId),
+			command: 'pnpm test',
+		}).id
+		expect(registry.get(jobId).status).toBe('running')
+	} finally {
+		await turn.close()
+	}
+	if (!jobId) throw new Error('no job was registered')
+	expect(registry.get(jobId).status).toBe('killed')
+}, 30_000)
