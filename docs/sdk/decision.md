@@ -86,9 +86,12 @@ extra `headers`. A `fetch` can be injected for tests.
 and its result is the typed decision. `criteria` is for `yesno` only and is passed on as `opts.criteria`. The tool is optional and advisory: the
 agent chooses whether to call it and may ignore the answer.
 
-It is fail-open. When the model errors, times out or is unreachable, the tool
-still returns a successful result saying the decision model is unavailable and
-the agent should proceed on its own judgement. A turn never fails because of it.
+The tool has a five-second deadline for the entire decision call. On expiry
+it aborts the model request and returns a successful result saying the model
+is unavailable, even if the model ignores cancellation. Model errors and
+invalid answers use the same result. Probabilities must be between 0 and 1,
+choices must come from the supplied options, and scores must stay within the
+offered scale.
 
 ## Configuring it in the CLI
 

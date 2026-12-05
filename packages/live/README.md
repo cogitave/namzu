@@ -146,6 +146,11 @@ the operation that interrupts listening and every active turn.
 | `SpeechSynthesizer` | Consumes bounded phrase chunks; iterable EOF is the flush boundary. |
 | `AudioOutput` | Acknowledges accepted audio frames and cancels queued playback per turn. |
 
+Playback can remain queued after a speech turn completes. The session cancels
+that playback when the caller starts speaking, when a newer turn begins writing
+audio, or when the session closes. Drivers should accept cancellation after all
+frames for a turn have been written, including when playback has already drained.
+
 Audio is explicit interleaved PCM: `pcm_s16le` or `pcm_f32le`, with sample
 rate, channel count and samples per channel on every frame. Oversized frames,
 realtime-buffer overflow, missing requested drivers and unresolved utterances

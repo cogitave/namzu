@@ -60,11 +60,23 @@ to choose independently; for example, `exporterType: 'otlp'` with
 `traceExporterType: 'none'` exports metrics only. Custom `spanProcessors` still
 run even when the trace exporter is `none`.
 
+The shared `otlpEndpoint` is a base URL. Trailing slashes are removed before
+appending `/v1/traces` or `/v1/metrics`. Unsupported exporter types are rejected
+before either pipeline starts.
+
 The shipped OTLP exporters use HTTP/JSON. Optional `otlpProtocol`,
 `traceOtlpProtocol` and `metricOtlpProtocol` accept `http/json`; signal settings
 override the general one. Unsupported active OTLP protocols are rejected before
 either global provider is registered. Shutdown attempts both pipelines even if
 one fails.
+
+## Session event export
+
+Create a listener with `createSessionExportListener({ sink, destination })`.
+Call it for each event yielded by `query(params)`, or pass it as the second
+argument to `drainQuery(params, listener)` when using that helper. Read
+`listener.exported`, `listener.filtered`, `listener.dropped`, and
+`listener.failed` for delivery counts.
 
 ## GenAI convention names
 
