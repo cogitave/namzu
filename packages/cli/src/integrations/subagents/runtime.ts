@@ -537,7 +537,7 @@ export interface SubagentRuntimeOptions {
 	 * out a branch since it started. A string captured at startup would hand
 	 * every later sub-agent a confident, stale answer.
 	 */
-	readonly readEnvironment?: (cwd: string) => Promise<string>
+	readonly readEnvironment?: (cwd: string, tools: readonly string[]) => Promise<string>
 	/** Receives the child's session events (lineage-stamped) — for the tree view. */
 	readonly onEvent?: (event: SessionEvent) => void
 	/**
@@ -4932,7 +4932,6 @@ function buildDefinition(
 			// since the parent started, and a sub-agent asserting the stale answer
 			// is worse than one that was never told.
 			const childCwd = options.workingDirectory ?? opts.cwd
-			const environment = opts.readEnvironment ? await opts.readEnvironment(childCwd) : null
 			// AgentManager supplies the actual parent turn before it stamps the child's
 			// own Session ID. All delegated work shares that invoking conversation's
 			// upstream billing session, even after the TUI moves to another one.
@@ -4950,6 +4949,10 @@ function buildDefinition(
 			const resolvedToolsets = webSearch
 				? toolsets.map((ts) => filtered(ts, (tool) => tool.name !== 'web_search'))
 				: toolsets
+			const environment = await opts.readEnvironment?.(
+				childCwd,
+				resolvedToolsets.flatMap((ts) => ts.tools().map((tool) => tool.name)),
+			)
 			return {
 				// Lifecycle hooks name this agent by what it is called, not by the
 				// host class that runs it.
