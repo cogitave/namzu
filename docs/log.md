@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Exec exit codes](cli/exec-exit-codes.md) documents equivalent output schemas and the path reported for a constraint that changes during conversion. `.changeset/cli-output-schema-equivalence.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

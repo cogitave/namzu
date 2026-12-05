@@ -99,9 +99,14 @@ Stdout gets whatever text the model had produced, so a caller who piped it has w
 the JSON Schema in `answer.json`, through the provider's native structured
 output. The path resolves against the directory the command was started in.
 The schema must be an object schema the kernel can represent losslessly
-(explicit `properties`, `required` and `additionalProperties`); a constraint it
-would have to drop is refused rather than discarded. A schema that cannot be
-read or represented exits 64 before any session is built.
+(explicit `properties`, `required` and `additionalProperties`). A leading UTF-8
+BOM is accepted. The comparison ignores the order of `required` and the
+annotations `title`, `description`, `default`, `examples` and `$comment`.
+A field with a default still has to be supplied if it is listed in `required`.
+A string `enum` may omit `type`. If conversion changes or drops a constraint,
+the error identifies the first difference as a JSON Pointer such as
+`/properties/name/pattern`. A schema that cannot be read or represented exits
+64 before any session is built.
 
 The settled answer is the JSON text, printed on stdout like any other reply. A
 turn that cannot produce a conforming answer within its retries stops with
