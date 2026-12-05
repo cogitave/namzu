@@ -171,6 +171,7 @@ import {
 	desktopRuntimeNodeFlags,
 } from './runtime-node-args.js'
 import { readRuntimeVersions } from './runtime-versions.js'
+import { createSessionEndFlush } from './session-end.js'
 import { SettingsConfirmation } from './settings-confirmation.js'
 import { ShortcutController } from './shortcut-controller.js'
 import { runShutdown } from './shutdown-sequence.js'
@@ -1261,7 +1262,8 @@ function syncShortcuts(): void {
 	shortcuts.sync({ quickEntry: settings.quickEntryShortcut, voice: settings.voiceShortcut })
 }
 let canOpenMainWindow = false
-let lastFocusedWindowId: string | undefined
+const windowFocusOrder = new Map<string, number>()
+let windowFocusSequence = 0
 
 /** Bring the last focused workspace forward, or reopen the saved workspace after close. */
 function showMainWindow(): BrowserWindow | undefined {
@@ -1269,7 +1271,7 @@ function showMainWindow(): BrowserWindow | undefined {
 	return openMainWindow({
 		windows: windows.entries(),
 		pending: workspace.pendingNativeWindows(),
-		...(lastFocusedWindowId ? { preferred: lastFocusedWindowId } : {}),
+		focusOrder: windowFocusOrder,
 		create: () => {
 			const saved = workspace.persisted().windows[0]
 			void createWindow(saved?.id, saved?.bounds).catch((error) =>
@@ -3012,7 +3014,7 @@ async function createWindow(
 	window.on('restore', reconcileViewed)
 	// A focused window is the person looking; losing focus with something waiting signals again.
 	window.on('focus', () => {
-		lastFocusedWindowId = windowId
+		windowFocusOrder.set(windowId, ++windowFocusSequence)
 		projectWatches.get(windowId)?.focused()
 		attention.refresh()
 		notices.focused()
@@ -3076,7 +3078,9 @@ async function createWindow(
 		timer.unref()
 		closeTimers.set(windowId, timer)
 	})
+	if (process.platform === 'win32') window.on('session-end', flushForSessionEnd)
 	window.on('closed', () => {
+		windowFocusOrder.delete(windowId)
 		projectWatches.get(windowId)?.close()
 		projectWatches.delete(windowId)
 		recovery.dispose()
@@ -3286,6 +3290,19 @@ function confirmStoppingWork() {
 	return replyGuard.confirm({ replies, jobs: backgroundJobs })
 }
 const recordingGuard = new RecordingQuitGuard(dialog, () => recording.holdsRecording)
+const flushForSessionEnd = createSessionEndFlush({
+	flushSidebar: () => sidebarSnapshot.flush(true),
+	flushViewState: () => viewState.flush(true),
+	saveWindowBounds: () => {
+		const pending = workspace.pendingNativeWindows()
+		for (const [id, window] of windows.entries()) {
+			if (!window.isDestroyed() && !pending.includes(id))
+				workspace.setBounds(id, window.getNormalBounds())
+		}
+	},
+	markCleanShutdown: () => viewState.markCleanShutdown(true),
+	onError: (error) => diagnostics.record('shutdown_failed', { error }),
+})
 let shutdownRun: Promise<void> | undefined
 /** Our graceful stop, shared by every way out: a normal quit and an app update. */
 function shutdown(): Promise<void> {
@@ -3407,6 +3424,8 @@ void app
 		sleepGuard.start()
 		meteredWatch.start()
 		syncShortcuts()
+		if (process.platform === 'linux' || process.platform === 'darwin')
+			powerMonitor.on('shutdown', flushForSessionEnd)
 		// Listening never survives the computer going to sleep or being locked.
 		powerMonitor.on('suspend', () => void voiceInput.stopAll('sleep'))
 		powerMonitor.on('lock-screen', () => void voiceInput.stopAll('sleep'))
