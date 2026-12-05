@@ -7,6 +7,7 @@
 - **Update** [Structured exec output](cli/exec-json.md#explicit-input-and-output-formats) describes the final JSON or YAML result for a turn that fails or pauses with empty text.
 - **Update** [Exec exit codes](cli/exec-exit-codes.md#prompts-that-start-with-a-dash) documents short-option errors and how to pass dash-prefixed prompts. `.changeset/cli-exec-short-options.md`.
 - **Update** [Shell completion](cli/completion.md) uses a Bash 3.2-compatible setup command and documents sourcing a saved script for faster startup. `.changeset/cli-bash-completion-setup.md`.
+- **Update** [Learning in the CLI](cli/learning.md) describes how to inspect built-in learning cycles, including their outcomes, reasons and events. `.changeset/cli-inspect-session-learning.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

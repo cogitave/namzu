@@ -205,7 +205,7 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 		if (!execute && flags.sessions) {
 			if (parser.args[0] || flags.events || flags.before !== undefined || flags.observations)
 				throw new Error(
-					'--sessions uses --after and --limit, without a cycle ID, --events, --before or --observations.',
+					'--sessions lists conversation observations and accepts --after and --limit. To inspect a cycle, use namzu learning <cycle-id> --events.',
 				)
 			const store = await sessionLearningStore(target.cwd)
 			const observations = store
@@ -228,25 +228,15 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 			})
 			return EXIT_USAGE
 		}
-		// An inspection never creates a target; a module run creates it once it is trusted and found.
-		const named =
-			sessionSubject || execute ? null : await lookupNamedTarget(target.cwd, flags.agent)
-		if (!execute && !named) {
-			ctx.formatter.print({
-				text: 'No learning experiments recorded.',
-				cycles: [],
-			})
-			return 0
-		}
 		if (!execute) {
-			if (!named) throw new Error('A learning target is required to inspect its experiments.')
+			const named = await lookupNamedTarget(target.cwd, flags.agent)
 			const id = parser.args[0]
 			if (flags.observations) {
 				if (id || flags.events || flags.before !== undefined)
 					throw new Error(
 						'--observations uses --after and --limit, without a cycle ID, --events or --before.',
 					)
-				const store = named.openStore(true)
+				const store = named?.openStore(true)
 				const observations = store
 					? await store.observations({ after: flags.after, limit: flags.limit })
 					: []
@@ -263,17 +253,24 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 				throw new Error('--events and --after require a cycle ID.')
 			if (flags.after !== undefined && !flags.events) throw new Error('--after requires --events.')
 			if (id && flags.before !== undefined) throw new Error('--before applies to the cycle list.')
-			const store = named.openStore(true)
-			if (!store) {
-				ctx.formatter.print({
-					text: 'No learning experiments recorded.',
-					cycles: [],
-				})
-				return 0
-			}
+			const namedStore = named?.openStore(true)
+			const sessionStore =
+				parser.getOptionValueSource('agent') === 'default' || flags.agent === SESSION_AGENT_KEY
+					? await sessionLearningStore(target.cwd)
+					: null
+			const stores = [namedStore, sessionStore].filter((store) => store != null)
 			if (id) {
-				const cycle = await store.get(id)
-				if (!cycle) throw new Error('Learning cycle is not retained here.')
+				if (!stores.length) throw new Error('Learning cycle is not retained here.')
+				let match: { store: SqliteLearningStore; cycle: LearningCycleSummary } | undefined
+				for (const store of stores) {
+					const cycle = await store.get(id)
+					if (cycle) {
+						match = { store, cycle }
+						break
+					}
+				}
+				if (!match) throw new Error('Learning cycle is not retained here.')
+				const { store, cycle } = match
 				const artifacts = await store.artifacts(id)
 				const events = flags.events
 					? await store.events(id, { after: flags.after, limit: flags.limit })
@@ -291,10 +288,16 @@ export async function runLearningCommand({ ctx, rawArgs }: CommandHandlerArgs): 
 					...(events ? { events, nextAfter: events.at(-1)?.sequence ?? flags.after ?? 0 } : {}),
 				})
 			} else {
-				const cycles = await store.list({
-					before: flags.before,
-					limit: flags.limit,
-				})
+				const pages = await Promise.all(
+					stores.map((store) => store.list({ before: flags.before, limit: flags.limit })),
+				)
+				const ordered = pages
+					.flat()
+					.sort((a, b) => b.ordinal - a.ordinal || b.startedAt - a.startedAt)
+				// Ordinals are local to each journal. Keep a tied boundary together so
+				// the exclusive --before cursor can advance without skipping a cycle.
+				const cutoff = ordered[(flags.limit ?? 20) - 1]?.ordinal ?? 0
+				const cycles = ordered.filter((cycle) => cycle.ordinal >= cutoff)
 				ctx.formatter.print({
 					text: cycles.length
 						? cycles.map(learningSummary).join('\n\n')
