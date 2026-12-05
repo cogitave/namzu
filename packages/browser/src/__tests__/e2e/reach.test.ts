@@ -265,14 +265,17 @@ describe.skipIf(!E2E)('reaching the right element', { timeout: 60_000 }, () => {
 	})
 
 	describe('a page that moved since the snapshot', () => {
-		it('goes ahead when the site rules treat both origins alike, and says so', async () => {
+		it('refuses even when both origins allow actions', async () => {
 			await open('/hover')
-			const result = await host.act({
-				action: 'hover',
-				text: 'Products',
-				origin: server.alias,
+			const error = await failure(
+				host.act({ action: 'hover', text: 'Products', origin: server.alias }),
+			)
+			expect(error).toMatchObject({
+				code: 'browser_origin_mismatch',
+				expected: server.alias,
+				actual: server.main,
 			})
-			expect(result.message).toContain(`The page is now at ${server.main}, not ${server.alias}`)
+			expect(await text()).not.toContain('Reports')
 		})
 
 		it('refuses when the named origin is under other rules', async () => {
@@ -282,6 +285,22 @@ describe.skipIf(!E2E)('reaching the right element', { timeout: 60_000 }, () => {
 			)
 			expect(error).toMatchObject({ code: 'browser_origin_mismatch' })
 		})
+	})
+
+	it('redacts and guards a password after a page with an ordinary input', async () => {
+		await open('/ordinary-field')
+		expect(await text()).toContain('ordinary')
+		await open('/protected-field')
+		const snapshot = await text()
+		expect(snapshot).toContain('[value hidden: password or one-time code]')
+		expect(snapshot).not.toContain('held-secret')
+		const field = refOf(snapshot, /textbox "Value"/)
+		const button = refOf(snapshot, /button "Send value"/)
+		const typed = await failure(act({ action: 'type', ref: field, text: 'example' }))
+		expect(typed.message).toContain('password or one-time code')
+		const clicked = await failure(act({ action: 'click', ref: button }))
+		expect(clicked.message).toContain('could submit a form')
+		expect((await host.observe({ action: 'value', ref: field })).value?.hidden).toBe(true)
 	})
 
 	describe('what the engine does with hard cases (recorded in docs/sdk/browser-host.md)', () => {

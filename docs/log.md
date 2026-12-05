@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Browser tools](sdk/browser-tools.md) and [Browser](cli/browser.md) describe how actions refuse stale element refs and origin mismatches before dispatch. `.changeset/browser-ref-binding.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

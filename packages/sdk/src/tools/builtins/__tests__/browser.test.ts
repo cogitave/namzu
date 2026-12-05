@@ -347,7 +347,9 @@ describe('structural host errors', () => {
 			origin: 'https://shop.example.com',
 		})
 		expect(result.success).toBe(false)
-		expect(result.error).toMatch(/element e9 is not on the page any more.*Take a new snapshot/)
+		expect(result.error).toMatch(
+			/element e9 no longer matches.*Nothing was done.*Take a new snapshot/,
+		)
 		expect(result.data).toEqual({ code: 'browser_stale_ref', ref: 'e9' })
 	})
 

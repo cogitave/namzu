@@ -169,6 +169,7 @@ export interface PlaywrightBrowserHostOptions {
 interface Tab {
 	readonly id: string
 	readonly page: Page
+	seen: RefSnapshot | undefined
 	/** Main-frame navigation events, including same-document history moves. */
 	mainFrameCommits: number
 	mainDocumentResponses: number
@@ -188,6 +189,13 @@ interface Tab {
 	proxyAuthenticate?: string
 	/** The address the sign-in notice was last given for, so it is said once. */
 	signInNoticeFor?: string
+}
+
+interface RefSnapshot {
+	readonly tabId: string
+	readonly url: string
+	readonly commits: number
+	readonly refs: ReadonlyMap<string, BrowserRefDescription>
 }
 
 type DocumentResponse = Pick<Tab, 'status' | 'wwwAuthenticate' | 'proxyAuthenticate'>
@@ -324,7 +332,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 	private pendingDialog: PendingDialog | undefined
 	private readonly notes: string[] = []
 	private readonly blanking = new Set<Promise<unknown>>()
-	private refs: ReadonlyMap<string, BrowserRefDescription> = new Map()
+	private cursorSnapshot: { tab: Tab; reading: RefSnapshot } | undefined
 
 	constructor(options: PlaywrightBrowserHostOptions = {}) {
 		this.options = options
@@ -511,7 +519,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		this.tabs.clear()
 		this.activeTabId = undefined
 		this.pendingDialog = undefined
-		this.refs = new Map()
+		this.cursorSnapshot = undefined
 		this.lease?.release()
 		this.lease = undefined
 	}
@@ -564,6 +572,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		const tab: Tab = {
 			id: `t${this.tabCounter}`,
 			page,
+			seen: undefined,
 			mainFrameCommits: 0,
 			mainDocumentResponses: 0,
 			responsesByLoader: new Map(),
@@ -625,7 +634,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		page.on('close', () => {
 			this.tabs.delete(tab.id)
 			if (this.pendingDialog?.tab === tab) this.pendingDialog = undefined
-			if (this.activeTabId === tab.id) this.activeTabId = [...this.tabs.keys()].pop()
+			if (this.activeTabId === tab.id) this.selectTab([...this.tabs.keys()].pop())
 		})
 		return tab
 	}
@@ -1165,15 +1174,19 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		this.notes.push('The open dialog was dismissed.')
 	}
 
-	/** Read the page's tree and remember its refs. */
+	/** Read the live tree without changing the refs last shown to the model. */
 	private async readTree(tab: Tab) {
+		const url = tab.page.url()
+		const commits = tab.mainFrameCommits
 		const { nodes, hidden, redact } = await captureAriaTree(
 			tab.page,
 			this.options.actionTimeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS,
 		)
+		if (url !== tab.page.url() || commits !== tab.mainFrameCommits) {
+			throw new Error('The page moved while being read. Take a new snapshot.')
+		}
 		const whole = renderAriaTree(nodes, hidden, undefined, redact)
 		if (!whole) throw new Error('The page could not be read.')
-		this.refs = whole.refs
 		return { nodes, hidden, redact, whole }
 	}
 
@@ -1198,8 +1211,10 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			return { page: await this.pageInfo(tab), text: lines.join('\n') }
 		}
 		const { ref, view = 'full', query, role } = request
+		const url = tab.page.url()
+		const commits = tab.mainFrameCommits
 		const { nodes, hidden, redact, whole } = await this.readTree(tab)
-		if (ref !== undefined && !whole.refs.has(ref)) throw new BrowserStaleRefError(ref)
+		if (ref !== undefined) this.requireRef(tab, ref, whole.refs)
 		// A region is cut from the whole-page tree: a snapshot of one element would replace the ref table.
 		const scope = ref === undefined ? nodes : (subtreeOf(nodes, ref) ?? [])
 		let text: string
@@ -1265,9 +1280,20 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			if (ref === undefined) tab.lastSeen = whole.text
 		}
 		if (text.trim() === '') text = '(nothing readable on this page)'
+		const page = await this.pageInfo(tab)
+		if (url !== page.url || commits !== tab.mainFrameCommits) {
+			throw new Error('The page moved while being read. Take a new snapshot.')
+		}
+		const reading = { tabId: tab.id, url, commits, refs: whole.refs }
 		const first = this.pager.start(text)
+		if (view !== 'reading' || query !== undefined || role !== undefined) {
+			this.rememberRefs(tab, reading, first.text)
+			this.cursorSnapshot = { tab, reading }
+		} else {
+			this.cursorSnapshot = { tab, reading: { ...reading, refs: new Map() } }
+		}
 		return {
-			page: await this.pageInfo(tab),
+			page,
 			text: first.text,
 			...(first.nextCursor !== undefined ? { nextCursor: first.nextCursor } : {}),
 		}
@@ -1278,15 +1304,24 @@ export class PlaywrightBrowserHost implements BrowserHost {
 	): Promise<BrowserResult> {
 		const tab = await this.activeTab()
 		if (request.cursor !== undefined) {
-			const next = this.pager.resume(request.cursor)
-			if (!next) {
+			const cursor = this.cursorSnapshot
+			const next =
+				cursor?.tab === tab && this.isCurrent(tab, cursor.reading)
+					? this.pager.resume(request.cursor)
+					: undefined
+			if (!cursor || !next) {
 				throw new Error(
 					'That cursor belongs to an older snapshot. Take a new snapshot and page through it.',
 				)
 			}
+			const page = await this.pageInfo(tab)
+			if (!this.isCurrent(tab, cursor.reading)) {
+				throw new Error('The page moved while being read. Take a new snapshot.')
+			}
+			this.rememberRefs(tab, cursor.reading, next.text)
 			return this.result({
 				snapshot: {
-					page: await this.pageInfo(tab),
+					page,
 					text: next.text,
 					...(next.nextCursor !== undefined ? { nextCursor: next.nextCursor } : {}),
 				},
@@ -1303,8 +1338,50 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		})
 	}
 
+	private isCurrent(tab: Tab, reading: RefSnapshot): boolean {
+		return (
+			reading.tabId === tab.id &&
+			reading.url === tab.page.url() &&
+			reading.commits === tab.mainFrameCommits
+		)
+	}
+
+	private currentRefs(tab: Tab): ReadonlyMap<string, BrowserRefDescription> | undefined {
+		const seen = tab.seen
+		return seen && this.isCurrent(tab, seen) ? seen.refs : undefined
+	}
+
+	private rememberRefs(tab: Tab, reading: RefSnapshot, text: string): void {
+		const refs = new Map(this.currentRefs(tab))
+		for (const line of text.split('\n')) {
+			// Removed delta lines describe the old page. A quoted name can itself contain "[ref=...]".
+			const markup = line.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+			const own = /^ *(?:\+ |- )[\w-]+(?: "")?(?: \[(?!ref=)[^\]]*\])* \[ref=([\w-]+)\]/.exec(
+				markup,
+			)
+			const context = / \(in [\w-]+(?: "")? \[ref=([\w-]+)\]\)$/.exec(markup)
+			const ref = own?.[1] ?? (markup.startsWith('- ') ? context?.[1] : undefined)
+			if (ref === undefined) continue
+			const description = reading.refs.get(ref)
+			if (description) refs.set(ref, description)
+		}
+		tab.seen = { ...reading, refs }
+	}
+
+	private requireRef(
+		tab: Tab,
+		ref: string,
+		fresh?: ReadonlyMap<string, BrowserRefDescription>,
+	): void {
+		const seen = this.currentRefs(tab)?.get(ref)
+		const live = fresh?.get(ref)
+		if (!seen || (fresh && (!live || seen.role !== live.role || seen.name !== live.name))) {
+			throw new BrowserStaleRefError(ref)
+		}
+	}
+
 	private async resolveRef(tab: Tab, ref: string): Promise<Locator> {
-		if (!this.refs.has(ref)) throw new BrowserStaleRefError(ref)
+		this.requireRef(tab, ref)
 		const locator = locateRef(tab.page, ref)
 		let count = 0
 		try {
@@ -1394,7 +1471,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		}
 		const locator = await this.resolveRef(tab, ref)
 		const facts = await locator.evaluate(fieldFacts)
-		const described = this.refs.get(ref)
+		const described = this.currentRefs(tab)?.get(ref)
 		const page = await this.pageInfo(tab)
 		const hidden = isCredentialField(facts)
 		const read = hidden ? undefined : await locator.evaluate(valueFacts)
@@ -1487,6 +1564,14 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		return this.result({ page: await this.pageInfo(tab) })
 	}
 
+	private selectTab(id: string | undefined): void {
+		if (this.activeTabId === id) return
+		this.activeTabId = id
+		const tab = id ? this.tabs.get(id) : undefined
+		if (tab) tab.seen = undefined
+		this.cursorSnapshot = undefined
+	}
+
 	private async tabsCall(
 		action: Extract<BrowserObserveAction, { action: 'tabs' }>,
 	): Promise<BrowserResult> {
@@ -1498,9 +1583,8 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			case 'select': {
 				const tab = this.tabs.get(action.tab ?? '')
 				if (!tab) throw new Error(`There is no tab ${action.tab}. List the tabs to see their ids.`)
-				this.activeTabId = tab.id
+				this.selectTab(tab.id)
 				await tab.page.bringToFront().catch(() => undefined)
-				this.refs = new Map()
 				return this.result({ page: await this.pageInfo(tab) })
 			}
 			case 'close': {
@@ -1508,17 +1592,13 @@ export class PlaywrightBrowserHost implements BrowserHost {
 				if (!tab) throw new Error(`There is no tab ${action.tab}. List the tabs to see their ids.`)
 				await tab.page.close().catch(() => undefined)
 				this.tabs.delete(tab.id)
-				if (this.activeTabId === tab.id) {
-					this.activeTabId = [...this.tabs.keys()].pop()
-					this.refs = new Map()
-				}
+				if (this.activeTabId === tab.id) this.selectTab([...this.tabs.keys()].pop())
 				return this.result({ tabs: await this.tabList() })
 			}
 			case 'new': {
 				const page = await this.openOwnPage(context)
 				const tab = this.adopt(page, false)
-				this.activeTabId = tab.id
-				this.refs = new Map()
+				this.selectTab(tab.id)
 				if (action.url === undefined || action.url === 'about:blank') {
 					return this.result({ page: await this.pageInfo(tab) })
 				}
@@ -1611,20 +1691,6 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		}
 	}
 
-	/**
-	 * The page's tree as the model could have read it just before an action,
-	 * or `undefined` when it cannot be read now (a dialog holds the page, or
-	 * the read failed). An effect is a bonus; it never fails the action.
-	 */
-	private async effectBaseline(tab: Tab): Promise<string | undefined> {
-		if (this.pendingDialog?.tab === tab) return undefined
-		try {
-			return (await this.readTree(tab)).whole.text
-		} catch {
-			return undefined
-		}
-	}
-
 	/** What the action did, from the tree before and the tree now. */
 	private async effectSince(
 		before: string | undefined,
@@ -1632,20 +1698,23 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		tabsBefore: number,
 		tab: Tab,
 		settled: SettleOutcome,
-		sent?: Tab['sent'],
+		sent: Tab['sent'],
+		showLines: boolean,
 	): Promise<BrowserEffect | undefined> {
 		if (before === undefined || this.pendingDialog?.tab === tab || tab.page.isClosed())
 			return undefined
-		let after: string
+		const url = tab.page.url()
+		const commits = tab.mainFrameCommits
+		let after: Awaited<ReturnType<PlaywrightBrowserHost['readTree']>>['whole']
 		try {
-			after = (await this.readTree(tab)).whole.text
+			after = (await this.readTree(tab)).whole
 		} catch {
 			return undefined
 		}
-		return buildEffect(
+		const effect = buildEffect(
 			{
 				beforeTree: before,
-				afterTree: after,
+				afterTree: after.text,
 				urlBefore,
 				urlNow: tab.page.url(),
 				tabsBefore,
@@ -1655,32 +1724,29 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			},
 			EFFECT_LINES_SHOWN,
 		)
+		const reading = { tabId: tab.id, url, commits, refs: after.refs }
+		if (showLines && this.isCurrent(tab, reading)) {
+			this.rememberRefs(tab, reading, effect.addedLines.map((line) => `+ ${line}`).join('\n'))
+		}
+		return effect
+	}
+
+	private requireOrigin(tab: Tab, origin: string): string {
+		const expected = canonicalizeBrowserOrigin(origin)
+		const live = originOf(tab.page.url())
+		if (!expected.ok || expected.origin !== live) {
+			throw new BrowserOriginMismatchError(
+				expected.ok ? expected.origin : origin,
+				live === 'null' ? 'about:blank' : live,
+			)
+		}
+		return live
 	}
 
 	private async runAct(action: BrowserActAction): Promise<BrowserResult> {
 		const tab = await this.activeTab()
 		await this.settle(tab, { quietMs: PRE_ACT_QUIET_MS, capMs: PRE_ACT_CAP_MS })
-		const expected = canonicalizeBrowserOrigin(action.origin)
-		const live = originOf(tab.page.url())
-		if (!expected.ok || expected.origin !== live) {
-			// The page moved since the snapshot. Going on is fine only when the
-			// site rules treat the new origin exactly as the named one: both at
-			// `act`, where no review stood between the model and the page.
-			const sameRules =
-				expected.ok &&
-				live !== 'null' &&
-				this.policy.levelOf(expected.origin) === 'act' &&
-				this.policy.levelOf(live) === 'act'
-			if (!sameRules) {
-				throw new BrowserOriginMismatchError(
-					expected.ok ? expected.origin : action.origin,
-					live === 'null' ? 'about:blank' : live,
-				)
-			}
-			this.notes.unshift(
-				`The page is now at ${live}, not ${expected.origin}; the site rules treat both alike, so the action went ahead there.`,
-			)
-		}
+		const live = this.requireOrigin(tab, action.origin)
 		if (!this.policy.canAct(live)) {
 			throw new BrowserSiteDeniedError(
 				live,
@@ -1693,15 +1759,34 @@ export class PlaywrightBrowserHost implements BrowserHost {
 				'A dialog is open on this tab; answer it with browser_act dialog first (accept or dismiss).',
 			)
 		}
-		const checkpoint = await this.beginDocumentResponseChange(tab)
 		const urlBefore = tab.page.url()
+		const commitsBefore = tab.mainFrameCommits
 		const tabsBefore = this.tabs.size
-		const treeBefore = await this.effectBaseline(tab)
+		const refs =
+			action.action === 'fill_form'
+				? action.fields.map((field) => field.ref)
+				: action.ref === undefined
+					? []
+					: [action.ref]
+		const baseline = await this.readTree(tab).catch(() => undefined)
+		this.requireOrigin(tab, action.origin)
+		const fresh = baseline?.whole.refs ?? new Map()
+		for (const ref of refs) this.requireRef(tab, ref, fresh)
+		const treeBefore = baseline?.whole.text
+		const checkpoint = await this.beginDocumentResponseChange(tab)
 		let settled: SettleOutcome
 		const sent: NonNullable<Tab['sent']> = { count: 0, list: [] }
 		tab.sent = sent
+		const beforeDispatch = () => {
+			this.requireOrigin(tab, action.origin)
+			for (const ref of refs) this.requireRef(tab, ref, fresh)
+			if (tab.page.url() !== urlBefore || tab.mainFrameCommits !== commitsBefore) {
+				throw new BrowserNoEffectError(action.action, 'the page moved before the action')
+			}
+		}
 		try {
-			await this.perform(tab, action)
+			beforeDispatch()
+			await this.perform(tab, action, beforeDispatch)
 			settled = await this.settle(tab)
 			tab.sent = undefined
 			this.checkLanding(tab)
@@ -1714,7 +1799,15 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		await this.finishDocumentResponseChange(tab, checkpoint)
 		await this.checkHuman(tab)
 		const after = this.tabs.get(tab.id) ?? tab
-		const effect = await this.effectSince(treeBefore, urlBefore, tabsBefore, after, settled, sent)
+		const effect = await this.effectSince(
+			treeBefore,
+			urlBefore,
+			tabsBefore,
+			after,
+			settled,
+			sent,
+			!action.snapshot,
+		)
 		if (action.snapshot) {
 			return this.result({
 				snapshot: await this.takeSnapshot(after),
@@ -1780,7 +1873,15 @@ export class PlaywrightBrowserHost implements BrowserHost {
 	 * actionability — is checked before anything happens; a failure after
 	 * the first change is `browser_outcome_unknown`.
 	 */
-	private async perform(tab: Tab, action: BrowserActAction): Promise<void> {
+	private async perform(
+		tab: Tab,
+		action: BrowserActAction,
+		beforeDispatch: () => void,
+	): Promise<void> {
+		const dispatch = (run: (begun: () => void) => Promise<unknown>) => {
+			beforeDispatch()
+			return this.unknownOnFailure(action.action, run)
+		}
 		switch (action.action) {
 			case 'click': {
 				const target = await this.reach(tab, action)
@@ -1788,7 +1889,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 				await this.guardCredentialForm(target.locator, 'click')
 				const at = target.position ? { position: target.position } : {}
 				await this.noEffectOnFailure('click', () => target.locator.click({ trial: true, ...at }))
-				await this.unknownOnFailure('click', () =>
+				await dispatch(() =>
 					action.doubleClick ? target.locator.dblclick(at) : target.locator.click(at),
 				)
 				return
@@ -1798,7 +1899,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 				await this.guardField(target.locator)
 				const at = target.position ? { position: target.position } : {}
 				await this.noEffectOnFailure('hover', () => target.locator.hover({ trial: true, ...at }))
-				await this.unknownOnFailure('hover', () => target.locator.hover(at))
+				await dispatch(() => target.locator.hover(at))
 				return
 			}
 			case 'type': {
@@ -1806,7 +1907,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 				await this.guardField(locator)
 				if (action.submit) await this.guardCredentialForm(locator, 'type-submit')
 				await this.noEffectOnFailure('type', () => locator.click({ trial: true }))
-				await this.unknownOnFailure('type', async (begun) => {
+				await dispatch(async (begun) => {
 					if (action.keys) {
 						await locator.focus()
 						// Clearing and typing change the field; from here a failure is not harmless.
@@ -1840,7 +1941,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 					}
 					plan.push({ locator, facts, value: field.value })
 				}
-				await this.unknownOnFailure('fill_form', async () => {
+				await dispatch(async () => {
 					for (const step of plan) {
 						if (step.facts.kind === 'checkbox' || step.facts.kind === 'radio') {
 							await step.locator.setChecked(step.value === 'true')
@@ -1857,7 +1958,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			}
 			case 'select': {
 				const locator = await this.resolveRef(tab, action.ref)
-				await this.unknownOnFailure('select', () => locator.selectOption([...action.values]))
+				await dispatch(() => locator.selectOption([...action.values]))
 				return
 			}
 			case 'press': {
@@ -1865,7 +1966,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 					const locator = await this.resolveRef(tab, action.ref)
 					await this.guardField(locator)
 					await this.guardCredentialForm(locator, 'press', action.key)
-					await this.unknownOnFailure('press', () => locator.press(action.key))
+					await dispatch(() => locator.press(action.key))
 					return
 				}
 				const key = namedKey(action.key)
@@ -1875,7 +1976,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 					)
 				}
 				await this.guardFocus(tab, key)
-				await this.unknownOnFailure('press', () => tab.page.keyboard.press(key))
+				await dispatch(() => tab.page.keyboard.press(key))
 				return
 			}
 			case 'upload': {
@@ -1883,12 +1984,12 @@ export class PlaywrightBrowserHost implements BrowserHost {
 				await this.guardField(locator)
 				const facts = await locator.evaluate(fieldFacts)
 				if (facts.kind === 'file') {
-					await this.unknownOnFailure('upload', () => locator.setInputFiles(action.path))
+					await dispatch(() => locator.setInputFiles(action.path))
 					return
 				}
 				await this.guardCredentialForm(locator, 'click')
 				await locator.click({ trial: true })
-				await this.unknownOnFailure('upload', async () => {
+				await dispatch(async () => {
 					const [chooser] = await Promise.all([
 						tab.page.waitForEvent('filechooser'),
 						locator.click(),
@@ -2035,7 +2136,8 @@ export class PlaywrightBrowserHost implements BrowserHost {
 	// -------------------------------------------------------------------------
 
 	describeRef(ref: string): BrowserRefDescription | undefined {
-		return this.refs.get(ref)
+		const tab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined
+		return tab ? this.currentRefs(tab)?.get(ref) : undefined
 	}
 
 	session(): BrowserSessionInfo {

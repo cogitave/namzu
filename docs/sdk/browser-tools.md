@@ -158,7 +158,7 @@ interface BrowserHost {
 }
 ```
 
-- `act` compares `action.origin` with the live origin of the page it is about to act on, immediately before acting, and throws a `browser_origin_mismatch` shape without acting when they differ, unless the site rules put both origins at the level that needs no review (`act`): then it acts on the live page and reports `The page is now at X, not Y` in the result's `message`. That is what binds an approval of "click Place order on shop.example.com" to that site after a redirect.
+- `act` checks that `action.origin` matches the live origin. A mismatch returns `browser_origin_mismatch` before dispatch, even if both sites allow actions. Take a fresh snapshot after a redirect and copy its origin. An element ref must come from a snapshot of the active tab and current navigation. Before dispatch, the host checks that it still has the role and accessible name the snapshot showed.
 - `capabilities.unavailableReason` keeps both tools mounted, says why in their descriptions and refuses every call with it. `screenshot: false`, `upload: false` and `supportedActions` remove actions from the model schema and refuse them before the host is called.
 - `upload` paths are resolved by the tool against the turn's roots, following links, as the file tools resolve them (`pathArgument: 'path'`, so a path outside the roots becomes a review where the host enables that). The host receives the resolved absolute path.
 
