@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Plugin install](cli/plugin-install.md#install) reports loader refusals for staged skills and module paths before asking for consent, then removes the staged copy. `.changeset/cli-refuse-unloadable-plugins.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

@@ -30,9 +30,12 @@ import {
 	type PluginManifest,
 	discoverAllPluginDirs,
 	findCommonLayoutRoot,
+	isHookEntriesPath,
 	loadPluginManifest,
 	loadPluginManifestWithFindings,
+	loadSkill,
 	readCommonLayout,
+	resolveWithinReal,
 } from '@namzu/sdk'
 
 import { ArchiveError, type ArchiveLimits, eachArchiveFile } from '../archive/zip.js'
@@ -256,6 +259,31 @@ const DATA_SENTINEL = '/namzu-sentinel/plugin-data'
 const PROJECT_SENTINEL = '/namzu-sentinel/project'
 const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/
 
+/** Check what the loader requires from disk without importing plugin code. */
+async function checkLoadableFiles(root: string, manifest: PluginManifest): Promise<void> {
+	const names = new Set<string>()
+	for (const path of manifest.skills ?? []) {
+		const dir = await resolveWithinReal(root, path)
+		const { skill } = await loadSkill(dir, 'metadata', undefined, {
+			anyFolderName: manifest.layout === 'common' && (path === '.' || path === './'),
+		})
+		if (names.has(skill.metadata.name))
+			throw new Error(`Two declared skills are named "${skill.metadata.name}".`)
+		names.add(skill.metadata.name)
+	}
+
+	// JSON hook entries are handled by the host and reported as findings.
+	const hookModules =
+		manifest.layout === 'common'
+			? []
+			: (manifest.hooks ?? []).filter((path) => !isHookEntriesPath(path))
+	for (const path of [...(manifest.tools ?? []), ...hookModules]) {
+		const file = await resolveWithinReal(root, path)
+		if (!existsSync(file) || !statSync(file).isFile())
+			throw new Error(`The module "${path}" does not exist or is not a regular file.`)
+	}
+}
+
 /** The names already taken here: installed plugins by id, hand-placed ones by name. */
 export async function usedPluginNames(options: PlanOptions): Promise<Map<string, string>> {
 	const used = new Map<string, string>()
@@ -441,6 +469,7 @@ async function build(
 				commonLayout: layoutOptions,
 			})
 		).manifest
+		await checkLoadableFiles(root, manifest)
 	} catch (error) {
 		throw new PlanRefusal(REFUSED, error instanceof Error ? error.message : String(error))
 	}
