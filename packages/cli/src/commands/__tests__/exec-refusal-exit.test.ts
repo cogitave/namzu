@@ -24,7 +24,12 @@ afterEach(() => {
 	for (const root of roots.splice(0)) removeTempDir(root)
 })
 
-async function decliningProvider(): Promise<string> {
+type Delta = { content?: string; refusal?: string }
+
+async function decliningProvider(
+	deltas: Delta[] = [],
+	finishReason = 'content_filter',
+): Promise<string> {
 	const server = createServer((req, res) => {
 		req.resume()
 		req.on('end', () => {
@@ -38,16 +43,21 @@ async function decliningProvider(): Promise<string> {
 				)
 				return
 			}
-			const chunk = {
-				id: 'c1',
-				object: 'chat.completion.chunk',
-				created: 1,
-				model: 'gpt-4o',
-				choices: [{ index: 0, delta: {}, finish_reason: 'content_filter' }],
-				usage: { prompt_tokens: 12, completion_tokens: 1, total_tokens: 13 },
-			}
+			const base = { id: 'c1', object: 'chat.completion.chunk', created: 1, model: 'gpt-4o' }
+			const frames = [
+				...deltas.map((delta) => ({
+					...base,
+					choices: [{ index: 0, delta, finish_reason: null }],
+				})),
+				{ ...base, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] },
+				{
+					...base,
+					choices: [],
+					usage: { prompt_tokens: 12, completion_tokens: 1, total_tokens: 13 },
+				},
+			]
 			res.setHeader('content-type', 'text/event-stream')
-			res.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)
+			res.end(`${frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('')}data: [DONE]\n\n`)
 		})
 	})
 	servers.push(server)
@@ -63,25 +73,30 @@ interface Workspace {
 	readonly url: string
 }
 
-async function workspace(): Promise<Workspace> {
+async function workspace(
+	deltas: Delta[] = [],
+	finishReason = 'content_filter',
+): Promise<Workspace> {
 	const root = mkdtempSync(join(realpathSync(tmpdir()), 'namzu-exec-persistence-'))
 	roots.push(root)
 	const home = join(root, 'home')
 	const work = join(root, 'work')
 	mkdirSync(join(home, '.namzu'), { recursive: true })
 	mkdirSync(work)
-	return { home, work, url: await decliningProvider() }
+	return { home, work, url: await decliningProvider(deltas, finishReason) }
 }
 
 function run(
 	w: Workspace,
 	args: readonly string[],
+	quiet = false,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
 	return new Promise((resolve) => {
 		const child = spawn(
 			process.execPath,
 			[
 				CLI_BIN,
+				...(quiet ? ['-q'] : []),
 				'exec',
 				'--trust',
 				'--provider',
@@ -127,4 +142,35 @@ describe('namzu exec when the model declines to answer', () => {
 		)
 		expect(result.stderr).not.toMatch(/did not finish normally|new session/i)
 	}, 60_000) // Real CLI subprocess and local HTTP I/O, not a timeout race.
+
+	it.each([
+		{ format: 'text', deltas: [{ refusal: 'I cannot ' }, { refusal: 'help with that.' }] },
+		{
+			format: 'json',
+			deltas: [{ content: 'Let me think. ', refusal: 'I cannot ' }, { refusal: 'help with that.' }],
+		},
+	])(
+		'prints the streamed refusal in $format output',
+		async ({ format, deltas }) => {
+			const w = await workspace(deltas, 'stop')
+			const result = await run(w, ['--output-format', format, 'hi'], true)
+			expect(result.code, result.stderr).toBe(1)
+			if (format === 'json') {
+				expect(JSON.parse(result.stdout)).toMatchObject({
+					text: 'I cannot help with that.',
+					subtype: 'refused',
+				})
+			} else {
+				expect(result.stdout.trim()).toBe('I cannot help with that.')
+			}
+		},
+		60_000,
+	) // Real CLI subprocess.
+
+	it('keeps a normal streamed reply successful', async () => {
+		const w = await workspace([{ content: 'Hello.' }], 'stop')
+		const result = await run(w, ['--output-format', 'json', 'hi'])
+		expect(result.code, result.stderr).toBe(0)
+		expect(JSON.parse(result.stdout)).toMatchObject({ text: 'Hello.', subtype: 'success' })
+	}, 60_000) // Real CLI subprocess.
 })

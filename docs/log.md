@@ -44,6 +44,7 @@
 - **Update** [Browser panes](sdk/browser-host.md#a-desktop-apps-browser-pane) reuse a matching tab or navigate the active tab when the pane cannot create tabs. .changeset/browser-pane-reuse-tabs.md.
 - **Update** [Releasing](cli/releasing.md) documents checks from symlinked source checkouts. The quality gate tests also accommodate older Bash and use isolated platform fixtures.
 - **Update** [OpenAI reasoning effort](sdk/openai-reasoning.md#output-ceiling-sampling-and-the-responses-route) documents named tool choices and the error for stop sequences on API-key Responses requests. `.changeset/openai-responses-tool-choice.md`.
+- **Update** [Model refusals](sdk/model-refusal.md) and [Exec output](cli/exec-json.md) describe streamed refusal explanations and the refused result.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

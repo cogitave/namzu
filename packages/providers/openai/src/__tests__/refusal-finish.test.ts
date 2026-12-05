@@ -8,13 +8,22 @@ import { OpenAIProvider } from '../client.js'
  * request from an empty reply.
  */
 
-async function chunksFor(finishReason: string): Promise<StreamChunk[]> {
+async function chunksFor(
+	finishReason: string,
+	deltas: { content?: string; refusal?: string }[] = [],
+): Promise<StreamChunk[]> {
 	const provider = new OpenAIProvider({ apiKey: 'test-key' })
 	;(provider as unknown as { client: unknown }).client = {
 		chat: {
 			completions: {
 				create: async () =>
 					(async function* () {
+						for (const delta of deltas) {
+							yield {
+								id: 'c1',
+								choices: [{ index: 0, delta, finish_reason: null }],
+							}
+						}
 						yield {
 							id: 'c1',
 							choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
@@ -43,5 +52,17 @@ describe('OpenAI refusals', () => {
 	it('says nothing of a refusal on a normal finish', async () => {
 		const chunks = await chunksFor('stop')
 		expect(chunks.some((chunk) => chunk.refusal !== undefined)).toBe(false)
+	})
+
+	it('joins refusal fragments and retains ordinary content separately', async () => {
+		const chunks = await chunksFor('stop', [
+			{ refusal: 'I cannot ', content: 'Partial reply.' },
+			{ refusal: 'help with that.' },
+		])
+		expect(chunks.map((chunk) => chunk.delta.content).join('')).toBe('Partial reply.')
+		expect(chunks.at(-1)).toMatchObject({
+			finishReason: 'content_filter',
+			refusal: { explanation: 'I cannot help with that.' },
+		})
 	})
 })

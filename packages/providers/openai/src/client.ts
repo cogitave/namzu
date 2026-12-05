@@ -785,6 +785,7 @@ export class OpenAIProvider implements LLMProvider {
 		// A choice reported why it stopped. A stream that closes without one was
 		// cut by the connection, and what it carried is not a whole response.
 		let finished = false
+		let refusalText = ''
 		// The tier the service says served the call, from whichever chunk carries it.
 		let servedTier: unknown
 		try {
@@ -797,6 +798,7 @@ export class OpenAIProvider implements LLMProvider {
 				try {
 					const choice = chunk.choices[0]
 					const delta = choice?.delta
+					if (typeof delta?.refusal === 'string') refusalText += delta.refusal
 					// Compatible endpoints can expose public reasoning under either
 					// spelling. Structured or encrypted values are not public text.
 					const extra = delta as { reasoning_content?: unknown; reasoning?: unknown } | undefined
@@ -827,7 +829,9 @@ export class OpenAIProvider implements LLMProvider {
 						(reasoning !== undefined && reasoning.length > 0) ||
 						(toolCalls && toolCalls.length > 0)
 					const finishReason = choice?.finish_reason
-						? mapFinishReason(choice.finish_reason)
+						? refusalText
+							? 'content_filter'
+							: mapFinishReason(choice.finish_reason)
 						: undefined
 					const usage = chunk.usage
 						? parseUsage(chunk.usage, servedTier, requestedSpeed)
@@ -852,8 +856,9 @@ export class OpenAIProvider implements LLMProvider {
 							toolCalls,
 						},
 						finishReason,
-						// A content filter stopped the reply; the API says nothing more.
-						...(finishReason === 'content_filter' ? { refusal: {} } : {}),
+						...(finishReason === 'content_filter'
+							? { refusal: refusalText ? { explanation: refusalText } : {} }
+							: {}),
 						usage,
 					}
 				} catch (parseErr) {

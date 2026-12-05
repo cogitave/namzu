@@ -71,6 +71,10 @@ for a pause.
 The `done` line of the stream carries `iterations` and `durationMs` for its turn. Without these flags, existing
 formatting and stdin behavior are unchanged.
 
+When a model refusal ends the run, its explanation, if supplied, is printed in
+text output and included as `text` in the final result. The result has
+`subtype: "refused"` and the command exits with code 1.
+
 `--input-format text` treats stdin as prompt text, even with streaming
 output. Alongside a prompt argument it is appended inside `<stdin>` tags;
 without one it supplies the prompt. Without `--input-format`, `--json` keeps
