@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
 import type { CheckpointId, SessionId, TenantId, TurnId } from '../../types/ids/index.js'
-import { type Checkpoint, parseCheckpoint } from '../../types/session/checkpoint.js'
+import {
+	type Checkpoint,
+	parseCheckpoint,
+	persistedTokenUsage,
+} from '../../types/session/checkpoint.js'
 import type { ProjectId } from '../../types/session/ids.js'
 import { asCheckpointId, asProjectId, asSessionId, asTenantId, asTurnId } from '../../utils/id.js'
 
@@ -197,7 +201,10 @@ export class CheckpointOwnerError extends Error {
 
 /** Refuse a write whose document names another session or turn than its scope. */
 export function checkWriteOwner(scope: CheckpointScope, checkpoint: Checkpoint): Checkpoint {
-	const parsed = parseCheckpoint(checkpoint)
+	const parsed = parseCheckpoint({
+		...checkpoint,
+		tokenUsage: persistedTokenUsage(checkpoint.tokenUsage),
+	})
 	if (parsed.sessionId !== scope.sessionId || parsed.turnId !== scope.turnId) {
 		throw new CheckpointOwnerError(
 			`Checkpoint ${parsed.checkpointId} belongs to session ${parsed.sessionId} turn ${parsed.turnId}; it cannot be written under session ${scope.sessionId} turn ${scope.turnId}.`,

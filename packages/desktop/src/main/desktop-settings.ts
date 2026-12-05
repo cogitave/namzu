@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { COMMANDS, COMMAND_IDS, shortcutConflict } from '../shared/commands.js'
 import {
 	DEFAULT_DESKTOP_SETTINGS,
 	type DesktopSettings,
@@ -43,6 +44,15 @@ export class DesktopSettingsStore {
 	/** Validates, saves atomically, then notifies. A failed write leaves the values unchanged. */
 	set(patch: unknown): DesktopSettings {
 		const changes = desktopSettingsPatch(patch)
+		if (changes.commandShortcuts) {
+			for (const id of COMMAND_IDS) {
+				const other = shortcutConflict(id, changes.commandShortcuts, process.platform === 'darwin')
+				if (other)
+					throw new Error(
+						`${COMMANDS[id].label} uses the same shortcut as ${COMMANDS[other].label}.`,
+					)
+			}
+		}
 		const previous = this.current
 		const next: DesktopSettings = { ...previous, ...changes }
 		if (JSON.stringify(next) === JSON.stringify(previous)) return this.get()

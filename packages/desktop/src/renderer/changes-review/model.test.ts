@@ -67,6 +67,31 @@ describe('conversation files', () => {
 		expect(conversationFiles({ tools, timeline })).toHaveLength(3)
 	})
 
+	it('shows a net patch for repeated edits and keeps the older reply patch addressable', () => {
+		const tools = {
+			first: edit('/project/notes.txt', 'first\n', 'middle\n'),
+			last: edit('notes.txt', 'middle\n', 'last\n'),
+		} as never
+		const timeline = [
+			{ kind: 'tool', id: 'first', turn: 1 },
+			{ kind: 'tool', id: 'last', turn: 2 },
+		] as const
+		const input = { tools, timeline: [...timeline] }
+		expect(conversationFiles(input)).toEqual([
+			{
+				path: 'notes.txt',
+				content: { before: 'first\n', after: 'last\n' },
+				status: 'modified',
+				added: 1,
+				removed: 1,
+			},
+		])
+		expect(conversationFiles({ ...input, turn: 1 })[0]).toMatchObject({
+			path: 'notes.txt',
+			content: { before: 'first\n', after: 'middle\n' },
+		})
+	})
+
 	it('reads the tool table in order without a timeline', () => {
 		expect(conversationFiles({ tools }).length).toBeGreaterThan(0)
 	})

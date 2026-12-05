@@ -1459,6 +1459,7 @@ export {
 	GitWorktreeDriver,
 	DiskWorkspaceHoldStore,
 	WorkspaceInUseError,
+	LinkedCheckoutError,
 	defaultWorkspaceHoldsDir,
 	defaultWorktreesDir,
 	HookedWorkspaceDriver,
@@ -2092,6 +2093,7 @@ export type {
 	ComputerUseObservation,
 	ComputerUseTool,
 	ComputerUseToolOptions,
+	ComputerUseTimingRecord,
 	ImageSize,
 	ScreenshotLimits,
 } from './tools/builtins/computer-use.js'

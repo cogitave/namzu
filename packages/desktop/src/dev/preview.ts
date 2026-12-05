@@ -1171,6 +1171,13 @@ const api: DesktopApi = {
 		settleSampleConnect(sample)
 		return clone(sample)
 	},
+	restartProject: async (id) => {
+		const sample = project(id)
+		sample.status = 'connecting'
+		sample.error = undefined
+		settleSampleConnect(sample)
+		return clone(sample)
+	},
 	trustProject: async (id, token) => {
 		if (!connectMode && !pickMode) return nativeOnly('Granting device folder access')
 		const sample = project(id)

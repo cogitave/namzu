@@ -1,3 +1,10 @@
+import {
+	type CommandId,
+	type CommandKey,
+	type CommandShortcuts,
+	commandKeyAllowed,
+	commandPressed,
+} from '../shared/commands.js'
 import { caretAtEdge } from './composer-history.js'
 import { menuKeyStep } from './composer-menu-model.js'
 
@@ -13,7 +20,8 @@ export type ComposerKey =
 	/** The add-files chord. */
 	| { action: 'attach' }
 
-export interface ComposerKeyInput {
+export interface ComposerKeyInput extends CommandKey {
+	overrides?: CommandShortcuts
 	key: string
 	shiftKey: boolean
 	altKey: boolean
@@ -58,29 +66,20 @@ export function isComposing(event: {
 	)
 }
 
-const plain = (input: ComposerKeyInput) =>
-	!input.shiftKey && !input.altKey && !input.ctrlKey && !input.metaKey
-
 /**
  * Decides one key press in the message box. The hold chord (Ctrl or Cmd with Enter) lives here,
  * on the box, and nowhere wider: the approval card has its own Ctrl+Enter, which answers it, and
  * a key pressed in the box must never reach it.
  */
 export function decideComposerKey(input: ComposerKeyInput): ComposerKey {
-	if (input.composing) return { action: 'none' }
+	if (input.composing || !commandKeyAllowed(input)) return { action: 'none' }
 	if (input.menu) {
-		const step = menuKeyStep(input.key, input)
+		const step = menuKeyStep(input.key, input, input.mac, input.overrides)
 		if (step) return { action: 'menu', step }
 	}
-	if (
-		input.canAttach &&
-		input.key.toLowerCase() === 'u' &&
-		!input.shiftKey &&
-		!input.altKey &&
-		(input.mac ? input.metaKey && !input.ctrlKey : input.ctrlKey && !input.metaKey)
-	)
-		return { action: 'attach' }
-	if (input.key === 'ArrowUp' && plain(input)) {
+	const pressed = (id: CommandId) => commandPressed(id, input, Boolean(input.mac), input.overrides)
+	if (input.canAttach && pressed('attach-files')) return { action: 'attach' }
+	if (pressed('composer-older')) {
 		// An empty box takes the newest waiting message back first; the history comes after.
 		if (!input.hasDraft && input.editableQueued && !input.editingPending)
 			return { action: 'edit-queued' }
@@ -92,18 +91,20 @@ export function decideComposerKey(input: ComposerKeyInput): ComposerKey {
 		return { action: 'none' }
 	}
 	if (
-		input.key === 'ArrowDown' &&
-		plain(input) &&
+		pressed('composer-newer') &&
 		input.walking &&
 		caretAtEdge(input.value, input.selectionStart, input.selectionEnd, 'newer')
 	)
 		return { action: 'recall', direction: 'newer' }
-	// Tab holds what is typed for after this reply, as in the terminal.
-	if (input.key === 'Tab' && plain(input) && input.canHold) return { action: 'queue' }
-	if (input.key === 'Enter' && !input.shiftKey) {
-		if ((input.ctrlKey || input.metaKey) && !input.altKey && input.canHold)
-			return { action: 'queue' }
+	if (input.canHold && pressed('queue-message')) return { action: 'queue' }
+	if (pressed('send-message')) return { action: 'send' }
+	// Modified Enter historically falls back to Send when it cannot queue.
+	if (
+		input.overrides?.['send-message'] === undefined &&
+		input.overrides?.['queue-message'] === undefined &&
+		input.key === 'Enter' &&
+		!input.shiftKey
+	)
 		return { action: 'send' }
-	}
 	return { action: 'none' }
 }

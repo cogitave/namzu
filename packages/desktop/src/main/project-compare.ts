@@ -94,6 +94,7 @@ export function parseRequest(request: unknown): ProjectCompareRequest | null {
 	if (!request || typeof request !== 'object') return null
 	const r = request as Record<string, unknown>
 	if (r.op === 'branches' || r.op === 'commits') return { op: r.op }
+	if (r.op === 'resolve' && validBase(r.base)) return { op: 'resolve', base: r.base }
 	if (r.op === 'changes' && validBase(r.base))
 		return {
 			op: 'changes',
@@ -314,10 +315,16 @@ export function createProjectCompare(options: { run?: GitBytes } = {}) {
 			if (!point) throw new Error(`Couldn’t compare with ${base.ref}.`)
 			return { from: point }
 		}
-		const full = await optional(['rev-parse', '--verify', '-q', `${base.sha}^{commit}`], cwd)
-		if (!full) throw new ExpectedHostAnswer('That commit was not found.')
+		const commit = await resolveCommit(cwd, base.sha)
+		if (!commit) throw new ExpectedHostAnswer('That commit was not found.')
+		return { from: commit.parent ?? EMPTY_TREE, to: commit.sha }
+	}
+
+	async function resolveCommit(cwd: string, sha: string) {
+		const full = await optional(['rev-parse', '--verify', '-q', `${sha}^{commit}`], cwd)
+		if (!full) return null
 		const parent = await optional(['rev-parse', '--verify', '-q', `${full}^`], cwd)
-		return { from: parent ? `${full}^` : EMPTY_TREE, to: full }
+		return { sha: full, parent: parent || null }
 	}
 
 	const diffArgs = (
@@ -564,6 +571,19 @@ export function createProjectCompare(options: { run?: GitBytes } = {}) {
 		if (parsed.op === 'commits') {
 			const view = await commits(cwd)
 			return view && { op: 'commits', ...view }
+		}
+		if (parsed.op === 'resolve') {
+			if (!(await insideRepository(cwd))) return null
+			const base = parsed.base
+			if (base.kind === 'commit') {
+				const commit = await resolveCommit(cwd, base.sha)
+				return commit
+					? { op: 'resolve', exists: true, parent: commit.parent }
+					: { op: 'resolve', exists: false }
+			}
+			const ref = base.kind === 'branch' ? base.ref : 'HEAD'
+			const found = await optional(['rev-parse', '--verify', '-q', `${ref}^{commit}`], cwd)
+			return { op: 'resolve', exists: Boolean(found) }
 		}
 		if (parsed.op === 'changes') {
 			const view = await changes(cwd, parsed.base, parsed.hideWhitespace === true)

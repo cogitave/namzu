@@ -300,7 +300,7 @@ function boundedToolProgress(message: string): string {
  */
 class ToolProgressPublisher {
 	private pending:
-		| { readonly message: string; readonly fraction?: number; readonly outputLines?: number }
+		| (ToolProgressDetails & { readonly message: string; readonly fraction?: number })
 		| undefined
 	private draining: Promise<void> | null = null
 	private accepting = true
@@ -309,7 +309,7 @@ class ToolProgressPublisher {
 		private readonly emitEvent: EmitEvent,
 		private readonly base: Omit<
 			Extract<SessionEventDraft, { type: 'tool_progress' }>,
-			'message' | 'fraction' | 'outputLines'
+			'message' | 'fraction' | 'outputLines' | 'output'
 		>,
 	) {}
 
@@ -317,6 +317,9 @@ class ToolProgressPublisher {
 		if (!this.accepting) return
 		this.pending = {
 			message,
+			childSessionId: details?.childSessionId,
+			childStatus: details?.childStatus,
+			...(details?.output ? { output: details.output } : {}),
 			...(fraction !== undefined ? { fraction: Math.min(1, Math.max(0, fraction)) } : {}),
 			...(details?.outputLines !== undefined && Number.isFinite(details.outputLines)
 				? { outputLines: Math.max(0, Math.floor(details.outputLines)) }
@@ -354,6 +357,9 @@ class ToolProgressPublisher {
 			await this.emitEvent({
 				...this.base,
 				message: boundedToolProgress(update.message),
+				...(update.childSessionId ? { childSessionId: update.childSessionId } : {}),
+				...(update.childStatus ? { childStatus: update.childStatus } : {}),
+				...(update.output ? { output: update.output } : {}),
 				...(update.fraction !== undefined ? { fraction: update.fraction } : {}),
 				...(update.outputLines !== undefined ? { outputLines: update.outputLines } : {}),
 			}).catch(() => {})
@@ -2787,7 +2793,10 @@ export class ToolExecutor {
 				)
 				return saved ? { savedPresentation: saved } : {}
 			}
-			if (savedOnly || view?.kind !== 'diff') {
+			// A terminal view that carries a pane fallback is drawn live too: the host shows a
+			// notice beside the call, and the generic result view has no field for it.
+			const liveView = view?.kind === 'diff' || (view?.kind === 'terminal' && view.paneFallback)
+			if (savedOnly || !liveView) {
 				// Journal-only: the live event keeps drawing the real result.
 				const tool = this.config.tools.get(name)
 				const saved = savedPresentation(input, tool?.presentCall?.(input), view)

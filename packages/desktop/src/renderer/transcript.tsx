@@ -10,7 +10,11 @@ import {
 } from 'react'
 import { type ThreadState, type TimelineEntry, threadPhase } from '../shared/projection.js'
 import type { ChatMessage } from '../shared/protocol.js'
-import { type ActivityActions, ActivityActionsContext } from './activity-actions.js'
+import {
+	type ActivityActions,
+	ActivityActionsContext,
+	type DelegationActions,
+} from './activity-actions.js'
 import { AttachmentList } from './attachment-list.js'
 import { providerWaitAnnouncement, providerWaitText } from './friendly-errors.js'
 import { ChevronRightIcon } from './icons.js'
@@ -23,6 +27,7 @@ import { PlanBox, PlanRow, PlanTouched } from './plan-row-view.js'
 import { isTaskEntry, latestPlanTurn, planSummary } from './plan-row.js'
 import { ProviderNameContext } from './provider-name-context.js'
 import { renderedEqual } from './rendered-equal.js'
+import { useSavedToolOutput } from './saved-tool-output.js'
 import { toolTranscriptPresentation } from './tool-transcript-presentation.js'
 import { ToolTranscriptRow, actionIcon } from './tool-transcript-row.js'
 import {
@@ -171,7 +176,7 @@ function Entry({
 				direction={timeRoleOf(message.role)}
 				focusable
 			>
-				{message.role === 'assistant' && message.text.trim() && settled && action}
+				{(message.role === 'user' || (message.text.trim() && settled)) && action}
 			</MessageFooter>
 		</Message>
 	) : null
@@ -508,9 +513,14 @@ function TurnActivity({
 		!live &&
 		thread.turns[turn]?.recordedDurationMs !== undefined &&
 		thread.turns[turn]?.startedAt === undefined
+	const delegatedWork =
+		live &&
+		entries.some(
+			(entry) => entry.kind === 'tool' && thread.tools[entry.id]?.childStatus === 'running',
+		)
 	const blockOpen = workBlockOpen(
 		controlled ? savedOpen : chosenOpen,
-		live && !answered && (attentionNow.length > 0 || badStep),
+		live && !answered && (attentionNow.length > 0 || badStep || delegatedWork),
 	)
 	const setBlockOpen = (open: boolean) => {
 		if (disclosureKey && onWorkDisclosureChange) onWorkDisclosureChange(disclosureKey, open)
@@ -754,7 +764,9 @@ function LiveStatus({
 }
 
 interface TurnGroupProps {
+	readSavedOutput?: ActivityActions['readSavedOutput']
 	thread: ThreadState
+	delegation?: DelegationActions
 	group: ReturnType<typeof transcriptTurns>[number]
 	/** Entry key to the time of the date separator drawn above that entry. */
 	separators: Record<string, number>
@@ -774,7 +786,7 @@ interface TurnGroupProps {
 	undoKept?: Record<string, number>
 	/** Absent when the caller offers nothing to do; the same function for the life of the transcript. */
 	onWorkDisclosureChange?: (key: string, open: boolean) => void
-	onOpenTurnChanges?: (path?: string) => void
+	onOpenTurnChanges?: (path: string | undefined, turn: number) => void
 	onOpenChangedFile?: (path: string) => void
 	/** Leads from a "sent to a Pal" line to that Pal's messages; the same function for the life of the transcript. */
 	onOpenPalInbox?: (palName: string) => void
@@ -858,6 +870,8 @@ function TurnFoot({
  */
 const TurnGroupView = memo(function TurnGroupView({
 	thread,
+	delegation,
+	readSavedOutput,
 	group,
 	separators,
 	actions,
@@ -881,8 +895,23 @@ const TurnGroupView = memo(function TurnGroupView({
 	clockShownBelow,
 }: TurnGroupProps) {
 	const actionsValue = useMemo<ActivityActions>(
-		() => ({ changes, projectRoot, onOpenTurnChanges, onOpenChangedFile }),
-		[changes, projectRoot, onOpenTurnChanges, onOpenChangedFile],
+		() => ({
+			changes,
+			projectRoot,
+			onOpenTurnChanges: onOpenTurnChanges && ((path) => onOpenTurnChanges(path, group.turn)),
+			onOpenChangedFile,
+			delegation,
+			readSavedOutput,
+		}),
+		[
+			changes,
+			projectRoot,
+			onOpenTurnChanges,
+			onOpenChangedFile,
+			readSavedOutput,
+			group.turn,
+			delegation,
+		],
 	)
 	const clock = replyClock(thread, group, live)
 	return (
@@ -910,7 +939,7 @@ const TurnGroupView = memo(function TurnGroupView({
 								{entryKey(entry) in separators && (
 									<DateSeparator at={separators[entryKey(entry)] as number} />
 								)}
-								<Entry entry={entry} thread={thread} />
+								<Entry entry={entry} thread={thread} action={actions[entryKey(entry)]} />
 							</Fragment>
 						))}
 						{hasPublicActivity(segment.activity, thread) && (
@@ -937,6 +966,16 @@ const TurnGroupView = memo(function TurnGroupView({
 								onOpenTasks={onOpenTasks}
 							/>
 						)}
+						{segment.activity.map((entry) => {
+							if (entry.kind !== 'tool') return null
+							const view = thread.tools[entry.id]?.view
+							if (view?.kind !== 'terminal' || !view.paneFallback) return null
+							return (
+								<p key={entry.id} className="notice" data-pane-fallback={view.paneFallback.reason}>
+									The Browser pane couldn’t open. Namzu opened its own browser.
+								</p>
+							)
+						})}
 						<PalMessageReceipts
 							entries={segment.activity}
 							thread={thread}
@@ -968,7 +1007,7 @@ const TurnGroupView = memo(function TurnGroupView({
 						thread={thread}
 						turn={group.turn}
 						changes={onOpenTurnChanges ? changes : undefined}
-						onOpen={onOpenTurnChanges}
+						onOpen={actionsValue.onOpenTurnChanges}
 						onOpenFile={onOpenChangedFile}
 						onCopy={onCopySummary}
 						{...turnUndo(thread, group.turn, onUndoTurn, undoKept)}
@@ -983,12 +1022,14 @@ const TurnGroupView = memo(function TurnGroupView({
 function turnGroupPropsEqual(previous: TurnGroupProps, next: TurnGroupProps): boolean {
 	if (
 		previous.live !== next.live ||
+		previous.delegation !== next.delegation ||
 		previous.abandoned !== next.abandoned ||
 		previous.deferred !== next.deferred ||
 		previous.animate !== next.animate ||
 		previous.now !== next.now ||
 		previous.changes !== next.changes ||
 		previous.projectRoot !== next.projectRoot ||
+		previous.readSavedOutput !== next.readSavedOutput ||
 		previous.workDisclosures !== next.workDisclosures ||
 		// The caller builds this record anew on every render.
 		!shallowEqual(previous.undoKept, next.undoKept) ||
@@ -1015,8 +1056,11 @@ function turnGroupPropsEqual(previous: TurnGroupProps, next: TurnGroupProps): bo
 
 export function Transcript({
 	thread,
+	delegation,
+	sessionId,
 	animate = false,
 	renderMessageAction,
+	renderPromptAction,
 	workDisclosures,
 	onWorkDisclosureChange,
 	onOpenTurnChanges,
@@ -1037,12 +1081,15 @@ export function Transcript({
 	onPendingEditingChange,
 }: {
 	thread: ThreadState
+	delegation?: DelegationActions
+	sessionId?: string
 	animate?: boolean
 	renderMessageAction?: (message: ChatMessage, key: string) => ReactNode
+	renderPromptAction?: (message: ChatMessage, userOrdinal: number) => ReactNode
 	workDisclosures?: WorkDisclosureChoices
 	onWorkDisclosureChange?: (key: string, open: boolean) => void
 	/** Receipt ids of the edits one reply made; without it no per-reply edit card shows. */
-	onOpenTurnChanges?: (path?: string) => void
+	onOpenTurnChanges?: (path: string | undefined, turn: number) => void
 	/** Shows an edited file in the side panel; absent when the project's files are not available. */
 	onOpenChangedFile?: (path: string) => void
 	/** Opens a Pal's messages by its name, from the line that says a message was sent to it. */
@@ -1080,6 +1127,7 @@ export function Transcript({
 	pendingEditing?: string | null
 	onPendingEditingChange?: (id: string | null) => void
 }) {
+	const readSavedOutput = useSavedToolOutput(sessionId)
 	const ref = useRef<HTMLDivElement>(null)
 	useTranscriptEntryMotion(ref, thread, animate)
 	// The caller builds these handlers anew on every render. A settled turn must not redraw for
@@ -1106,7 +1154,8 @@ export function Transcript({
 		() => ({
 			onWorkDisclosureChange: (key: string, open: boolean) =>
 				handlers.current.onWorkDisclosureChange?.(key, open),
-			onOpenTurnChanges: (path?: string) => handlers.current.onOpenTurnChanges?.(path),
+			onOpenTurnChanges: (path: string | undefined, turn: number) =>
+				handlers.current.onOpenTurnChanges?.(path, turn),
 			onOpenChangedFile: (path: string) => handlers.current.onOpenChangedFile?.(path),
 			onOpenPalInbox: (palName: string) => handlers.current.onOpenPalInbox?.(palName),
 			onUndoTurn: (turnId: string) => handlers.current.onUndoTurn?.(turnId),
@@ -1155,6 +1204,10 @@ export function Transcript({
 		const timer = window.setInterval(() => setNow(Date.now()), 1000)
 		return () => window.clearInterval(timer)
 	}, [thread.running, thread.stopReason, start])
+	const promptOrdinals = new Map<ChatMessage, number>()
+	if (renderPromptAction)
+		for (const message of thread.messages)
+			if (message.role === 'user') promptOrdinals.set(message, promptOrdinals.size)
 	return (
 		<div className="normal-transcript" ref={ref}>
 			{thread.historyWorkPartial && (
@@ -1170,6 +1223,12 @@ export function Transcript({
 				])) {
 					const at = separators.get(entryKey(entry))
 					if (at !== undefined) groupSeparators[entryKey(entry)] = at
+					if (renderPromptAction && entry.kind === 'message') {
+						const message = thread.messages[entry.index]
+						const ordinal = message && promptOrdinals.get(message)
+						if (ordinal !== undefined)
+							actions[entryKey(entry)] = renderPromptAction(message, ordinal)
+					}
 				}
 				if (renderMessageAction)
 					for (const entry of group.answer) {
@@ -1185,7 +1244,9 @@ export function Transcript({
 				return (
 					<TurnGroupView
 						key={group.turn}
+						readSavedOutput={readSavedOutput}
 						thread={thread}
+						delegation={delegation}
 						group={group}
 						separators={groupSeparators}
 						actions={actions}

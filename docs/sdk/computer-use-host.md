@@ -685,3 +685,24 @@ The same release ends the two resident PowerShell helpers beside the driver (the
 the next window list. At most the conversations used within the last minute hold a driver and its
 helpers. `Adapter.release()` is the optional hook; `dispose()` still ends everything with the
 conversation.
+
+## Backend and stage timings
+
+`SubprocessComputerUseHost` emits one `onBackend` notice after a successful start.
+It includes `backend`, the reported `version` when known, an optional
+`fallbackReason` and the booleans `windowInput`, `uiTree` and `regionCapture`
+under `capabilities`.
+
+The optional host method `withTiming(record, run)` scopes stage measurements
+to the asynchronous work of a call. A tool consumer can receive one
+`ComputerUseTimingRecord` through `createComputerUseTool`'s `onTiming` option.
+Each record has elapsed milliseconds, an optional application name, stage
+totals for work outside batch steps, and a list of executed steps. Each step
+has its action name, elapsed milliseconds and stage totals. A failed step
+is included once it starts. Steps skipped after a failure are omitted.
+
+The stage keys are `list_windows`, `ui_snapshot`, `capture_encode`,
+`input_delivery`, `verify_reads`, `settle_wait` and `foreground_gate`.
+Stage values describe measured work. Total elapsed time also includes
+planning, result construction and other work outside these stages. Records
+carry no window titles, UI text, input payloads or images.

@@ -5,7 +5,7 @@
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test e2e/ux-result-line.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, send } from "./harness.mjs";
@@ -461,6 +461,50 @@ test("a finished turn has no edge but the person's message: the line, the fold a
 		const bubble = w.page.locator(".message.user > div").first();
 		assert.equal(await bubble.evaluate((el) => getComputedStyle(el).borderTopLeftRadius), "10px");
 		assert.equal(await bubble.evaluate((el) => getComputedStyle(el).maxWidth.endsWith("%") ? getComputedStyle(el).maxWidth : "px"), "80%");
+		failed = false;
+	} finally {
+		await dispose(w, { failed });
+	}
+});
+
+test("Undo previews two command edits and updates the plan when one file drifts", { timeout: 480000 }, async () => {
+	const w = await createWorld({
+		files,
+		seed,
+		tabs: "hidden",
+		rules: [{ match: /update the two files/i, steps: [
+			{ tool: "bash", args: { command: 'printf "%s\\n" updated > src/login.js && printf "%s\\n" updated > src/limits.js' } },
+			{ text: "Command changes finished." },
+		] }],
+	});
+	let failed = true;
+	try {
+		await launch(w);
+		await openProject(w);
+		await converse(w, "Update the two files", /Command changes finished/);
+		const login = join(w.project, "src/login.js");
+		const limits = join(w.project, "src/limits.js");
+		assert.equal(readFileSync(login, "utf8"), "updated\n");
+		assert.equal(readFileSync(limits, "utf8"), "updated\n");
+
+		await line(w).getByRole("button", { name: "More about this reply" }).click();
+		await w.page.getByRole("menuitem", { name: "Undo", exact: true }).click();
+		const dialog = w.page.getByRole("dialog");
+		const restore = dialog.locator('[data-action="restore"]');
+		await expect(restore).toHaveCount(2);
+		await expect(restore.filter({ hasText: "src/login.js" })).toContainText("Command");
+		await expect(restore.filter({ hasText: "src/limits.js" })).toContainText("Command");
+
+		writeFileSync(login, "operator edit\n");
+		await dialog.getByRole("button", { name: "Undo 2 files" }).click();
+		await expect(dialog.getByText(/Review the updated plan/)).toBeVisible({ timeout: T });
+		assert.equal(readFileSync(login, "utf8"), "operator edit\n");
+		assert.equal(readFileSync(limits, "utf8"), "updated\n");
+		await dialog.getByRole("radio", { name: "Restore anyway, keep my copy" }).click();
+		await dialog.getByRole("button", { name: "Undo 2 files" }).click();
+		await expect(dialog.getByText("Undo finished")).toBeVisible({ timeout: T });
+		assert.equal(readFileSync(login, "utf8"), files["src/login.js"]);
+		assert.equal(readFileSync(limits, "utf8"), files["src/limits.js"]);
 		failed = false;
 	} finally {
 		await dispose(w, { failed });

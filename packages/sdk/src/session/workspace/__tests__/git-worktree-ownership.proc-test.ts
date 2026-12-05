@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process'
-import { access, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { access, link, mkdir, mkdtemp, readdir, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceRef } from '../../../types/workspace/ref.js'
 import { WorkspaceBackendError } from '../../errors.js'
-import { GitWorktreeDriver } from '../git-worktree.js'
+import { GitWorktreeDriver, LinkedCheckoutError } from '../git-worktree.js'
 
 const run = promisify(execFile)
 
@@ -24,6 +24,22 @@ function stubLogger() {
 
 async function git(...args: string[]): Promise<string> {
 	return (await run('git', args, { encoding: 'utf8' })).stdout
+}
+
+/** Whether the repository holds the branch, read from its refs and not its worktree list. */
+async function branchExists(repo: string, branch: string): Promise<boolean> {
+	return (await git('-C', repo, 'for-each-ref', `refs/heads/${branch}`)).trim() !== ''
+}
+
+/** A `cp -al` copy: every file is a hard link to the original's file. */
+async function hardLinkCopy(from: string, to: string): Promise<void> {
+	await mkdir(to, { recursive: true })
+	for (const entry of await readdir(from, { withFileTypes: true })) {
+		const source = join(from, entry.name)
+		const target = join(to, entry.name)
+		if (entry.isDirectory()) await hardLinkCopy(source, target)
+		else if (entry.isFile()) await link(source, target)
+	}
 }
 
 describe('the Git worktree driver owns one canonical directory', () => {
@@ -131,6 +147,59 @@ describe('the Git worktree driver owns one canonical directory', () => {
 			await expect(access(ref.meta.worktreePath)).rejects.toMatchObject({ code: 'ENOENT' })
 		},
 	)
+
+	it.runIf(process.platform !== 'win32')(
+		'refuses to branch from a checkout whose .git is a link',
+		async () => {
+			// A git-new-workdir layout: another checkout's Git directory reached
+			// through a link. `git worktree add` here would register the new
+			// checkout in the repository behind the link, not in this one.
+			const linked = join(root, 'linked')
+			await mkdir(linked)
+			await symlink(join(repo, '.git'), join(linked, '.git'), 'dir')
+			const driver = new GitWorktreeDriver({
+				repoRoot: linked,
+				worktreesDir: managed,
+				logger: stubLogger(),
+			})
+
+			const refusal = await driver.create({ label: 'through-link' }).catch((cause) => cause)
+
+			expect(refusal).toBeInstanceOf(LinkedCheckoutError)
+			expect(refusal.message).toContain('.git')
+			expect(refusal.message).toContain('symbolic link')
+			expect(refusal.message).toContain('Clone the repository again')
+			await expect(access(join(managed, 'through-link'))).rejects.toMatchObject({ code: 'ENOENT' })
+			expect(await git('-C', repo, 'worktree', 'list', '--porcelain')).not.toContain(
+				'refs/heads/namzu/through-link',
+			)
+			expect(await branchExists(repo, 'namzu/through-link')).toBe(false)
+		},
+	)
+
+	it('refuses to branch from a checkout whose files are hard links', async () => {
+		// A `cp -al` copy: its Git directory holds the same inodes as the
+		// original, so Git run here would rewrite the original's refs and
+		// object store.
+		const copy = join(root, 'copy')
+		await hardLinkCopy(repo, copy)
+		const driver = new GitWorktreeDriver({
+			repoRoot: copy,
+			worktreesDir: managed,
+			logger: stubLogger(),
+		})
+
+		const refusal = await driver.create({ label: 'through-copy' }).catch((cause) => cause)
+
+		expect(refusal).toBeInstanceOf(LinkedCheckoutError)
+		expect(refusal.message).toContain('hard link')
+		expect(refusal.message).toContain('Clone the repository again')
+		await expect(access(join(managed, 'through-copy'))).rejects.toMatchObject({ code: 'ENOENT' })
+		expect(await git('-C', repo, 'worktree', 'list', '--porcelain')).not.toContain(
+			'refs/heads/namzu/through-copy',
+		)
+		expect(await branchExists(repo, 'namzu/through-copy')).toBe(false)
+	})
 
 	it('treats an option-shaped base ref as a ref, not as a Git option', async () => {
 		const driver = new GitWorktreeDriver({

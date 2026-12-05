@@ -28,6 +28,7 @@ import {
 	toolResultToText,
 } from '@namzu/sdk'
 import { attributionHeaders } from '@namzu/sdk'
+import { eventStreamResponse } from './event-stream-check.js'
 import { assertFastModeAccepted, fastModeBeta } from './fast-mode.js'
 import { parseUnifiedLimits } from './limits.js'
 import { refusalFallbackFromList } from './refusal-fallback.js'
@@ -1466,31 +1467,14 @@ export class AnthropicProvider implements LLMProvider {
 		}
 		// The usage windows ride on the response headers of the request already being made.
 		if (typeof pending.withResponse !== 'function') return pending
-		return pending.withResponse().then(({ data, response }) => {
+		return pending.withResponse().then(async ({ data, response }) => {
 			const seen = parseUnifiedLimits(response.headers, Date.now())
 			if (seen) this.lastLimits = seen
 			if (body.stream === true) {
-				const mediaType = response.headers
-					.get('content-type')
-					?.split(';', 1)[0]
-					?.trim()
-					.toLowerCase()
-				if (mediaType !== 'text/event-stream') {
-					void response.body?.cancel().catch(() => undefined)
-					throw new ProviderRequestError({
-						kind: 'bad_request',
-						providerId: 'anthropic',
-						shouldRetry: false,
-						detail: 'the endpoint did not return an event stream. Check the base URL or gateway',
-					})
-				}
+				const stream = await eventStreamResponse(response, 'anthropic')
 				// The default parser constructs the stream without the client and
 				// therefore uses console logging for malformed frames.
-				return Stream.fromSSEResponse(
-					response,
-					(data as Stream<StreamEvent>).controller,
-					this.client,
-				)
+				return Stream.fromSSEResponse(stream, (data as Stream<StreamEvent>).controller, this.client)
 			}
 			return data
 		})

@@ -2,6 +2,7 @@ import type { WindowAppearance } from '../shared/protocol.js'
 
 /** The address of the Reload link. Main honours it only while the card is on screen. */
 export const RECOVERY_RELOAD_URL = 'namzu-recovery://reload'
+export const RECOVERY_SAFE_RESTART_URL = 'namzu-recovery://safe-restart'
 
 export type RecoveryCause =
 	| { kind: 'crashed'; reason: string; exitCode: number; reloads: number }
@@ -128,6 +129,7 @@ p{margin:0}
 .message{color:${colors.muted}}
 a{color:inherit;text-decoration:none;display:inline-block;margin-top:20px;padding:2px 0;border-bottom:1px solid transparent}
 a:hover,a:focus-visible{border-bottom-color:${colors.text};outline:none}
+.actions{display:flex;flex-wrap:wrap;column-gap:20px}
 details{margin-top:16px}
 summary{cursor:pointer;display:inline-block}
 summary:focus-visible{outline:1px solid ${colors.muted};outline-offset:2px}
@@ -139,7 +141,7 @@ li{margin:2px 0}
 <div class="drag"></div>
 <main>
 <div role="alert"><h1>${escapeHtml(text.title)}</h1><p class="message">${escapeHtml(text.message)}</p></div>
-<div><a href="${RECOVERY_RELOAD_URL}" autofocus>Reload</a></div>
+<div class="actions"><a href="${RECOVERY_RELOAD_URL}" autofocus>Reload</a><a href="${RECOVERY_SAFE_RESTART_URL}">Restart without extensions</a></div>
 <details><summary>Details</summary><ul>${text.details.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul></details>
 </main>
 </body>

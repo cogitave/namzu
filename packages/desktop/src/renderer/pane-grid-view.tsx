@@ -53,6 +53,16 @@ export interface PaneContent {
 	body: ReactNode
 }
 
+/** Tiles are rendered column by column, from top to bottom within each column. */
+export function focusGridPane(host: HTMLElement, step: 1 | -1, from: Element | null): boolean {
+	const tiles = Array.from(host.querySelectorAll<HTMLElement>('.pane-grid > .pane-tile'))
+	if (!tiles.length) return false
+	const current = tiles.findIndex((tile) => tile.contains(from))
+	const next = current < 0 ? (step === 1 ? 0 : tiles.length - 1) : current + step
+	tiles[(next + tiles.length) % tiles.length]?.focus({ preventScroll: true })
+	return true
+}
+
 const NUDGE = 16
 
 type Update = (change: (layout: Layout) => Layout) => void
@@ -233,6 +243,7 @@ function PaneTile({
 			data-pane={kind}
 			data-second={second || undefined}
 			aria-label={label}
+			tabIndex={-1}
 			style={style}
 		>
 			<div className="section-heading panel-heading pane-header">

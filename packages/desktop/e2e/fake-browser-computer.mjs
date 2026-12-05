@@ -40,7 +40,19 @@ export class SubprocessComputerUseHost {
 		windows: true,
 		windowCapture: true,
 	};
-	async initialize() {}
+	constructor(options = {}) {
+		this.onBackend = options.onBackend;
+	}
+	async initialize() {
+		const fallback = process.env.NAMZU_E2E_COMPUTER_FALLBACK;
+		if (!fallback) return;
+		this.onBackend?.({
+			backend: fallback === "yes" ? "powershell" : "cua-driver",
+			version: fallback === "yes" ? "5.1" : "0.38.0",
+			...(fallback === "yes" ? { fallbackReason: "Pinned build unavailable in fixture" } : {}),
+			capabilities: { windowInput: true, uiTree: false, regionCapture: false },
+		});
+	}
 	async dispose() {}
 	async getDisplayGeometry() {
 		return { width: WIDTH, height: HEIGHT, scaleFactor: 1 };

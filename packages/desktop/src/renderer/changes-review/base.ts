@@ -2,10 +2,11 @@ import type { ProjectCompareBase } from '../../shared/protocol.js'
 
 /** What the Changes pane compares against. Each conversation keeps its own. */
 export type ChangesBase =
+	| { kind: 'conversation' }
 	| { kind: 'all' }
 	| { kind: 'uncommitted' }
 	| { kind: 'branch'; ref: string }
-	| { kind: 'commit'; sha: string; subject?: string }
+	| { kind: 'commit'; sha: string }
 
 export interface BaseContext {
 	/** The folder is a repository the pane may read. */
@@ -23,28 +24,14 @@ export type BaseSource =
 export const DEFAULT_BASE: ChangesBase = { kind: 'all' }
 
 /** The base in effect: a base that needs a repository falls back to the conversation's own edits. */
-export function effectiveBase(
-	base: ChangesBase,
-	context: BaseContext,
-): ChangesBase | 'conversation' {
-	if (!context.repository) return 'conversation'
+export function effectiveBase(base: ChangesBase, context: BaseContext): ChangesBase {
+	if (!context.repository) return { kind: 'conversation' }
 	if (base.kind === 'all' && !context.defaultBranch) return { kind: 'uncommitted' }
 	return base
 }
 
 export function sourceOf(base: ChangesBase, context: BaseContext): BaseSource {
-	const base2 = effectiveBase(base, context)
-	if (base2 === 'conversation') return { via: 'receipts' }
-	switch (base2.kind) {
-		case 'uncommitted':
-			return { via: 'host' }
-		case 'all':
-			return { via: 'compare', base: { kind: 'branch', ref: context.defaultBranch as string } }
-		case 'branch':
-			return { via: 'compare', base: { kind: 'branch', ref: base2.ref } }
-		case 'commit':
-			return { via: 'compare', base: { kind: 'commit', sha: base2.sha } }
-	}
+	return describeCompare(base, context).source
 }
 
 export interface ChipLabel {
@@ -55,12 +42,20 @@ export interface ChipLabel {
 	text: string
 }
 
-export function chipLabel(base: ChangesBase, context: BaseContext): ChipLabel {
+export function describeCompare(
+	base: ChangesBase,
+	context: BaseContext,
+	parent?: string | null,
+): { source: BaseSource; label: ChipLabel } {
 	const used = effectiveBase(base, context)
-	if (used === 'conversation') return { text: 'Conversation edits' }
+	if (used.kind === 'conversation')
+		return { source: { via: 'receipts' }, label: { text: 'Conversation edits' } }
 	if (used.kind === 'commit') {
-		const from = used.sha.slice(0, 7)
-		return { from, to: 'working tree', text: `${from} → working tree` }
+		const source = { via: 'compare', base: used } as const
+		const to = used.sha.slice(0, 7)
+		if (parent === undefined) return { source, label: { text: to } }
+		const from = parent === null ? 'empty' : parent.slice(0, 7)
+		return { source, label: { from, to, text: `${from} → ${to}` } }
 	}
 	const from =
 		used.kind === 'branch'
@@ -68,7 +63,19 @@ export function chipLabel(base: ChangesBase, context: BaseContext): ChipLabel {
 			: used.kind === 'all'
 				? (context.defaultBranch as string)
 				: 'HEAD'
-	return { from, to: 'working tree', text: `${from} → working tree` }
+	const source: BaseSource =
+		used.kind === 'uncommitted'
+			? { via: 'host' }
+			: { via: 'compare', base: { kind: 'branch', ref: from } }
+	return { source, label: { from, to: 'working tree', text: `${from} → working tree` } }
+}
+
+export function chipLabel(
+	base: ChangesBase,
+	context: BaseContext,
+	parent?: string | null,
+): ChipLabel {
+	return describeCompare(base, context, parent).label
 }
 
 export interface BaseRow {
@@ -92,7 +99,7 @@ export function baseRows(
 			compare: false,
 		}
 	const used = effectiveBase(base, context)
-	const kind = used === 'conversation' ? 'conversation' : used.kind
+	const kind = used.kind
 	const rows: BaseRow[] = []
 	if (context.defaultBranch)
 		rows.push({
@@ -102,6 +109,7 @@ export function baseRows(
 			checked: kind === 'all',
 		})
 	rows.push({ id: 'uncommitted', label: 'Uncommitted changes', checked: kind === 'uncommitted' })
+	rows.push({ id: 'conversation', label: 'Conversation edits', checked: kind === 'conversation' })
 	return { rows, compare: true }
 }
 
@@ -148,7 +156,6 @@ export function normaliseChoice(base: ChangesBase, context: BaseContext): Change
 /** The ref or short hash a "Compare against" pick names, or null when a plain row is active. */
 export function compareHint(base: ChangesBase, context: BaseContext): string | null {
 	const used = effectiveBase(base, context)
-	if (used === 'conversation') return null
 	if (used.kind === 'branch') return used.ref
 	if (used.kind === 'commit') return used.sha.slice(0, 7)
 	return null

@@ -46,6 +46,7 @@ const SCREENSHOT_MS = 30_000
 
 export type RelayErrorCode =
 	| 'unavailable'
+	| 'no-window'
 	| 'not-found'
 	| 'tab-cap'
 	| 'human-in-control'
@@ -593,14 +594,51 @@ export class AgentPaneRelay {
 	}): Promise<{ tabId: string; targetInfo: unknown }> {
 		const conversationId = idText(input.conversationId, 'conversation')
 		const host = this.hostFor(conversationId)
-		if (!host) throw new RelayError('unavailable', 'There is no Browser pane to open a tab in.')
+		if (!host) throw new RelayError('no-window', 'There is no Browser pane to open a tab in.')
 		const opened = host.openAgentTab(conversationId, readSites(input.rules))
 		if (!opened.ok)
 			throw new RelayError('tab-cap', 'Close one of the tabs Namzu opened before it opens another.')
-		const record = this.drive(conversationId, host, opened.tab)
+		return this.openedTarget(conversationId, host, opened.tab)
+	}
+
+	async newTab(input: {
+		conversationId: string
+		tabId?: string
+		url?: string
+	}): Promise<{ tabId: string; targetInfo: unknown }> {
+		const conversationId = idText(input.conversationId, 'conversation')
+		const host = this.hostFor(conversationId)
+		if (!host) throw new RelayError('no-window', 'There is no Browser pane to open a tab in.')
+		const tabs = host.agentTabs(conversationId)
+		const tabId = input.tabId === undefined ? tabs[0]?.id : idText(input.tabId, 'tab')
+		if (!tabId || !this.find(conversationId, tabId) || !host.agentTab(conversationId, tabId))
+			throw new RelayError('not-found', 'That tab is not one of this conversation’s.')
+		if (tabs.some((tab) => host.control(conversationId, tab.id) === 'person'))
+			throw new RelayError(
+				'human-in-control',
+				'Wait for the person to hand back the Browser pane tab.',
+			)
+		const address =
+			input.url === undefined
+				? undefined
+				: screenAddress(
+						input.url,
+						host.addressRules(conversationId),
+						host.agentSites(conversationId),
+					)
+		if (input.url !== undefined && address === undefined)
+			throw new RelayError('address-refused', WORDS_ADDRESS)
+		const tab = host.newAgentTab(conversationId, address === 'about:blank' ? undefined : address)
+		if (!tab)
+			throw new RelayError('tab-cap', 'Close one of the tabs Namzu opened before it opens another.')
+		return this.openedTarget(conversationId, host, tab)
+	}
+
+	private async openedTarget(conversationId: string, host: BrowserPaneHost, tab: AgentTabHandle) {
+		const record = this.drive(conversationId, host, tab)
 		try {
 			const targetInfo = await this.targetInfo(record)
-			return { tabId: opened.tab.id, targetInfo }
+			return { tabId: tab.id, targetInfo }
 		} catch (error) {
 			this.drop(record, 'open-failed', true, conversationId)
 			throw error instanceof RelayError
@@ -1058,11 +1096,15 @@ export class AgentPaneRelay {
 	/** Closes a tab the engine asked to close, or all of the conversation's when none is named. */
 	close(input: { conversationId: string; tabId?: string }): void {
 		const conversationId = idText(input.conversationId, 'conversation')
-		const records = [...(this.driven.get(conversationId)?.values() ?? [])]
-		for (const record of records) {
-			if (input.tabId !== undefined && record.tab.id !== input.tabId) continue
-			this.drop(record, 'closed-by-engine', true, conversationId, false)
-		}
+		const records = [...(this.driven.get(conversationId)?.values() ?? [])].filter(
+			(record) => input.tabId === undefined || record.tab.id === input.tabId,
+		)
+		if (records.some((record) => record.host.control(conversationId, record.tab.id) === 'person'))
+			throw new RelayError(
+				'human-in-control',
+				'Wait for the person to hand back the Browser pane tab.',
+			)
+		for (const record of records) this.drop(record, 'closed-by-engine', true, conversationId, false)
 	}
 
 	/** The conversation ended: its tabs are detached and closed. */

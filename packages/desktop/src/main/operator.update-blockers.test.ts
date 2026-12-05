@@ -63,3 +63,27 @@ it('names a pending permission and running background work separately', () => {
 	])
 	expect(fixture({}, { a: { ...known, runningCount: 0 } }).updateBlockers()).toEqual([])
 })
+
+it('counts active replies and known jobs once across tracked conversations', () => {
+	const known = {
+		state: 'known',
+		runningCount: 1,
+		needsAttention: false,
+		checkedAt: 0,
+		expiresAt: 1,
+	} as const
+	const owner = fixture(
+		{ a: { running: true }, b: { admitting: true }, c: { queue: 2 }, d: {} },
+		{
+			a: known,
+			b: { state: 'unknown' },
+			c: { state: 'unavailable' },
+			d: { ...known, runningCount: 0 },
+		},
+	)
+	expect(owner.shutdownActivity()).toEqual({ replies: 2, backgroundJobs: 1 })
+	expect(fixture({}, { a: known, b: { ...known, runningCount: 2 } }).shutdownActivity()).toEqual({
+		replies: 0,
+		backgroundJobs: 3,
+	})
+})

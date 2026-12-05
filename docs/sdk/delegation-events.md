@@ -337,6 +337,15 @@ await scheduler.createTask({
 })
 ```
 
+## Tool activity
+
+`Agent` and `create_task` report the latest child activity through
+`tool_progress` when the scheduler provides child events. The report can
+carry `childSessionId` and `childStatus`. The delegation's result can retain
+those fields as `delegate` tool facts along with its short description.
+ACP projects the optional child identity and status on tool progress and
+completion updates.
+
 ## On the bridges
 
 The SSE bridge maps `agent_pending` to the wire event `agent.pending` through an

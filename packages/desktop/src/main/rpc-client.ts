@@ -73,6 +73,11 @@ export class RuntimeClient extends EventEmitter {
 	}
 	private turnRetry = false
 	private turnUndo = false
+	private agents = false
+	supportsAgents(): boolean {
+		return this.agents
+	}
+	toolOutput = false
 	private abandonPaused = false
 	/** An older runtime cannot close a paused turn without repeating it. */
 	supportsAbandonPaused(): boolean {
@@ -214,6 +219,10 @@ export class RuntimeClient extends EventEmitter {
 		return this.conversationSearch
 	}
 	private projectChanges = false
+	private providerSignIn = false
+	supportsProviderSignIn(): boolean {
+		return this.providerSignIn
+	}
 	private providerSetup = false
 	supportsProviderSetup(): boolean {
 		return this.providerSetup
@@ -459,6 +468,7 @@ export class RuntimeClient extends EventEmitter {
 		this.archivedConversations = offers('archivedConversations')
 		this.terminals = offers('terminals')
 		this.providerSetup = offers('providerSetup')
+		this.providerSignIn = offers('providerSignIn')
 		this.projectGit = offers('projectGit')
 		this.limits = offers('limits')
 		this.projectCommit = offers('projectCommit')
@@ -486,6 +496,8 @@ export class RuntimeClient extends EventEmitter {
 		this.retryLastTurn = offers('retryLastTurn')
 		this.abandonPaused = offers('abandonPaused')
 		this.turnUndo = offers('turnUndo')
+		this.agents = offers('agents')
+		this.toolOutput = offers('toolOutput')
 		this.liveInput = offers('liveInput')
 		this.livePermissionMode = offers('livePermissionMode')
 		this.questionAnswer = offers('questionAnswer')
@@ -536,6 +548,7 @@ export class RuntimeClient extends EventEmitter {
 								error,
 							})
 							reject(error)
+							this.emit('request-timeout')
 						}, timeoutMs)
 					: undefined
 			this.pending.set(id, { method, resolve, reject, timer })

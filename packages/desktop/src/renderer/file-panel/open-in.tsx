@@ -1,4 +1,5 @@
 import { Menu } from '@base-ui/react/menu'
+import { Globe } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { DesktopApi } from '../../shared/protocol.js'
 import '../conversation-actions-menu.css'
@@ -75,9 +76,11 @@ const TARGET_ICON = {
 export function OpenInButton({
 	editors,
 	onOpen,
+	onOpenInBrowser,
 }: {
 	editors: readonly Editor[]
 	onOpen: (target: OpenTarget) => void
+	onOpenInBrowser?: () => void
 }) {
 	const [editor] = editors
 	const entries = openInEntries(editors)
@@ -105,6 +108,12 @@ export function OpenInButton({
 				<Menu.Portal>
 					<Menu.Positioner className="conversation-actions-positioner" align="end" sideOffset={6}>
 						<Menu.Popup className="conversation-actions-popup" aria-label="Open file">
+							{onOpenInBrowser && (
+								<Menu.Item className="conversation-actions-item" onClick={onOpenInBrowser}>
+									<Globe className="size-4" aria-hidden="true" />
+									<span className="conversation-actions-label">Open in Browser</span>
+								</Menu.Item>
+							)}
 							{entries.map((entry) => {
 								const Icon = TARGET_ICON[entry.target]
 								return (

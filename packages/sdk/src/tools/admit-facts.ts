@@ -1,4 +1,5 @@
 import type { ToolDiffHunk, ToolFacts, ToolFailureReason } from '../types/tool/presentation.js'
+import { isEntityId } from '../utils/id.js'
 
 const FAILURE_REASONS: readonly ToolFailureReason[] = [
 	'not_found',
@@ -130,6 +131,25 @@ function hunks(value: unknown): readonly ToolDiffHunk[] | undefined {
 export function admitToolFacts(value: unknown): ToolFacts | undefined {
 	if (!isRecord(value)) return undefined
 	switch (value.kind) {
+		case 'delegate': {
+			const id = value.childSessionId
+			const status = value.childStatus
+			return pick<ToolFacts>({
+				kind: 'delegate',
+				description: text(value.description)?.slice(0, 240),
+				childSessionId: isEntityId(id, 'session') ? id : undefined,
+				childStatus:
+					status === 'pending' ||
+					status === 'running' ||
+					status === 'completed' ||
+					status === 'failed' ||
+					status === 'canceled' ||
+					status === 'rejected' ||
+					status === 'input-required'
+						? status
+						: undefined,
+			})
+		}
 		case 'command':
 			return pick<ToolFacts>({
 				kind: 'command',

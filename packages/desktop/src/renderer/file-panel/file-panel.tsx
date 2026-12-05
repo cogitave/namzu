@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DesktopApi } from '../../shared/protocol.js'
 import { FileTextIcon } from '../icons.js'
+import { isHtmlPage } from '../outputs-model.js'
 import { Button } from '../ui/button.js'
 import { FolderTreeIcon } from './file-icons.js'
-import { FileTree, type TreeReveal } from './file-tree.js'
+import { type FileMark, FileTree, type TreeReveal } from './file-tree.js'
 import { FileBreadcrumb, FileView } from './file-view.js'
 import { type Editor, OpenInButton, type OpenTarget } from './open-in.js'
 import { isMarkdownPath } from './project-refs.js'
@@ -22,11 +23,17 @@ export function FilePanelBody({
 	wide,
 	browsing,
 	onOpenPath,
+	onOpenInBrowser,
 	onNotice,
 	refreshToken,
+	previewRefreshToken,
+	onExpandedFolders,
+	marks,
 }: {
-	/** Changes when a turn settles, so the open file and the tree read the disk again. */
 	refreshToken?: number
+	previewRefreshToken?: number
+	onExpandedFolders?: (folders: readonly string[]) => void
+	marks?: ReadonlyMap<string, FileMark>
 	api: DesktopApi
 	projectId: string
 	projectName: string
@@ -39,6 +46,7 @@ export function FilePanelBody({
 	wide: boolean
 	browsing: boolean
 	onOpenPath: (path: string, line?: number) => void
+	onOpenInBrowser?: (path: string) => void
 	onNotice: (text: string) => void
 }) {
 	const path = browsing ? undefined : activePath
@@ -127,7 +135,15 @@ export function FilePanelBody({
 					>
 						<FolderTreeIcon className="size-4" />
 					</Button>
-					{path && <OpenInButton editors={editors} onOpen={openIn} />}
+					{path && (
+						<OpenInButton
+							editors={editors}
+							onOpen={openIn}
+							onOpenInBrowser={
+								onOpenInBrowser && isHtmlPage(path) ? () => onOpenInBrowser(path) : undefined
+							}
+						/>
+					)}
 				</div>
 			</div>
 			<div className="file-panel-body">
@@ -143,7 +159,7 @@ export function FilePanelBody({
 							editorLabel={editor?.label}
 							onOpenPath={open}
 							onOpenInEditor={() => openIn('editor')}
-							refreshToken={refreshToken}
+							refreshToken={previewRefreshToken ?? refreshToken}
 						/>
 					) : (
 						<div className="file-view-note">
@@ -161,6 +177,8 @@ export function FilePanelBody({
 						focusFilter={focusFilter}
 						onOpen={open}
 						refreshToken={refreshToken}
+						onExpandedFolders={onExpandedFolders}
+						marks={marks}
 					/>
 				)}
 			</div>

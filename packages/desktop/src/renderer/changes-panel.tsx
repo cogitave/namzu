@@ -13,6 +13,7 @@ export function ChangesPanel({
 	timeline,
 	dark,
 	focus,
+	onFocusHandled,
 	source,
 	refreshToken,
 	scopeKey,
@@ -28,7 +29,8 @@ export function ChangesPanel({
 	timeline?: ThreadState['timeline']
 	dark: boolean
 	/** The file to scroll to, when the person came from one file of a reply. */
-	focus?: { path: string }
+	focus?: { path?: string; turn?: number }
+	onFocusHandled?: () => void
 	source?: WorkingTreeSource
 	refreshToken?: number
 	scopeKey?: string
@@ -46,6 +48,7 @@ export function ChangesPanel({
 			timeline={timeline}
 			dark={dark}
 			focus={focus}
+			onFocusHandled={onFocusHandled}
 			source={source}
 			refreshToken={refreshToken}
 			scopeKey={scopeKey}

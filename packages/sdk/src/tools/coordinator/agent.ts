@@ -8,6 +8,7 @@ import { defineTool } from '../defineTool.js'
 import { KERNEL_RECORD_PREFIX, wrapUntrusted } from '../untrusted-envelope.js'
 import { describeOutcomeRecord } from './outcome-record.js'
 import { failureLabel, taskSucceeded } from './outcome.js'
+import { delegationFacts, delegationProgress } from './progress.js'
 
 import { DELEGATION_TIMEOUT_MS } from './index.js'
 import type { TaskLaunchedCallback } from './index.js'
@@ -82,6 +83,7 @@ export function buildAgentTool(opts: AgentToolOptions): ToolDefinition {
 
 	return defineTool({
 		name: 'Agent',
+		presentCall: ({ description }) => ({ kind: 'generic', label: description.slice(0, 240) }),
 		description: `Delegate a task to a specialized subagent. BLOCKING: returns when the subagent has finished, with the subagent's final text as the tool result. The subagent runs in its own context window and cannot see your conversation — include all necessary context in the prompt. Available subagents: ${agentIds.join(', ')}. To run multiple subagents in parallel, call this tool multiple times in a single response.`,
 		inputSchema: z.object({
 			description: z.string().describe('Short label for tracking (shown to the user)'),
@@ -150,6 +152,7 @@ export function buildAgentTool(opts: AgentToolOptions): ToolDefinition {
 					agentId,
 					prompt,
 					workingDirectory: cwd,
+					onEvent: delegationProgress(context),
 					runtimeContext: opts.runtimeContext,
 					// Hang the child off the executing tool's span, so the
 					// delegation appears inside the turn that asked for it rather
@@ -203,6 +206,7 @@ export function buildAgentTool(opts: AgentToolOptions): ToolDefinition {
 			// it: a review caught this site, and nothing carried the answer to
 			// the other one.
 			const succeeded = taskSucceeded(completed)
+			const facts = delegationFacts(completed, description)
 
 			// A schema-configured child answers with an OBJECT, and this used to
 			// hand the parent model the child's prose instead — so a supervisor
@@ -240,6 +244,7 @@ export function buildAgentTool(opts: AgentToolOptions): ToolDefinition {
 				return {
 					success: false,
 					output: '',
+					facts,
 					error: `Subagent ${agentId} ${failureLabel(completed)}: ${detail}${recordLine ? `\n${recordLine}` : ''}`,
 					data: {
 						task_id: handle.taskId,
@@ -260,6 +265,7 @@ export function buildAgentTool(opts: AgentToolOptions): ToolDefinition {
 			// the result programmatically.
 			return {
 				success: true,
+				facts,
 				output: `${wrapUntrusted(
 					{
 						kind: 'agent-result',

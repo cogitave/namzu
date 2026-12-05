@@ -115,3 +115,33 @@ export function dictationPressed(
 	if (choice === 'ctrl-shift-d') return press.shiftKey
 	return false
 }
+
+const COMMAND_CODES: Readonly<Record<string, string>> = {
+	Quote: "'",
+	Backquote: '`',
+	Backslash: '\\',
+	Comma: ',',
+	Semicolon: ';',
+	Enter: 'Enter',
+	Escape: 'Escape',
+}
+
+const COMMAND_NAMES = new Set([...Object.values(COMMAND_CODES), ...NAMED_KEYS])
+
+/** In-app commands also use punctuation and unmodified navigation keys. */
+export function commandAccelerator(
+	press: Omit<PressedKey, 'code'> & { code?: string; key?: string },
+): string | undefined {
+	const typed = press.key ?? ''
+	const key =
+		(press.code && (COMMAND_CODES[press.code] ?? keyName(press.code))) ||
+		CODE_NAMES[typed] ||
+		(typed.length === 1 ? typed.toUpperCase() : typed)
+	if (!isKey(key) && !COMMAND_NAMES.has(key)) return undefined
+	const held: Modifier[] = []
+	if (press.ctrlKey) held.push('Ctrl')
+	if (press.altKey) held.push('Alt')
+	if (press.shiftKey) held.push('Shift')
+	if (press.metaKey) held.push('Super')
+	return [...held, key].join('+')
+}

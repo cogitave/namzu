@@ -48,7 +48,8 @@
     },
     "patchedDependencies": {
       "@lmstudio/sdk@1.5.0": "patches/@lmstudio__sdk@1.5.0.patch",
-      "node-gyp@12.4.0": "patches/node-gyp@12.4.0.patch"
+      "node-gyp@12.4.0": "patches/node-gyp@12.4.0.patch",
+      "string-width@8.2.1": "patches/string-width@8.2.1.patch"
     }
   },
   "engines": {

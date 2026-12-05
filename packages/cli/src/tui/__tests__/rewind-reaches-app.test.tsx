@@ -339,7 +339,7 @@ it('shows the options for a prompt, the line that follows the focus, and the war
 	await frameShows(harness, 'The code will be restored +2 -1 in a.txt.')
 	await frameShows(
 		harness,
-		'Changes made by shell commands or by hand are not tracked and cannot be undone.',
+		'Undo uses saved file versions. Changes made later can cause conflicts.',
 	)
 	const frame = harness.lastFrame() ?? ''
 	for (const label of [

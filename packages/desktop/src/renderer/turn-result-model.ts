@@ -117,7 +117,8 @@ export function turnResultModel(input: {
 	// Only a verdict that says files changed lends its count; `unknown` and `unchanged` do not.
 	const recorded =
 		outcome && !['unknown', 'unchanged'].includes(outcome.verdict) ? outcome.changed : 0
-	const files = changes?.files.length ?? recorded
+	const undoFiles = undo?.kind === 'enabled' || undo?.kind === 'partial' ? (undo.files ?? 0) : 0
+	const files = changes?.files.length ?? (recorded || undoFiles)
 	const failing = outcome?.verdict === 'failing'
 	if (files === 0 && !failing) return undefined
 	const ended = leadFor(input.reason, input.failed === true)

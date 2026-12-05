@@ -19,6 +19,8 @@ it('starts on the documented defaults without writing anything', () => {
 	const onError = vi.fn()
 	const store = new DesktopSettingsStore({ file, onError })
 	expect(store.get()).toEqual({
+		newConversationModel: null,
+		commandShortcuts: {},
 		startup: 'continue',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: true,
@@ -74,6 +76,8 @@ it('validates a change, saves it atomically, and survives a restart', () => {
 		onChange: (settings, previous) => changes.push([settings, previous]),
 	})
 	expect(store.set({ startup: 'home', autoDownloadUpdates: false })).toEqual({
+		newConversationModel: null,
+		commandShortcuts: {},
 		startup: 'home',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: false,
@@ -121,6 +125,8 @@ it('validates a change, saves it atomically, and survives a restart', () => {
 	expect(changes).toHaveLength(1)
 	expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
 		version: 1,
+		newConversationModel: null,
+		commandShortcuts: {},
 		startup: 'home',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: false,
@@ -271,4 +277,16 @@ it('saves the attention signals choice and reads it back after a restart', () =>
 	expect(store.set({ attentionSignals: false }).attentionSignals).toBe(false)
 	expect(new DesktopSettingsStore({ file }).get().attentionSignals).toBe(false)
 	expect(() => store.set({ attentionSignals: 'off' })).toThrow()
+})
+
+it('reads older files and round trips a fixed new-conversation model', () => {
+	writeFileSync(file, JSON.stringify({ version: 1, startup: 'home' }))
+	const store = new DesktopSettingsStore({ file })
+	expect(store.get()).toMatchObject({ startup: 'home', newConversationModel: null })
+	const choice = { engine: 'namzu', provider: 'fixture', model: 'one', label: 'First' }
+	store.set({ newConversationModel: choice })
+	expect(new DesktopSettingsStore({ file }).get().newConversationModel).toEqual(choice)
+	expect(() => store.set({ newConversationModel: { ...choice, model: '' } })).toThrow()
+	store.set({ newConversationModel: null })
+	expect(new DesktopSettingsStore({ file }).get().newConversationModel).toBeNull()
 })

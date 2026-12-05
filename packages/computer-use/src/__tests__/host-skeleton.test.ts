@@ -3,6 +3,7 @@ import { SubprocessComputerUseHost } from '../SubprocessComputerUseHost.js'
 import type { Adapter } from '../adapters/types.js'
 import { ComputerUseOutcomeUnknownError } from '../errors.js'
 import { SpawnError } from '../util/spawn.js'
+import { timeStage } from '../util/stage-timing.js'
 
 function makeAdapter(): Adapter {
 	return {
@@ -52,6 +53,59 @@ function spawnFailure(options: { timedOut?: boolean; exitCode?: number } = {}): 
 }
 
 describe('SubprocessComputerUseHost', () => {
+	it.each([
+		{ backend: 'powershell 5.1', fallbackReason: 'Pinned build unavailable' },
+		{ backend: 'cua-driver 0.38.0' },
+	])('announces the effective backend once ($backend)', async ({ backend, ...fallback }) => {
+		const onBackend = vi.fn()
+		const host = new SubprocessComputerUseHost({
+			adapter: { ...makeAdapter(), backend, ...fallback },
+			onBackend,
+		})
+		try {
+			await host.initialize()
+			await host.initialize()
+			expect(onBackend).toHaveBeenCalledExactlyOnceWith({
+				backend: backend.split(' ')[0],
+				version: backend.split(' ')[1],
+				...fallback,
+				capabilities: { windowInput: false, uiTree: false, regionCapture: false },
+			})
+		} finally {
+			await host.dispose()
+		}
+	})
+
+	it('attributes nested stage time once using the monotonic clock', async () => {
+		vi.useFakeTimers()
+		const host = new SubprocessComputerUseHost({
+			adapter: {
+				...makeAdapter(),
+				async execute() {
+					vi.advanceTimersByTime(30)
+					await timeStage('verify_reads', async () => vi.advanceTimersByTime(40))
+					await timeStage('settle_wait', async () => vi.advanceTimersByTime(50))
+					return { type: 'ok' }
+				},
+			},
+			idleReleaseMs: 0,
+		})
+		try {
+			const record = vi.fn()
+			const start = performance.now()
+			await host.withTiming(record, () => host.execute({ type: 'key', keys: 'ENTER' }))
+			expect(record.mock.calls).toEqual([
+				['verify_reads', 40],
+				['settle_wait', 50],
+				['input_delivery', 30],
+			])
+			expect(record.mock.calls.reduce((sum, [, ms]) => sum + ms, 0)).toBe(performance.now() - start)
+		} finally {
+			await host.dispose()
+			vi.useRealTimers()
+		}
+	})
+
 	it('detects the display server before initialize()', () => {
 		const host = new SubprocessComputerUseHost({ platform: 'darwin' })
 		expect(host.capabilities.displayServer).toBe('darwin')

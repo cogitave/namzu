@@ -31,19 +31,25 @@ test('Try again sends the saved message and attachment once', { timeout: 120000 
 				BrowserWindow.getAllWindows()[0].setSize(next, 820)
 			}, width)
 			await expect.poll(() => world.page.evaluate(() => window.outerWidth)).toBe(width)
-			const [retryBox, copyBox, detailsBox] = await Promise.all([
-				retry.boundingBox(),
-				error.getByRole('button', { name: 'Copy', exact: true }).boundingBox(),
-				error.getByRole('button', { name: 'Details', exact: true }).boundingBox(),
-			])
-			assert.ok(retryBox && copyBox && detailsBox)
-			const center = ({ y, height }) => y + height / 2
-			assert.ok(Math.abs(center(retryBox) - center(copyBox)) <= 1)
-			assert.ok(Math.abs(center(copyBox) - center(detailsBox)) <= 1)
-			// The actions abut by design (no gap), so one box's right edge equals the next one's left edge;
-			// a measured sub-pixel difference is not an overlap, only a real one is.
-			assert.ok(retryBox.x + retryBox.width <= copyBox.x + 0.5, 'Try again ends before Copy')
-			assert.ok(copyBox.x + copyBox.width <= detailsBox.x + 0.5, 'Copy ends before Details')
+			// The card reflows after the window settles at its new size, so wait for the laid-out
+			// result instead of measuring once right after the resize.
+			const misalignment = async () => {
+				const [retryBox, copyBox, detailsBox] = await Promise.all([
+					retry.boundingBox(),
+					error.getByRole('button', { name: 'Copy', exact: true }).boundingBox(),
+					error.getByRole('button', { name: 'Details', exact: true }).boundingBox(),
+				])
+				if (!retryBox || !copyBox || !detailsBox) return 'an action has no box'
+				const center = ({ y, height }) => y + height / 2
+				if (Math.abs(center(retryBox) - center(copyBox)) > 1) return 'Try again and Copy are not centred together'
+				if (Math.abs(center(copyBox) - center(detailsBox)) > 1) return 'Copy and Details are not centred together'
+				// The actions abut by design (no gap), so one box's right edge equals the next one's left edge;
+				// a measured sub-pixel difference is not an overlap, only a real one is.
+				if (retryBox.x + retryBox.width > copyBox.x + 0.5) return 'Try again runs into Copy'
+				if (copyBox.x + copyBox.width > detailsBox.x + 0.5) return 'Copy runs into Details'
+				return 'aligned'
+			}
+			await expect.poll(misalignment, { message: `the recovery actions at ${width} px` }).toBe('aligned')
 		}
 		await assertAligned(700)
 		await assertAligned(1280)

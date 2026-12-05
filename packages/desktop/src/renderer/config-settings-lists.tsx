@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { Dialog } from '@base-ui/react/dialog'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { InstalledSkillsView } from '../shared/config-lists-protocol.js'
 import {
 	addFolder,
@@ -11,6 +12,7 @@ import type {
 	ConfigSettingControl,
 	ConfigSettingDescriptor,
 	ConfigSettingOption,
+	ConfigSettingResult,
 } from '../shared/config-settings-protocol.js'
 import {
 	DEFAULTS_ENTRY,
@@ -41,9 +43,12 @@ import {
 	sitesValue,
 	toolSpellingProblem,
 } from '../shared/config-settings-values.js'
+import type { DesktopApi } from '../shared/protocol.js'
+import type { ApprovalRuleDraft } from './approval-card-model.js'
 import { Switch } from './settings-row.js'
 import { NEW_SKILL_EVENT, SKILLS_CHANGED_EVENT } from './skill-create.js'
 import { Button } from './ui/button.js'
+import { saveRefusalText } from './use-config-settings.js'
 import type { ConfigSettingsControls, ModelChoiceGroup } from './use-config-settings.js'
 
 type Of<K extends ConfigSettingControl['kind']> = Extract<ConfigSettingControl, { kind: K }>
@@ -1209,6 +1214,125 @@ export function PermissionRulesEditor({
 			</div>
 			<LocalError text={local} />
 		</div>
+	)
+}
+
+export function ApprovalRuleFields({ draft }: { draft: ApprovalRuleDraft }) {
+	return (
+		<div className="grid gap-2">
+			<label className="grid gap-1">
+				Tool
+				<input className="settings-config-input" value={draft.tool} readOnly />
+			</label>
+			<label className="grid gap-1">
+				Input pattern
+				<input className="settings-config-input" value={draft.pattern} readOnly />
+			</label>
+		</div>
+	)
+}
+
+/** The permission rule editor for a reviewed call. The reviewed input fixes the scope of the rule. */
+export function ApprovalPermissionRuleEditor({
+	draft,
+	save,
+	onSaved,
+	onClose,
+}: {
+	draft: ApprovalRuleDraft
+	save: NonNullable<DesktopApi['setConfigSetting']>
+	onSaved: () => void
+	onClose: () => void
+}) {
+	const [prepared, setPrepared] = useState<Extract<ConfigSettingResult, { status: 'confirm' }>>()
+	const [busy, setBusy] = useState(true)
+	const [error, setError] = useState('')
+	const cancel = useRef<HTMLButtonElement>(null)
+	const saving = useRef(false)
+	const change = useCallback(
+		(token?: string) =>
+			save(
+				{ path: 'permissions', addPermissionRule: { tool: draft.tool, pattern: draft.pattern } },
+				token,
+			),
+		[save, draft.tool, draft.pattern],
+	)
+	useEffect(() => {
+		let active = true
+		void change()
+			.then((result) => {
+				if (!active) return
+				if (result.status === 'confirm') setPrepared(result)
+				else setError('This engine did not offer a rule confirmation.')
+			})
+			.catch((failure) => {
+				if (active) setError(saveRefusalText(failure))
+			})
+			.finally(() => {
+				if (active) setBusy(false)
+			})
+		return () => {
+			active = false
+		}
+	}, [change])
+
+	const confirm = async () => {
+		if (!prepared || saving.current) return
+		saving.current = true
+		setBusy(true)
+		try {
+			const result = await change(prepared.token)
+			if (result.status !== 'saved') throw new Error('The rule was not saved.')
+			onSaved()
+		} catch (failure) {
+			setError(saveRefusalText(failure))
+			setPrepared(undefined)
+		} finally {
+			saving.current = false
+			setBusy(false)
+		}
+	}
+
+	return (
+		<Dialog.Root
+			open
+			onOpenChange={(open) => {
+				if (!open && !saving.current) onClose()
+			}}
+		>
+			<Dialog.Portal>
+				<Dialog.Backdrop className="dialog-scrim" />
+				<Dialog.Viewport className="dialog-viewport">
+					<Dialog.Popup className="dialog-popup" initialFocus={cancel}>
+						<Dialog.Title className="dialog-title">Save an allow rule</Dialog.Title>
+						<Dialog.Description className="dialog-body">
+							Future conversations can{' '}
+							{draft.tool === 'bash'
+								? 'run this exact command'
+								: draft.tool === 'write'
+									? 'write to this path'
+									: 'fetch this exact URL'}{' '}
+							without asking when the permission layers allow it.
+						</Dialog.Description>
+						<ApprovalRuleFields draft={draft} />
+						{prepared && (
+							<p className="dialog-body break-words">
+								Save in your user settings ({prepared.view.file}).
+							</p>
+						)}
+						<LocalError text={error} />
+						<div className="dialog-actions">
+							<Button ref={cancel} variant="outline" disabled={saving.current} onClick={onClose}>
+								Cancel
+							</Button>
+							<Button disabled={busy || !prepared} onClick={() => void confirm()}>
+								Save rule and allow once
+							</Button>
+						</div>
+					</Dialog.Popup>
+				</Dialog.Viewport>
+			</Dialog.Portal>
+		</Dialog.Root>
 	)
 }
 

@@ -174,6 +174,20 @@ function key(
 }
 
 describe('shortcuts', () => {
+	it('keeps the default chords while typing and ignores a remapped one there', () => {
+		const rename = key('KeyR', { altKey: true })
+		expect(conversationShortcut(rename, false, undefined, true)).toBe('rename')
+		expect(
+			conversationShortcut(rename, false, { 'rename-conversation': 'Ctrl+F10' }, true),
+		).toBeNull()
+		const remapped = {
+			...key('F10', { altKey: false }),
+			key: 'F10',
+		}
+		const overrides = { 'rename-conversation': 'Ctrl+F10' } as const
+		expect(conversationShortcut(remapped, false, overrides, true)).toBeNull()
+		expect(conversationShortcut(remapped, false, overrides, false)).toBe('rename')
+	})
 	it('opens a side chat on Ctrl+; as well, and on no other modifier mix', () => {
 		expect(conversationShortcut(key('Semicolon', { altKey: false }), false)).toBe('side-chat')
 		expect(

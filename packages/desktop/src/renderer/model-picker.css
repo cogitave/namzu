@@ -485,6 +485,7 @@
 @media (prefers-reduced-motion: reduce) {
 	:root:not([data-motion="full"]) .model-picker-back,
 	:root:not([data-motion="full"]) .model-picker-more,
+	:root:not([data-motion="full"]) .model-picker-manage,
 	:root:not([data-motion="full"]) .model-picker-row {
 		transition: none;
 	}
@@ -636,7 +637,8 @@
 }
 
 /* The one row under the list that holds what the first view used to: provider, engine, where it runs. */
-.model-picker-more {
+.model-picker-more,
+.model-picker-manage {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -656,7 +658,8 @@
 	cursor: pointer;
 	transition: background-color var(--dur-quick) var(--ease-out);
 }
-.model-picker-more::before {
+.model-picker-more::before,
+.model-picker-manage::before {
 	content: "";
 	position: absolute;
 	inset-block-start: calc(-1px - var(--menu-separator-space));
@@ -678,16 +681,19 @@
 	line-height: var(--leading-interface);
 	color: color-mix(in srgb, var(--muted-foreground) 82%, var(--foreground));
 }
-.model-picker-more svg {
+.model-picker-more svg,
+.model-picker-manage svg {
 	flex: none;
 	width: 14px;
 	height: 14px;
 	color: var(--muted-foreground);
 }
-.model-picker-more:hover {
+.model-picker-more:hover,
+.model-picker-manage:hover {
 	background: var(--menu-highlight);
 }
-.model-picker-more:focus-visible {
+.model-picker-more:focus-visible,
+.model-picker-manage:focus-visible {
 	outline: 2px solid transparent;
 	outline-offset: -2px;
 	box-shadow: var(--focus-ring-inset);
@@ -725,4 +731,28 @@
 	display: flex;
 	flex-direction: column;
 	gap: 2px;
+}
+
+.model-picker-row-actions,
+.model-picker-managed-row,
+.model-default-controls {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+.model-default-controls {
+	flex-wrap: wrap;
+}
+.model-picker-row-actions > .model-picker-row {
+	flex: 1;
+	min-width: 0;
+}
+.model-picker-row:disabled {
+	color: var(--muted-foreground);
+	cursor: default;
+}
+.model-picker-managed-row {
+	justify-content: space-between;
+	padding-inline: var(--menu-text-inset);
 }

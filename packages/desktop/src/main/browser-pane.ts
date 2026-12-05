@@ -10,6 +10,7 @@ import {
 	MAX_AGENT_BROWSER_TABS,
 	MAX_BROWSER_TABS,
 } from '../shared/browser-pane.js'
+import { BROWSER_PANE_FOCUS_EVENT, paneFocusChord } from '../shared/pane-keys.js'
 import type { BrowserCookieScope } from '../shared/settings-protocol.js'
 import {
 	type AddressRules,
@@ -297,6 +298,33 @@ export class BrowserPaneHost {
 
 	private watch(sessionId: string, tab: Tab): void {
 		const contents: WebContents = tab.view.webContents
+		contents.on('before-input-event', (event, input) => {
+			if (this.attached?.tab !== tab || input.isComposing) return
+			const action = paneFocusChord(
+				{
+					key: input.key,
+					code: input.code,
+					ctrlKey: input.control,
+					metaKey: input.meta,
+					shiftKey: input.shift,
+					altKey: input.alt,
+					getModifierState: () => input.modifiers.includes('altGr'),
+				},
+				process.platform === 'darwin',
+			)
+			if (!action) return
+			event.preventDefault()
+			const window = this.deps.window
+			if (input.type !== 'keyDown' || window.isDestroyed()) return
+			const renderer = window.webContents
+			// Send the matched action to the app page. The guest supplies no script or event data.
+			renderer.focus()
+			void renderer
+				.executeJavaScript(
+					`window.dispatchEvent(new CustomEvent(${JSON.stringify(BROWSER_PANE_FOCUS_EVENT)}, { detail: ${JSON.stringify(action)} }))`,
+				)
+				.catch(() => undefined)
+		})
 		const changed = () => this.emit(sessionId)
 		contents.on('page-title-updated', (_event, title) => {
 			tab.title = title
@@ -680,6 +708,13 @@ export class BrowserPaneHost {
 			: { ok: false, reason: 'tab-cap' }
 	}
 
+	/** Creates another agent tab under the same conversation's rules and cap. */
+	newAgentTab(sessionId: string, address?: string): AgentTabHandle | undefined {
+		if (this.disposed) return undefined
+		const tab = this.createAgent(sessionId, address)
+		return tab ? this.handleOf(tab) : undefined
+	}
+
 	closeAgentTab(sessionId: string, tabId: string): void {
 		if (this.agentTab(sessionId, tabId)) this.closeTab(sessionId, tabId)
 	}
@@ -787,6 +822,10 @@ export class BrowserPaneHost {
 				}
 				break
 			}
+			case 'switch':
+				if (browser.tabs.some((tab) => tab.id === request.tabId && tab.owner === 'person'))
+					browser.active = request.tabId
+				break
 			case 'select':
 				if (browser.tabs.some((tab) => tab.id === request.tabId)) browser.active = request.tabId
 				break

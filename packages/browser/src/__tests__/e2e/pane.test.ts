@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PlaywrightBrowserHost } from '../../host.js'
 import { createPaneProvider } from '../../pane-provider.js'
 import { type FixtureServer, startFixtureServer } from './fixture-server.js'
@@ -70,10 +70,14 @@ describe.skipIf(!E2E)('PlaywrightBrowserHost on a pane channel', { timeout: 60_0
 		const down = {
 			id: 'pane',
 			open: async () => {
-				throw new Error('There is no Browser pane to open a tab in.')
+				throw Object.assign(new Error('There is no Browser pane to open a tab in.'), {
+					data: { code: 'no-window' },
+				})
 			},
 		}
+		const onPaneFallback = vi.fn()
 		const host = new PlaywrightBrowserHost({
+			onPaneFallback,
 			preferredProvider: down,
 			engine: 'local',
 			headless: 'always',
@@ -90,6 +94,12 @@ describe.skipIf(!E2E)('PlaywrightBrowserHost on a pane channel', { timeout: 60_0
 			expect(opened.message).toContain('The Browser pane could not be used')
 			expect(opened.message).toContain('There is no Browser pane to open a tab in.')
 			expect(host.where).toBe('own')
+			expect(opened.paneFallback).toEqual({ reason: 'no-window' })
+			expect(onPaneFallback).toHaveBeenCalledExactlyOnceWith({
+				stage: 'open',
+				category: 'no-window',
+			})
+			expect((await host.observe({ action: 'tabs', op: 'list' })).paneFallback).toBeUndefined()
 		} finally {
 			await host.dispose()
 		}

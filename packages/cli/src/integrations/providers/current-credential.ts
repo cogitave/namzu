@@ -1,7 +1,7 @@
 import type { DetectedProvider } from './discover.js'
 import {
 	CredentialWithdrawnError,
-	ensureFreshAnthropicToken,
+	ensureFreshAnthropicCredential,
 	readSubscriptionCredential,
 } from './oauth.js'
 
@@ -22,32 +22,30 @@ export function createCurrentCredentialReader() {
 			const origin = oauth.origin ?? 'keychain'
 			const credential = readSubscriptionCredential(origin, oauth.sourcePath)
 			if (!credential) throw new CredentialWithdrawnError()
-			const metadata = { ...oauth, ...credential, origin }
 			// Keychain credentials remain owner-refreshed; only reread that source.
-			const token =
+			const current =
 				origin === 'keychain'
-					? credential.accessToken
-					: await ensureFreshAnthropicToken(credential.accessToken, metadata, signal)
+					? credential
+					: await ensureFreshAnthropicCredential(
+							credential.accessToken,
+							{ ...oauth, ...credential, origin },
+							signal,
+						)
 			signal?.throwIfAborted()
-			if (
-				token === credential.accessToken &&
-				credential.expiresAt !== undefined &&
-				credential.expiresAt <= Date.now()
-			) {
+			if (current.expiresAt !== undefined && current.expiresAt <= Date.now()) {
 				throw new CredentialWithdrawnError(
-					'The Claude credential is still expired after renewal. Retry when its owner has refreshed it, or sign in with /login.',
+					'The subscription credential is still expired after renewal. Retry when its owner has refreshed it, or sign in with /login.',
 				)
 			}
-			const published = readSubscriptionCredential(origin, oauth.sourcePath)
-			const current = published?.accessToken === token ? published : credential
 			return {
 				...detected,
-				apiKey: token,
+				apiKey: current.accessToken,
 				oauth: {
 					origin,
 					sourcePath: oauth.sourcePath,
 					refreshToken: current.refreshToken,
-					expiresAt: current.accessToken === token ? current.expiresAt : undefined,
+					expiresAt: current.expiresAt,
+					scopes: current.scopes,
 				},
 			}
 		})

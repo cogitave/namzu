@@ -58,6 +58,10 @@ selects its starting commit; otherwise the driver chooses its default. An
 optional `subdirectory` starts the child inside that relative path in the
 worktree. Admission requires an existing directory whose physical path stays
 inside the worktree; `TaskHandle.workspace` still names the worktree root.
+A checkout whose Git directory is not its own — a `.git` that is a link, or a
+`cp -al` copy whose files are hard links — is refused before Git runs, with
+`LinkedCheckoutError` naming what was found. A checkout with no `.git` at all
+is left to Git.
 `retention: 'retain'` keeps that workspace through completion, failure,
 cancellation and later archival, and exposes its ref on the task handle.
 `retention: 'retain-changed'` keeps it only when the child changed something: at

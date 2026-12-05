@@ -318,6 +318,7 @@ type ChildLaunchContext = Pick<
 	| 'abortSignal'
 	| 'toolBatchId'
 	| 'toolUseId'
+	| 'report'
 	| 'parentSpan'
 	| 'env'
 	| 'toolResultGuardrails'
@@ -2174,12 +2175,23 @@ export async function createSubagentRuntime(
 					// — is the thing that goes missing.
 					...(context.parentSpan ? { parentSpan: context.parentSpan } : {}),
 					configOverrides: { ...configOverrides, ...childLimits },
-					onEvent: hooks.onEvent
-						? (event) => {
-								tracker.onEvent(event)
-								hooks.onEvent?.(event)
-							}
-						: tracker.onEvent,
+					onEvent: (event) => {
+						tracker.onEvent(event)
+						hooks.onEvent?.(event)
+						const message =
+							event.type === 'tool_executing'
+								? `Running ${event.toolName}`
+								: event.type === 'turn_started'
+									? 'Starting delegated work'
+									: event.type === 'message_started'
+										? 'Writing a reply'
+										: undefined
+						if (message)
+							context.report?.(message, undefined, {
+								childSessionId: event.sessionId,
+								childStatus: 'running',
+							})
+					},
 				},
 			})
 			// A wait that ended before the agent did leaves it running on its own: it
@@ -2274,6 +2286,7 @@ export async function createSubagentRuntime(
 	}
 	const agentTool = defineTool({
 		name: 'Agent',
+		presentCall: ({ description }) => ({ kind: 'generic', label: description.slice(0, 240) }),
 		description: [
 			opts.backgroundByDefault === true
 				? 'Delegate a self-contained task to a sub-agent. Agents run in the background by default: you get the task ID at once and are notified automatically when one ends, so continue with other work or answer the user instead of sleeping or polling in a loop; one agent_task_list read is fine when the person asks how it is going. Pass run_in_background: false only when your very next action depends on the result and nothing else could usefully happen while it runs. Operator input can also release a blocking wait while the child keeps working; answer the operator first, and keep the child work unless the operator cancels it or the work is no longer needed. A finished agent is not gone: send_message to it resumes it with its context, which is better than starting a new agent for a follow-up. A background agent keeps running after the call returns: say so in one sentence. Use agent_task_list for current agent status (task_list is only the planning list), send_message to correct a running task, stop_task to end one you started that no longer serves the task, and wait_for_task to retrieve its result; launch each piece of work once.'
@@ -2451,6 +2464,17 @@ export async function createSubagentRuntime(
 				opts.backgroundByDefault === true
 			const { description } = call
 			const { outcome, agentId } = await launchChild({ ...call, run_in_background }, context)
+			const facts = {
+				kind: 'delegate' as const,
+				description: description.slice(0, 240),
+				childSessionId: outcome.handle.childSessionId,
+				childStatus:
+					outcome.handle.result?.status === 'cancelled'
+						? ('canceled' as const)
+						: outcome.handle.result?.status === 'failed'
+							? 'failed'
+							: outcome.handle.state,
+			}
 			const named = typeof call.name === 'string' && call.name.trim().length > 0
 			const nameNote = named
 				? ` It can also be addressed as ${JSON.stringify(call.name?.trim())}.`
@@ -2460,6 +2484,7 @@ export async function createSubagentRuntime(
 					outcome.handle.state === 'pending' ? 'queued for an available slot' : 'still running'
 				return {
 					success: true,
+					facts,
 					output: `Sub-agent ${agentId} for task ${JSON.stringify(description)} is ${progress} as task ${outcome.handle.taskId}; it has not completed.${workspaceNote(outcome.handle)}${nameNote} ${run_in_background ? 'It runs in the background.' : 'Waiting was released because the operator sent a message.'} Its result will arrive as a task notification.`,
 					data: {
 						task_id: outcome.handle.taskId,
@@ -2471,7 +2496,7 @@ export async function createSubagentRuntime(
 					launched: true,
 				}
 			}
-			return completedAgentResult(outcome.handle, publicTaskId(outcome.handle.taskId))
+			return { ...completedAgentResult(outcome.handle, publicTaskId(outcome.handle.taskId)), facts }
 		},
 	})
 	const launchWorkflowAgent = async (launch: WorkflowAgentLaunch): Promise<WorkflowAgentResult> => {

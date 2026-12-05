@@ -45,6 +45,7 @@ export async function archiveIdleConversations(options: {
 	readonly archive: (id: string) => Promise<{ readonly archived?: boolean } | undefined>
 	/** Most to archive in this call; the rest wait for the next listing. */
 	readonly limit?: number
+	readonly protect?: ReadonlySet<string>
 	/** Ids refused earlier, with when; kept by the host between listings. */
 	readonly refused?: Map<string, number>
 }): Promise<string[]> {
@@ -54,6 +55,7 @@ export async function archiveIdleConversations(options: {
 	const archived: string[] = []
 	// Longest idle first: those are the ones the setting is for.
 	const idle = options.candidates
+		.filter((candidate) => !options.protect?.has(candidate.id))
 		.map((candidate) => ({ id: candidate.id, since: Date.parse(candidate.updatedAt) }))
 		.filter((entry) => Number.isFinite(entry.since) && options.now - entry.since >= afterMs)
 		.sort((a, b) => a.since - b.since)

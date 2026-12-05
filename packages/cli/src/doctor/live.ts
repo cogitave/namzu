@@ -1,3 +1,4 @@
+import { computerUseCheck } from './checks/computer-use.js'
 /**
  * The health checks as one running session sees them.
  *
@@ -36,6 +37,7 @@ export function buildDoctorRegistry(config: NamzuCliConfig = {}): DoctorRegistry
 	registry.register(broadAllowCheck())
 	registry.register(folderFilesCheck())
 	registry.register(keybindingsCheck())
+	registry.register(computerUseCheck())
 	return registry
 }
 

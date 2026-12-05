@@ -22,7 +22,7 @@ import {
 	type UndoOutcome,
 	type UndoPreview,
 } from '../store.js'
-import { withCheckpoints, withShellNote } from '../wrap.js'
+import { withCheckpoints, withWorkspaceCheckpoints } from '../wrap.js'
 
 // Real filesystem, no timers and no sleeps: retention reads an injected clock,
 // and a hang is caught by Vitest's own per-test timeout.
@@ -181,7 +181,7 @@ describe('history keyed by the journal turn', () => {
 		const store = open()
 		const a = join(cwd, 'a.txt')
 		await writeFile(a, 'v0')
-		const shell = withShellNote(
+		const shell = withWorkspaceCheckpoints(
 			{
 				name: 'bash',
 				execute: async () => ({ success: true, output: '' }),

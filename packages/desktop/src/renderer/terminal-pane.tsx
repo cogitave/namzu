@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { commandHint, commandPressed } from '../shared/commands.js'
 import { ACTIVITY_LABELS, type TerminalTabView } from '../shared/terminal-tabs.js'
+import { useCommandShortcuts } from './command-shortcuts-context.js'
 import { HarnessMark } from './harness-picker.js'
 import { TerminalIcon } from './icons.js'
 import { plainErrorText } from './plain-error.js'
@@ -104,6 +106,9 @@ export function TerminalPane({
 	/** Starts the same program again; absent where the tab cannot be restarted. */
 	onRestart?: () => void
 }) {
+	const shortcuts = useCommandShortcuts()
+	const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
+	useLayoutEffect(() => session.setShortcuts(shortcuts), [session, shortcuts])
 	const host = useRef<HTMLDivElement>(null)
 	const state = useSyncExternalStore(
 		session.subscribe,
@@ -157,6 +162,14 @@ export function TerminalPane({
 	}
 
 	const ended = state.phase === 'ended'
+	const closeKeys = commandHint('terminal-close-ended', mac, shortcuts)
+	const restartKeys = onRestart && commandHint('terminal-restart', mac, shortcuts)
+	// "Press Enter to close, or R to restart.": the verb is said once, the second key follows "or".
+	const endedHint = closeKeys
+		? `press ${closeKeys} to close${restartKeys ? `, or ${restartKeys} to restart` : ''}`
+		: restartKeys
+			? `press ${restartKeys} to restart`
+			: ''
 	return (
 		<section
 			className="terminal-pane"
@@ -178,14 +191,15 @@ export function TerminalPane({
 			// on the way down, before it can.
 			onKeyDownCapture={(event) => {
 				if (!ended || finding || event.nativeEvent.isComposing) return
-				const bare = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-				if (!bare || !(event.target as HTMLElement).classList.contains('xterm-helper-textarea'))
-					return
-				if (event.key === 'Enter') {
+				if (!(event.target as HTMLElement).classList.contains('xterm-helper-textarea')) return
+				if (commandPressed('terminal-close-ended', event.nativeEvent, mac, shortcuts)) {
 					event.preventDefault()
 					event.stopPropagation()
 					onClose()
-				} else if ((event.key === 'r' || event.key === 'R') && onRestart) {
+				} else if (
+					onRestart &&
+					commandPressed('terminal-restart', event.nativeEvent, mac, shortcuts)
+				) {
 					event.preventDefault()
 					event.stopPropagation()
 					onRestart()
@@ -193,7 +207,7 @@ export function TerminalPane({
 			}}
 			onKeyDown={(event) => {
 				// The window's own chords (another terminal, settings, moving between tabs) travel on.
-				if (isTerminalAppChord(event.nativeEvent, /Mac/.test(navigator.platform))) return
+				if (isTerminalAppChord(event.nativeEvent, mac, shortcuts)) return
 				event.stopPropagation()
 			}}
 		>
@@ -272,7 +286,7 @@ export function TerminalPane({
 				<output className="terminal-pane-note" data-terminal-ended-note>
 					<span>
 						{endedNotice(tab, state.exitCode ?? tab.exitCode, state.signal)}{' '}
-						{onRestart ? 'Press Enter to close, or R to restart.' : 'Press Enter to close.'}
+						{endedHint && `${endedHint[0]?.toUpperCase()}${endedHint.slice(1)}.`}
 					</span>
 					<Button type="button" variant="ghost" size="xs" onClick={onClose}>
 						Close terminal

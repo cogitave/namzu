@@ -40,6 +40,8 @@ where no display answers, no window left open), and a sign-in page is never put 
 model to do the steps that do not need it and names `namzu browser login`. A site the rules would ask about is refused
 by the permission mode (`auto` refuses what would have been a question), and `--bare` leaves it out as it does every extra.
 
+Browser actions are bound to the snapshot's origin. When a page redirects to another origin, the action is refused and the agent needs a fresh snapshot. The browser also refuses an element ref after a tab switch or navigation, or when the live element's role or accessible name differs from what the agent saw.
+
 ## Profiles and signing in
 
 A profile is a browser user-data directory. Its descriptor lives in `NAMZU_HOME/browser/profiles/<name>.json`; the data itself is next to it, or for the Windows browser under `%LOCALAPPDATA%\namzu\browser\profiles\<name>` (Chrome refuses remote control of your default profile). Names are lowercase words joined by hyphens.

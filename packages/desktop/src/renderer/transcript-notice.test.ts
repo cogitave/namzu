@@ -31,6 +31,28 @@ const ended = (thread: ReturnType<typeof started>) => ({
 	stopReason: 'cancelled',
 })
 
+it('shows the pane fallback notice outside the tool details', () => {
+	const thread = applyEvent(started(), {
+		kind: 'update',
+		sessionId: 's',
+		projectId: 'p',
+		update: {
+			kind: 'tool_call',
+			toolCallId: 'browser',
+			title: 'browser',
+			status: 'completed',
+			view: {
+				kind: 'terminal',
+				output: 'Fixture page',
+				paneFallback: { reason: 'no-window' },
+			},
+		},
+	})
+	const html = renderToStaticMarkup(createElement(Transcript, { thread: ended(thread) }))
+	expect(html).toContain('data-pane-fallback="no-window"')
+	expect(html).toContain('The Browser pane couldn’t open. Namzu opened its own browser.')
+})
+
 describe('the notice under a stopped turn', () => {
 	it('says an action that was waiting for an answer did not run', () => {
 		let thread = applyEvent(started(), {

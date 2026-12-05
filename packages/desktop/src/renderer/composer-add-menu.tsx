@@ -1,7 +1,9 @@
 import { Menu } from '@base-ui/react/menu'
 import { type ReactNode, type RefObject, useRef, useState } from 'react'
 import { ATTACHMENT_PICKER_HINT } from '../shared/attachment-limits.js'
+import { commandAria, commandHint } from '../shared/commands.js'
 import type { McpServerState, McpServersView } from '../shared/protocol.js'
+import { useCommandShortcuts } from './command-shortcuts-context.js'
 import {
 	type ComposerPlugin,
 	type ComposerPluginInventory,
@@ -89,6 +91,8 @@ export function ComposerAddMenu({
 		onSetEnabled: plugins?.onSetEnabled ?? noop,
 	})
 	const trigger = useTriggerOffset(open, hostRef)
+	const shortcuts = useCommandShortcuts()
+	const attachKeys = commandHint('attach-files', mac, shortcuts)
 	return (
 		<Menu.Root
 			open={open}
@@ -128,7 +132,7 @@ export function ComposerAddMenu({
 							<Menu.Item
 								className="menu-item"
 								disabled={attach.disabled}
-								aria-keyshortcuts={mac ? 'Meta+U' : 'Control+U'}
+								aria-keyshortcuts={commandAria('attach-files', mac, shortcuts)}
 								title={ATTACHMENT_PICKER_HINT}
 								onClick={() => {
 									inputRef.current?.focus()
@@ -137,9 +141,11 @@ export function ComposerAddMenu({
 							>
 								<PaperclipIcon aria-hidden="true" />
 								<span className="menu-label">Add files or photos</span>
-								<kbd className="composer-add-hint" style={{ font: 'inherit' }}>
-									{mac ? '⌘U' : 'Ctrl+U'}
-								</kbd>
+								{attachKeys && (
+									<kbd className="composer-add-hint" style={{ font: 'inherit' }}>
+										{attachKeys}
+									</kbd>
+								)}
 							</Menu.Item>
 						)}
 						{slash && (

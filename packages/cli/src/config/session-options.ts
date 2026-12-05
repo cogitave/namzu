@@ -426,6 +426,7 @@ export type HostCapabilityOptions = Pick<
 	| 'deniedComputerApps'
 	| 'browserWindows'
 	| 'readBrowserWindows'
+	| 'readComputerUseTimings'
 	| 'readImageGenerationEnabled'
 >
 
@@ -453,6 +454,7 @@ export function capabilityOptionsFromConfig(
 	return {
 		enableComputerUse: true,
 		computerUseSwitch: () => computerUseEnabled(read()),
+		readComputerUseTimings: () => read().computerUse?.timings !== false,
 		...(host.canAsk && host.hasScreenOwner ? {} : { computerUseUnattended: true }),
 		...(config.computerUse?.deniedApps?.length
 			? { deniedComputerApps: config.computerUse.deniedApps }
@@ -480,8 +482,8 @@ export function capabilityOptionsFromConfig(
  * - `open_url` has no setting of its own, as in the terminal: it is gated (network, not read-only), so a
  *   project file that makes it open a page is asked about in the default modes;
  * - the schedule tool needs the schedule card in Desktop, which has its own change;
- * - plan approval, the model switch and the command tool each need a card or a composer to
- *   answer on, which the desktop app has not got (its "Plan only" mode already reads and plans);
+ * - plan approval is mounted by the ACP host when the app offers the card;
+ * - the model switch and the command tool need a card or composer to answer on;
  * - goals are set by the person in the terminal, and only the terminal drives their rounds.
  */
 export function toolOptionsFromConfig(
@@ -540,8 +542,7 @@ export const HOST_TOOL_OFFERS: Readonly<
 			'the other desktop app has a model-switch tool; Namzu Desktop has its own picker and no answer card for the model asking',
 		command: 'the command tool needs the terminal composer to run a command in',
 		open_url: true,
-		plan_mode:
-			'the other desktop app has a plan-approval tool (ExitPlanMode) with an approval card; Namzu Desktop has "Plan only" and no approval card yet',
+		plan_mode: true,
 	},
 	acpBare: {
 		code_analysis: true,
