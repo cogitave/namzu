@@ -374,6 +374,24 @@ describe('notebook_edit', () => {
 		expect(result.success).toBe(true)
 		expect(JSON.parse(body.toString()).cells[1].source).toEqual(['z'])
 	})
+
+	it('refuses a notebook that is not UTF-8 text and leaves its bytes as they were', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'nb-edit-'))
+		const path = join(dir, 'a.ipynb')
+		const original = Buffer.from(`\uFEFF${BODY}`, 'utf16le')
+		writeFileSync(path, original)
+
+		const result = await NotebookEditTool.execute(
+			{ notebook_path: path, cell_id: 'calc', new_source: 'z' },
+			ctx(dir),
+		)
+
+		expect(result.success).toBe(false)
+		expect(result.error).toContain(path)
+		expect(result.error).toContain('not UTF-8')
+		expect(result.error).toContain('`bash`')
+		expect(readFileSync(path).equals(original)).toBe(true)
+	})
 })
 
 describe('reading a notebook counts as reading it', () => {
