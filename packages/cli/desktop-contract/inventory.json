@@ -175,6 +175,7 @@
       "namzu/project/changes",
       "namzu/project/diff"
     ],
+    "retryLastTurn": ["namzu/sessions/retry-last-turn"],
     "turnRetry": [
       "namzu/sessions/retry-status",
       "namzu/sessions/retry"

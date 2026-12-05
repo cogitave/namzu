@@ -107,6 +107,7 @@ export interface ThreadState {
 		time?: TranscriptTime
 	}[]
 	error?: string
+	retryLastTurnUnavailable?: string
 	retry?: DesktopTurnRetry
 	retryNotice?: string
 	/** A new message may close this provider-stopped turn and go on; see `DesktopRetryStatus.closable`. */
@@ -616,12 +617,14 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 		const turn = thread.turn + 1
 		const at = timestamp(event.at)
 		return {
-			...appendMessage(thread, turn, {
-				role: 'user',
-				text: event.prompt,
-				...(at === undefined ? {} : { time: { at, source: 'host' as const } }),
-				...(event.attachments?.length ? { attachments: event.attachments } : {}),
-			}),
+			...(event.repeatFailed
+				? thread
+				: appendMessage(thread, turn, {
+						role: 'user',
+						text: event.prompt,
+						...(at === undefined ? {} : { time: { at, source: 'host' as const } }),
+						...(event.attachments?.length ? { attachments: event.attachments } : {}),
+					})),
 			turn,
 			liveInputSupported: thread.liveInputSupported,
 			liveInputs: [],
@@ -763,6 +766,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 		return {
 			...thread,
 			running: event.running,
+			retryLastTurnUnavailable: event.retryLastTurnUnavailable,
 			// A settled turn has nothing left to confirm; pending/unknown stay visible.
 			liveInputs: event.running
 				? thread.liveInputs
