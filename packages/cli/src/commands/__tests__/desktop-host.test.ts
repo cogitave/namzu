@@ -719,6 +719,42 @@ it('archives an idle conversation when it lists, and names it so the app drops i
 	}
 })
 
+it('renames a conversation at once, and keeps the name for the end of a running reply instead of refusing it', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	host['namzu/project/trust']({ confirmed: true, cwd })
+	const { state, sessionId } = await seeded()
+	try {
+		// No reply is running: the name is written.
+		expect(await host['namzu/conversations/rename']({ sessionId, title: ' Written now ' })).toEqual(
+			{
+				title: 'Written now',
+			},
+		)
+		expect(await sessionStorage.titlesOf(state, sessionId)).toMatchObject({ named: 'Written now' })
+		// A reply is running: the log belongs to it, so the runtime keeps the name and nothing is written.
+		const held: [string, string][] = []
+		owner.holdName = (id, title) => {
+			held.push([id, title])
+			return true
+		}
+		expect(await host['namzu/conversations/rename']({ sessionId, title: 'Held name' })).toEqual({
+			title: 'Held name',
+		})
+		expect(held).toEqual([[sessionId, 'Held name']])
+		expect(await sessionStorage.titlesOf(state, sessionId)).toMatchObject({
+			named: 'Written now',
+		})
+		// Clearing the name while a reply runs answers the name shown now.
+		expect(await host['namzu/conversations/rename']({ sessionId, title: '' })).toEqual({
+			title: 'Written now',
+		})
+	} finally {
+		closeSessions(state)
+		await owner.close()
+	}
+})
+
 it('omits tool-only assistant history without truncating text, media placeholders or model replay', async () => {
 	const owner = runtime()
 	const host = createDesktopHostExtensions(owner, cwd)

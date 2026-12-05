@@ -226,6 +226,9 @@ import {
 // One operator owns this profile's sessions and persistent view metadata.
 // Additional native views are created only through the authenticated workspace API.
 if (!app.requestSingleInstanceLock()) app.exit(0)
+// Windows shows a notification only under the identity the installer registered for the app; without
+// this, a toast is dropped or credited to the runtime instead of Namzu.
+if (process.platform === 'win32') app.setAppUserModelId('com.cogitave.namzu')
 
 const here = dirname(fileURLToPath(import.meta.url))
 // The scheme an extension's page is served from has to be known before the app is ready.

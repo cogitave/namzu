@@ -38,6 +38,27 @@ async function call(tool: ReturnType<typeof createComputerUseEnableTool>) {
 	return tool.execute({ reason: 'open the calculator' }, {} as never)
 }
 
+describe('request_computer_use when the setting cannot be saved', () => {
+	it('gives the model the reason and the step, never a blank refusal', async () => {
+		const { load } = setup()
+		const tool = createComputerUseEnableTool({
+			ask: () => yes,
+			isOn: () => false,
+			notify: () => {},
+			load,
+			enable: () => ({
+				kind: 'failed',
+				message:
+					'Could not save that setting. Another program is holding ~/.namzu/config.yaml, so it was not changed. Close it, then try again.',
+			}),
+		})
+		const result = await call(tool)
+		expect(result.success).toBe(false)
+		expect(result.error).toContain('Another program is holding')
+		expect(result.error).toContain('Computer use was not turned on')
+	})
+})
+
 describe('request_computer_use', () => {
 	it.each([
 		[

@@ -810,7 +810,12 @@ export class Operator {
 				/** Every conversation waiting on the person, Pals included, split by an approval or a question. */
 				needsYou(permission: string[], question: string[]): void
 				turnStarted(id: string): void
-				turnEnded(id: string, outcome: 'finished' | 'failed' | 'other', pal: boolean): void
+				turnEnded(
+					id: string,
+					outcome: 'finished' | 'failed' | 'other',
+					pal: boolean,
+					reply?: string,
+				): void
 			}
 		} = {},
 	) {
@@ -1316,10 +1321,11 @@ export class Operator {
 		const outcome =
 			error || stopReason === 'error' ? 'failed' : stopReason === 'cancelled' ? 'other' : 'finished'
 		try {
-			this.options.notices?.turnEnded(session.view.id, outcome, Boolean(session.view.palId))
+			const reply = outcome === 'finished' ? lastReplyText(session.projection.messages) : undefined
+			// The notice reads the reply's opening words for a finished turn, and nothing else of it.
+			this.options.notices?.turnEnded(session.view.id, outcome, Boolean(session.view.palId), reply)
 			// A reply that ends on a question waits for the person; if Namzu is covered by the
 			// application it was driving, the window comes forward once.
-			const reply = outcome === 'finished' ? lastReplyText(session.projection.messages) : undefined
 			// Only a turn that drove the computer can have been covered by what it drove; any other
 			// question is left to the notice above.
 			if (
