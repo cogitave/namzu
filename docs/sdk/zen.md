@@ -572,7 +572,9 @@ without replaying native reasoning metadata.
 Native cancellation reaches the request and stream body, and iterator
 cleanup cancels the remaining reader. HTTP and streamed errors use Namzu's
 provider error classification without retaining credentials or raw provider
-response text. Retry and fallback remain kernel policy.
+response text. Malformed JSON in a streaming frame is a `server` failure
+with a fixed diagnostic that omits the frame. Retry and fallback remain
+kernel policy.
 
 ## Evidence and source snapshot
 

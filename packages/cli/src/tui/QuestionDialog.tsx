@@ -28,6 +28,7 @@ import {
 	dialogQuestions,
 	isAnswered,
 } from './question-dialog.js'
+import { selectionWindow } from './selection-window.js'
 import {
 	capChoiceLines,
 	choiceDisplayText,
@@ -87,7 +88,8 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 	const items = dialogQuestions(question)
 	const count = items.length
 	const lone = count === 1
-	const width = Math.max(10, (columns ?? terminal.columns ?? 80) - 4)
+	const terminalColumns = terminal.columns || columns || 80
+	const width = Math.max(1, Math.min(columns ?? terminalColumns, terminalColumns) - 4)
 	const state = useRef<State>({
 		tab: 0,
 		cursors: items.map(() => 0),
@@ -240,8 +242,14 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 		width,
 	)
 
-	const tabBar = !lone ? (
-		<Box>
+	// Leave room for the host footer and the live viewport cap. Budget the border,
+	// title, hints and tab strip before allocating any selectable rows.
+	const height = (terminal.rows || 24) - 1
+	const showTabs = !lone && height >= 8
+	const showHints = height >= 7
+	const bodyRows = Math.max(1, height - 4 - Number(showTabs) - Number(showHints))
+	const tabBar = showTabs ? (
+		<Box height={1} overflowY="hidden">
 			<Text color={theme.text.muted}>{s.tab === 0 ? '  ' : '← '}</Text>
 			{items.map((item, index) => {
 				const active = s.tab === index
@@ -271,47 +279,58 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 
 	let body: React.ReactNode
 	if (s.tab === count) {
-		const unanswered = items.some((_, index) => !isAnswered(picks(), index))
-		const answeredAny = items.some((_, index) => isAnswered(picks(), index))
+		const summaries = items.flatMap((item, index) =>
+			isAnswered(picks(), index)
+				? [
+						{ text: truncateChoiceText(item.question, width), color: theme.text.secondary },
+						...wrapChoiceText(answerLabel(item, picks(), index), Math.max(1, width - 4)).map(
+							(line, at) => ({
+								text: `${at === 0 ? '  → ' : '    '}${line}`,
+								color: theme.status.ok,
+							}),
+						),
+					]
+				: [],
+		)
+		if (items.some((_, index) => !isAnswered(picks(), index))) {
+			summaries.unshift({
+				text: 'You have not answered all questions',
+				color: theme.status.warn,
+			})
+		}
+		summaries.push({
+			text: items.some((_, index) => isAnswered(picks(), index))
+				? 'Ready to submit your answers?'
+				: 'Nothing is answered yet.',
+			color: theme.text.muted,
+		})
+		const detailRoom = Math.max(0, bodyRows - 2)
+		const reviewChoices = selectionWindow(['Submit answers', 'Cancel'], s.reviewCursor, bodyRows)
 		body = (
 			<Box flexDirection="column">
-				<Text color={theme.accent.assistant} bold>
+				<Text color={theme.accent.assistant} bold wrap="truncate-end">
 					Review your answers
 				</Text>
-				{unanswered ? (
-					<Text color={theme.status.warn}>You have not answered all questions</Text>
-				) : null}
-				{items.map((item, index) =>
-					isAnswered(picks(), index) ? (
-						<Box key={item.id} flexDirection="column">
-							<Text color={theme.text.secondary}>
-								{truncateChoiceText(item.question, width - 2)}
-							</Text>
-							{wrapChoiceText(answerLabel(item, picks(), index), Math.max(1, width - 5)).map(
-								(line, lineIndex) => (
-									// biome-ignore lint/suspicious/noArrayIndexKey: lines are positional
-									<Text key={lineIndex} color={theme.status.ok}>
-										{lineIndex === 0 ? '  → ' : '    '}
-										{line}
-									</Text>
-								),
-							)}
-						</Box>
-					) : null,
-				)}
-				<Text color={theme.text.muted}>
-					{answeredAny ? 'Ready to submit your answers?' : 'Nothing is answered yet.'}
-				</Text>
-				{['Submit answers', 'Cancel'].map((label, index) => (
-					<Text
-						key={label}
-						color={s.reviewCursor === index ? theme.text.primary : theme.text.secondary}
-						bold={s.reviewCursor === index}
-					>
-						{s.reviewCursor === index ? '› ' : '  '}
-						{index + 1}. {label}
+				{summaries.slice(0, detailRoom).map(({ text, color }, index) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: summary lines are positional
+					<Text key={index} color={color} wrap="truncate-end">
+						{index === detailRoom - 1 && summaries.length > detailRoom ? '…' : text}
 					</Text>
 				))}
+				{reviewChoices.items.map((label, offset) => {
+					const index = reviewChoices.start + offset
+					return (
+						<Text
+							key={label}
+							color={s.reviewCursor === index ? theme.text.primary : theme.text.secondary}
+							bold={s.reviewCursor === index}
+							wrap="truncate-end"
+						>
+							{s.reviewCursor === index ? '› ' : '  '}
+							{index + 1}. {label}
+						</Text>
+					)
+				})}
 			</Box>
 		)
 	} else {
@@ -323,31 +342,61 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 		const preview = focused?.kind === 'option' ? item.options[focused.index]?.preview : undefined
 		const focusedText =
 			focused?.kind === 'option' ? item.options[focused.index]?.description : undefined
-		const focusedDescription = focusedText
-			? capChoiceLines(
-					wrapChoiceText(focusedText, Math.max(1, width - 4)),
-					SELECTED_DESCRIPTION_LINES,
-					Math.max(1, width - 4),
-				)
-			: []
+		const showHeader = lone && item.header && bodyRows >= 4
+		const listRoom = bodyRows - Number(Boolean(showHeader))
+		const typed = s.text[s.tab] ?? ''
+		const otherMark = item.multiSelect ? (typed.trim() !== '' ? '[x] ' : '[ ] ') : ''
+		const otherLeadWidth = choiceDisplayWidth(`›1. ${otherMark}`)
+		const typedLines = wrapTyped(typed, Math.max(1, width - otherLeadWidth))
+		// While editing, give the answer's cursor room before choosing how many
+		// options to show. The indicator takes one row only when the list scrolls.
+		const editExtra = s.typing
+			? Math.min(typedLines.length - 1 + Number(typed === ''), Math.max(0, listRoom - 2))
+			: 0
+		const scrolling = rows.length > listRoom - editExtra && listRoom - editExtra > 1
+		const window = selectionWindow(rows, cursor, listRoom - editExtra - Number(scrolling))
+		const hiddenBelow = rows.length - window.start - window.items.length
+		const overflow = [
+			window.start > 0 ? `↑${window.start} more` : '',
+			hiddenBelow > 0 ? `↓${hiddenBelow} more` : '',
+		]
+			.filter(Boolean)
+			.join(' · ')
+		const spareRows = listRoom - window.items.length - Number(scrolling) - editExtra
+		const showRule = spareRows > 0 && window.items.some((row) => row.kind === 'chat')
+		const otherExtra =
+			!s.typing && window.items.some((row) => row.kind === 'other')
+				? Math.min(Math.max(0, spareRows - Number(showRule)), typedLines.length - 1)
+				: 0
+		const detailRoom = spareRows - Number(showRule) - otherExtra
+		const focusedDescription =
+			focusedText && detailRoom > 0
+				? capChoiceLines(
+						wrapChoiceText(focusedText, width - 4),
+						Math.min(detailRoom, SELECTED_DESCRIPTION_LINES),
+						width - 4,
+					)
+				: []
+		const previewRoom = detailRoom - focusedDescription.length - 1
 		const lastRow = lone ? 'Submit' : s.tab === count - 1 ? 'Review' : 'Next'
 		body = (
 			<Box flexDirection="column">
 				<Text color={theme.accent.assistant} bold>
 					{truncateChoiceText(item.question, width)}
 				</Text>
-				{lone && item.header ? (
+				{showHeader && item.header ? (
 					<Text color={theme.text.muted}>{truncateChoiceText(item.header, width)}</Text>
 				) : null}
-				{rows.map((row, rowIndex) => {
+				{window.items.map((row, offset) => {
+					const rowIndex = window.start + offset
 					const active = rowIndex === cursor
 					const lead = `${active ? '›' : ' '}${rowIndex < 9 ? `${rowIndex + 1}.` : '  '} `
 					const tone = active ? theme.text.primary : theme.text.secondary
 					if (row.kind === 'chat') {
 						return (
 							<Box key="chat" flexDirection="column">
-								<Text color={theme.border.default}>{'─'.repeat(Math.max(1, width))}</Text>
-								<Text color={tone} bold={active}>
+								{showRule ? <Text color={theme.border.default}>{'─'.repeat(width)}</Text> : null}
+								<Text color={tone} bold={active} wrap="truncate-end">
 									{lead}Chat about this
 								</Text>
 							</Box>
@@ -355,24 +404,23 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 					}
 					if (row.kind === 'next') {
 						return (
-							<Text key="next" color={tone} bold={active}>
+							<Text key="next" color={tone} bold={active} wrap="truncate-end">
 								{lead}
 								{lastRow}
 							</Text>
 						)
 					}
 					if (row.kind === 'other') {
-						const typed = s.text[s.tab] ?? ''
 						const editing = s.typing !== null && active
-						const mark = item.multiSelect ? (typed.trim() !== '' ? '[x] ' : '[ ] ') : ''
 						return (
 							<OtherRow
 								key="other"
-								lead={`${lead}${mark}`}
-								typed={typed}
+								lead={`${lead}${otherMark}`}
+								lines={typedLines}
+								empty={typed.trim() === ''}
 								editing={editing}
 								cursor={s.typing?.cursor ?? 0}
-								width={width}
+								maxLines={1 + (editing ? editExtra : otherExtra)}
 								tone={tone}
 								bold={active}
 							/>
@@ -382,12 +430,16 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 					if (!option) return null
 					const mark = item.multiSelect ? (picked.includes(option.id) ? '[x] ' : '[ ] ') : ''
 					const chosen = !item.multiSelect && picked.includes(option.id)
-					const badge = option.recommended ? ' [recommended]' : ''
+					const recommendation = ' [recommended]'
+					const badge =
+						option.recommended && choiceDisplayWidth(`${lead}${mark}${recommendation}`) < width
+							? recommendation
+							: ''
 					const room = Math.max(1, width - choiceDisplayWidth(`${lead}${mark}${badge}`))
 					const label = truncateChoiceText(option.label, Math.min(room, 40))
-					// The cursor's option shows its description whole under the list.
+					// Keep the focused description with its label when there is no detail room.
 					const description =
-						option.description && !active
+						option.description && (!active || focusedDescription.length === 0)
 							? truncateChoiceText(
 									option.description,
 									Math.max(0, room - choiceDisplayWidth(label) - 2),
@@ -395,7 +447,7 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 							: ''
 					return (
 						<Box key={option.id}>
-							<Text color={chosen ? theme.status.ok : tone} bold={active}>
+							<Text color={chosen ? theme.status.ok : tone} bold={active} wrap="truncate-end">
 								{lead}
 								{mark}
 								{label}
@@ -405,6 +457,9 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 						</Box>
 					)
 				})}
+				{scrolling ? (
+					<Text color={theme.text.muted}>{truncateChoiceText(overflow, width)}</Text>
+				) : null}
 				{focusedDescription.length > 0 ? (
 					<Box flexDirection="column" paddingLeft={4}>
 						{focusedDescription.map((line, index) => (
@@ -415,10 +470,10 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 						))}
 					</Box>
 				) : null}
-				{preview ? (
+				{preview && previewRoom > 0 ? (
 					<Box flexDirection="column" marginTop={1} paddingLeft={2}>
 						{wrapChoiceText(preview, width - 4)
-							.slice(0, PREVIEW_LINES)
+							.slice(0, Math.min(PREVIEW_LINES, previewRoom))
 							.map((line, index) => (
 								// biome-ignore lint/suspicious/noArrayIndexKey: lines are positional
 								<Text key={index} color={theme.text.muted}>
@@ -434,68 +489,74 @@ export function QuestionDialog({ question, columns, onAnswer }: QuestionDialogPr
 	return (
 		<Box
 			flexDirection="column"
+			flexShrink={0}
 			borderStyle="single"
 			borderColor={theme.border.default}
 			paddingX={1}
 		>
 			{tabBar}
 			{body}
-			<Text color={theme.text.muted}>{truncateChoiceText(hints, width)}</Text>
+			{showHints ? <Text color={theme.text.muted}>{truncateChoiceText(hints, width)}</Text> : null}
 		</Box>
 	)
 }
 
 /**
- * The "Other" row: its text wrapped under the row's own lead, whole, with the
+ * The "Other" row wraps its text under the row's own lead, with the
  * cursor drawn where the next character goes. Empty, it reads `Other…`.
  */
 function OtherRow({
 	lead,
-	typed,
+	lines,
+	empty,
 	editing,
 	cursor,
-	width,
+	maxLines,
 	tone,
 	bold,
 }: {
 	readonly lead: string
-	readonly typed: string
+	readonly lines: readonly TypedLine[]
+	readonly empty: boolean
 	readonly editing: boolean
 	readonly cursor: number
-	readonly width: number
+	readonly maxLines: number
 	readonly tone: string
 	readonly bold: boolean
 }) {
-	const room = Math.max(4, width - choiceDisplayWidth(lead))
-	if (!editing && typed.trim() === '') {
+	if (!editing && empty) {
 		return (
-			<Text color={tone} bold={bold}>
+			<Text color={tone} bold={bold} wrap="truncate-end">
 				{lead}Other…
 			</Text>
 		)
 	}
-	const lines: readonly TypedLine[] = wrapTyped(typed, room)
 	const place = editing ? cursorPlace(lines, cursor) : undefined
 	const indent = ' '.repeat(choiceDisplayWidth(lead))
+	const visible = selectionWindow(lines, place?.line ?? 0, maxLines)
 	return (
 		<Box flexDirection="column">
-			{lines.map((line, index) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: lines are positional
-				<Text key={index} color={tone} bold={bold}>
-					{index === 0 ? lead : indent}
-					{place && place.line === index ? (
-						<>
-							{place.before}
-							<Text inverse>{place.at === '' ? ' ' : place.at}</Text>
-							{place.after}
-						</>
-					) : (
-						line.text
-					)}
+			{visible.items.map((line, offset) => {
+				const index = visible.start + offset
+				return (
+					<Text key={line.start} color={tone} bold={bold} wrap="truncate-end">
+						{offset === 0 ? lead : indent}
+						{place && place.line === index ? (
+							<>
+								{place.before}
+								<Text inverse>{place.at === '' ? ' ' : place.at}</Text>
+								{place.after}
+							</>
+						) : (
+							line.text
+						)}
+					</Text>
+				)
+			})}
+			{editing && empty && maxLines > 1 ? (
+				<Text color={theme.text.muted} wrap="truncate-end">
+					{indent}Type your answer
 				</Text>
-			))}
-			{editing && typed === '' ? (
-				<Text color={theme.text.muted}>{indent}Type your answer</Text>
 			) : null}
 		</Box>
 	)

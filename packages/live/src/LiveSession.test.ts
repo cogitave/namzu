@@ -282,6 +282,39 @@ describe('LiveSession', () => {
 		await session.close()
 	})
 
+	it('cancels buffered playback after a speech turn completes', async () => {
+		const firstCompleted = makeDeferred()
+		const cancel = vi.fn<AudioOutput['cancel']>()
+		const write = vi.fn<AudioOutput['write']>()
+		const session = new LiveSession({
+			audioOutput: { cancel, write },
+			stt: twoUtteranceStt(),
+			tts: {
+				async *synthesize(chunks) {
+					for await (const text of chunks) yield { final: true, frame: frame(10), text }
+				},
+			},
+			turnDetector: completeTurns,
+			vad: twoUtteranceVad(firstCompleted.promise),
+		})
+		const completed: string[] = []
+		session.onEvent((event) => {
+			if (event.type === 'turn_completed') {
+				completed.push(event.turnId)
+				firstCompleted.resolve()
+			}
+		})
+		await session.start(new LiveAgent({ instructions: 'test', model: new EchoModel() }))
+		try {
+			await session.listen(values([frame(0), frame(1), frame(2), frame(3)])).wait()
+			expect(write).toHaveBeenCalled()
+			expect(completed).toHaveLength(2)
+			expect(cancel).toHaveBeenCalledExactlyOnceWith(completed[0], 'caller started speaking')
+		} finally {
+			await session.close()
+		}
+	})
+
 	it('carries an incomplete semantic turn into the next utterance', async () => {
 		const detector = vi
 			.fn<TurnDetector['isTurnComplete']>()

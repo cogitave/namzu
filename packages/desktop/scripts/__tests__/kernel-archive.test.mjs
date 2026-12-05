@@ -58,13 +58,13 @@ test('the writer and the independent reader agree on a real small folder', async
 })
 
 test('files.json follows the text: sorted by code unit, compact JSON, one newline, itself not listed', async () => {
-	const packed = await pack({ 'b.txt': 'b', 'B.txt': 'B', 'a/z.txt': 'z', 'a.txt': 'a' })
+	const packed = await pack({ 'c.txt': 'c', 'B.txt': 'B', 'a/z.txt': 'z', 'a.txt': 'a' })
 	const text = readFileSync(join(packed.out, 'files.json'), 'utf8')
 	assert.ok(text.endsWith('}\n') && !text.endsWith('\n\n'))
 	assert.equal(text, `${JSON.stringify(JSON.parse(text))}\n`)
 	assert.deepEqual(
 		JSON.parse(text).files.map((f) => f.path),
-		['B.txt', 'a.txt', 'a/z.txt', 'b.txt'],
+		['B.txt', 'a.txt', 'a/z.txt', 'c.txt'],
 	)
 	assert.equal(text.includes('"files.json"'), false)
 })

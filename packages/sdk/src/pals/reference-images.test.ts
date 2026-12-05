@@ -123,10 +123,9 @@ describe('Pal reference image preflight', () => {
 	})
 })
 
-// These tests run the real sandbox API and guest Python filesystem transaction.
-// Native Windows Pal hosts use the same Linux guest path; host-only Windows
-// LocalSandboxProvider paths cannot supply this guest contract.
-describe.skipIf(process.platform === 'win32')('Pal guest reference publication', () => {
+// These tests use a local sandbox as the Linux Pal guest and run its Python
+// filesystem transaction. The preflight tests above run on every host.
+describe.skipIf(process.platform !== 'linux')('Pal guest reference publication', () => {
 	const guests: Sandbox[] = []
 	afterEach(async () => {
 		for (const sandbox of guests.splice(0)) await sandbox.destroy()

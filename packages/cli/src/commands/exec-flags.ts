@@ -274,6 +274,22 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		}
 		return false
 	}
+	const takeNonBlank = (
+		a: string,
+		name: string,
+		set: (v: string) => void,
+		i: { v: number },
+	): boolean =>
+		take(
+			a,
+			name,
+			(value) => {
+				const trimmedValue = value.trim()
+				if (!trimmedValue) throw new ExecFlagUsageError(`--${name} takes a non-empty value`)
+				set(trimmedValue)
+			},
+			i,
+		)
 	const trimmed = (assign: (v: string | null) => void) => (v: string) => assign(v.trim() || null)
 	for (const idx = { v: 0 }; idx.v < rawArgs.length; idx.v++) {
 		const a = rawArgs[idx.v]
@@ -334,23 +350,23 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			break
 		}
 		if (
-			take(
+			takeNonBlank(
 				a,
 				'cwd',
-				trimmed((v) => {
+				(v) => {
 					out.cwd = v
-				}),
+				},
 				idx,
 			)
 		)
 			continue
 		if (
-			take(
+			takeNonBlank(
 				a,
 				'permission-mode',
-				trimmed((v) => {
+				(v) => {
 					out.permissionMode = v
-				}),
+				},
 				idx,
 			)
 		)
@@ -491,12 +507,12 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			continue
 		}
 		if (
-			take(
+			takeNonBlank(
 				a,
 				'output-schema',
-				trimmed((v) => {
+				(v) => {
 					out.outputSchema = v
-				}),
+				},
 				idx,
 			)
 		)
@@ -527,11 +543,11 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		)
 			continue
 		if (
-			take(
-				a === '-r' ? '--resume' : a,
+			takeNonBlank(
+				a === '-r' || a.startsWith('-r=') ? `--resume${a.slice(2)}` : a,
 				'resume',
 				(value) => {
-					out.resume = value.trim()
+					out.resume = value
 				},
 				idx,
 			)
@@ -549,23 +565,23 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		)
 			continue
 		if (
-			take(
+			takeNonBlank(
 				a,
 				'model',
-				trimmed((v) => {
+				(v) => {
 					out.model = v
-				}),
+				},
 				idx,
 			)
 		)
 			continue
 		if (
-			take(
+			takeNonBlank(
 				a,
 				'provider',
-				trimmed((v) => {
+				(v) => {
 					out.provider = v
-				}),
+				},
 				idx,
 			)
 		)

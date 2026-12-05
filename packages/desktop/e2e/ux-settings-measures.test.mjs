@@ -620,7 +620,7 @@ for (const [width, height] of [
 			await size(w, width, height);
 			for (const mode of ["dark", "light"]) {
 				await theme(w, mode);
-				await w.page.keyboard.press("Control+k");
+				await w.page.keyboard.press("ControlOrMeta+k");
 				await w.page.locator(".command-palette-popup").waitFor({ state: "visible", timeout: T });
 				await settled(w);
 				const m = await w.page.evaluate(() => {
@@ -724,7 +724,7 @@ test("the search overlay shows hints for the highlighted row only, and its close
 		await launch(w);
 		await openProject(w);
 		await size(w, 1280, 820);
-		await w.page.keyboard.press("Control+k");
+		await w.page.keyboard.press("ControlOrMeta+k");
 		await w.page.locator(".command-palette-popup").waitFor({ state: "visible", timeout: T });
 		await w.page.keyboard.type("conversation");
 		const count = () => w.page.evaluate(() => [...document.querySelectorAll(".command-palette-item")].filter((r) => [".command-palette-shortcut", ".command-palette-meta"].some((s) => r.querySelector(s) && getComputedStyle(r.querySelector(s)).display !== "none")).length);

@@ -63,7 +63,7 @@ export class AzureFoundryDecisionModel implements DecisionModel {
 		options: readonly T[],
 		opts?: DecisionRequestOptions,
 	): Promise<ChoiceDecision<T>> {
-		return parseChoice<T>(await this.ask(state, choiceQuestion(instructions, options), opts))
+		return parseChoice(await this.ask(state, choiceQuestion(instructions, options), opts), options)
 	}
 
 	async score(
@@ -72,7 +72,10 @@ export class AzureFoundryDecisionModel implements DecisionModel {
 		levels: readonly string[],
 		opts?: DecisionRequestOptions,
 	): Promise<ScoreDecision> {
-		return parseScore(await this.ask(state, scoreQuestion(instructions, levels), opts))
+		return parseScore(
+			await this.ask(state, scoreQuestion(instructions, levels), opts),
+			levels.length,
+		)
 	}
 
 	private async ask(

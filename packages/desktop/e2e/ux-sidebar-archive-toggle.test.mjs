@@ -149,14 +149,14 @@ flow(
 		await row.getByRole("button", { name: "Archive", exact: true }).click();
 		await expect(heading(w)).toHaveText("Recents", { timeout: T });
 
-		await w.page.keyboard.press("Control+k");
+		await w.page.keyboard.press("ControlOrMeta+k");
 		await w.page.getByRole("combobox", { name: "Search conversations and actions" }).fill("Archived");
 		await w.page.getByRole("option", { name: /Archived conversations/ }).click();
 		await expect(heading(w)).toHaveText("Archived", { timeout: T });
 		await expect(archivedRow(w, "alpha chat")).toHaveCount(1, { timeout: T });
 		await expect(w.page.locator("[data-archive-list]")).toBeFocused();
 
-		await w.page.keyboard.press("Control+k");
+		await w.page.keyboard.press("ControlOrMeta+k");
 		await w.page.getByRole("combobox", { name: "Search conversations and actions" }).fill("Archived");
 		await w.page.getByRole("option", { name: /Archived conversations/ }).click();
 		await expect(heading(w)).toHaveText("Recents", { timeout: T });

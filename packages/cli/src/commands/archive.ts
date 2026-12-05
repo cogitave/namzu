@@ -1,9 +1,11 @@
-/** Inspect and restore conversations archived in the current project. */
+/** List, archive and restore conversations in the current project. */
 
 import { EXIT_OK, EXIT_USAGE } from '../exit-codes.js'
 import { displayConversationTitle } from '../integrations/sessions/display-title.js'
 import {
+	archiveConversation,
 	closeSessions,
+	listActiveConversations,
 	listArchived,
 	openSessions,
 	unarchiveConversation,
@@ -13,10 +15,12 @@ import { ARCHIVE_ACTIONS } from './actions/small.js'
 import { parseConversationId } from './conversation-id.js'
 import type { CommandDef } from './types.js'
 
-const HELP = `namzu archive — inspect and restore archived conversations in this folder
+const HELP = `namzu archive — list, archive and restore conversations in this folder
 
 Usage:
   namzu archive list [--page <n>]
+  namzu [--format json] archive active [--page <n>]
+  namzu archive add <conversation-id>
   namzu archive restore <conversation-id>
 
 Lists up to 100 conversations per page. Restoring makes the conversation
@@ -25,7 +29,7 @@ The history remains in the same project. No files are deleted.\n`
 
 export const archiveCommand: CommandDef = {
 	name: 'archive',
-	description: 'List or restore archived conversations in this project',
+	description: 'List, archive or restore conversations in this project',
 	passThrough: true,
 	help: HELP,
 	actions: ARCHIVE_ACTIONS,
@@ -34,7 +38,7 @@ export const archiveCommand: CommandDef = {
 		let page = 1
 		let id: ReturnType<typeof parseConversationId> | undefined
 		try {
-			if (verb === 'list') {
+			if (verb === 'list' || verb === 'active') {
 				const [option, value, extra] = operands
 				if (option !== undefined) {
 					if (option !== '--page') throw new Error(`Unexpected argument ${JSON.stringify(option)}.`)
@@ -46,9 +50,9 @@ export const archiveCommand: CommandDef = {
 					if (extra !== undefined) throw new Error(`Unexpected argument ${JSON.stringify(extra)}.`)
 					page = Number(value)
 				}
-			} else if (verb === 'restore') {
+			} else if (verb === 'restore' || verb === 'add') {
 				const [value, extra] = operands
-				if (value === undefined) throw new Error('restore takes a conversation ID.')
+				if (value === undefined) throw new Error(`${verb} takes a conversation ID.`)
 				if (extra !== undefined) throw new Error(`Unexpected argument ${JSON.stringify(extra)}.`)
 				id = parseConversationId(value)
 			} else {
@@ -64,7 +68,20 @@ export const archiveCommand: CommandDef = {
 		try {
 			sessions = await openSessions(process.cwd())
 			if (id === undefined) {
-				const conversations = await listArchived(sessions, 100, (page - 1) * 100)
+				const offset = (page - 1) * 100
+				if (verb === 'active') {
+					const conversations = (await listActiveConversations(sessions, 100, offset)).map(
+						({ id, title }) => ({ id, title }),
+					)
+					const text = conversations.length
+						? conversations
+								.map(({ id, title }) => `${displayConversationTitle(title)} (${id})`)
+								.join('\n')
+						: `No active conversations on page ${page} in this project.`
+					ctx.formatter.print({ page, conversations, text: terminalDisplayText(text) })
+					return EXIT_OK
+				}
+				const conversations = await listArchived(sessions, 100, offset)
 				const text =
 					conversations.length === 0
 						? `No archived conversations on page ${page} in this project.`
@@ -72,6 +89,14 @@ export const archiveCommand: CommandDef = {
 								.map((entry) => `${entry.id}  ${displayConversationTitle(entry.title)}`)
 								.join('\n')
 				ctx.formatter.print({ page, conversations, text: terminalDisplayText(text) })
+				return EXIT_OK
+			}
+			if (verb === 'add') {
+				await archiveConversation(sessions, id)
+				ctx.formatter.print({
+					id,
+					text: `Archived ${id}. Restore it with namzu archive restore ${id}.`,
+				})
 				return EXIT_OK
 			}
 			await unarchiveConversation(sessions, id)

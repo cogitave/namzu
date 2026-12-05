@@ -247,14 +247,18 @@ function applyOne(
 		}
 	}
 
-	// A deletion takes the line's trailing newline with it, so removing a whole
-	// line does not leave a blank one behind. Only when the anchor is not
-	// already newline-terminated and the file has it followed by one.
-	if (newString === '' && !oldString.endsWith('\n') && content.includes(`${oldString}\n`)) {
-		oldString = `${oldString}\n`
-	}
-
 	if (replacement.replace_all) {
+		if (newString === '' && oldString !== '') {
+			const parts: string[] = []
+			let previousEnd = 0
+			for (const { start, end } of deletionSpans(content, oldString)) {
+				parts.push(content.slice(previousEnd, start))
+				previousEnd = end
+			}
+			const replacements = parts.length
+			parts.push(content.slice(previousEnd))
+			return { success: true, content: parts.join(''), replacements }
+		}
 		const parts = content.split(oldString)
 		const replacements = parts.length - 1
 		return {
@@ -278,12 +282,32 @@ function applyOne(
 		}
 	}
 
+	const end =
+		newString === '' && oldString !== ''
+			? deletionEnd(content, firstIndex, oldString)
+			: firstIndex + oldString.length
 	return {
 		success: true,
-		content:
-			content.slice(0, firstIndex) + newString + content.slice(firstIndex + oldString.length),
+		content: content.slice(0, firstIndex) + newString + content.slice(end),
 		replacements: 1,
 		...(note === undefined ? {} : { note }),
+	}
+}
+
+function deletionEnd(content: string, start: number, oldString: string): number {
+	const end = start + oldString.length
+	// Only a span covering complete lines can take an extra line ending.
+	if ((start > 0 && content[start - 1] !== '\n') || oldString.endsWith('\n')) return end
+	if (content.startsWith('\r\n', end)) return end + 2
+	return content[end] === '\n' ? end + 1 : end
+}
+
+function* deletionSpans(content: string, oldString: string) {
+	let start = content.indexOf(oldString)
+	while (start !== -1) {
+		yield { start, end: deletionEnd(content, start, oldString) }
+		// Skip the matched text while keeping any appended line ending searchable.
+		start = content.indexOf(oldString, start + oldString.length)
 	}
 }
 
@@ -584,6 +608,16 @@ function predictOne(content: string, operation: NormalizedEditInput, allowance: 
 		)
 	}
 	const { oldString, newString, replace_all } = normalizeLineEndings(content, operation)
+	if (newString === '' && oldString !== '') {
+		let length = content.length
+		let previousEnd = 0
+		for (const { start, end } of deletionSpans(content, oldString)) {
+			length -= end - Math.max(start, previousEnd)
+			if (!replace_all) return length
+			previousEnd = end
+		}
+		if (previousEnd > 0) return length
+	}
 	const growth = newString.length - oldString.length
 	// A single replacement, because `applyOne` refuses a second match. The
 	// clamp is for an anchor longer than the whole content: that operation is

@@ -30,6 +30,12 @@ function opaqueAfter(earlier: readonly string[], later: string, session = 's1'):
 
 const SUBSCRIPT = "'a[$(:>M)]'"
 
+// The shell oracle includes namerefs, which Bash added in 4.3.
+const hasShellOracle =
+	spawnSync('bash', ['-c', 'declare -n ref=target'], {
+		stdio: 'ignore',
+	}).status === 0
+
 /**
  * Cases where bash itself runs the command in the second line. Each is run in
  * one real shell (the two lines in a row, as a long-lived session would) and
@@ -82,7 +88,11 @@ const RUNS: ReadonlyArray<readonly [earlier: string, later: string]> = [
 ]
 
 describe('the integer attribute is kept for the session', () => {
-	it.each(RUNS)('reads %j then %j as opaque, and bash runs the command', (earlier, later) => {
+	it.each(RUNS)('reads %j then %j as opaque', (earlier, later) => {
+		expect(opaqueAfter([earlier], later)).toBe(true)
+	})
+
+	it.skipIf(!hasShellOracle).each(RUNS)('bash runs the command in %j then %j', (earlier, later) => {
 		const dir = mkdtempSync(join(tmpdir(), 'namzu-int-attr-'))
 		try {
 			const ran = spawnSync('bash', ['-c', `${earlier}\n${later}`], { cwd: dir, stdio: 'ignore' })
@@ -91,7 +101,6 @@ describe('the integer attribute is kept for the session', () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true })
 		}
-		expect(opaqueAfter([earlier], later)).toBe(true)
 	})
 
 	it('reads a variable-held declare and the assignment in one line as opaque', () => {

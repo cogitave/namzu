@@ -73,7 +73,7 @@ describe.each(['host', 'sandbox'])('%s file encoding', (location) => {
 		const result = await EditTool.execute({ path, ...input }, context)
 		expect(await readFile(path)).toEqual(bytes)
 		expect(result.success).toBe(false)
-		expect(result.error ?? result.output).toContain('binary or non-UTF-8 data')
+		expect(result.error ?? result.output).toContain('is not UTF-8 text')
 		expect(write).not.toHaveBeenCalled()
 	})
 
@@ -103,7 +103,7 @@ describe.each(['host', 'sandbox'])('%s file encoding', (location) => {
 		)
 		expect(await readFile(path)).toEqual(bytes)
 		expect(result.success).toBe(false)
-		expect(result.error ?? result.output).toContain('binary or non-UTF-8 data')
+		expect(result.error ?? result.output).toContain('is not UTF-8 text')
 		expect(write).not.toHaveBeenCalled()
 		const read = await ReadFileTool.execute({ path }, context)
 		expect(read).toMatchObject({

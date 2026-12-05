@@ -5293,6 +5293,9 @@ export async function createAgentSession(
 				onNotice: (line) => pluginRuntime?.hookActivity.notify(line),
 			},
 			...(options.ephemeral ? { ephemeral: true } : {}),
+			// The session's job registry: a delegated child's long command can be
+			// handed to the background, and a message to that child moves it.
+			...(jobRegistry ? { backgroundJobs: jobRegistry } : {}),
 			...(teamsHost ? { teams: teamsHost } : {}),
 			...(teamsHost && !options.askUser && options.teams?.unattended
 				? { unattendedTeams: true }

@@ -76,6 +76,7 @@ const SUITE_SUFFIX = '.eval.js'
  * success.
  */
 const DEFAULT_SUITE_TIMEOUT_MS = 300_000
+const MAX_SUITE_TIMEOUT_MS = 2_147_483_647
 
 const TIMED_OUT = Symbol('eval.suite.timed-out')
 
@@ -508,11 +509,7 @@ function evalProgram(): Command {
 		.option('-d, --dir <path>', 'Directory to discover *.eval.js suites in', 'packages/evals')
 		.option('-t, --tag <tag>', 'Only run suites declaring this tag')
 		.option('-o, --out <file>', 'Write the full JSON report to this path (invalid paths exit 64)')
-		.option(
-			'--timeout-ms <ms>',
-			'How long one suite may run before it is called inconclusive',
-			(v) => Number.parseInt(v, 10),
-		)
+		.option('--timeout-ms <ms>', 'How long one suite may run before it is called inconclusive')
 		.option('--repeat <n>', 'Run every case n times, from 1 to 100 (default 1)')
 		.option(
 			'--seed <n>',
@@ -567,20 +564,41 @@ export const evalCommand: CommandDef = {
 
 		// Kept as text by the parser and read here: a parser that returned
 		// nothing for a bad value would leave the option looking unset.
-		const raw = program.opts<{ repeat?: string; seed?: string; out?: string }>()
-		const repeat = raw.repeat === undefined ? undefined : wholeNumber(raw.repeat)
-		const seed = raw.seed === undefined ? undefined : wholeNumber(raw.seed)
-		if (raw.repeat !== undefined && (repeat === undefined || repeat < 1 || repeat > 100)) {
+		const {
+			timeoutMs: rawTimeout,
+			repeat: rawRepeat,
+			seed: rawSeed,
+			...rest
+		} = program.opts<
+			Omit<EvalOptions, 'timeoutMs' | 'repeat' | 'seed'> & {
+				timeoutMs?: string
+				repeat?: string
+				seed?: string
+			}
+		>()
+		const timeoutMs = rawTimeout === undefined ? undefined : wholeNumber(rawTimeout)
+		const repeat = rawRepeat === undefined ? undefined : wholeNumber(rawRepeat)
+		const seed = rawSeed === undefined ? undefined : wholeNumber(rawSeed)
+		if (
+			rawTimeout !== undefined &&
+			(timeoutMs === undefined || timeoutMs < 1 || timeoutMs > MAX_SUITE_TIMEOUT_MS)
+		) {
+			ctx.formatter.error({
+				message: `--timeout-ms takes a whole number from 1 to ${MAX_SUITE_TIMEOUT_MS}.`,
+			})
+			return EVAL_EXIT.usage
+		}
+		if (rawRepeat !== undefined && (repeat === undefined || repeat < 1 || repeat > 100)) {
 			ctx.formatter.error({ message: '--repeat takes a whole number from 1 to 100.' })
 			return EVAL_EXIT.usage
 		}
-		if (raw.seed !== undefined && (seed === undefined || seed > 4294967295)) {
+		if (rawSeed !== undefined && (seed === undefined || seed > 4294967295)) {
 			ctx.formatter.error({ message: '--seed takes a whole number from 0 to 4294967295.' })
 			return EVAL_EXIT.usage
 		}
-		const { repeat: _repeat, seed: _seed, ...rest } = program.opts<EvalOptions>()
 		return runEval(ctx, {
 			...rest,
+			...(timeoutMs !== undefined ? { timeoutMs } : {}),
 			...(repeat !== undefined ? { repeat } : {}),
 			...(seed !== undefined ? { seed } : {}),
 		})

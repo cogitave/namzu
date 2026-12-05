@@ -26,6 +26,9 @@ patchedDependencies:
   node-gyp@12.4.0:
     hash: 3b83e023091cdbb0511c35d11ef00bdcfa378bf25d7f7ffabf61624632f6cfd3
     path: patches/node-gyp@12.4.0.patch
+  string-width@8.2.1:
+    hash: caa958f0394c3efbebc3d7e88f166c7c52132097be95305cd932ebc5705839cd
+    path: patches/string-width@8.2.1.patch
 
 importers:
 
@@ -213,7 +216,7 @@ importers:
         version: 19.2.6
       string-width:
         specifier: 8.2.1
-        version: 8.2.1
+        version: 8.2.1(patch_hash=caa958f0394c3efbebc3d7e88f166c7c52132097be95305cd932ebc5705839cd)
       undici:
         specifier: ^7.30.1
         version: 7.30.2
@@ -7063,7 +7066,7 @@ snapshots:
   cli-truncate@6.0.0:
     dependencies:
       slice-ansi: 9.0.0
-      string-width: 8.2.1
+      string-width: 8.2.1(patch_hash=caa958f0394c3efbebc3d7e88f166c7c52132097be95305cd932ebc5705839cd)
 
   cliui@8.0.1:
     dependencies:
@@ -7738,7 +7741,7 @@ snapshots:
       signal-exit: 3.0.7
       slice-ansi: 9.0.0
       stack-utils: 2.0.6
-      string-width: 8.2.1
+      string-width: 8.2.1(patch_hash=caa958f0394c3efbebc3d7e88f166c7c52132097be95305cd932ebc5705839cd)
       terminal-size: 4.0.1
       type-fest: 5.6.0
       widest-line: 6.0.0
@@ -9086,7 +9089,7 @@ snapshots:
       is-fullwidth-code-point: 3.0.0
       strip-ansi: 6.0.1
 
-  string-width@8.2.1:
+  string-width@8.2.1(patch_hash=caa958f0394c3efbebc3d7e88f166c7c52132097be95305cd932ebc5705839cd):
     dependencies:
       get-east-asian-width: 1.6.0
       strip-ansi: 7.2.0
@@ -9502,12 +9505,12 @@ snapshots:
 
   widest-line@6.0.0:
     dependencies:
-      string-width: 8.2.1
+      string-width: 8.2.1(patch_hash=caa958f0394c3efbebc3d7e88f166c7c52132097be95305cd932ebc5705839cd)
 
   wrap-ansi@10.0.0:
     dependencies:
       ansi-styles: 6.2.3
-      string-width: 8.2.1
+      string-width: 8.2.1(patch_hash=caa958f0394c3efbebc3d7e88f166c7c52132097be95305cd932ebc5705839cd)
       strip-ansi: 7.2.0
 
   wrap-ansi@7.0.0:

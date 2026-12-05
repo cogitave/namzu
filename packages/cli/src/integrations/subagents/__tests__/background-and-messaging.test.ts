@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+	BackgroundJobRegistry,
 	type ChatCompletionParams,
 	type LLMProvider,
 	MockLLMProvider,
@@ -19,7 +20,7 @@ import { afterEach, expect, it } from 'vitest'
 
 import { removeTempDir } from '../../../__fixtures__/temp-dir.js'
 import { subagentParentFixture } from '../__fixtures__/parent.js'
-import { createSubagentRuntime } from '../runtime.js'
+import { childJobOwner, createSubagentRuntime } from '../runtime.js'
 
 function deferred<T>() {
 	let resolve!: (value: T) => void
@@ -38,7 +39,7 @@ const CORRECTION = 'CORRECTION: inspect the beta branch and retain the exact ide
 const CHILD_RESULT = 'BACKGROUND_CHILD_EVIDENCE: beta branch identifier 719.'
 
 /** Real parent and child queries, with only the child's first model response held. */
-async function backgroundTurn() {
+async function backgroundTurn(backgroundJobs?: BackgroundJobRegistry) {
 	const cwd = mkdtempSync(join(tmpdir(), 'namzu-background-message-'))
 	workdirs.push(cwd)
 	const parent = await subagentParentFixture(cwd)
@@ -63,6 +64,7 @@ async function backgroundTurn() {
 	})
 	const runtime = await createSubagentRuntime({
 		resolveParent: parent.resolveParent,
+		...(backgroundJobs ? { backgroundJobs } : {}),
 		cwd,
 		model: 'mock-model',
 		tokenBudget: 1_000_000,
@@ -277,6 +279,9 @@ it('does independent work, delivers one correction at the next child boundary, a
 		)
 		expect(acknowledgement).not.toMatchObject({ isError: true })
 		expect(String(acknowledgement?.content)).toContain('Message queued')
+		// No registry was given, so no running command was handed over and the
+		// reply must not claim one was.
+		expect(String(acknowledgement?.content)).not.toContain('moved to the background')
 		expect(turn.childRequests[0]?.messages.some((message) => message.content === CORRECTION)).toBe(
 			false,
 		)
@@ -496,4 +501,63 @@ it('refuses a message to an agent the user stopped, in plain words, and writes n
 	} finally {
 		await turn.close()
 	}
+}, 30_000)
+
+it('moves a running command to the background before queueing a message for the child', async () => {
+	const registry = new BackgroundJobRegistry()
+	const turn = await backgroundTurn(registry)
+	try {
+		await turn.fourthRequestOrStop
+		const taskId = turn.taskId()
+		expect(taskId).toBeDefined()
+		const row = turn.runtime.activity.getSnapshot().find((entry) => entry.taskId === taskId)
+		if (!row) throw new Error('the launched child never reached the monitor')
+		const reasons: string[] = []
+		const withdraw = registry.registerForeground(childJobOwner(row.viewId), {
+			command: 'pnpm test',
+			background: (reason) => {
+				reasons.push(reason)
+				return true
+			},
+		})
+		try {
+			const sent = await turn.runtime.sendMessageTool.execute(
+				{ task_id: taskId, message: 'SHIFTED_CORRECTION' },
+				turn.context,
+			)
+			expect(sent.success).toBe(true)
+			// The command is handed over for the message, and the reply says so.
+			expect(reasons).toEqual(['message'])
+			expect(sent.output).toContain('moved to the background')
+			expect(sent.data).toMatchObject({ status: 'queued', movedToBackground: 1 })
+			expect(registry.foregroundCommands(childJobOwner(row.viewId))).toEqual([])
+		} finally {
+			withdraw()
+		}
+	} finally {
+		await turn.close()
+	}
+}, 30_000)
+
+it('stops the jobs a child handed to the background when the runtime closes', async () => {
+	const registry = new BackgroundJobRegistry()
+	const turn = await backgroundTurn(registry)
+	let jobId: string | undefined
+	try {
+		await turn.fourthRequestOrStop
+		const taskId = turn.taskId()
+		const row = turn.runtime.activity.getSnapshot().find((entry) => entry.taskId === taskId)
+		if (!row) throw new Error('the launched child never reached the monitor')
+		// A job under the child's owner is what a command handed over for a
+		// message becomes; nothing but this runtime knows to stop it.
+		jobId = registry.registerExternal({
+			owner: childJobOwner(row.viewId),
+			command: 'pnpm test',
+		}).id
+		expect(registry.get(jobId).status).toBe('running')
+	} finally {
+		await turn.close()
+	}
+	if (!jobId) throw new Error('no job was registered')
+	expect(registry.get(jobId).status).toBe('killed')
 }, 30_000)

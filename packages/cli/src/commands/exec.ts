@@ -47,9 +47,10 @@ import { execResultSubtype } from './exec-result-subtype.js'
 
 import { pendingProjectMcpServers, takeConfigWarnings } from '../config/load.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
-import { EXIT_HANDED_BACK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
+import { EXIT_BAD_CONFIG, EXIT_HANDED_BACK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
 import { pendingServersMessage } from '../integrations/mcp/project-approval.js'
 import type { DetectedProvider, Preferences } from '../integrations/providers/index.js'
+import { PreferencesError } from '../integrations/providers/preferences.js'
 import {
 	closeSessions,
 	forkConversation,
@@ -357,7 +358,14 @@ async function execPrint(
 		'exec_setup.agent_import',
 		() => import('../tui/agent.js'),
 	)
-	const probe = await probeAgentSession()
+	let probe: Awaited<ReturnType<typeof probeAgentSession>>
+	try {
+		probe = await probeAgentSession()
+	} catch (error) {
+		if (!(error instanceof PreferencesError)) throw error
+		ctx.formatter.error({ message: error.message })
+		return EXIT_BAD_CONFIG
+	}
 	let prefs = probe.preferences ?? defaultPrefs(probe.detected)
 	if (!prefs) {
 		ctx.formatter.error({

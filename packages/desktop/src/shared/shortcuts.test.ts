@@ -4,6 +4,8 @@ import {
 	dictationPressed,
 	isAccelerator,
 	isShortcutSetting,
+	primaryShortcutModifier,
+	shortcutLabel,
 } from './shortcuts.js'
 
 const press = (
@@ -57,4 +59,30 @@ it('matches the dictation choice and ignores key repeat', () => {
 		false,
 	)
 	expect(dictationPressed('ctrl-d', press('KeyD', { ctrlKey: true, altKey: true }))).toBe(false)
+})
+
+it('uses Command for Mac dictation and leaves Control+D to text editing', () => {
+	expect(dictationPressed('ctrl-d', press('KeyD', { ctrlKey: true }), true)).toBe(false)
+	expect(dictationPressed('ctrl-d', press('KeyD', { metaKey: true }), true)).toBe(true)
+	expect(
+		dictationPressed('ctrl-shift-d', press('KeyD', { metaKey: true, shiftKey: true }), true),
+	).toBe(true)
+})
+
+it.each(['KeyB', 'KeyK'])('leaves Control+%s to Mac text editing', (code) => {
+	const control = press(code, { ctrlKey: true })
+	const command = press(code, { metaKey: true })
+	expect(primaryShortcutModifier(control, true)).toBe(false)
+	expect(primaryShortcutModifier(command, true)).toBe(true)
+	expect(primaryShortcutModifier(control, false)).toBe(true)
+	expect(primaryShortcutModifier(command, false)).toBe(false)
+	expect(primaryShortcutModifier(press(code, { ctrlKey: true, metaKey: true }), true)).toBe(false)
+})
+
+it('displays Mac accelerator names without changing the recorded shortcut', () => {
+	const value = acceleratorFromPress(press('KeyK', { shiftKey: true, metaKey: true }))
+	expect(value).toBe('Shift+Super+K')
+	expect(shortcutLabel(value ?? '', true)).toBe('Shift+Cmd+K')
+	expect(shortcutLabel('Ctrl+Alt+N', true)).toBe('Control+Option+N')
+	expect(shortcutLabel('Ctrl+Alt+N', false)).toBe('Ctrl+Alt+N')
 })

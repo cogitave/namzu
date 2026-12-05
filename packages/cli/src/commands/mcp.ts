@@ -849,6 +849,7 @@ export function safeTestReason(reason: string, spec: McpServerSpec): string {
 		'readOnlyHintTrusted',
 		'instructions',
 		'alwaysLoad',
+		'tasks',
 	]) {
 		if (reason.startsWith(`${field} `)) return `invalid ${field} setting`
 	}

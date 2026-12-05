@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type NormalizedEditInput, applyEdit } from '../edit-apply.js'
+import { type NormalizedEditInput, applyEdit, replayOperationsWithin } from '../edit-apply.js'
 
 /** One replace operation, the shape `normalizeEditInput` produces. */
 function replace(oldString: string, newString: string, replace_all = false): NormalizedEditInput {
@@ -53,6 +53,32 @@ describe('edit flexible matching', () => {
 			success: true,
 			content: 'a\nc\n',
 		})
+	})
+
+	it.each([
+		['X\nX', ''],
+		['X\r\nkeep X\r\n', 'keep \r\n'],
+	])('deletes each occurrence in %j using its own line boundaries', (content, expected) => {
+		const operation = replace('X', '', true)
+		expect(run(content, operation)).toMatchObject({
+			success: true,
+			content: expected,
+			replacements: 2,
+		})
+		expect(replayOperationsWithin(content, [operation], expected.length)).toMatchObject({
+			outcome: 'replayed',
+			content: expected,
+		})
+	})
+
+	it.each(['', 'Y'])('refuses an ambiguous match with replacement %j', (replacement) => {
+		expect(run('const a = getX\nif (getX === 1) {}\n', replace('getX', replacement))).toMatchObject(
+			{
+				success: false,
+				reason: 'not_unique',
+				error: expect.stringContaining('lines 1 and 2'),
+			},
+		)
 	})
 
 	it('resolves a pure indentation difference only through the indentation road, and says so', () => {

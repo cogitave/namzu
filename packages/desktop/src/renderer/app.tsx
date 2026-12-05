@@ -460,6 +460,7 @@ export function App({
 	onDetach,
 	onSplit,
 }: WorkspacePaneProps) {
+	const macPlatform = /Mac/.test(navigator.platform)
 	const [localFrozen, setLocalFrozen] = useState(false)
 	const frozen = externalFrozen || localFrozen
 	const mounted = useRef(true)
@@ -4617,7 +4618,6 @@ export function App({
 			operations.current.delete(pending)
 		}
 	}
-	const macPlatform = /Mac/.test(navigator.platform)
 	const conversationActionInput = (view: ConversationView): ConversationActionInput => {
 		const owner = projects.find((item) => item.id === view.projectId)
 		const isPal = Boolean(view.palId || owner?.palId)
@@ -6644,7 +6644,11 @@ export function App({
 	useEffect(() => {
 		if (dictationChoice === 'off') return
 		const onKey = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.isComposing || !dictationPressed(dictationChoice, event))
+			if (
+				event.defaultPrevented ||
+				event.isComposing ||
+				!dictationPressed(dictationChoice, event, macPlatform)
+			)
 				return
 			if (!(event.target instanceof Element) || !event.target.closest('.composer-input')) return
 			event.preventDefault()
@@ -6654,7 +6658,7 @@ export function App({
 		}
 		window.addEventListener('keydown', onKey)
 		return () => window.removeEventListener('keydown', onKey)
-	}, [dictationChoice])
+	}, [dictationChoice, macPlatform])
 
 	/** Asks the newest reply's question again, exactly as it was typed. */
 	const retryable = retryableReply(thread)

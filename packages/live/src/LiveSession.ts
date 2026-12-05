@@ -268,6 +268,7 @@ export class LiveSession {
 	private readonly listeners = new Set<LiveEventListener>()
 	private readonly messages: LiveMessage[] = []
 	private currentTurn?: TurnRecord
+	private playbackTurnId?: string
 	private listening?: ListeningRecord
 	private stateValue: LiveSessionState = 'idle'
 	private turnGeneration = 0
@@ -443,9 +444,10 @@ export class LiveSession {
 		for (const turn of turns) {
 			if (!isTurnSettled(turn.handle)) this.interruptRecord(turn, 'session closed')
 		}
+		const playback = this.cancelBufferedPlayback('session closed')
 		this.turnGeneration++
 
-		const tasks = [listening?.task, ...turns.map((turn) => turn.task)].filter(
+		const tasks = [listening?.task, playback, ...turns.map((turn) => turn.task)].filter(
 			(task): task is Promise<void> => Boolean(task),
 		)
 		await this.settleWithin(Promise.allSettled(tasks), this.options.closeTimeoutMs)
@@ -624,7 +626,13 @@ export class LiveSession {
 			for await (const audio of tts.synthesize(chunks, context)) {
 				this.validateAudioFrame(audio.frame)
 				if (record.controller.signal.aborted || !this.isCurrent(record)) continue
+				if (this.playbackTurnId && this.playbackTurnId !== record.handle.id) {
+					await this.cancelBufferedPlayback('superseded by newer playback')
+					if (record.controller.signal.aborted || !this.isCurrent(record)) continue
+				}
 				this.setState('speaking')
+				if (record.controller.signal.aborted || !this.isCurrent(record)) continue
+				this.playbackTurnId = record.handle.id
 				await output.write(audio, context)
 				if (record.controller.signal.aborted || !this.isCurrent(record)) continue
 				this.emit({ audio, turnId: record.handle.id, type: 'assistant_audio' })
@@ -815,6 +823,7 @@ export class LiveSession {
 				if (this.currentTurn && !isTurnSettled(this.currentTurn.handle)) {
 					this.interruptRecord(this.currentTurn, 'caller started speaking')
 				}
+				void this.cancelBufferedPlayback('caller started speaking')
 				continue
 			}
 
@@ -969,6 +978,7 @@ export class LiveSession {
 		if (isTurnSettled(record.handle) || record.controller.signal.aborted) return
 		record.controller.abort(new LiveError('turn_interrupted', reason))
 		if (record.responseMode === 'speech' && this.options.audioOutput) {
+			if (this.playbackTurnId === record.handle.id) this.playbackTurnId = undefined
 			try {
 				record.cancelOutput = Promise.resolve(
 					this.options.audioOutput.cancel(record.handle.id, reason),
@@ -981,6 +991,18 @@ export class LiveSession {
 		record.interruptTimer = setTimeout(() => {
 			this.forceInterrupted(record, `${reason}; cleanup deadline elapsed`)
 		}, this.options.closeTimeoutMs)
+	}
+
+	/** A completed speech turn can still have frames queued in the output driver. */
+	private async cancelBufferedPlayback(reason: string): Promise<void> {
+		const turnId = this.playbackTurnId
+		if (!turnId) return
+		this.playbackTurnId = undefined
+		try {
+			await this.options.audioOutput?.cancel(turnId, reason)
+		} catch {
+			// A completed turn stays completed even if its output driver fails to cancel.
+		}
 	}
 
 	private stopListening(record: ListeningRecord, reason: string): void {

@@ -423,6 +423,14 @@ Older Namzu versions could archive a conversation whose turn was still open.
 Restoring that conversation is permitted; its turn remains paused or
 interrupted until you explicitly resume or abandon it.
 
+From a shell, `namzu archive active` lists the current project's active
+conversations, including empty conversations, newest first with their full IDs
+and titles. Use `--page 2` for the next 100 or
+`namzu --format json archive active` for a JSON object with `page`,
+`conversations` (each with `id` and `title`), and `text`.
+Run `namzu archive add <conversation-id>` to archive a conversation with the
+same writer-lease and open-turn checks as `/archive`.
+
 Use `/unarchive` to choose one of this project's most recent 100 archived
 conversations, restore it and open it. From a shell, `namzu archive list` shows
 the first 100, `namzu archive list --page 2` shows the next 100, and
@@ -430,7 +438,7 @@ the first 100, `namzu archive list --page 2` shows the next 100, and
 uppercase spelling. Invalid arguments exit 64 with a one-line usage hint. Then run
 `namzu resume <conversation-id>` in the same project. An empty archived
 conversation still appears in the archive list, but has no messages to resume.
-Neither command looks in another project's logs.
+These commands use the current project.
 On runtimes using the in-memory session index, opening the archived list checks
 this project's root logs for changes made by another Namzu process. A TUI
 opened before that process archived the conversation still finds it.

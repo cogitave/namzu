@@ -325,8 +325,17 @@ flow(
 	async (w) => {
 		await twoChats(w);
 		await newConversationTab(w);
-		await w.page.keyboard.press("Control+k");
 		const box = w.page.getByRole("combobox", { name: "Search conversations and actions" });
+		if (process.platform === "darwin") {
+			const message = w.page.getByRole("textbox", { name: "Message Namzu" });
+			await message.focus();
+			await w.page.keyboard.press("Control+b");
+			await expect(message).toBeFocused();
+			await w.page.keyboard.press("Control+k");
+			await expect(message).toBeFocused();
+			await expect(box).toHaveCount(0);
+		}
+		await w.page.keyboard.press("ControlOrMeta+k");
 		await expect(box).toBeVisible();
 		await expect(box).toHaveAttribute("placeholder", "Search conversations and actions");
 		const popup = w.page.locator(".command-palette-popup");
@@ -357,11 +366,11 @@ flow(
 		])
 			assert.ok(labels.includes(wanted), `${wanted} is in the palette`);
 		const terminal = popup.locator(".command-palette-item", { hasText: "New terminal" }).first();
-		await expect(terminal.locator("kbd")).toHaveText("Ctrl+Shift+`");
+		await expect(terminal.locator("kbd")).toHaveText(process.platform === "darwin" ? "Cmd+Shift+`" : "Ctrl+Shift+`");
 		await shot(w, "palette-dark");
 		await w.page.keyboard.press("Escape");
 		await setAppearance(w, "light");
-		await w.page.keyboard.press("Control+k");
+		await w.page.keyboard.press("ControlOrMeta+k");
 		await expect(popup).toBeVisible();
 		await shot(w, "palette-light");
 		await w.page.keyboard.press("Escape");
@@ -379,7 +388,7 @@ flow(
 		await newConversationTab(w);
 		await chat(w, "ışık ölçümü", "Scripted default reply.");
 		for (const query of ["ışık", "Işık", "IŞIK", "isik", "ISIK"]) {
-			await w.page.keyboard.press("Control+k");
+			await w.page.keyboard.press("ControlOrMeta+k");
 			await w.page.getByRole("combobox", { name: "Search conversations and actions" }).fill(query);
 			const found = w.page.locator(".command-palette-item");
 			await expect(found.filter({ hasText: "Işık raporu" })).toHaveCount(1);
@@ -405,7 +414,7 @@ flow(
 			["SETTINGS", "Settings"],
 			["IPEK", "İpek yolu"],
 		]) {
-			await w.page.keyboard.press("Control+k");
+			await w.page.keyboard.press("ControlOrMeta+k");
 			await w.page.getByRole("combobox", { name: "Search conversations and actions" }).fill(query);
 			await expect(w.page.locator(".command-palette-item", { hasText: label }).first()).toBeVisible();
 			await w.page.keyboard.press("Escape");

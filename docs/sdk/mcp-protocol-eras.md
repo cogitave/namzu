@@ -372,7 +372,7 @@ turn's span. When telemetry is off, or the active span context is not valid
 W3C, nothing is added. A connection to an older server is sent exactly what it
 always was. `baggage` is not sent.
 
-### Tasks: a call the server turns into a task is awaited
+### Tasks: a call the server turns into a task runs as a job
 
 The tasks extension (`io.modelcontextprotocol/tasks`) lets a server answer a
 `tools/call` with a handle (`resultType: "task"`, a `taskId`, a status, a
@@ -380,40 +380,74 @@ The tasks extension (`io.modelcontextprotocol/tasks`) lets a server answer a
 refused as an unknown `resultType`**, and the client never declared the
 extension, so a conforming server never sent one.
 
-Now, on a 2026-07-28 connection whose `server/discover` lists the extension
-under `capabilities.extensions`, the client declares it in
+On a 2026-07-28 connection whose `server/discover` lists the extension under
+`capabilities.extensions`, the client declares it in
 `io.modelcontextprotocol/clientCapabilities` on each request
-(`extensions: { "io.modelcontextprotocol/tasks": {} }`), and `callTool()`
-waits for a task to end and resolves with the task's `result`, exactly as if
-the server had answered at once. Nothing changes for the caller. Set
-`MCPClientConfig.tasks` to `false` to declare nothing, so a server never
-returns a task to that client.
+(`extensions: { "io.modelcontextprotocol/tasks": {} }`). A `tools/call` the
+server turns into a task is then handed to `MCPRequestOptions.onTask` when
+the caller gives one, and its return value becomes the call's result. The MCP
+adapter supplies `onTask` only when the host gives it a background job
+registry to hand work to (`ToolContext.backgroundJobs.startExternal`) and
+background handling is on (`MCPClient.backgroundsTasks()`): the task is then
+registered before the call returns, so the turn is not held open for it and
+its deadline does not cancel the server's work. The result reaches the model
+through the job's exit notice when the task finishes, or through `job`;
+stopping the job sends `tasks/cancel`.
+
+`onTask` receives an `MCPIssuedTask`: its `taskId` and status, `follow()` —
+the same polling loop, with no deadline of its own, ended by the signal the
+host passes — and `cancel()`. Without `onTask` the call waits inside itself,
+as it did before, and resolves with the task's result exactly as if the
+server had answered at once. `MCPClientConfig.tasks` set to `"inline"` stops
+the adapter from supplying `onTask`, so its calls keep that in-call wait; the
+client itself still honours an `onTask` a caller passes explicitly. `false`
+declares nothing, so a server never returns a task to that client.
 
 - **Polling.** `tasks/get` at the interval the server last suggested, kept
   between 100 ms and 30 s (one second when it names none). `Mcp-Method` and
   `Mcp-Name` (the task id) are set on `tasks/get`, `tasks/update` and
   `tasks/cancel`.
-- **Deadlines.** The wait keeps the rules of a blocking call. With no
+- **Deadlines.** The in-call wait keeps the rules of a blocking call. With no
   `onProgress`, the whole wait is bounded by `requestTimeoutMs`. With
   `onProgress` on a client built with `resetTimeoutOnProgress`, each change of
   the task's status, message or `lastUpdatedAt` renews that timeout, up to
-  `maxTotalTimeoutMs`.
+  `maxTotalTimeoutMs`. A backgrounded task has no deadline of its own: the
+  job's life — its owner's turn, or the host — is what ends it. The owner is
+  whatever scope the host bound its registry to: an SDK host that binds per
+  turn ends the job with that turn, while the CLI binds per session, so a task
+  there can finish after the initiating turn and is stopped when the session
+  closes.
 - **Progress.** Each change is passed to `onProgress` as an update whose
   `progress` rises by one and whose `message` is the task's `statusMessage`
   (control characters removed, 512 bytes), the shape of a progress notification.
-- **Cancellation.** When the call's `signal` fires or a deadline passes, the
-  client sends `tasks/cancel` (never `notifications/cancelled` to cancel the
-  task, which the extension forbids; a `tasks/get` in flight at that moment is
-  abandoned with its own `notifications/cancelled`, as any request is) and
-  rejects with the signal's reason or a `TimeoutError`. The cancel is best
-  effort and not awaited. `disconnect()` ends the wait at once with a
-  disconnect error and sends nothing.
+- **Cancellation.** When the call's signal fires, a deadline passes or a
+  backgrounded task's job is stopped, the client sends `tasks/cancel` (never
+  `notifications/cancelled` to cancel the task, which the extension forbids; a
+  `tasks/get` in flight at that moment is abandoned with its own
+  `notifications/cancelled`, as any request is) and rejects with the signal's
+  reason or a `TimeoutError`. The cancel is best effort and not awaited, so a
+  stopped job tells the model that cancellation was requested, not confirmed.
+  When a task was already made but the host could not register it as a job —
+  the owner's job limit, say — the call fails at once and says the same: a
+  `tasks/cancel` was sent, and the task may still be running.
+  `disconnect()` ends the wait at once with a disconnect error and sends nothing.
 - **Outcomes.** `completed` resolves; `failed` rejects with the JSON-RPC error
   as an `MCPProtocolError` (a failure with no code is an ordinary error naming the
   server's message); a `completed` task with no result is an error, and a
   completed result is checked like any tool result; `cancelled` rejects; `input_required` cancels the
   task and rejects with `MCPInputRequiredError`, the same typed outcome as an
   unmet multi round-trip request, because a modern connection has nobody to ask.
+  A backgrounded task's failure ends its job with a non-zero code, and the
+  server's message is in the job's output. A completed task's result is
+  written to that output as text, including a link a block only names; a
+  block the text output cannot carry — an image or a document — is named with
+  its media type and size, and the job says it was not delivered, because
+  base64 in a text tail is not something the model can see and the retained
+  tail is capped. Repeating the call does not return that finished result:
+  without `tasks: "inline"` a later call to the same adapter instance is
+  still handed to the background, so a repeat starts the work again. Inline
+  handling is the setting under which future calls wait inside the call and
+  return such a result there.
 - **Against an older server.** Nothing is declared and no task is awaited.
 
 Not built: `tasks/update` (answering a task's input requests),
