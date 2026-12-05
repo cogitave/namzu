@@ -1302,7 +1302,7 @@ What it holds, and where each value lives (one source of truth per value):
   check that could not finish names its cause: one note above the list, "Namzu can't reach the update server. Check your internet connection, then choose Check for updates.", with each installed program reading "Could not check", or
   "*name* didn't answer when asked for its version". And
   *Download updates automatically* (default on; not drawn where the app cannot update itself). Where
-  the build carries a signing key, the row **Namzu engine** (what runs and where it came from, one
+  the build carries a signing key, the row **Namzu engine** (the engine version when known, its source, one
   sentence about the check, **Use this app's own engine**) and the switch *Keep the engine up to date*
   (default on; off means no request) follow, see [Desktop engine updates](desktop-engine-updates.md).
 - **Speech** — its subtitle says what the voice does, so the section itself says only the language

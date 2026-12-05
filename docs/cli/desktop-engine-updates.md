@@ -51,7 +51,8 @@ arrives after the first signed description is published.
   is never shown as "up to date": the row says it could not check for a newer engine since the last
   successful check. That version is not fetched again at every check: it waits 24 hours, and a restart of
   the app tries once more.
-- **Settings > Updates** has the row **Namzu engine**: what runs and where it came from, one
+- **Settings > Updates** has the row **Namzu engine**, which shows where the running engine came
+  from and, when known, the same engine version shown in **About**. The row also has one
   sentence about the check (up to date and when it last succeeded; a newer engine is ready; could not
   use engine X and went back to the one in use; a newer engine needs a newer version of this app;
   could not check since a date; off; a developer override is in use), the button **Use this app's

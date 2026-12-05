@@ -615,7 +615,8 @@ describe('the engine the app keeps current', () => {
 	it('Updates has the engine row, the switch and nothing to press when this app’s own engine runs', () => {
 		const markup = page('updates', { now: 1_000 + 5 * 60_000 }, undefined, view())
 		expect(markup).toContain('Namzu engine')
-		expect(markup).toContain('Running 25.3.0. This app’s own engine.')
+		expect(markup).toContain('Running 25.2.1. This app’s own engine.')
+		expect(page('about', {}, undefined, view())).toContain('<dt>Namzu engine</dt><dd>25.2.1</dd>')
 		expect(markup).toContain('The engine is up to date. Last checked: 5 minutes ago.')
 		expect(markup).toContain('Keep the engine up to date')
 		expect(markup).toContain('aria-label="Keep the engine up to date"')
@@ -669,7 +670,14 @@ describe('the engine the app keeps current', () => {
 		expect(off).toMatch(/aria-label="Keep the engine up to date"[^>]*/)
 		expect(off).not.toMatch(/aria-label="Keep the engine up to date"[^>]*aria-checked="true"/)
 		expect(off).toContain('Use this app’s own engine')
-		expect(off).toMatch(/Running 26\.0\.0\. Updated by itself on (12 Nov|Nov 12)\./u)
+		expect(off).toMatch(/Running 25\.9\.0\. Updated by itself on (12 Nov|Nov 12)\./u)
+	})
+
+	it('Updates shows the source when the running engine version is unknown', () => {
+		const delivery = view({ runs: { source: 'override', commandLine: '99.0.0' } })
+		const markup = page('updates', {}, undefined, delivery)
+		expect(markup).toContain('Developer override.')
+		expect(markup).not.toContain('Running 99.0.0.')
 	})
 
 	it('Updates draws nothing from the feed except version numbers and fixed words', () => {
