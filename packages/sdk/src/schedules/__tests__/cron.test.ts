@@ -27,6 +27,15 @@ describe('parseCronExpression', () => {
 	it('treats 7 as Sunday and folds it into 0', () => {
 		expect(parseCronExpression('0 0 * * 7').daysOfWeek).toEqual([0])
 		expect(parseCronExpression('0 0 * * 5-7').daysOfWeek).toEqual([0, 5, 6])
+		expect(parseCronExpression('0 0 * * 7-7').daysOfWeek).toEqual([0])
+	})
+
+	it.each([
+		['7/1', [0]],
+		['5/2', [0, 5]],
+		['*/2', [0, 2, 4, 6]],
+	])('expands weekday step %s', (weekday, expected) => {
+		expect(parseCronExpression(`0 0 * * ${weekday}`).daysOfWeek).toEqual(expected)
 	})
 
 	it('expands macros', () => {

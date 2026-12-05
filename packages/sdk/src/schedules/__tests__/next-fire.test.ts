@@ -26,6 +26,12 @@ function walk(spec: ScheduleSpec, from: string, n: number, tz: string): string[]
 }
 
 describe('nextFireTime: golden tables', () => {
+	it.each(['0 0 1 * 7/1', '0 0 1 * 7', '0 0 * * 7/1'])('fires on Sunday for %s', (expr) => {
+		const now = new Date('2026-01-01T00:00:00Z')
+		const spec = parseScheduleSpec(expr, { now, tz: 'UTC' })
+		expect(nextFireTime(spec, now)?.toISOString()).toBe('2026-01-04T00:00:00.000Z')
+	})
+
 	it('UTC, daily and the DOM/DOW OR rule', () => {
 		expect(
 			nextFireTime(cron('0 3 * * *', 'UTC'), new Date('2026-09-23T10:00:00Z'))?.toISOString(),
