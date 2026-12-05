@@ -2487,8 +2487,12 @@ report as Ctrl+Alt), during IME composition and while a dialog is open.
 Rename opens a dialog prefilled with the title; Enter saves, and an empty name
 restores the automatic title. Pinned conversations lead their project list and
 Recents with a small pin glyph after the title, and in the conversation's tab. Rename, Pin, Fork and Copy as Markdown also work on a sidebar row that has no open tab, because the app adopts the conversation first; only a tab held by another window refuses them. A chord with nothing to do (a Pal conversation, an action the engine lacks) is left to the system; a chord whose action is blocked announces the reason. Fork copies the history into a new conversation in
-the same project and opens it as a tab in this pane; New side chat does the same
-and then splits it to the right. Copy offers the last reply, the conversation as
+the same project and opens it as a tab in this pane. **New side chat**, also
+available as `/btw [question]` in an open Namzu conversation, opens a temporary
+panel beside the conversation, even while a reply is running. The small model
+uses a bounded excerpt of recent messages and can answer follow-up questions.
+Close the panel or press Esc to discard it. Side messages stay out of the
+sidebar and saved history. Copy offers the last reply, the conversation as
 Markdown (refused with a message above 4 MiB), the conversation ID and the project
 path, and confirms with a short "copied" toast. Archive keeps the confirmation
 "Archive this conversation?" with Cancel and Archive.
@@ -4672,7 +4676,7 @@ what main holds, so two windows never disagree and none clears it for the other.
 reply can arrive before an event main sent earlier, so a window keeps whichever answer has the higher `sequence`
 (`ConversationUnreadStore`). A marker is read when a tab comes to the front (the layout changed) or a window is shown
 or restored; opening the conversation again later sets and clears nothing. The row menu has **Mark as unread** and
-**Mark as read** (`setConversationUnread(id, unread)`); a conversation with no reply yet is not offered **Mark as unread** (a marker already set can always be cleared). Whether it has a reply is main's fact, `replied` on the conversation's entry in the list: the host reports it from the log (so it holds across a restart), main sets it when a turn ends with a reply and announces it to every window with `conversation-updated`, and a fork inherits it. A window reads `replied` for a conversation it has not loaded and its own thread for one it has. For such an unloaded row **Fork**, **New side chat**, **Copy > Conversation as Markdown** and **Copy > Last reply** say "Open the conversation first." until the window holds the conversation (main refuses the first three while a tab for the row is in another window, and this window cannot see that); main holds at most 1024 markers and drops the oldest rather than fail a turn that ends; archiving a conversation or removing its project forgets its marker, saves and announces that; marking the conversation that is in front keeps the marker
+**Mark as read** (`setConversationUnread(id, unread)`); a conversation with no reply yet is not offered **Mark as unread** (a marker already set can always be cleared). Whether it has a reply is main's fact, `replied` on the conversation's entry in the list: the host reports it from the log (so it holds across a restart), main sets it when a turn ends with a reply and announces it to every window with `conversation-updated`, and a fork inherits it. A window reads `replied` for a conversation it has not loaded and its own thread for one it has. For such an unloaded row **Fork**, **Copy > Conversation as Markdown** and **Copy > Last reply** say "Open the conversation first." until the window holds the conversation. **New side chat** is available in the conversation in front; main holds at most 1024 markers and drops the oldest rather than fail a turn that ends; archiving a conversation or removing its project forgets its marker, saves and announces that; marking the conversation that is in front keeps the marker
 until it is looked at again. Pal conversations keep their own "New message" dot. Main keeps the set in
 `unread-conversations.json`, a file of its own (`desktop-conversations.json` refuses a key it does not know, which
 would cost an older app its drafts), so a restart brings it back, and a marker whose tab is in front at launch is read. A collapsed Projects heading's dot also names "A conversation has a new reply" after waiting and

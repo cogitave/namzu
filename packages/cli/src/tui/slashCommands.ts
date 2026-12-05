@@ -181,7 +181,7 @@ export type SlashAction =
 	| { kind: 'repick' }
 	/** Select how the next TUI turn resolves otherwise-undecided tool calls. */
 	| { kind: 'permission-mode'; mode: PermissionMode; thenPrompt?: string }
-	/** Answer a quick side question without writing it into the conversation. */
+	/** Open a temporary side chat. */
 	| { kind: 'side-question'; question: string }
 	/** Open the finite permission-mode chooser. */
 	| { kind: 'permission-mode-picker' }
@@ -1130,16 +1130,13 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
-			usage: ['/btw <question>'],
+			usage: ['/btw [question]'],
 			details: [
-				'Asks a quick side question while the main work goes on. The small model answers from the conversation so far and cannot read files or run commands; the question and the answer are shown once and are not added to the conversation.',
+				'Opens a temporary chat with the small model while the main work goes on. Ask follow-up questions in the panel. Esc closes it and discards its messages.',
 			],
 		},
-		description: 'Ask a quick side question; the work carries on.',
-		action: (_ctx, args) =>
-			args.length === 0
-				? { kind: 'message', role: 'system', content: 'Usage: /btw <question>' }
-				: { kind: 'side-question', question: args.join(' ') },
+		description: 'Open a temporary side chat.',
+		action: (_ctx, args) => ({ kind: 'side-question', question: args.join(' ') }),
 	},
 	{
 		name: 'plan',

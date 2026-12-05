@@ -14,6 +14,7 @@ import {
 	type SessionEvent,
 	type SessionId,
 	type ToolPresenter,
+	type TurnId,
 	abandonTurn,
 	asSessionId,
 	asTurnId,
@@ -87,6 +88,8 @@ import {
 import type { DetectedProvider, Preferences } from '../integrations/providers/index.js'
 import { isOfferableModel } from '../integrations/providers/zen-catalogue.js'
 import { discoverContextLists, gatherContext } from '../integrations/sessions/context-gather.js'
+import type { RecapTurn } from '../integrations/sessions/recap.js'
+import { askSideQuestion } from '../integrations/sessions/side-question.js'
 import {
 	type CliSessionScope,
 	closeSessions,
@@ -429,6 +432,7 @@ interface AcpRuntimeRecord {
 	 * turn runs and cleared when it ends; a change made meanwhile writes `mode`.
 	 */
 	liveMode?: { mode: PermissionMode }
+	lastTurnId?: TurnId
 	retrySettings?: {
 		turnId: string
 		settings: ReturnType<typeof validateComposerSendSettings>
@@ -544,6 +548,13 @@ export interface CliAcpRuntime {
 	suggestCommitMessage?(
 		sessionId: string,
 		request: CommitMessageRequest,
+		signal: AbortSignal,
+	): Promise<string | undefined>
+	askSideChat?(
+		sessionId: string,
+		question: string,
+		turns: readonly RecapTurn[],
+		history: readonly RecapTurn[],
 		signal: AbortSignal,
 	): Promise<string | undefined>
 	/** Per-reply file undo; absent on a runtime that keeps no file history. */
@@ -1501,6 +1512,7 @@ export function createCliAcpRuntime(
 			// A conversation with no name is asked for one beside each turn until it has one.
 			if (prompt.trim().length > 0) titleFeed?.expect(sessionId, prompt)
 			const routedEvent = (event: SessionEvent): void => {
+				if (event.type === 'turn_started') record.lastTurnId = event.turnId
 				if (
 					event.type === 'turn_completed' ||
 					event.type === 'turn_failed' ||
@@ -2021,6 +2033,21 @@ export function createCliAcpRuntime(
 				maxTokens: 300,
 				signal,
 				timing: 'beside-turn',
+			})
+		},
+		askSideChat: async (sessionId, question, turns, history, signal) => {
+			const record = records.get(sessionId)
+			const sideModel = record?.session.sideModel
+			if (!record || !sideModel || signal.aborted) return undefined
+			record.lastTurnId ??= generateTurnId()
+			return askSideQuestion({
+				sideModel,
+				sessionId: asSessionId(sessionId),
+				turnId: record.lastTurnId,
+				question,
+				turns,
+				history,
+				signal,
 			})
 		},
 		answerQuestion: (sessionId, requestId, answer) => {

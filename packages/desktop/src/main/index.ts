@@ -1485,6 +1485,8 @@ function register(): void {
 		['renameConversation', 0],
 		['setConversationPinned', 0],
 		['forkConversation', 0],
+		['askSideChat', 0],
+		['cancelSideChat', 0],
 		['writeTerminal', 0],
 	])
 	const catalogueActions = new Set([
@@ -2215,6 +2217,12 @@ function register(): void {
 	)
 	handle('setConversationPinned', (id: string, pinned: boolean) =>
 		operator.setConversationPinned(id, pinned),
+	)
+	handle('askSideChat', (id: string, request: import('../shared/protocol.js').SideChatRequest) =>
+		operator.askSideChat(id, request),
+	)
+	handle('cancelSideChat', (id: string, requestId: string) =>
+		operator.cancelSideChat(id, requestId),
 	)
 	handle('forkConversation', (id: string) => operator.forkConversation(id))
 	handle('conversationMarkdown', (id: string) => operator.conversationMarkdown(id))

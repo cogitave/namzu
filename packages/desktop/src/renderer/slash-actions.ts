@@ -47,8 +47,9 @@ const def = (
 
 /** In the order the menu lists them: the conversation first, then panes, then settings, then housekeeping. */
 export const SLASH_DEFINITIONS: readonly SlashDefinition[] = [
-	def('btw', 'Ask a quick side question without adding to this conversation', true, {
+	def('btw', 'Open a temporary side chat', true, {
 		aliases: ['side'],
+		argHint: '[question]',
 	}),
 	def('fork', 'Fork this conversation into a new one', true),
 	def('mcp', "See this project's tool servers", false, { aliases: ['tools'] }),
