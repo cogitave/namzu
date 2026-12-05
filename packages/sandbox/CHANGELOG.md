@@ -1,5 +1,18 @@
 # @namzu/sandbox
 
+## 51.0.0
+
+### Patch Changes
+
+- Updated dependencies [324ce8c]
+- Updated dependencies [afbfd19]
+- Updated dependencies [66356a2]
+- Updated dependencies [c88c343]
+- Updated dependencies [bb4a4d5]
+- Updated dependencies [4325f02]
+- Updated dependencies [d9afa03]
+  - @namzu/sdk@76.0.0
+
 ## 50.0.0
 
 ### Patch Changes
