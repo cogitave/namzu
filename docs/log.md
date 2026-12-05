@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Browser tools](cli/browser.md) and [Desktop Browser pane](cli/desktop.md#what-you-see-when-the-agent-works-in-the-pane) describe navigation failures and what confirms a page opened. `.changeset/confirm-browser-navigation.md`.
 - **Update** [Computer actions](sdk/computer-actions.md) and [Local Pal computer](sdk/local-pal-computer.md) describe exact-name selection for `ui_do` and when Pal guidance calls for a fresh control tree or screenshot. `.changeset/cu-sdk-guidance.md`.
 - **Update** [Computer use host](sdk/computer-use-host.md#reusing-the-post-input-tree) documents how a batch can reuse its final input verification tree and still report new windows.
 - **Update** [Browser tools](sdk/browser-tools.md#page-dialogs), [Browser host](sdk/browser-host.md) and [Browser settings](cli/browser.md) describe immediate dialog results and how action effects report dispatch, navigation and settling. .changeset/browser-dialog-state.md.

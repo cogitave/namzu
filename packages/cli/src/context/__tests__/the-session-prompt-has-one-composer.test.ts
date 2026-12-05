@@ -113,6 +113,8 @@ describe('the session system prompt', () => {
 		for (const part of [
 			"site's own search",
 			'one action',
+			'Say a page is open only when the browser result for this step confirms the requested page loaded',
+			'If the call failed or the page is unconfirmed, report that, give the error if available, and do not ask the person to sign in',
 			'changed nothing twice',
 			'use web_fetch first',
 			'If web_fetch returns 403, an empty page or only script, use the browser instead',
