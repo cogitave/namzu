@@ -8,6 +8,7 @@ import { appendDirsToPath } from '../../plugin/bin-path.js'
 import { killTree } from '../../process/kill-tree.js'
 import { genericLabel } from '../../registry/tool/presentation.js'
 import { cancelCauseOf } from '../../types/session/cancel-cause.js'
+import type { ToolProgressDetails } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { subscribeToAbort } from '../../utils/abort.js'
 import { readPositiveIntEnv } from '../../utils/env.js'
@@ -28,6 +29,7 @@ import { defineTool } from '../defineTool.js'
 import { scrubInheritedEnv, withheldEnvNoticeText } from '../env-scrub.js'
 import { withSafeGitConfig } from '../git-config-env.js'
 import { createHostOutputDecoder } from '../host-output.js'
+import { ShellOutputWindow } from '../shell-output-window.js'
 import { looksBinary, windowText } from '../text-window.js'
 import {
 	bashWorkingDirectoryForExecution,
@@ -260,25 +262,22 @@ function progressLine(value: string): string {
 }
 
 /**
- * One latest line per stream, independent of transport chunk boundaries.
+ * Recent output and the latest progress line, independent of transport chunk boundaries.
  * Reports stay synchronous: the executor owns coalescing and backpressure.
- * This projection adds neither an output log nor a queue of pending reports.
+ * Only the rolling window and the current partial lines are held.
  */
 function shellProgress(
-	report?: (
-		message: string,
-		fraction?: number,
-		details?: { readonly outputLines?: number },
-	) => void,
+	report?: (message: string, fraction?: number, details?: ToolProgressDetails) => void,
 ) {
 	if (!report) return undefined
 	const partial = { stdout: '', stderr: '' }
+	const window = new ShellOutputWindow()
 	let lastMessage = ''
 	// Lines of output so far, both streams: every line feed seen. Counted here, on
 	// every chunk, because the reports below are coalesced and a viewer counting
 	// the messages it received would undercount a fast command.
 	let outputLines = 0
-	let lastLines = 0
+
 	return ({ stream, data }: { stream: 'stdout' | 'stderr'; data: string }): void => {
 		let line = partial[stream]
 		let latest = ''
@@ -294,11 +293,11 @@ function shellProgress(
 		line = appendProgressTail(line, data, start, data.length)
 		partial[stream] = line
 		const message = progressLine(line) || latest
-		if (!message || (message === lastMessage && outputLines === lastLines)) return
-		lastMessage = message
-		lastLines = outputLines
+		if (message) lastMessage = message
+		const output = window.append(stream, data)
+		if (!lastMessage) return
 		try {
-			report(message, undefined, { outputLines })
+			report(lastMessage, undefined, { outputLines, output })
 		} catch {
 			// A diagnostic observer cannot break the process output reader.
 		}

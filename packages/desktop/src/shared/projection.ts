@@ -67,6 +67,7 @@ function withEditDiff(tool: ProjectedToolCall, callView?: ToolCallView): Project
 }
 
 export type ProjectedToolCall = Extract<AcpSessionUpdate, { kind: 'tool_call' }> & {
+	outputClipped?: true
 	/** First admitted call presentation, distinct from the current result view. */
 	readonly callView?: ToolCallView
 	/** Display-only historical outcome absent from ACP's live three-state union. */

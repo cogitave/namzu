@@ -1627,6 +1627,13 @@ export interface DesktopApi {
 	reopenLastMessage?(sessionId: string): Promise<{ text: string; attachments: AttachmentView[] }>
 	/** Per-reply file undo; absent when the CLI keeps no file history. State arrives as `undo-status` events. */
 	undoStatus?(sessionId: string, turnIds?: string[]): Promise<void>
+	toolOutputSupported?(sessionId: string): Promise<boolean>
+	toolOutput?(
+		sessionId: string,
+		turnId: string,
+		toolCallId: string,
+		byteOffset?: number,
+	): Promise<SavedToolOutput>
 	undoPreview?(
 		sessionId: string,
 		turnId: string,
@@ -1747,4 +1754,11 @@ declare global {
 	interface Window {
 		namzu: DesktopApi
 	}
+}
+
+export interface SavedToolOutput {
+	text: string
+	totalBytes: number
+	nextByteOffset: number | null
+	completeness: 'full' | 'partial' | 'expired'
 }

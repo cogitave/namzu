@@ -317,6 +317,7 @@ export type AcpSessionUpdate =
 			readonly progress?: {
 				readonly message: string
 				readonly fraction?: number
+				readonly output?: import('../tool/index.js').ToolOutputWindow
 			}
 	  }
 	/**
