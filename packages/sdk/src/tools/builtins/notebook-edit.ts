@@ -12,6 +12,7 @@ import { lineDiff } from './line-diff.js'
 import { applyNotebookEdit } from './notebook-cells.js'
 import { isNotebookPath, notebookRefusal } from './notebook-guard.js'
 import { NOTEBOOK_MAX_BYTES } from './read-media.js'
+import { decodeUtf8ForEdit } from './utf8-file.js'
 
 const inputSchema = z
 	.object({
@@ -117,13 +118,22 @@ function record(context: ToolContext, key: string, content: string): void {
 	tracker.recordRead(key, content)
 }
 
-async function readHost(path: string): Promise<string | undefined> {
+type HostRead =
+	| { readonly ok: true; readonly text: string | undefined }
+	| { readonly ok: false; readonly error: string }
+
+async function readHost(path: string): Promise<HostRead> {
+	let bytes: Buffer
 	try {
-		return await readFile(path, 'utf-8')
+		bytes = await readFile(path)
 	} catch (error) {
-		if ((error as { code?: unknown } | null)?.code === 'ENOENT') return undefined
+		const code = (error as { code?: unknown } | null)?.code
+		if (code === 'ENOENT') return { ok: true, text: undefined }
 		throw error
 	}
+	const decoded = decodeUtf8ForEdit(bytes, path)
+	if (!decoded.ok) return { ok: false, error: decoded.error }
+	return { ok: true, text: decoded.text }
 }
 
 /**
@@ -144,7 +154,9 @@ async function refuseBeforeReview(
 	let current: string | undefined
 	try {
 		key = await resolveWithinAnyReal(toolRoots(context), path)
-		current = await readHost(key)
+		const read = await readHost(key)
+		if (!read.ok) return { error: read.error }
+		current = read.text
 	} catch {
 		return undefined
 	}
@@ -215,13 +227,21 @@ export const NotebookEditTool = defineTool({
 		return withFileMutationLock(lockKey, async () => {
 			let before: string | undefined
 			if (context.sandbox) {
+				let buffer: Buffer | undefined
 				try {
-					before = (await context.sandbox.readFile(key)).toString('utf-8')
+					buffer = await context.sandbox.readFile(key)
 				} catch {
-					before = undefined
+					buffer = undefined
+				}
+				if (buffer !== undefined) {
+					const decoded = decodeUtf8ForEdit(buffer, key)
+					if (!decoded.ok) return failure(decoded.error)
+					before = decoded.text
 				}
 			} else {
-				before = await readHost(key)
+				const read = await readHost(key)
+				if (!read.ok) return failure(read.error)
+				before = read.text
 			}
 			if (before === undefined) return failure(`Notebook file does not exist: ${key}.`)
 			if (Buffer.byteLength(before) > NOTEBOOK_MAX_BYTES) {

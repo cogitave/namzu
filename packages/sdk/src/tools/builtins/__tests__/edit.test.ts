@@ -461,6 +461,59 @@ describe('EditTool', () => {
 		expect(result.success).toBe(true)
 		expect(readFileSync(join(dir, 'doc.md'), 'utf-8')).toBe('alpha\nomega\n')
 	})
+
+	// A lossy utf-8 read would turn the bytes below into `alpha` with
+	// replacement characters and write that back, so the refusal is checked
+	// against the bytes rather than against a decoded string: the file must
+	// still hold exactly what it held before the call.
+	it('refuses a UTF-16 file instead of re-encoding it', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'utf16.txt')
+		const original = Buffer.from('\uFEFFalpha\nbeta\n', 'utf16le')
+		writeFileSync(file, original)
+
+		const result = await EditTool.execute(
+			{ path: 'utf16.txt', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			makeContext(dir),
+		)
+
+		expect(result.success).toBe(false)
+		expect(result.error).toContain(file)
+		expect(result.error).toContain('not UTF-8')
+		expect(result.error).toContain('`bash`')
+		expect(readFileSync(file).equals(original)).toBe(true)
+	})
+
+	it('refuses a file with an invalid UTF-8 byte and leaves it untouched', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'latin1.txt')
+		const original = Buffer.from([0x61, 0x6c, 0x70, 0x68, 0x61, 0x0a, 0xff, 0x0a])
+		writeFileSync(file, original)
+
+		const result = await EditTool.execute(
+			{ path: 'latin1.txt', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			makeContext(dir),
+		)
+
+		expect(result.success).toBe(false)
+		expect(result.error).toContain(file)
+		expect(result.error).toContain('invalid UTF-8 sequence')
+		expect(readFileSync(file).equals(original)).toBe(true)
+	})
+
+	it('keeps a UTF-8 byte-order mark when the body is otherwise valid UTF-8', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'bom.md')
+		writeFileSync(file, Buffer.from('\uFEFFalpha\n', 'utf8'))
+
+		const result = await EditTool.execute(
+			{ path: 'bom.md', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			makeContext(dir),
+		)
+
+		expect(result.success).toBe(true)
+		expect(readFileSync(file).equals(Buffer.from('\uFEFFgamma\n', 'utf8'))).toBe(true)
+	})
 })
 
 describe('the edit description gives the reason for its size budget', () => {

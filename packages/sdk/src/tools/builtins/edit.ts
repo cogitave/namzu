@@ -25,6 +25,7 @@ import { jsonStringEscapes } from './json-string-hint.js'
 import { lineDiff } from './line-diff.js'
 import { notebookRefusal } from './notebook-guard.js'
 import { staleBeforeReview } from './stale-before-review.js'
+import { decodeUtf8ForEdit } from './utf8-file.js'
 
 type RawEditInput = {
 	path: string
@@ -506,6 +507,11 @@ function editFacts(path: string, replacements: number, before: string, after: st
 	}
 }
 
+/** A file whose bytes are not UTF-8, refused before anything is written. */
+function refusedUndecodable(error: string) {
+	return { success: false as const, output: '' as const, error }
+}
+
 /** A refused edit, with the kind of refusal when the text said it. */
 function refusedEdit(result: EditApplyFailure, path: string) {
 	return {
@@ -555,7 +561,9 @@ async function refuseEditBeforeReview(
 	let content: string
 	try {
 		key = await resolveWithinAnyReal(toolRoots(context), parsed.data.path)
-		content = await readFile(key, 'utf-8')
+		const decoded = decodeUtf8ForEdit(await readFile(key), key)
+		if (!decoded.ok) return { error: decoded.error }
+		content = decoded.text
 	} catch {
 		return undefined
 	}
@@ -721,7 +729,9 @@ export const EditTool = defineTool({
 		return withFileMutationLock(lockKey, async () => {
 			if (context.sandbox) {
 				const buffer = await context.sandbox.readFile(parsed.data.path)
-				const content = buffer.toString('utf-8')
+				const decoded = decodeUtf8ForEdit(buffer, parsed.data.path)
+				if (!decoded.ok) return refusedUndecodable(decoded.error)
+				const content = decoded.text
 				const admitted = admitAgainstRead(context, parsed.data.path, content, normalized.operations)
 				if (!admitted.success) return admitted
 				const result = admitted.result
@@ -745,7 +755,9 @@ export const EditTool = defineTool({
 			}
 
 			const hostPath = filePath as string
-			const content = await readFile(hostPath, 'utf-8')
+			const decoded = decodeUtf8ForEdit(await readFile(hostPath), hostPath)
+			if (!decoded.ok) return refusedUndecodable(decoded.error)
+			const content = decoded.text
 
 			const admitted = admitAgainstRead(context, hostPath, content, normalized.operations)
 			if (!admitted.success) return admitted
