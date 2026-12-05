@@ -682,6 +682,18 @@ export class BackgroundJobRegistry {
 			.map((entry) => entry.record)
 	}
 
+	/**
+	 * Every live job, whoever owns it, oldest first.
+	 *
+	 * {@link list} answers for one owner, which is what a turn or a tool
+	 * binding needs. A host that keeps one registry per session also holds the
+	 * jobs of the turns it delegated, each under its own owner, and it is the
+	 * session that must still show and stop them; this is that union.
+	 */
+	listAll(): readonly BackgroundJob[] {
+		return [...this.jobs.values()].map((entry) => entry.record)
+	}
+
 	start(params: StartJobParams): BackgroundJob {
 		const running = this.list(params.owner).filter((job) => job.status === 'running')
 		if (running.length >= this.maxJobs) {

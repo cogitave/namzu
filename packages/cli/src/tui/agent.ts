@@ -186,12 +186,12 @@ import {
 	type TopicId,
 	type TurnId,
 	type TurnOutcome,
+	UnknownBackgroundJobError,
 	WebFetchTool,
 	abandonTurn,
 	asTaskId,
 	backgroundTasksDisabled,
 	batchNeedsReview,
-	bindOwner,
 	buildAskUserQuestionTool,
 	buildMemoryTools,
 	buildSessionGoalTools,
@@ -536,6 +536,7 @@ import {
 	type SubagentMessageReceipt,
 	type SubagentRuntime,
 	createSubagentRuntime,
+	isChildJobOwner,
 } from '../integrations/subagents/runtime.js'
 import {
 	createSavedAgentHistory,
@@ -1790,7 +1791,7 @@ export interface AgentSession {
 	 * fell back to the generic label/view for every tool, every session.
 	 */
 	readonly presenter: ToolPresenter
-	/** This session's background jobs, running and ended. Absent on a session with no registry. */
+	/** This session's background jobs, running and ended, including one a delegated turn holds. Absent on a session with no registry. */
 	readonly jobs?: () => readonly BackgroundJob[]
 	/**
 	 * Foreground shell commands of this session that can be moved to a
@@ -4235,14 +4236,29 @@ export async function createAgentSession(
 		for (const listener of [...workEndListeners]) listener()
 	}
 	const jobOwner = scope.sessionId
-	const ownedJobs = jobRegistry ? bindOwner(jobRegistry, jobOwner) : undefined
+	// The registry belongs to this session, so a job held by a delegated turn
+	// (owner `subagent:<row>`) is still this session's work: it must appear in
+	// the job list, stop with the session, and reach the person and the model
+	// when it ends. Nothing else in this process uses that owner shape.
+	const ownsJob = (owner: string): boolean => owner === jobOwner || isChildJobOwner(owner)
+	const sessionJobs = (): readonly BackgroundJob[] =>
+		jobRegistry ? jobRegistry.listAll().filter((job) => ownsJob(job.owner)) : []
+	const stopSessionJobs = async (): Promise<void> => {
+		if (!jobRegistry) return
+		const owners = new Set(
+			sessionJobs()
+				.filter((job) => job.status === 'running')
+				.map((job) => job.owner),
+		)
+		await Promise.all([...owners].map((owner) => jobRegistry.killOwner(owner)))
+	}
 	// What this session's monitors said between turns (or after a turn's last
 	// tool result), kept until a turn carries it. Filled for the session's life
 	// from the registry, so no host has to subscribe before the first turn.
 	const monitorInbox = createMonitorInbox()
 	if (jobRegistry) {
 		jobRegistry.onMonitorEvent((event) => {
-			if (event.owner !== jobOwner) return
+			if (!ownsJob(event.owner)) return
 			let command = ''
 			try {
 				command = jobRegistry.get(event.jobId).command
@@ -4252,7 +4268,7 @@ export async function createAgentSession(
 			monitorInbox.addEvent({ ...event, command })
 		})
 		jobRegistry.onExit((job) => {
-			if (job.owner !== jobOwner) return
+			if (!ownsJob(job.owner)) return
 			notifyWorkEnd()
 			if (job.kind === 'monitor') {
 				monitorInbox.addEnd(job, jobRegistry.monitorStats(job.id))
@@ -5656,7 +5672,7 @@ export async function createAgentSession(
 				mcp.close(),
 				computerUseHost?.dispose(),
 				browserControl?.dispose(),
-				jobRegistry?.killOwner(jobOwner),
+				stopSessionJobs(),
 				checkpoints.release(),
 			])
 			throw new AggregateError(
@@ -6695,7 +6711,7 @@ export async function createAgentSession(
 			browserControl?.dispose(),
 			codeAnalysis?.dispose(),
 			semanticIndex?.close(),
-			jobRegistry?.killOwner(jobOwner),
+			stopSessionJobs(),
 			checkpoints.release(),
 		])
 		directChildReports.clear()
@@ -7637,7 +7653,7 @@ export async function createAgentSession(
 					} satisfies SessionLifecycleHooks,
 				}
 			: {}),
-		jobs: () => ownedJobs?.list() ?? [],
+		jobs: () => sessionJobs(),
 		...(jobRegistry
 			? {
 					foreground: {
@@ -7651,11 +7667,16 @@ export async function createAgentSession(
 					},
 				}
 			: {}),
-		...(ownedJobs
+		...(jobRegistry
 			? {
-					readJob: (id: string, fromOffset?: number) =>
-						ownedJobs.read(id, fromOffset === undefined ? {} : { fromOffset }),
-					stopJob: (id: string) => ownedJobs.kill(id),
+					readJob: (id: string, fromOffset?: number) => {
+						if (!ownsJob(jobRegistry.get(id).owner)) throw new UnknownBackgroundJobError({ id })
+						return jobRegistry.read(id, fromOffset === undefined ? {} : { fromOffset })
+					},
+					stopJob: async (id: string) => {
+						if (!ownsJob(jobRegistry.get(id).owner)) throw new UnknownBackgroundJobError({ id })
+						return jobRegistry.kill(id)
+					},
 				}
 			: {}),
 		...(options.hooks ? { hooks: options.hooks } : {}),
@@ -7700,7 +7721,7 @@ export async function createAgentSession(
 		directories: sessionDirectories,
 		onJobExit: (listener) =>
 			jobRegistry?.onExit((job) => {
-				if (job.owner === jobOwner) listener(job)
+				if (ownsJob(job.owner)) listener(job)
 			}) ?? (() => {}),
 		...(jobRegistry
 			? {
@@ -7719,12 +7740,12 @@ export async function createAgentSession(
 						onEvent: (listener) => monitorInbox.onEvent?.(listener) ?? (() => {}),
 						stats: (jobId) => jobRegistry.monitorStats(jobId),
 						jobs: () => {
-							const running = jobRegistry.list(jobOwner).filter((job) => job.status === 'running')
+							const running = sessionJobs().filter((job) => job.status === 'running')
 							const monitors = running.filter((job) => job.kind === 'monitor').length
 							return { commands: running.length - monitors, monitors }
 						},
 						stopRunning: async () => {
-							await jobRegistry.killOwner(jobOwner)
+							await stopSessionJobs()
 						},
 					},
 				}

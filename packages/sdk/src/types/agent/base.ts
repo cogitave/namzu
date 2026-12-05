@@ -86,15 +86,18 @@ export interface BaseAgentConfig {
 	 * offer a long foreground command for hand-over to the background, so the
 	 * command keeps running while the turn reads the next message.
 	 *
-	 * See `AgentManager.continueTask`: a message held for a running task also
-	 * moves that task's open foreground command to the background when it is
-	 * given a reason of `message`.
+	 * The registry alone moves nothing on a message: `AgentManager.continueTask`
+	 * only queues it, and the task reads it at its next tool boundary. The
+	 * CLI's delegated-messaging layer is the caller that moves the command
+	 * first — `BackgroundJobRegistry.backgroundForeground(owner, 'message')`,
+	 * then `continueTask` — and it can only move a command the turn has
+	 * offered for hand-over.
 	 */
 	backgroundJobs?: import('../../runtime/jobs/registry.js').BackgroundJobRegistry
 	/**
 	 * Who owns this turn's background jobs. Absent, the turn id does; a host
-	 * that keeps one registry per conversation names the owner so a message
-	 * to a task can find the command that holds it.
+	 * that keeps one registry per conversation names the owner so that
+	 * messaging layer can find the command holding the task.
 	 */
 	backgroundJobOwner?: string
 

@@ -314,7 +314,14 @@ is **moved to the background first** and keeps running as a job — it is not
 stopped — so the child reaches its next turn with the message waiting
 ("Message queued for delivery … Its running command was moved to the background
 as a job, not stopped"; with no command open, the reply says the message is
-delivered "at its next tool round"). Acceptance confirms queuing, not delivery
+delivered "at its next tool round"). The hand-over needs the session's
+background job registry and a command the bash tool has offered for it; with a
+child under a sandbox, with `NAMZU_DISABLE_BACKGROUND_TASKS` set, with no
+registry, or for a command that has not run long enough to be offered, nothing
+moves and the message waits at the child's next tool boundary instead. A moved
+command becomes a job of the session: it is listed and stoppable with the
+session's other shells, and its exit reaches the person and the model's next
+turn like any other. Acceptance confirms queuing, not delivery
 or execution. A **finished** child is resumed from its own
 transcript with the message ("Resuming agent …") and notifies again when it
 ends. A child the user stopped is refused: "Agent … was stopped by the user and
