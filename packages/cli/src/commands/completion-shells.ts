@@ -3,6 +3,7 @@ import type { CompletionShell } from './completion.js'
 interface CompletionNode {
 	readonly words: ReadonlySet<string>
 	readonly flags: ReadonlySet<string>
+	readonly required: ReadonlySet<string>
 }
 
 const shQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
@@ -16,10 +17,11 @@ export function renderCompletion(
 ): string {
 	const rows = [...nodes]
 		.flatMap(
-			([path, { words, flags }]) =>
+			([path, { words, flags, required }]) =>
 				[
 					[`words:${path}`, [...words]],
 					[`flags:${path}`, [...flags]],
+					...(shell === 'zsh' && path ? [[`required:${path}`, [...required]] as const] : []),
 				] as const,
 		)
 		.filter(([, values]) => values.length > 0)
@@ -125,17 +127,28 @@ ${entries.map(([key, values]) => `        ${shQuote(key)}) printf '%s' ${shQuote
 _namzu_complete() {
     local word context='' skip=0 operand=0 children candidates
     for word in "$@"; do
-        [[ $word == -- ]] && return
+${bash ? '        [[ $word == -- ]] && return\n' : ''}\
         if [[ $skip == 1 ]]; then
             skip=0
             continue
         fi
-        if [[ -z $context ]]; then
+${
+	bash
+		? `        if [[ -z $context ]]; then
             case " $(_namzu_completion_lookup required:) " in
                 *" $word "*) skip=1; continue ;;
             esac
             [[ $word == -* ]] && continue
+        fi`
+		: `        if [[ $word == -- ]]; then
+            _files
+            return
         fi
+        case " $(_namzu_completion_lookup "required:$context") " in
+            *" $word "*) skip=1; continue ;;
+        esac
+        [[ -z $context && $word == -* ]] && continue`
+}
         children=$(_namzu_completion_lookup "words:$context")
         if [[ $operand == 0 && " $children " == *" $word "* && -n $word ]]; then
             context=${'$'}{context:+$context }$word
@@ -143,12 +156,34 @@ _namzu_complete() {
             operand=1
         fi
     done
-    [[ $skip == 1 ]] && return
-    candidates=$(_namzu_completion_lookup "words:$context")
-    if [[ $prefix == -* || $operand == 1 || -z $candidates ]]; then
-        candidates=$(_namzu_completion_lookup "flags:$context")
+${
+	bash
+		? '    [[ $skip == 1 ]] && return'
+		: `    if [[ $skip == 1 ]]; then
+        _files
+        return
     fi
-    ${bash ? 'while IFS= read -r word; do COMPREPLY+=("$word"); done < <(compgen -W "$candidates" -- "$prefix")' : 'compadd -- ${=candidates}'}
+    if [[ $prefix == --*=* ]]; then
+        case " $(_namzu_completion_lookup "required:$context") " in
+            *" \${prefix%%=*} "*)
+                compset -P "\${prefix%%=*}=" && _files
+                return ;;
+        esac
+    fi`
+}
+    candidates=$(_namzu_completion_lookup "words:$context")
+    if [[ $prefix == -*${bash ? ' || $operand == 1 || -z $candidates' : ''} ]]; then
+        candidates=$(_namzu_completion_lookup "flags:$context")
+${
+	bash
+		? ''
+		: `    elif [[ $operand == 1 || -z $candidates ]]; then
+        _files
+        return
+`
+}\
+    fi
+    ${bash ? 'while IFS= read -r word; do COMPREPLY+=("$word"); done < <(compgen -W "$candidates" -- "$prefix")' : 'compadd -- ${=candidates} || _files'}
 }
 
 ${
