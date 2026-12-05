@@ -54,6 +54,11 @@ ended (`success`, `max_turns`, `budget`, `timeout`, `refused`, `rejected`,
 `cancelled`, `paused`, `provider_error`, `error`, or `stopped` for a stop reason
 not listed); `numTurns`, the model calls its turns made, summed (absent when the
 kernel reported none); and `durationMs`, wall-clock milliseconds of the run.
+If a turn fails or pauses before producing any answer text, these formats
+still write a result to stdout with `text: ""`, `sessionId` and `subtype`.
+The diagnostic goes to stderr. The exit status is 1 for a failure and 75
+for a pause.
+
 The `done` line of the stream carries `iterations` and `durationMs` for its turn. Without these flags, existing
 formatting and stdin behavior are unchanged.
 
