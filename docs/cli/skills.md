@@ -19,6 +19,11 @@ or for one headless turn with `namzu exec --skills <a,b>`. Bare `/skills` opens
 [the skills screen](#the-skills-screen), where each skill is turned on, listed
 by name only, left to you, or turned off for the project.
 
+When you pass `--skills`, every named skill must be available. An unknown,
+disabled, or unreadable skill exits with code 64 before the model receives
+a request, even when other names in the list are available. The error names
+the skill and gives the reason.
+
 ## Where skills come from
 
 Six tiers are read, lowest precedence first. A skill in a later tier shadows a

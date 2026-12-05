@@ -42,6 +42,7 @@
  *   headlessly, a provider id that is not a provider.
  * - **A turn that started and failed → `0`.** Unchanged: that is an outcome to
  *   render, and possibly to retry.
+ * - **A requested skill is unavailable → `64`.** The host reads the skill error.
  * - **Not now → `75`.** The conversation already has an active turn — a
  *   paused one waiting on a decision or a drain, or one another process is
  *   running — so this turn was not begun. The event is
@@ -86,7 +87,7 @@ const EXIT_TURN_IN_PROGRESS = 75
 
 import { pendingProjectMcpServers } from '../config/load.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
-import { EXIT_FAIL, EXIT_OK, EXIT_UNTRUSTED } from '../exit-codes.js'
+import { EXIT_FAIL, EXIT_OK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
 import { pendingServersMessage } from '../integrations/mcp/project-approval.js'
 import type { DetectedProvider, Preferences } from '../integrations/providers/index.js'
 import {
@@ -126,6 +127,7 @@ import {
 	buildGate,
 	launchMcpServers,
 	loadSkillsContext,
+	missingSkillMessage,
 	resolveAddDirs,
 	resolveWorkingDirectory,
 	unknownOptionMessage,
@@ -347,6 +349,16 @@ export async function execJson(
 	})
 	if (expansion.kind === 'refused') {
 		return expansion.fixable ? fail(expansion.reason) : refuse(expansion.reason)
+	}
+	const { prompt: extraSystem, missing } = await loadSkillsContext(
+		cwd,
+		flags.skills,
+		ctx.config.skills,
+	)
+	if (missing.length > 0) {
+		for (const skill of missing) write({ kind: 'error', message: missingSkillMessage(skill) })
+		write({ kind: 'done' })
+		return EXIT_USAGE
 	}
 	const finalPrompt = expansion.kind === 'expanded' ? expansion.prompt : prompt
 
@@ -624,10 +636,6 @@ export async function execJson(
 		[...flags.skills, ...(expansion.kind === 'expanded' ? [expansion.name] : [])],
 		(line) => cliLogger().warn(line),
 	)
-
-	// --skills <a,b,c>: load the named skills' bodies and inject them as the
-	// turn's extra system context (the same channel the TUI's /skill uses).
-	const extraSystem = await loadSkillsContext(cwd, flags.skills, ctx.config.skills)
 
 	// The shell commands a skill or a command holds run now, while its text loads, under the
 	// session's permission rules. Nobody can be asked here, so a command no rule allows fails the

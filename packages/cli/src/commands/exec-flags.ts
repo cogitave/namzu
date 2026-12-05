@@ -706,38 +706,53 @@ export function resolveAddDirs(
 	return { dirs }
 }
 
-/**
- * The `--skills a,b,c` system block for a turn, or undefined when none were
- * asked for or none of them exist.
- *
- * Lives beside the parser because resolving the names IS what the flag means,
- * and because the skills a turn can load are the ones under its `--cwd` — the
- * two flags have to be read together or a host is offered a skill in one
- * directory and denied it in another.
- *
- * Best-effort: a skill that cannot be read costs its guidance, not the turn.
- */
+type MissingSkill = {
+	name: string
+	reason: 'unknown' | 'disabled' | 'unreadable'
+	detail?: string
+}
+
+export function missingSkillMessage({ name, reason, detail }: MissingSkill): string {
+	const status = reason === 'disabled' && detail ? detail : reason
+	return `skill ${name} ${status}${detail && reason === 'unreadable' ? `: ${detail}` : ''}`
+}
+
+/** Resolve explicit skill names against the trusted working directory. */
 export async function loadSkillsContext(
 	cwd: string,
 	names: readonly string[],
 	config?: SkillsConfig,
-): Promise<string | undefined> {
-	if (names.length === 0) return undefined
-	try {
-		const { discoverSkills, loadSkillBody, composeSkillsPrompt } = await import(
-			'../skills/store.js'
-		)
-		const wanted = new Set(names)
-		// A skill that cannot be used — unreadable, or named in
-		// `skills.disabled` — is skipped rather than allowed to throw the
-		// others away with it.
-		const active = discoverSkills({ cwd, ...(config ? { config } : {}) })
-			.filter((s) => wanted.has(s.name) && s.problem === undefined)
-			.map((s) => ({ name: s.name, body: loadSkillBody(s) }))
-		return composeSkillsPrompt(active) ?? undefined
-	} catch {
-		return undefined
+): Promise<{ prompt: string | undefined; missing: MissingSkill[] }> {
+	if (names.length === 0) return { prompt: undefined, missing: [] }
+	const { discoverSkills, loadSkillBody, composeSkillsPrompt, isOffProblem } = await import(
+		'../skills/store.js'
+	)
+	const wanted = new Set(names)
+	const missing: MissingSkill[] = []
+	const active: { name: string; body: string }[] = []
+	for (const skill of discoverSkills({ cwd, ...(config ? { config } : {}) })) {
+		const { name, problem } = skill
+		if (!wanted.delete(name)) continue
+		if (problem !== undefined) {
+			missing.push({
+				name,
+				reason: isOffProblem(problem) ? 'disabled' : 'unreadable',
+				detail: problem,
+			})
+			continue
+		}
+		try {
+			active.push({ name, body: loadSkillBody(skill) })
+		} catch (error) {
+			missing.push({
+				name,
+				reason: 'unreadable',
+				detail: error instanceof Error ? error.message : String(error),
+			})
+		}
 	}
+	for (const name of wanted) missing.push({ name, reason: 'unknown' })
+	return { prompt: composeSkillsPrompt(active) ?? undefined, missing }
 }
 
 /**
