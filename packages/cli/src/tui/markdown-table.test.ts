@@ -106,6 +106,20 @@ describe('layoutTable', () => {
 		expect(new Set(layout.lines.map(cells)).size).toBe(1)
 	})
 
+	it.each([32, 120])('aligns each column at %i cells with mixed-width text', (width) => {
+		const layout = layoutTable(
+			table('| Şehir | Durum |\n|---|---|\n| İzmir 🎉 | hazır |\n| 東京 | açık |'),
+			width,
+		)
+		expect(layout.mode).toBe('grid')
+		const [header, ...rows] = layout.lines.map(text).filter((line) => line.startsWith('│'))
+		expect(rows).toHaveLength(2)
+		const separators = (line: string) =>
+			Array.from(line.matchAll(/│/g), (match) => stringWidth(line.slice(0, match.index)))
+		for (const row of rows) expect(separators(row)).toEqual(separators(header ?? ''))
+		expect(separators(header ?? '')).toEqual([0, 11, 19])
+	})
+
 	it('never lets a grid row grow past the limit', () => {
 		for (const width of [36, 76, 116, 156]) {
 			const layout = layoutTable(table(), width)
