@@ -906,6 +906,13 @@ export type DesktopEvent = (
 	| ({ kind: 'op-progress' } & OpProgressView)
 	/** What a finished turn changed and what checked it; see `OutcomeNotice`. */
 	| ({ kind: 'outcome' } & OutcomeNotice)
+	/** What the engine is waiting on between steps. */
+	| {
+			kind: 'activity'
+			sessionId: string
+			phase: 'model' | 'computer-start' | 'preparing'
+			at: number
+	  }
 	/** What the model saw after a computer action, small, with where a click landed. */
 	| { kind: 'computer-backend'; sessionId: string; backend: ComputerBackendView }
 	| { kind: 'computer-frame'; sessionId: string; frame: ComputerFrameView }

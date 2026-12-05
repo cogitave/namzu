@@ -3663,18 +3663,16 @@ unknown time never produce or move a separator. Pal friend chat has none.
 The transcript follows admitted runtime events. While the work runs, the turn is ONE line, 28 px high at 15/22 in one muted tone: the working mark (four 4 px square dots in a 14 by 14 grid of two by two, lit in turn, never the accent colour), the
 step it is on, the elapsed time and a chevron ("Running pwd · 4s ›"). The work, in order, is behind the
 chevron and stays closed unless an action failed or was refused (then it is open, so bad news is never behind a
-click); a choice the person made always wins. The words change only when the work enters a new stage, never on a
-timer (the same stage derived again on every streamed token changes nothing). The step is, in this order:
+click); a choice the person made always wins. The words follow the current stage. After a minute the line says the step is still running and shows its elapsed time. The step is, in this order:
 
 1. A pending approval: "Waiting for you", with an amber, still mark. The card above the composer says what is asked.
 2. A running action: its row's label ("Running pwd"), with the dots lit in turn.
-3. The newest entry is a reasoning segment: its headline (a leading bold run, else the
+3. The engine is starting the computer helper, preparing the next step, or waiting for the model reply. A finished tool lookup appears in the recent steps with its result. If the model stream reaches its idle deadline, Desktop says the provider took too long to answer.
+4. For an engine without those activity notifications, the newest reasoning segment supplies its headline (a leading bold run, else the
    first sentence; Thinking while it has none yet) becomes the line, and that
    reasoning row is not drawn while it is the newest entry. As soon as anything newer
    arrives the row draws in place as usual, and a finished turn shows every reasoning row.
-4. Nothing is running and nothing new arrived since the last finished action or narration:
-   Thinking.
-5. Otherwise "Working".
+5. Otherwise the line falls back to "Thinking" or "Working".
 
 A step carries its own clock beside the turn's total ("Running pwd 12s · 1m 4s"; "Thinking 8s"). The step's clock starts when the action starts (a step that was open during an approval counts from the answer) and has no number while the turn waits. The total is the time the turn worked: the wait for the person is not in it. The clock stops when an approval opens and goes on when the last open one is answered (`TurnState.waitingSince`, `waitedMs`, `resumedAt`; `turnActiveMs` and `liveStepMs` in `transcript-motion.ts`), so a request left open for an hour changes nothing about "Worked for". When the turn has no work block yet, or the reply text has already begun, the quiet status line at the end of the transcript is drawn and says the same words with the same clocks (it was kept out of sight while an approval was open, which left a wait with nothing on screen to say so).
 

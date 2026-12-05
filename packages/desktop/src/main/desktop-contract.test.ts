@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { COMPUTER_FRAME_NOTIFICATION } from '../shared/computer-protocol.js'
+import { ACTIVITY_NOTIFICATION, COMPUTER_FRAME_NOTIFICATION } from '../shared/computer-protocol.js'
 import { LIMITS_NOTIFICATION } from '../shared/limits-protocol.js'
 import { OUTCOME_NOTIFICATION } from '../shared/outcome-protocol.js'
 import { QUESTION_CLOSED_NOTIFICATION, QUESTION_NOTIFICATION } from '../shared/question-protocol.js'
@@ -187,6 +187,7 @@ describe('the app against the desktop contract inventory', () => {
 			USAGE_NOTIFICATION,
 			OUTCOME_NOTIFICATION,
 			COMPUTER_FRAME_NOTIFICATION,
+			ACTIVITY_NOTIFICATION,
 			TITLE_NOTIFICATION,
 			LIMITS_NOTIFICATION,
 			QUESTION_NOTIFICATION,
