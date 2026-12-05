@@ -63,6 +63,7 @@
  * asked for rather than achieving it.
  */
 
+import { addAbortSignal } from 'node:stream'
 import {
 	type Message,
 	type SessionId,
@@ -162,7 +163,7 @@ function defaultPrefs(detected: readonly DetectedProvider[]): Preferences | null
  * before the stream starts (a flag the parser rejects) speaks the same way.
  */
 export function writeJsonLine(o: unknown): void {
-	process.stdout.write(`${JSON.stringify(o)}\n`)
+	if (process.stdout.writable) process.stdout.write(`${JSON.stringify(o)}\n`)
 }
 
 /**
@@ -205,6 +206,7 @@ export async function execJson(
 	termination: TerminationHandling,
 	flags: ExecFlags,
 	structuredOutput: StructuredOutputConfig | { readonly error: string } | undefined,
+	turnAbort: AbortController,
 ): Promise<number> {
 	let ctx = bootstrapCtx
 	const write = writeJsonLine
@@ -282,7 +284,9 @@ export async function execJson(
 	if (streamed && flags.rest.length > 0)
 		return fail('streamed input takes its prompts from stdin, not arguments')
 	if (streamed && process.stdin.isTTY) return fail('streamed input requires a pipe on stdin')
-	const inputs = streamed ? streamUserInput(process.stdin) : undefined
+	const inputs = streamed
+		? streamUserInput(addAbortSignal(turnAbort.signal, process.stdin))
+		: undefined
 	let prompt = flags.rest.join(' ').trim()
 	try {
 		if (inputs) prompt = (await inputs.next()).value ?? ''
@@ -678,7 +682,6 @@ export async function execJson(
 	// turn: mid-flight it is left interrupted; once the turn has settled (the
 	// session still closing, a slow `session_end` hook) it is recorded, and
 	// the `done` is the turn's own.
-	const turnAbort = new AbortController()
 	let stopped = false
 	/** Once the turn has settled: the stream's last line, and what a signal then says. */
 	let settled: { readonly last: object; readonly state: string } | undefined
@@ -757,7 +760,7 @@ export async function execJson(
 				...(typedInput !== undefined ? { typedInput } : {}),
 				...(limits ? { limits } : {}),
 			})) {
-				if (stopped) continue
+				if (stopped || turnAbort.signal.aborted) continue
 				const treeCost = 'budget' in event ? event.budget?.treeCost : undefined
 				if (treeCost) openTurnUsd = treeCost.totalCost
 				else if (event.kind === 'usage') openTurnUsd = event.cost.totalCost
@@ -800,7 +803,11 @@ export async function execJson(
 			)
 			for (
 				let rounds = 0;
-				(watch || monitorWatch) && !stopped && !paused && !busy && rounds < MAX_REPORT_TURNS;
+				(watch || monitorWatch) &&
+				!turnAbort.signal.aborted &&
+				!paused &&
+				!busy &&
+				rounds < MAX_REPORT_TURNS;
 				rounds += 1
 			) {
 				const workflowReport = watch
@@ -809,10 +816,14 @@ export async function execJson(
 							...(ctx.config.limits?.timeoutMs ? { timeoutMs: ctx.config.limits.timeoutMs } : {}),
 						})
 					: undefined
-				const monitorReport = stopped
+				const monitorReport = turnAbort.signal.aborted
 					? undefined
 					: await monitorWatch?.report({ signal: turnAbort.signal })
-				if (stopped || (workflowReport === undefined && monitorReport === undefined)) break
+				if (
+					turnAbort.signal.aborted ||
+					(workflowReport === undefined && monitorReport === undefined)
+				)
+					break
 				closedTurnsUsd += openTurnUsd
 				openTurnUsd = 0
 				if (spendLimitUsd > 0 && closedTurnsUsd >= spendLimitUsd) break
@@ -828,7 +839,7 @@ export async function execJson(
 					spendLimitUsd > 0 ? { costLimitUsd: spendLimitUsd - closedTurnsUsd } : undefined,
 				)
 			}
-			if (!inputs || stopped || paused || busy) break
+			if (!inputs || turnAbort.signal.aborted || paused || busy) break
 			reportMcpDiscoveries()
 			writeRun({
 				...(terminalEvent ?? { kind: 'done' }),
@@ -912,7 +923,7 @@ export async function execJson(
 		}
 		await session.close()
 		if (cli) closeSessions(cli)
-		if (stopped) return EXIT_OK
+		if (turnAbort.signal.aborted) return EXIT_OK
 		ended = true
 		return fail(message)
 	}

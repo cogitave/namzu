@@ -1133,6 +1133,38 @@ async function execPrint(
 export const AUTO_MODE_STOPPED_HEADLESS_NOTICE =
 	'auto mode could not get a safety decision three times in a row, so nothing more was run and the turn stopped'
 
+function withExecStdout(
+	run: (
+		args: CommandHandlerArgs,
+		termination: TerminationHandling,
+		turnAbort: AbortController,
+	) => Promise<number>,
+): CommandDef['handler'] {
+	return withTerminationHandling<CommandHandlerArgs>(async (args, termination) => {
+		const stdout = process.stdout
+		const turnAbort = new AbortController()
+		let readerClosed = false
+		const onError = (error: NodeJS.ErrnoException): void => {
+			if (error.code !== 'EPIPE') throw error
+			readerClosed = true
+			turnAbort.abort(new TurnCancelled('user'))
+		}
+		stdout.on('error', onError)
+		try {
+			const code = await run(args, termination, turnAbort)
+			// A final write may still be queued, especially the buffered text reply.
+			// Keep the listener until pending writes and their error events settle.
+			if (stdout.writable && stdout.writableLength > 0) {
+				await new Promise<void>((resolve) => stdout.write('', () => resolve()))
+			}
+			await new Promise<void>((resolve) => process.nextTick(resolve))
+			return readerClosed ? 0 : code
+		} finally {
+			stdout.off('error', onError)
+		}
+	})
+}
+
 function renderExecHelp(): string {
 	return [
 		'Usage: namzu exec [options] <prompt...>',
@@ -1334,7 +1366,7 @@ export const execCommand: CommandDef = {
 	get help() {
 		return renderExecHelp()
 	},
-	handler: withTerminationHandling(async (args, termination) => {
+	handler: withExecStdout(async (args, termination, turnAbort) => {
 		let flags: ExecFlags
 		try {
 			flags = withModelLaunchEnvironment(parseExecFlags(args.rawArgs))
@@ -1397,7 +1429,7 @@ export const execCommand: CommandDef = {
 		// it for as long as the run lasts.
 		try {
 			return flags.json
-				? await execJson(formatted, termination, flags, structuredOutput)
+				? await execJson(formatted, termination, flags, structuredOutput, turnAbort)
 				: await execPrint(formatted, termination, flags, structuredOutput)
 		} finally {
 			if (heldCheckout) await heldCheckout().catch(() => undefined)
