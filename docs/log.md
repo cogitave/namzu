@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Session log](sdk/session-log.md#a-line-and-the-chain) describes how spilled edits and replacements preserve the original tool result. `.changeset/sdk-spilled-tool-result-revisions.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

@@ -1037,10 +1037,10 @@ export class SessionLogCore implements SessionLog {
 		}
 		const content = candidate.content as Message & { toolCallId?: unknown }
 		const key =
-			content.role === 'tool' && typeof content.toolCallId === 'string'
-				? content.toolCallId
-				: type === 'message_replaced' || type === 'message_edited'
-					? `record:${String(candidate.id)}`
+			type === 'message_replaced' || type === 'message_edited'
+				? `record:${String(candidate.id)}`
+				: content.role === 'tool' && typeof content.toolCallId === 'string'
+					? content.toolCallId
 					: `message:${String(candidate.messageId)}`
 		const ref = await this.#spillOrLose(key, 'message', JSON.stringify(content))
 		const text =
