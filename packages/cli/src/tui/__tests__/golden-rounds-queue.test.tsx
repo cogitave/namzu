@@ -338,7 +338,6 @@ it('G5 ends the turn and holds the queue when Esc closes a call question', async
 	expect(roundLog.lines()).toMatchInlineSnapshot(`
 		[
 		  "#0 typed rows=1 "one"",
-		  "#1 typed rows=1 "two"",
 		]
 	`)
 })
