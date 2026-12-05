@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop](cli/desktop.md) documents the 20 MB source image limit, automatic resizing, and the text and per-message attachment limits. `.changeset/desktop-resize-chat-images.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

@@ -8,6 +8,7 @@ import type {
 	AcpSessionPromptResult,
 	AcpSessionUpdateNotification,
 } from '@namzu/sdk'
+import { MAX_ATTACHMENT_COUNT } from '../shared/attachment-limits.js'
 import { needsYouIds } from '../shared/attention-state.js'
 import type { BackgroundWorkStatus } from '../shared/background-work-protocol.js'
 import {
@@ -228,7 +229,6 @@ import type { RelayEvent } from './agent-pane-relay.js'
 import { AttachmentPreviewBudget } from './attachment-preview-budget.js'
 import {
 	type AdmittedAttachment,
-	MAX_ATTACHMENT_COUNT,
 	admitAttachment,
 	admitRecording,
 	readChosenFile,
@@ -5843,13 +5843,15 @@ export class Operator {
 		this.attachmentFiles.set(incoming.view.id, { ...incoming, ownerId, draft: true })
 		return this.attachments(ownerId)
 	}
-	async addChosenFiles(ownerId: string, paths: string[]): Promise<AttachmentView[]> {
-		this.attachmentProject(ownerId)
+	async readChosenFiles(ownerId: string, paths: string[]): Promise<AttachmentInput[]> {
+		const projectId = this.attachmentProject(ownerId)
+		if (!this.project(projectId).view.trusted)
+			throw new ExpectedHostAnswer('Trust this folder before attaching files.')
 		if (!Array.isArray(paths) || paths.length > MAX_ATTACHMENT_COUNT)
 			throw new ExpectedHostAnswer('Attach at most eight files.')
 		const files: AttachmentInput[] = []
 		for (const path of paths) files.push(await readChosenFile(path))
-		return this.addAttachments(ownerId, files)
+		return files
 	}
 	removeAttachment(ownerId: string, id: string): void {
 		this.attachmentProject(ownerId)

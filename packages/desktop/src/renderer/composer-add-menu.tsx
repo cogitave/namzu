@@ -1,5 +1,6 @@
 import { Menu } from '@base-ui/react/menu'
 import { type ReactNode, type RefObject, useRef, useState } from 'react'
+import { ATTACHMENT_PICKER_HINT } from '../shared/attachment-limits.js'
 import type { McpServerState, McpServersView } from '../shared/protocol.js'
 import {
 	type ComposerPlugin,
@@ -128,6 +129,7 @@ export function ComposerAddMenu({
 								className="menu-item"
 								disabled={attach.disabled}
 								aria-keyshortcuts={mac ? 'Meta+U' : 'Control+U'}
+								title={ATTACHMENT_PICKER_HINT}
 								onClick={() => {
 									inputRef.current?.focus()
 									attach.onAttach()

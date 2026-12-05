@@ -24,6 +24,7 @@ import {
 	session,
 	shell,
 } from 'electron'
+import { ATTACHMENT_PICKER_HINT } from '../shared/attachment-limits.js'
 import { type BrowserPaneRequest, readBrowserRequest } from '../shared/browser-pane.js'
 import type { CommitRequestView } from '../shared/commit-protocol.js'
 import { UNAVAILABLE_ENGINE_VIEW } from '../shared/engine-delivery-protocol.js'
@@ -2587,7 +2588,8 @@ function register(): void {
 		choosingFiles.add(windowId)
 		try {
 			const picked = await dialog.showOpenDialog(window, {
-				title: 'Attach files',
+				title: `Attach files (${ATTACHMENT_PICKER_HINT})`,
+				message: ATTACHMENT_PICKER_HINT,
 				properties: ['openFile', 'multiSelections'],
 				filters: [
 					{
@@ -2623,9 +2625,7 @@ function register(): void {
 			const projectOwner = projectDraftOwner(owner)
 			if (projectOwner?.workspace)
 				workspace.assertProjectDraft(windowId, projectOwner.workspace.groupId, true)
-			return picked.canceled
-				? operator.attachments(owner)
-				: await operator.addChosenFiles(owner, picked.filePaths)
+			return picked.canceled ? [] : await operator.readChosenFiles(owner, picked.filePaths)
 		} finally {
 			choosingFiles.delete(windowId)
 		}
