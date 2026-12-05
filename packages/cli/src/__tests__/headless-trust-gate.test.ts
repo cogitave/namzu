@@ -644,3 +644,85 @@ describe('namzu drain crosses the same project trust boundary', () => {
 		}
 	})
 })
+
+describe('settings flags on headless launches', () => {
+	const run = async (...args: string[]) => {
+		const { runCli } = await import('../cli.js')
+		return runCli({ argv: ['node', 'namzu', ...args, '--cwd', stranger, 'hello'] })
+	}
+
+	it.each([
+		['namzu.config.json', { typo: true }, 'typo'],
+		['.namzu/settings.json', { profiles: { unused: { typo: true } } }, 'profiles.unused.typo'],
+		['.namzu/settings.local.json', { tui: { showTurnDuraton: true } }, 'tui.showTurnDuraton'],
+		[
+			'namzu.config.json',
+			{ compaction: { autoCompactWindowTokens: '12k' } },
+			'compaction.autoCompactWindowTokens',
+		],
+	])('refuses invalid settings in %s before creating a session', async (file, settings, key) => {
+		mkdirSync(join(stranger, '.namzu'), { recursive: true })
+		const path = join(stranger, file)
+		writeFileSync(path, JSON.stringify(settings))
+		const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+		try {
+			expect(await run('exec', '--trust', '--strict-config')).toBe(78)
+			expect(stderr.mock.calls.flat().join('')).toContain(path)
+			expect(stderr.mock.calls.flat().join('')).toContain(key)
+			expect(stderr.mock.calls.flat().join('')).toContain('Fix')
+			expect(sessionsCreated).toEqual([])
+		} finally {
+			stderr.mockRestore()
+		}
+	})
+
+	it('checks a launch settings file with both flags', async () => {
+		const path = join(stranger, 'run.json')
+		writeFileSync(path, JSON.stringify({ sandbox: { enabeld: true } }))
+		const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+		try {
+			expect(
+				await run('-p', '--settings', path, '--ignore-user-config', '--strict-config', '--trust'),
+			).toBe(78)
+			expect(stderr.mock.calls.flat().join('')).toContain(path)
+			expect(stderr.mock.calls.flat().join('')).toContain('sandbox.enabeld')
+			expect(stderr.mock.calls.flat().join('')).toContain('Fix')
+			expect(sessionsCreated).toEqual([])
+		} finally {
+			stderr.mockRestore()
+		}
+	})
+
+	it('skips even malformed user settings and uses project settings with -p', async () => {
+		trust(stranger)
+		const userDir = join(home, '.namzu')
+		vi.stubEnv('NAMZU_HOME', userDir)
+		const userFile = join(userDir, 'config.yaml')
+		writeFileSync(userFile, 'invalid: [')
+		expect(await run('-p')).toBe(78)
+		ioProbe.reads.length = 0
+		writeFileSync(
+			join(stranger, 'namzu.config.json'),
+			JSON.stringify({ sandbox: { enabled: true } }),
+		)
+		expect(await run('-p', '--ignore-user-config')).toBe(0)
+		expect(ioProbe.reads).not.toContain(userFile)
+		expect(sessionConfigs[0]).toMatchObject({ sandbox: { enabled: true } })
+	})
+
+	it('validates only loaded files when both flags are used and accepts one-run trust', async () => {
+		const userDir = join(home, '.namzu')
+		mkdirSync(userDir, { recursive: true })
+		vi.stubEnv('NAMZU_HOME', userDir)
+		const userFile = join(userDir, 'config.yaml')
+		writeFileSync(userFile, 'unknownUserSetting: true')
+		expect(await run('exec', '--strict-config', '--trust')).toBe(78)
+		ioProbe.reads.length = 0
+		expect(await run('exec', '--strict-config', '--ignore-user-config')).toBe(EXIT_UNTRUSTED)
+		expect(await run('-p', '--strict-config', '--ignore-user-config', '--trust')).toBe(0)
+		writeFileSync(join(stranger, 'namzu.config.json'), '{"unknownProjectSetting":true}')
+		expect(await run('-p', '--strict-config', '--ignore-user-config', '--trust', '--json')).toBe(78)
+		expect(ioProbe.reads).not.toContain(userFile)
+		expect(sessionsCreated).toHaveLength(1)
+	})
+})

@@ -327,6 +327,7 @@ export async function execJson(
 		flags.mcpConfigs,
 		flags.strictMcpConfig,
 		ctx.config.plugins?.disableLaunchSources === true,
+		flags.strictConfig,
 	)
 	if ('error' in mcpServers) return fail(mcpServers.error)
 	// See exec.ts: nobody can be asked here, so say once that project servers are waiting.

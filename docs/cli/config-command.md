@@ -16,6 +16,12 @@ user config file (`$NAMZU_HOME/config.yaml`). It does not list settings itself: 
 [setting description](setting-description.md), so a setting added there appears in Desktop, in
 `namzu config list` and in `/config <key>` with no second edit.
 
+For unattended runs, `namzu exec --strict-config` validates each loaded settings file, including
+unselected profiles, before starting a session. `--ignore-user-config` skips the user file even
+when it exists or contains invalid YAML. Project settings, managed settings, credentials, saved
+sign-ins, and folder trust remain available. Both flags also work with `namzu -p`.
+See [Settings for unattended runs](exec-json.md#settings-for-unattended-runs).
+
 ```
 namzu config list [--section <name>] [--json]
 namzu config get <key> [--json]

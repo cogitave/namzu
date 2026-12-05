@@ -24,6 +24,7 @@ import { DEFAULT_GATE_MAX_RETRIES, createCommandGate } from '@namzu/sdk'
 import type { AccountRegistry, ReasoningEffort, ReviewAnswer } from '@namzu/sdk'
 
 import { customisationLocked } from '../config/customisation-lock.js'
+import { ConfigLoadError } from '../config/load.js'
 import { positiveTokenCount } from '../config/model-environment.js'
 import type { SkillsConfig } from '../config/schema.js'
 import {
@@ -144,6 +145,8 @@ export interface ExecFlags {
 	name: string | null
 	/** `--strict-mcp-config`: use only the tool servers named by `--mcp-config`. */
 	strictMcpConfig: boolean
+	strictConfig: boolean
+	ignoreUserConfig: boolean
 	/**
 	 * `--max-budget-usd <amount>`: the turn stops when its priced spend reaches
 	 * this many dollars. Null means the flag was not given and the config decides.
@@ -236,6 +239,8 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 		tools: null,
 		name: null,
 		strictMcpConfig: false,
+		strictConfig: false,
+		ignoreUserConfig: false,
 		maxBudgetUsd: null,
 		allowedTools: [],
 		disallowedTools: [],
@@ -423,6 +428,14 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			continue
 		if (a === '-n' && idx.v + 1 < rawArgs.length) {
 			out.name = rawArgs[++idx.v].trim() || null
+			continue
+		}
+		if (a === '--strict-config') {
+			out.strictConfig = true
+			continue
+		}
+		if (a === '--ignore-user-config') {
+			out.ignoreUserConfig = true
 			continue
 		}
 		if (a === '--strict-mcp-config') {
@@ -898,6 +911,7 @@ export function launchMcpServers(
 	files: readonly string[],
 	strict = false,
 	refuseLaunchSources = false,
+	strictConfig = false,
 ): { readonly servers: McpServersConfig | undefined } | { readonly error: string } {
 	if (refuseLaunchSources && files.length > 0)
 		return { error: '--mcp-config is turned off by your organization settings.' }
@@ -910,12 +924,18 @@ export function launchMcpServers(
 	if (strict && files.length === 0) return { servers: {} }
 	try {
 		return {
-			servers: mergeLaunchMcpServers(strict ? undefined : configured, files, (file) =>
-				resolve(process.cwd(), file),
+			servers: mergeLaunchMcpServers(
+				strict ? undefined : configured,
+				files,
+				(file) => resolve(process.cwd(), file),
+				strictConfig,
 			),
 		}
 	} catch (error) {
-		if (error instanceof McpServerFileError) return { error: error.message }
+		if (error instanceof McpServerFileError) {
+			if (strictConfig) throw new ConfigLoadError('--mcp-config', error.message, { cause: error })
+			return { error: error.message }
+		}
 		throw error
 	}
 }
