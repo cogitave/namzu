@@ -95,6 +95,7 @@ import {
 	openSessions,
 	readConversationFacts,
 	recordGeneratedTitle,
+	setTitle,
 	titlesOf,
 } from '../integrations/sessions/store.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
@@ -171,6 +172,7 @@ import { announceOutcome } from './desktop-outcome-feed.js'
 import { desktopPreferencesBridge } from './desktop-preferences.js'
 import { createTitleFeed } from './desktop-title-feed.js'
 import { type UsageFeed, createUsageFeed } from './desktop-usage-feed.js'
+import { createHeldNames } from './held-names.js'
 import { withPreviews } from './permission-preview.js'
 import type { CommandContext, CommandDef } from './types.js'
 
@@ -543,6 +545,12 @@ export interface CliAcpRuntime {
 		request: CommitMessageRequest,
 		signal: AbortSignal,
 	): Promise<string | undefined>
+	/**
+	 * Keeps a name a person chose for a conversation whose reply is running: the conversation's log
+	 * belongs to the turn until it ends, so the name is written when the turn does. Returns whether it
+	 * was kept; false means no turn is running and the caller writes the name itself.
+	 */
+	holdName?(sessionId: string, title: string): boolean
 	/** Per-reply file undo; absent on a runtime that keeps no file history. */
 	readonly turnUndo?: CliTurnUndo
 	/** Live operator text for this connection's current ordinary Namzu prompt only. */
@@ -934,7 +942,7 @@ export function createCliAcpRuntime(
 					if (!record?.conversations || record.ownedPal) return true
 					const target = await deps.resolveSession(id)
 					const titles = await titlesOf(record.conversations, target.sessionId)
-					return titles.named !== undefined || titles.generated !== undefined
+					return heldNames.has(id) || titles.named !== undefined || titles.generated !== undefined
 				},
 				idle: (id) => records.get(id)?.route === undefined,
 				save: async (id, title) => {
@@ -945,6 +953,36 @@ export function createCliAcpRuntime(
 				},
 			})
 		: undefined
+	// Names chosen while a reply was running, written when it ends (see `CliAcpRuntime.holdName`) and
+	// kept in the Namzu home until then, so a host that exits first does not lose one.
+	const heldNames = createHeldNames({
+		home: () => resolveNamzuHome(),
+		save: async (sessionId, name) => {
+			const open = records.get(sessionId)?.conversations
+			const target = await deps.resolveSession(sessionId)
+			if (open) {
+				await setTitle(open, target.sessionId, name.title)
+				return
+			}
+			const state = await (deps.openSessions ?? openSessions)(name.cwd, {
+				stateRoot: resolveNamzuHome(),
+			})
+			try {
+				await setTitle(state, target.sessionId, name.title)
+			} finally {
+				closeSessions(state)
+			}
+		},
+		warn: (facts) =>
+			cliLogger().warn('Could not save a conversation name', {
+				'namzu.session.id': facts.sessionId,
+				'namzu.session.rename.step': facts.step,
+				'namzu.session.rename.error': facts.error,
+			}),
+	})
+	const saveHeldName = async (sessionId: string): Promise<void> => {
+		await heldNames.flush(sessionId)
+	}
 	const catalogueController = new AbortController()
 	const catalogueRequests = new Map<string, ReturnType<typeof describeProviderModels>>()
 	let probePromise: ReturnType<typeof probeAgentSession> | undefined
@@ -1422,6 +1460,9 @@ export function createCliAcpRuntime(
 		return waitForOperation(construction, signal)
 	}
 
+	// A name an earlier host kept for a conversation that is not open here is written now.
+	if (runtimeOptions.announce) void heldNames.applyStored().catch(() => {})
+
 	const gateway: AcpAgentGateway = {
 		load: async (sessionId, requestedCwd) => {
 			if (!requestedCwd) throw new Error('A project is required to load a conversation.')
@@ -1618,6 +1659,7 @@ export function createCliAcpRuntime(
 				undoNotes.delete(sessionId)
 				// A conversation's name being saved holds its log for a moment; the turn goes after it.
 				await titleFeed?.saved(sessionId)
+				await heldNames.settled(sessionId)
 				// A conversation picked up after its prompt cache lapsed is re-read at full
 				// price anyway: old tool results can go now. Read before this turn's calls.
 				const staleResults = record.session.clearStaleResultsAfterIdle
@@ -1702,7 +1744,7 @@ export function createCliAcpRuntime(
 				liveInbox?.close()
 				if (liveTurn && record.liveMode === liveTurn) record.liveMode = undefined
 				if (record.route === routedEvent) record.route = undefined
-				void titleFeed?.flush(sessionId)
+				void saveHeldName(sessionId).then(() => titleFeed?.flush(sessionId))
 			}
 		},
 		retry: async ({ sessionId, turnId, checkpointId, options, cwd, signal, onEvent, ask }) => {
@@ -1994,6 +2036,12 @@ export function createCliAcpRuntime(
 		gateway,
 		presenter,
 		turnUndo,
+		holdName: (sessionId, title) => {
+			const record = records.get(sessionId)
+			if (!record?.conversations || record.route === undefined) return false
+			heldNames.hold(sessionId, { title, cwd: record.cwd })
+			return true
+		},
 		suggestCommitMessage: async (sessionId, request, signal) => {
 			const side = records.get(sessionId)?.session.sideModel
 			if (!side) return undefined
@@ -2619,6 +2667,8 @@ export function createCliAcpRuntime(
 			pluginOverrides.clear()
 			catalogueController.abort(new Error('The connection is closed.'))
 			const owned = [...records.values()]
+			// A name chosen during a reply that never finished is written now, or stays in the file.
+			await Promise.allSettled([...records.keys()].map((id) => heldNames.release(id)))
 			records.clear()
 			const results = await Promise.allSettled(
 				owned.map(async (record) => {
