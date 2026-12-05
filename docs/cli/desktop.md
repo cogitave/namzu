@@ -3895,6 +3895,11 @@ end followed by its response does not create a second completion. Pending
 reviews are cleared; authored queued messages remain available after a stopped
 turn.
 
+**Stop reply** keeps any text already streamed in the conversation alongside
+“Stopped.” The same partial reply appears when you reopen the conversation. If
+you stop before any reply text arrives, the transcript shows only “Stopped.”
+for the reply.
+
 A successful configured `stop_condition` does not produce an incomplete-work
 notice. Execution policy refusal is separate from an operator decision;
 unmeasurable cost, answer review and plan review have their own explanations.
