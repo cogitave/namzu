@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { removeTempDirs } from '../../../__fixtures__/temp-dir.js'
 
 import type { ToolContext } from '../../../types/tool/index.js'
-import { EditTool } from '../edit.js'
+import { EditTool, dryRunEdit } from '../edit.js'
 import { WriteFileTool } from '../write-file.js'
 
 /**
@@ -105,6 +105,31 @@ describe('the model can emit the idiom the description recommends', () => {
 		// refuses the whole request, so nothing mounts. Stating the type does
 		// not widen the branch — `"end"` is still the only string it admits.
 		expect(insert?.anyOf).toEqual([{ type: 'integer' }, { type: 'string', const: 'end' }])
+	})
+})
+
+describe('recovering the text of an insert', () => {
+	it.each(['content', 'text', 'new_str'])('uses %s as the inserted text', (field) => {
+		expect(dryRunEdit('first\n', { path: 'a.md', insertLine: 'end', [field]: 'second' })).toEqual({
+			success: true,
+			content: 'first\nsecond\n',
+		})
+	})
+
+	it.each([
+		{ content: 'one', text: 'two' },
+		{ content: 'one', new_string: 'two' },
+		{ content: 'one', edits: [{ old_string: 'first', new_string: 'two' }] },
+	])('refuses conflicting insert text or operations (%j)', (fields) => {
+		expect(dryRunEdit('first\n', { path: 'a.md', insertLine: 'end', ...fields }).success).toBe(
+			false,
+		)
+	})
+
+	it('keeps recovery specific to inserts', () => {
+		expect(
+			dryRunEdit('first\n', { path: 'a.md', old_string: 'first', content: 'second' }).success,
+		).toBe(false)
 	})
 })
 
