@@ -8742,6 +8742,7 @@ export function App({
 											throw new Error('This window cannot answer a question.')
 										await api.answerQuestion(permission.sessionId, permission.id, response)
 										delivered = true
+										if (permission.planApproval) await savedSettings.refresh(permission.sessionId)
 									})
 									return delivered
 								}}

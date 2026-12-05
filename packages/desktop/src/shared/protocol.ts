@@ -82,6 +82,7 @@ import type {
 } from './pal-communication-protocol.js'
 import type { PalComputerSetupState } from './pal-computer-setup.js'
 import type {
+	PlanApprovalCard,
 	QuestionItem,
 	QuestionResponse,
 	ScheduleReviewCard,
@@ -714,6 +715,7 @@ export interface PermissionView {
 	 * `save`, or `cancel`). Nothing is saved until the person presses Confirm.
 	 */
 	scheduleReview?: ScheduleReviewCard
+	planApproval?: PlanApprovalCard
 }
 /**
  * Reject carries the person's note to the model (`feedback`) and, apart from any wrapper, as they wrote it (`note`) for the record; approve carries nothing.

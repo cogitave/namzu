@@ -1518,6 +1518,8 @@ export interface ResumePausedParams {
 	 * does for a new one. Absent: the answerer the last send left, as before.
 	 */
 	readonly onQuestion?: QuestionFn
+	readonly onPlanExit?: PlanApprovalFn
+	readonly bypassAvailable?: () => boolean
 	/**
 	 * The rules the resumed turn is gated by, in place of the session's own.
 	 * A host resuming a turn another policy started (a scheduled job's) passes
@@ -5870,21 +5872,22 @@ export async function createAgentSession(
 		// decides. Deferred, because most turns never need it; the question it
 		// asks goes through this turn's answerer, and the switch through the
 		// host's own mode change.
-		toolsets.push(
-			deferred(
-				toolset('plan-mode-entry', [
-					buildEnterPlanModeTool({
-						mode: () => currentPlanHost?.mode() ?? 'prompt',
-						planPath: () =>
-							currentPlanHost?.planPath ?? paths.planFile({ sessionId: scope.sessionId }),
-						ask: () => currentOnQuestion,
-						enter: async () => {
-							await currentPlanHost?.enter?.()
-						},
-					}),
-				]),
-			),
-		)
+		if (!options.desktop)
+			toolsets.push(
+				deferred(
+					toolset('plan-mode-entry', [
+						buildEnterPlanModeTool({
+							mode: () => currentPlanHost?.mode() ?? 'prompt',
+							planPath: () =>
+								currentPlanHost?.planPath ?? paths.planFile({ sessionId: scope.sessionId }),
+							ask: () => currentOnQuestion,
+							enter: async () => {
+								await currentPlanHost?.enter?.()
+							},
+						}),
+					]),
+				),
+			)
 	}
 	// The host's own additions, to this session only: `buildTools` above
 	// builds a child's roster separately, so none of these reach a sub-agent.
@@ -7300,12 +7303,23 @@ export async function createAgentSession(
 		systemNote,
 		extraSystem,
 		onQuestion,
+		onPlanExit,
+		bypassAvailable,
 	}: ResumePausedParams): AsyncIterable<AgentEvent> => {
 		// The resumed turn is asked by this call's person, not the one a finished send left
 		// in the holder; absent, the holder is untouched (the terminal's way).
 		if (onQuestion) {
 			currentOnQuestion = onQuestion
 			elicitationHost.ask = onQuestion
+		}
+		if (onPlanExit && options.planApproval && !options.ephemeral) {
+			currentPlanHost = {
+				mode: currentPermissionMode ?? (() => permissionMode ?? 'prompt'),
+				planPath: paths.planFile({ sessionId: scope.sessionId }),
+				approval: onPlanExit,
+				enter: undefined,
+				bypassAvailable: bypassAvailable ?? (() => false),
+			}
 		}
 		const queue: SessionEvent[] = []
 		let wake: (() => void) | undefined

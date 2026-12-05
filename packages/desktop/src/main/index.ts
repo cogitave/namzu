@@ -52,6 +52,7 @@ import type {
 	WindowAppearance,
 	WorkspaceAction,
 } from '../shared/protocol.js'
+import { PLAN_APPROVAL_CAPABILITY } from '../shared/question-protocol.js'
 import type { DataFolderKind, DesktopInfo, DesktopSettings } from '../shared/settings-protocol.js'
 import { defineOf } from '../shared/state-registry.js'
 import { SHELL_CHOICE_LABELS, availableShells, isTerminalTabId } from '../shared/terminal-tabs.js'
@@ -595,6 +596,7 @@ const command: RuntimeCommand = {
 			: []),
 		// This app draws the card for a job the model proposes.
 		DESKTOP_SCHEDULE_CARD_CAPABILITY,
+		PLAN_APPROVAL_CAPABILITY,
 	],
 	...(engineDelivery ? { launcher: engineDelivery.launcher() } : {}),
 }

@@ -1,0 +1,6 @@
+.approval-card > .plan-approval-preview {
+	max-height: min(280px, 32vh);
+	overflow: auto;
+	overflow-wrap: anywhere;
+	padding: 8px 12px;
+}
