@@ -146,6 +146,7 @@ export interface SpeechSynthesizer {
 }
 
 export interface AudioOutput {
+	/** Cancel queued frames for a turn, including after its final write or after playback drains. */
 	cancel(turnId: string, reason: string): Promise<void> | void
 	write(audio: SynthesizedAudio, context: SpeechSynthesisContext): Promise<void> | void
 }

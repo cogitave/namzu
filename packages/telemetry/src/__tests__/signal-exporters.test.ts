@@ -115,6 +115,35 @@ describe('independent exporter pipelines (no real exporters)', () => {
 		expect(fakes.metricConsole).toHaveBeenCalledTimes(1)
 	})
 
+	it('trims trailing slashes from the shared OTLP base URL', async () => {
+		await new TelemetryProvider({
+			serviceName: 'test',
+			exporterType: 'otlp',
+			otlpEndpoint: 'http://collector:4318/prefix///',
+		}).start()
+		expect(fakes.traceOtlp).toHaveBeenCalledWith(
+			expect.objectContaining({ url: 'http://collector:4318/prefix/v1/traces' }),
+		)
+		expect(fakes.metricOtlp).toHaveBeenCalledWith(
+			expect.objectContaining({ url: 'http://collector:4318/prefix/v1/metrics' }),
+		)
+	})
+
+	it.each(['exporterType', 'traceExporterType', 'metricExporterType'] as const)(
+		'rejects an unknown %s before installing either pipeline',
+		async (key) => {
+			await expect(
+				new TelemetryProvider({
+					serviceName: 'test',
+					exporterType: 'none',
+					[key]: 'bogus' as never,
+				}).start(),
+			).rejects.toThrow(/unsupported .*exporter/i)
+			expect(fakes.tracer).not.toHaveBeenCalled()
+			expect(fakes.meter).not.toHaveBeenCalled()
+		},
+	)
+
 	it('rejects an unsupported active protocol before constructing either pipeline', async () => {
 		const provider = new TelemetryProvider({
 			serviceName: 'test',
