@@ -1,5 +1,42 @@
 # @namzu/desktop
 
+## 0.8.24
+
+### Patch Changes
+
+- 49c0548: The Desktop Browser pane can recover from a failed open and supports additional agent tabs within the conversation's cap. When a pane open fails and the engine opens its own browser, the first result carries a typed reason and Desktop shows a notice.
+- 49c0548: See which computer-use backend started, why it fell back and how long it spent on each stage. Set `computerUse.timings` to false to hide the timing summary in tool reports.
+- 49c0548: Save a narrowly scoped allow rule from an eligible Desktop approval card. The editor shows the input pattern and where it will be saved before you confirm.
+- 49c0548: Desktop restores unsent text, draft message settings and file attachments when a conversation comes back from the archive, including after a restart. The conversation list accepts optional `protect` IDs so the idle sweep can skip pinned, open and draft-bearing conversations, and optional `archivedDraftIds` to report journals removed from storage.
+- 49c0548: Reuse open Browser tabs when following reply links. Ctrl/Cmd-click or middle-click reverses the link destination for one click. Open project HTML files as pages from the Files header or a reply file link's context menu.
+- 49c0548: Change, clear or reset in-app command shortcuts from Settings → Keyboard. Shortcut hints update when a binding changes, and changes are kept across restarts.
+- 49c0548: Choose Conversation edits in a Git project to review the changes captured for the current conversation. Reply change rows reopen their captured patches, commit comparisons name both sides, and the Changes pane restores its base, expanded files, and file position.
+- 49c0548: Show delegated work in Desktop with live activity, a read-only child transcript, and a child-specific stop action. ACP hosts can use the optional child identity and status on delegation updates and the conversation-scoped `namzu/agents/*` methods.
+- 49c0548: Fork a Desktop conversation from a prompt to copy the preceding history and open a new tab with the selected prompt saved as a draft.
+- 49c0548: Refresh open file previews, file tree Git marks, and the Changes review when files change outside the app.
+- 49c0548: Star favourite models, return to recent picks, and hide models from the picker. Choose a fixed model for new conversations or keep starting with the last model you picked.
+- 49c0548: Move keyboard focus between visible panes and return to the conversation from a terminal or a focused Browser page.
+- 49c0548: Desktop conversations in Plan only show the finished plan above the message box. Choose how to continue, or send feedback to keep planning. If the plan changes, review the updated version before approving. ACP clients can opt in to the plan card by advertising `namzu/plan-approval-card`.
+- 49c0548: Sign in to supported providers in Desktop’s Models settings. Follow the browser instructions, then see the connection update in the same row. The CLI host offers sign-in methods and stores credentials in the existing private store.
+- 49c0548: Desktop asks before quitting when known background tasks are still running, even after the reply has finished. Choose **Keep working** to leave the tasks running.
+- 49c0548: Restart an unresponsive project engine from its project menu or timeout notice. Namzu asks before interrupting active replies or pending permission requests and keeps saved conversation history.
+- 49c0548: If the Desktop window keeps failing, choose **Restart without extensions** on the recovery card. Namzu skips optional installed extensions for that launch and uses your saved choices again when you open it normally.
+- 49c0548: Desktop can follow a running shell command, open saved output in pages, and copy the command, visible output or error. Hosts can read the optional ACP progress window and opt into the `namzu/tools/output` method when the CLI advertises it.
+- 49c0548: The transcript and the approval cards now follow the engine: events are applied in the order the app numbered them, a missed event or a lost connection makes the window read the conversation again, an approval that was answered or withdrawn no longer stays on screen (stopping a reply closes its cards at once, and a closed tab no longer keeps or misses one), and usage and outcome notices no longer reappear stale or get lost. A window whose snapshot lags the events it holds reads again a bounded number of times with a growing wait, and an event it could not keep keeps the conversation marked as behind until a snapshot or an event reaches it. Nothing has to change.
+- 49c0548: Keep Desktop turn state in one in-memory ledger per conversation and include its snapshot in the window's ordered event stream. Sending, stopping, and answering cards keep their current behavior.
+- 49c0548: A message written while an approval, a question or a plan is waiting for the person now settles it, so the reply no longer runs beside a request nobody will answer. In the Desktop app and the terminal, the approval card comes down, the call is answered to the model as not run ("Nobody refused it, so this is not the user's decision") and the message follows it; a question is answered "talk it over" and a plan is kept open for approval again. New in `@namzu/sdk`: `ResumeContext.waitForOperator`, `ToolReviewRequest.signal` on every review request when a host supplies it (it was only set for per-call review), and `AcpPermissionRequest.signal`; the ACP server sends `$/cancel_request` when it takes a request back, which a client that does not know the notice ignores. Nothing a caller does has to change; a host that supplies `waitForOperator` gets the new behaviour. The "Turn on computer use?" question closed by a message is no longer remembered as a no, and no longer expires after five minutes. In Desktop, a message that cannot reach the running reply (an engine that takes no new message, a Pal, an attachment) is queued behind it, the request stays open, and the empty bar and the queued row say so; a request that cannot be shown is answered to the model as not shown instead of as a refusal.
+- 49c0548: Undo can restore files changed by foreground commands and blocking child agents in a Git checkout. Desktop shows the reply result line and Undo for such replies, shows which changes came from commands or delegated work and lists files Undo could not save. Workspace capture is enabled by default. Set `NAMZU_CHECKPOINT_WORKSPACE=0` before starting Namzu to disable it.
+- Updated dependencies [57aa9e0]
+- Updated dependencies [49c0548]
+- Updated dependencies [49c0548]
+- Updated dependencies [49c0548]
+- Updated dependencies [49c0548]
+- Updated dependencies [49c0548]
+- Updated dependencies [49c0548]
+- Updated dependencies [49c0548]
+  - @namzu/sdk@76.0.0
+  - @namzu/computer-use@4.8.0
+
 ## 0.8.23
 
 ### Patch Changes
