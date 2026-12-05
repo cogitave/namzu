@@ -26,10 +26,16 @@ import {
 	unsupportedProviderMessage,
 } from '../integrations/providers/index.js'
 import {
+	type CachedModelListing,
+	describeListingAge,
+} from '../integrations/providers/model-listing-cache.js'
+import { PICKER_LISTING_DEADLINE_MS } from '../integrations/providers/picker-operation.js'
+import {
 	type ModelGroup,
 	type ModelListing,
 	describeProviderModels,
 	modelListingCause,
+	readCachedModelListing,
 	verifyCredential,
 } from './agent.js'
 import {
@@ -43,8 +49,10 @@ import { fitHints } from './key-hints.js'
 import {
 	AUTO_CHOICE_ID,
 	type ModelStep,
+	RETRY_HINT,
 	hasBothGroups,
 	isAutoChoice,
+	listingProblem,
 	modelStep,
 	rowSection,
 	sectionHeading,
@@ -115,6 +123,16 @@ export interface PickerProps {
 		det: DetectedProvider,
 		signal?: AbortSignal,
 	) => Promise<ModelListing>
+	/**
+	 * How long the model step waits for a provider's answer, with no saved list to show, before
+	 * it opens on namzu's pick and goes on asking. A saved list is shown at once.
+	 */
+	readonly listingPatienceMs?: number
+	/** Seam for tests: where the last good list of a provider and account is read from. */
+	readonly readCachedListing?: (
+		id: ProviderId,
+		det: DetectedProvider,
+	) => Promise<CachedModelListing | undefined>
 	/**
 	 * A credential the operator typed, with the sentence describing what was
 	 * done with it. Absent means this picker cannot take one.
@@ -397,6 +415,13 @@ function keyEntryTarget(
 	return null
 }
 
+/** How long the model step waits with nothing saved to show before it opens on namzu's pick. */
+export const PICKER_LISTING_PATIENCE_MS = 3_000
+
+/** The picker's way of asking: a deadline long enough for a slow subscription route. */
+const describeForPicker = (id: ProviderId, det: DetectedProvider, signal?: AbortSignal) =>
+	describeProviderModels(id, det, signal, { deadlineMs: PICKER_LISTING_DEADLINE_MS })
+
 export function Picker({
 	detected,
 	currentProvider,
@@ -408,7 +433,9 @@ export function Picker({
 	onSubmit,
 	onCancel,
 	onSetup,
-	describeModels = describeProviderModels,
+	describeModels = describeForPicker,
+	listingPatienceMs = PICKER_LISTING_PATIENCE_MS,
+	readCachedListing = readCachedModelListing,
 	onCredential,
 	onLogin,
 	onLoginComplete,
@@ -541,6 +568,10 @@ export function Picker({
 	const [pathVendor, setPathVendor] = useState<VendorId | null>(null)
 	const pathRow =
 		pathVendor === null ? null : (rows.find((row) => row.vendor === pathVendor) ?? null)
+	const shownStepRef = useRef<ModelStep | undefined>(undefined)
+	const refreshingRef = useRef(false)
+	const patienceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+	useEffect(() => () => clearTimeout(patienceRef.current), [])
 	const openModels = useCallback(
 		(current: DetectedProvider, returnToProviders = true) => {
 			const operation = beginOperation()
@@ -548,36 +579,93 @@ export function Picker({
 			setModelQuery(null)
 			setModelPhase({ provider: current, step: undefined, returnToProviders })
 			setCursor(0)
+			shownStepRef.current = undefined
+			refreshingRef.current = true
 			const activeModel =
 				currentProvider == null || currentProvider === current.entry.id
 					? (currentModel ?? undefined)
 					: undefined
-			const showListing = (listing: ModelListing) => {
-				if (!ownsOperation(operation)) return
-				finishOperation(operation)
-				const step = modelStep(current.entry.defaultModel, listing, activeModel, {
-					allowModel: (id) => canSelectModel(current.entry, current.apiKey, id),
-					providerId: current.entry.id,
-					...(current.baseUrl !== undefined ? { baseUrl: current.baseUrl } : {}),
-					keyEntryReachable:
-						keyEntryOffered && returnToProviders && current.entry.acceptsTypedCredential === true,
-				})
+			const stepOptions = {
+				allowModel: (id: string) => canSelectModel(current.entry, current.apiKey, id),
+				providerId: current.entry.id,
+				...(current.baseUrl !== undefined ? { baseUrl: current.baseUrl } : {}),
+				keyEntryReachable:
+					keyEntryOffered && returnToProviders && current.entry.acceptsTypedCredential === true,
+			}
+			// A step from a listing, with `note` joined to (or, when `only`, standing in for) the
+			// notice the listing itself produced.
+			const build = (listing: ModelListing, note?: string, only = false): ModelStep => {
+				const step = modelStep(current.entry.defaultModel, listing, activeModel, stepOptions)
 				const withAuto = auto && onAuto ? withAutoChoice(step, auto.active) : step
 				const experimentalNotice =
 					current.entry.id === 'zen' && !hasApiCredential(current.entry, current.apiKey)
 						? 'Zen’s free models are experimental, and Zen may refuse them. If it does, add a Zen API key.'
 						: null
-				setModelPhase({
-					provider: current,
-					step: experimentalNotice
-						? {
-								...withAuto,
-								notice: [experimentalNotice, withAuto.notice].filter(Boolean).join(' '),
-							}
-						: withAuto,
-					returnToProviders,
-				})
-				setCursor(withAuto.initialIndex)
+				const notice = [only ? null : withAuto.notice, note, experimentalNotice]
+					.filter(Boolean)
+					.join(' ')
+				return { ...withAuto, notice: notice || null }
+			}
+			// Draws a step. The row the operator was on stays under the cursor when the new list
+			// still has it, so a list that arrives late never moves the choice out from under them.
+			const publish = (step: ModelStep) => {
+				const query = modelQueryRef.current ?? ''
+				const before = shownStepRef.current
+				const previous = before
+					? filterModelChoices(before.choices, query)[cursorRef.current]?.id
+					: undefined
+				shownStepRef.current = step
+				setModelPhase({ provider: current, step, returnToProviders })
+				if (previous === undefined) {
+					setCursor(step.initialIndex)
+					return
+				}
+				const at = filterModelChoices(step.choices, query).findIndex((c) => c.id === previous)
+				setCursor(at >= 0 ? at : 0)
+			}
+			const cachedPromise = readCachedListing(current.entry.id, current).catch(() => undefined)
+			const who = current.entry.label
+			const savedNote = (cached: CachedModelListing) =>
+				`Showing the list saved ${describeListingAge(cached.at, Date.now())}.`
+			let settled = false
+			void cachedPromise.then((cached) => {
+				if (settled || !cached || !ownsOperation(operation)) return
+				publish(build({ kind: 'ok', models: cached.models }, `${savedNote(cached)} Refreshing it…`))
+			})
+			// Without a saved list the screen would stay blank while a slow route answers. After a
+			// short wait it shows namzu's pick, marked as still asking, and the live list replaces it.
+			clearTimeout(patienceRef.current)
+			const patience = setTimeout(() => {
+				if (settled || shownStepRef.current !== undefined || !ownsOperation(operation)) return
+				publish(
+					build(
+						{ kind: 'unsupported' },
+						`Still asking ${who} for its models. Showing namzu’s pick meanwhile.`,
+						true,
+					),
+				)
+			}, listingPatienceMs)
+			patienceRef.current = patience
+			const showListing = async (listing: ModelListing) => {
+				settled = true
+				refreshingRef.current = false
+				clearTimeout(patience)
+				const cached = await cachedPromise
+				if (!ownsOperation(operation)) return
+				finishOperation(operation)
+				if (listing.kind === 'timeout' || listing.kind === 'failed') {
+					publish(
+						cached
+							? build(
+									{ kind: 'ok', models: cached.models },
+									`${listingProblem(listing, stepOptions)} ${savedNote(cached)} ${RETRY_HINT}`,
+									true,
+								)
+							: build(listing, RETRY_HINT),
+					)
+					return
+				}
+				publish(build(listing))
 			}
 			void describeModels(current.entry.id, current, operation.controller.signal)
 				.then(showListing)
@@ -594,8 +682,11 @@ export function Picker({
 			beginOperation,
 			currentModel,
 			currentProvider,
+			cursorRef,
 			describeModels,
+			listingPatienceMs,
 			onAuto,
+			readCachedListing,
 			finishOperation,
 			keyEntryOffered,
 			ownsOperation,
@@ -1059,6 +1150,11 @@ export function Picker({
 					{ provider: modelPhase.provider.entry.id, model: chosen.id },
 					operation.controller.signal,
 				)
+				return
+			}
+			if (key.ctrl && input === 'r') {
+				// Ask again, unless the first ask is still on its way.
+				if (!refreshingRef.current) openModels(modelPhase.provider, modelPhase.returnToProviders)
 				return
 			}
 			if (key.ctrl && input === 'u') {
@@ -1692,7 +1788,7 @@ function modelRowNote(
 				]
 			: [c.note, c.id === currentModel && !c.note?.includes('current') ? '(current)' : '']
 	const note = notes.filter(Boolean).join(' ')
-	const prefixWidth = 2 + String(index + 1).length + 2
+	const prefixWidth = choiceDisplayWidth(`  ${index + 1}. `)
 	const room = width - prefixWidth - choiceDisplayWidth(note) - 1
 	// A name cut a little to keep its marks on its line is still the name; cut
 	// to a stub it is not, which is when the marks move.
@@ -2221,7 +2317,6 @@ function HintLines({
 				const words = line.split(' ')
 				const key = words.indexOf(keyLetter)
 				if (key < 0) {
-					// biome-ignore lint/suspicious/noArrayIndexKey: wrapped lines have no identity beyond their order.
 					return (
 						// biome-ignore lint/suspicious/noArrayIndexKey: these rows have no identity of their own and hold no state, so the index is the key.
 						<Text key={at} color={color}>
@@ -2229,7 +2324,6 @@ function HintLines({
 						</Text>
 					)
 				}
-				// biome-ignore lint/suspicious/noArrayIndexKey: wrapped lines have no identity beyond their order.
 				return (
 					// biome-ignore lint/suspicious/noArrayIndexKey: these rows have no identity of their own and hold no state, so the index is the key.
 					<Text key={at} color={color}>

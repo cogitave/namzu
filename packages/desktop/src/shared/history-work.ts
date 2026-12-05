@@ -463,7 +463,8 @@ export function restoreHistoryWork(
  */
 export function readStoredUsage(value: unknown): ThreadUsage | undefined {
 	if (!record(value)) return undefined
-	const { contextTokens, contextWindowTokens, measuredBy, sizeOutOfDate } = value
+	const { contextTokens, contextWindowTokens, measuredBy, sizeOutOfDate, cost, costDescription } =
+		value
 	if (
 		typeof contextTokens !== 'number' ||
 		typeof contextWindowTokens !== 'number' ||
@@ -478,6 +479,10 @@ export function readStoredUsage(value: unknown): ThreadUsage | undefined {
 		contextWindowTokens,
 		...(measuredBy === 'provider' || measuredBy === 'estimate' ? { measuredBy } : {}),
 		...(sizeOutOfDate === true ? { sizeOutOfDate: true } : {}),
+		...(typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? { cost } : {}),
+		...(typeof costDescription === 'string' && costDescription.length <= 200
+			? { costDescription }
+			: {}),
 	}
 }
 

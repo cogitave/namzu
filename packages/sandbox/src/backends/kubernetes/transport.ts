@@ -26,6 +26,7 @@
 
 import { randomUUID } from 'node:crypto'
 import net from 'node:net'
+import { SandboxLimitError } from '@namzu/sdk'
 
 import type {
 	BackgroundJobStatus,
@@ -762,6 +763,8 @@ interface AttachTerminal {
  * delivered has to be behind it.
  */
 interface OutputCursor {
+	maxOutputBytes?: number
+	outputBytes?: number
 	offset: number
 	stdout: string
 	stderr: string
@@ -850,6 +853,13 @@ function applyDelta(
 		)
 	}
 	cursor.offset = nextOffset
+	if (cursor.maxOutputBytes !== undefined) {
+		const actual = (cursor.outputBytes ?? 0) + Buffer.byteLength(data)
+		if (actual > cursor.maxOutputBytes) {
+			throw new SandboxLimitError('exec-output', cursor.maxOutputBytes, actual)
+		}
+		cursor.outputBytes = actual
+	}
 	if (stream === 'stdout') cursor.stdout += data
 	else cursor.stderr += data
 	onOutput?.({ stream, data })
@@ -2840,7 +2850,20 @@ export class KubernetesAgentTransport {
 		}
 		await this.assertExecutionAttachSupported(opts.signal)
 
-		const cursor: OutputCursor = { offset: 0, stdout: '', stderr: '', droppedBytes: 0 }
+		const maxOutputBytes = opts.maxOutputBytes
+		if (
+			maxOutputBytes !== undefined &&
+			(!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0)
+		) {
+			throw new RangeError('maxOutputBytes must be a non-negative safe integer')
+		}
+		const cursor: OutputCursor = {
+			...(maxOutputBytes === undefined ? {} : { maxOutputBytes }),
+			offset: 0,
+			stdout: '',
+			stderr: '',
+			droppedBytes: 0,
+		}
 		const observationTimeoutMs = Math.min(
 			MAX_TIMER_DELAY_MS,
 			(typeof opts.timeout === 'number' && Number.isFinite(opts.timeout) && opts.timeout > 0
@@ -2896,6 +2919,7 @@ export class KubernetesAgentTransport {
 						observationTimeoutMs,
 					)
 				} catch (error) {
+					if (error instanceof SandboxLimitError) throw error
 					lastError = error
 					// A second host process that reserved the same id and won
 					// the race owns the command now. Its refusal says so, and
@@ -2947,6 +2971,7 @@ export class KubernetesAgentTransport {
 					)
 				} catch (error) {
 					lastError = error
+					if (error instanceof SandboxLimitError) throw error
 					if (isTerminalAttachError(error)) break
 					if (opts.detachSignal?.aborted) break
 					if (reattached) windowEndsAt = Date.now() + reattachWindowMs

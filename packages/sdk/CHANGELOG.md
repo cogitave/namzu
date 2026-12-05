@@ -1,5 +1,23 @@
 # Changelog
 
+## 74.1.0
+
+### Minor Changes
+
+- a8d0d37: Hosts can cap framed guest replies, combined command output, and file reads. Limit failures expose the cap and byte counts through `SandboxLimitError`.
+- a8d0d37: Pricing adds one-hour cache-write rates, including on long-context tiers. Haiku 5.5 uses the cache-write rate for each lifetime and prompt length, and its US-only inference carries the 1.1x surcharge. Long GPT 5.4, GPT 5.5 and GPT 5.6 requests (above 272,000 prompt tokens) use their long-context rates, so a long prompt on those models now reports a higher price than before. Fast long-context calls on GPT 5.4 and GPT 5.5, and fast calls on Opus 4.8, now report an unknown price where a standard price was shown before; a dollar limit refuses those calls rather than under-counting. The US-only surcharge applies to first-party API calls only.
+
+  Subscription tokens are recorded separately from API charges. A turn's dollar limit counts its descendants' spend, so a delegating run that used to stay under `costLimitUsd` can now stop earlier. Token budgets count cache reads and writes in a prompt: a budget tuned against the old totals on Anthropic trips sooner, and raising it restores the old headroom.
+
+- a8d0d37: A folder now counts as a repository checkout only when its `.git` holds valid Git metadata: a repository directory with `HEAD`, `objects` and `refs`, or a linked-worktree file whose `gitdir:` line points at an existing directory. An empty or malformed `.git` entry no longer ends the search for project instructions, skills and ignore files, and no longer makes a temporary folder look like it sits inside a repository. If you create a bare `.git` directory by hand in a fixture or script to mark a project root, run `git init` there instead. The SDK also exports `hasGitCheckoutMarker(directory)` for hosts that need the same check. The SDK test runner now fails a run when a fixture leaves files outside its own temporary directory.
+
+### Patch Changes
+
+- a8d0d37: On macOS with the sandbox on, `/usr/bin/python3`, `git`, `clang` and the other Apple command line tool shims now start. They load `libxcrun` from the active developer directory, which the profile did not let them read, so the command failed with `unable to load libxcrun`. The profile now allows read-only access to `/Library/Developer/CommandLineTools`, `/Applications/Xcode.app/Contents/Developer` and xcrun's lookup cache file; nothing is writable there and the network stays denied. Nothing a caller does has to change.
+- a8d0d37: Stop a turn after four identical tool schema validation failures and report the error. Changing unrelated arguments no longer prolongs the loop.
+- a8d0d37: Reject updates to read-only files from `edit`, `write`, and `notebook_edit` on the host and in local sandboxes. Successful updates preserve the file's existing mode.
+- a8d0d37: Omit missing-path and binary-read recovery hints when the current step cannot call `glob` or `bash` respectively. The underlying error remains visible in read-only runs.
+
 ## 74.0.0
 
 ### Major Changes

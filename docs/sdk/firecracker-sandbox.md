@@ -68,6 +68,16 @@ common connect failure is transient: an agent re-listening after a resume
 answers `ECONNREFUSED` for a moment, and the host re-dials rather than
 reporting a dead sandbox.
 
+## Limit guest replies
+
+Set `transport.maxReceiveFrameBytes` and `transport.maxReceiveBufferBytes`
+on the backend to cap incoming frame payloads and buffered wire bytes.
+`exec` accepts `maxOutputBytes` for combined stdout and stderr.
+`readFile` accepts `maxBytes` for the requested file slice on guests that
+support file streaming. These options use the same
+[host limit semantics](kubernetes-sandbox.md#limit-guest-replies-on-the-host)
+and `SandboxLimitError` as the TCP transport.
+
 ## Per-phase timing
 
 `MicroVMBackendConfig.onExecTiming` is the opt-in hook that says where an

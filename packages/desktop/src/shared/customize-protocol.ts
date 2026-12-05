@@ -58,6 +58,7 @@ export interface SkillCatalogView {
 	skills: SkillCatalogEntryView[]
 	/** The engine can add, make and remove skills; set by main, absent from an older answer. */
 	canManage?: boolean
+	canChange?: boolean
 }
 
 export function readSkillCatalog(value: unknown): SkillCatalogView {
@@ -1109,3 +1110,30 @@ export const OP_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/
 
 /** What a plugin file or folder the person picks may be, as the engine also checks it. */
 export const PLUGIN_ARCHIVE_MAX_BYTES = 200 * 1024 * 1024
+
+export type SkillChange = { name: string; tier: SkillScope } & (
+	| { action: 'read' }
+	| { action: 'edit'; markdown: string; revision: string }
+	| { action: 'copy'; copyName: string }
+)
+
+export type SkillChangeView =
+	| { outcome: 'read'; markdown: string; revision: string }
+	| { outcome: 'edited' | 'copied'; name: string }
+
+export function readSkillChange(value: unknown): SkillChangeView | null {
+	const row = record(value)
+	if (!row) return null
+	if (
+		row.outcome === 'read' &&
+		typeof row.markdown === 'string' &&
+		row.markdown.length <= 128 * 1024 &&
+		typeof row.revision === 'string' &&
+		/^[a-f0-9]{64}$/.test(row.revision)
+	)
+		return { outcome: 'read', markdown: row.markdown, revision: row.revision }
+	const name = short(row.name, 200)
+	if (name && (row.outcome === 'edited' || row.outcome === 'copied'))
+		return { outcome: row.outcome, name }
+	return null
+}

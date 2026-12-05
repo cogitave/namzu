@@ -20,10 +20,11 @@
  * the kernel's `skill` tool.
  */
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { hasGitCheckoutMarker } from '@namzu/sdk'
 import {
 	SKILL_FRONTMATTER_HOOK_EVENT_KEYS,
 	SKILL_FRONTMATTER_KEYS,
@@ -151,15 +152,14 @@ function legacyProjectSkillsDir(cwd: string = process.cwd()): string {
  * Every `.agents/skills` from the checkout's root down to `cwd`, shallowest
  * first. Outside a checkout, only `cwd`'s own.
  *
- * The root is the nearest ancestor holding a `.git` entry (a directory, or a
- * file in a worktree). Directories above it are not read: a skill in
+ * The root is the nearest ancestor with valid Git metadata. Directories above it are not read: a skill in
  * `~/code/.agents/skills` belongs to no project in particular.
  */
 export function agentsProjectSkillsDirs(cwd: string = process.cwd()): string[] {
 	const start = resolve(cwd)
 	let root: string | undefined
 	for (let dir = start; ; dir = dirname(dir)) {
-		if (existsSync(join(dir, '.git'))) {
+		if (hasGitCheckoutMarker(dir)) {
 			root = dir
 			break
 		}
@@ -411,6 +411,24 @@ function skillStateFields(
 }
 
 /**
+ * Roots that resolve to one folder (project and user scope when the working
+ * directory is the home) are read once, under the highest tier that names
+ * them, so a skill never shadows itself.
+ */
+function distinctSkillRoots<T extends { readonly dir: string }>(roots: readonly T[]): T[] {
+	const real = (dir: string): string => {
+		try {
+			return realpathSync(dir)
+		} catch {
+			return resolve(dir)
+		}
+	}
+	const last = new Map<string, number>()
+	roots.forEach((root, index) => last.set(real(root.dir), index))
+	return roots.filter((root, index) => last.get(real(root.dir)) === index)
+}
+
+/**
  * Discover every tier and resolve shadowing. A name in `skills.disabled` is
  * kept in the list, marked, with the reason it cannot be used.
  */
@@ -418,7 +436,7 @@ export function discoverSkillRoster(opts: SkillDiscoveryOptions = {}): SkillRost
 	const disabled = new Set(opts.config?.disabled ?? [])
 	const overrides = opts.config?.overrides ?? {}
 	const byName = new Map<string, SkillInfo[]>()
-	for (const root of skillRoots(opts)) {
+	for (const root of distinctSkillRoots(skillRoots(opts))) {
 		for (const skill of readSkillsFrom(root.dir, root.tier)) {
 			const list = byName.get(skill.name) ?? []
 			list.push(skill)

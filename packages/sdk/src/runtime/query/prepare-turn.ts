@@ -192,7 +192,8 @@ function assertBudgetIsMeasurable(params: QueryParams): void {
 	// brought one has answered the question themselves.
 	if (params.pricing !== undefined) return
 	// A driver that reports each call's billed cost measures the limit itself.
-	if (params.provider.capabilities?.reportsRequestCost === true) return
+	if (params.provider.capabilities?.reportsRequestCost === true || params.provider.id === 'codex')
+		return
 	const model = params.turnConfig.model
 	if (resolveModelPricing(params.provider.id, model) !== undefined) return
 

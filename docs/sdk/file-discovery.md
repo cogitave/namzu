@@ -128,8 +128,9 @@ directories (`.git`, `.svn`, `.hg`, `.bzr`, `.jj`, `.sl`) are never entered.
   every ancestor up to the enclosing repository. A deeper file beats a shallower
   one, `.ignore` beats `.gitignore` in the same directory, the last matching line
   wins, and `!` re-includes a file unless a parent directory is excluded.
-- `.gitignore` applies only inside a git repository (a `.git` directory or file
-  at or above the root); `.ignore` always applies. A nested checkout, such as a
+- `.gitignore` applies only inside a Git repository. The walker recognizes a
+  `.git` directory with repository metadata or a `gitdir:` file pointing to
+  valid metadata. `.ignore` always applies. A nested checkout, such as a
   worktree, is a boundary of its own: the parent's rules can still prune it, and
   if they do not, its own `.gitignore` applies inside it. When the search root
   lies above several repositories, each applies its own rules as the walk enters

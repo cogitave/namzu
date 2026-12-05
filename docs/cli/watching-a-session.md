@@ -300,7 +300,7 @@ The answer is *refused*, with the reason, and nothing is queued.
 a double fork, a service) *and* its environment (`env -i`) *and* is started by
 something the command-line layer did not read: a script written to disk earlier and
 run later (by a session that has no terminal record, such as `namzu exec`, so ancestry
-names nothing). That process is a process of your account, which can already write
+names nothing). Measured on Linux: an orphan started with `setsid` and `env -i`, and a `systemd-run --user` unit, show neither the marker nor a session above them, and `namzu send`, `namzu mcp approve --yes` and `namzu acp --desktop` ask for no terminal and no approval beyond the command's own. A terminal requirement would not prove a person either, since a process can open a pseudo-terminal of its own after leaving the tree, and it would refuse a person's script or cron job; it is not added. That process is a process of your account, which can already write
 your files, read your credentials and talk to the local endpoint. The kernel does not
 claim to stop it. A test pins this one case (`send-from-a-session.process.test.ts`),
 so a change that closes it has to change this paragraph too. Also not seen by the

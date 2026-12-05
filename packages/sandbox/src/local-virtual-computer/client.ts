@@ -261,6 +261,9 @@ export function localComputerClients(options: LocalComputerClientOptions): {
 			if (result.ok !== true) throw new Error('The Pal file worker did not confirm the write')
 		},
 		async readFile(path, readOptions?: SandboxReadFileOptions) {
+			if (readOptions?.maxBytes !== undefined) {
+				throw new Error('readFile: this backend cannot enforce maxBytes')
+			}
 			readOptions?.signal?.throwIfAborted()
 			assertPal()
 			const ranged = readOptions?.offset !== undefined || readOptions?.length !== undefined

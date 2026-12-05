@@ -334,9 +334,29 @@ export class BrowserPaneHost {
 		// A page that asks for a window gets a tab in this pane, never a window.
 		// A page of an agent's tab opens an agent's tab, which the agent is told about by its opener.
 		contents.setWindowOpenHandler(({ url }) => {
-			if (tab.owner === 'agent') this.createAgent(sessionId, url, tab.id)
-			else this.create(sessionId, url)
-			return { action: 'deny' }
+			if (tab.owner === 'agent') {
+				this.createAgent(sessionId, url, tab.id)
+				return { action: 'deny' }
+			}
+			// A sign-in popup is opened empty and pointed at its provider by the page afterwards, or
+			// reports back to the page that opened it. Opening the address as a fresh tab loses both
+			// (the tab stays blank), so the new tab is the popup itself: it keeps its opener and any
+			// posted form. The address is still judged first.
+			const blank = url === '' || url === 'about:blank'
+			if (!blank) {
+				const found = resolveAddress(url, this.rules(sessionId))
+				if (!found.ok) {
+					this.refuse(sessionId, found.reason)
+					return { action: 'deny' }
+				}
+			}
+			const popup = this.create(sessionId, undefined)
+			if (!popup) return { action: 'deny' }
+			// A page that closes its own window takes its tab with it.
+			popup.view.webContents.once('destroyed', () => {
+				if (this.browser(sessionId).tabs.includes(popup)) this.closeTab(sessionId, popup.id)
+			})
+			return { action: 'allow', createWindow: () => popup.view.webContents }
 		})
 		contents.on('render-process-gone', () => {
 			tab.loading = false
@@ -534,7 +554,7 @@ export class BrowserPaneHost {
 			if (!this.deps.window.isDestroyed()) this.deps.window.contentView.removeChildView(tab.view)
 			void this.tell({ kind: 'closed', sessionId, tabId })
 		}
-		tab.view.webContents.close()
+		if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
 		this.emit(sessionId)
 	}
 

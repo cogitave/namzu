@@ -16,6 +16,12 @@ user config file (`$NAMZU_HOME/config.yaml`). It does not list settings itself: 
 [setting description](setting-description.md), so a setting added there appears in Desktop, in
 `namzu config list` and in `/config <key>` with no second edit.
 
+For unattended runs, `namzu exec --strict-config` validates each loaded settings file, including
+unselected profiles, before starting a session. `--ignore-user-config` skips the user file even
+when it exists or contains invalid YAML. Project settings, managed settings, credentials, saved
+sign-ins, and folder trust remain available. Both flags also work with `namzu -p`.
+See [Settings for unattended runs](exec-json.md#settings-for-unattended-runs).
+
 ```
 namzu config list [--section <name>] [--json]
 namzu config get <key> [--json]
@@ -147,3 +153,11 @@ map controls choose the value to save with two copies of one set of functions
 (`desktop/src/shared/config-settings-values.ts` and `cli/src/config/setting-values.ts`), because neither
 package can import the other. `config-settings-terminal-parity.test.ts` in Desktop feeds one table of
 inputs to both (the number parsers and the list and map functions) and fails when they differ.
+
+## The global `--format`
+
+`namzu --format json config list` and `config get` print the same data as their own `--json`; `--format yaml` prints it as YAML. `config set` and `config unset` answer `{"message": …}` (or its YAML) in those formats. `namzu --format json doctor` prints the report `doctor --json` prints, and `--format yaml` the same report as YAML.
+
+`agents`, `resume`, `watch`, and `workspaces` refuse the global `--format json` and `--format yaml` with a usage error (exit 64). Omit the flag or use `--format text` for their terminal output.
+
+`namzu --format json exec` and `namzu --format json -p` still print the [final result as JSON](exec-json.md#explicit-input-and-output-formats). `eval` accepts the global formatter for its reports.

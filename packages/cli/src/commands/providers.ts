@@ -11,8 +11,11 @@ const HELP = [
 	'machine, its default model and the models it offers.',
 	'',
 	'Options:',
-	'  --json  Print one JSON array of {provider, label, detected, default, models}',
-	'          for a host UI; an empty array means discovery failed',
+	'  --json  Print one JSON array of {provider, label, detected, default, models,',
+	'          modelsSource} for a host UI; an empty array means discovery failed.',
+	'          modelsSource is "live", "cached" (the provider did not answer in',
+	'          time, so models is its last good list, with modelsCachedAt and',
+	'          modelsAgeSeconds) or "none"',
 ].join('\n')
 
 export const providersCommand: CommandDef = {
@@ -47,7 +50,10 @@ export const providersCommand: CommandDef = {
 		const one = (v: string) => terminalDisplayText(v).replace(/[\t\n\r]+/g, ' ')
 		const lines = ['Providers:']
 		for (const r of rows) {
-			const models = r.models.length > 0 ? `${r.models.length} models` : 'no model list'
+			const models =
+				r.models.length > 0
+					? `${r.models.length} models${r.modelsSource === 'cached' ? ', saved list' : ''}`
+					: 'no model list'
 			lines.push(
 				`  ${one(r.provider).padEnd(16)} ${r.detected ? 'found    ' : 'not found'}  default ${one(r.default)}  (${models})`,
 			)

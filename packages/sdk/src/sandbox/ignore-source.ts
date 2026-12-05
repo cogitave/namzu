@@ -133,9 +133,49 @@ function ignDecide(rules, relative, isDirectory) {
   return 0;
 }
 /**
+ * Resolve a checkout marker. A linked worktree uses its own HEAD and the
+ * objects and refs from its common directory.
+ */
+function gitDirectory(directory, fs, path) {
+  try {
+    const marker = path.join(directory, '.git');
+    const info = fs.statSync(marker);
+    let gitDir = marker;
+    if (info.isFile()) {
+      if (info.size > 4096) return null;
+      const pointer = /^gitdir: ([^\r\n\0]+)(?:\r?\n)?$/.exec(fs.readFileSync(marker, 'utf8'));
+      if (!pointer) return null;
+      gitDir = path.resolve(directory, pointer[1]);
+      if (!fs.statSync(gitDir).isDirectory()) return null;
+    } else if (!info.isDirectory()) {
+      return null;
+    }
+    const head = path.join(gitDir, 'HEAD');
+    const headInfo = fs.statSync(head);
+    if (!headInfo.isFile() || headInfo.size > 4096) return null;
+    const headText = fs.readFileSync(head, 'utf8');
+    if (!/^(?:ref:[ \t]*refs\/[^\r\n]+|[0-9a-f]{40}(?:[0-9a-f]{24})?)(?:\r?\n)?$/.test(headText)) return null;
+    const common = path.join(gitDir, 'commondir');
+    const commonInfo = fs.statSync(common, { throwIfNoEntry: false });
+    let storage = gitDir;
+    if (commonInfo) {
+      if (!commonInfo.isFile() || commonInfo.size > 4096) return null;
+      const target = fs.readFileSync(common, 'utf8').replace(/[\r\n]+$/, '');
+      if (!target) return null;
+      storage = path.resolve(gitDir, target);
+    }
+    if (!fs.statSync(path.join(storage, 'objects')).isDirectory() ||
+        !fs.statSync(path.join(storage, 'refs')).isDirectory()) return null;
+    return gitDir;
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
  * The layered rules for one walk. The caller enters a directory before it
  * reads it and leaves it after, so the layers follow the depth-first stack.
- * deps: fs (promises), path, extraFiles (global exclude files, host only).
+ * deps: fs (promises), syncFs (marker validation), path, extraFiles (host excludes).
  */
 function ignCreate(deps) {
   const fs = deps.fs;
@@ -145,6 +185,10 @@ function ignCreate(deps) {
   let ancestorsInRepo = false;
   const posix = value => path.sep === '/' ? value : value.split(path.sep).join('/');
   const lstat = async file => { try { return await fs.lstat(file); } catch (error) { return null; } };
+  const findGitDirectory = async directory => {
+    if (!await lstat(path.join(directory, '.git'))) return null;
+    return gitDirectory(directory, deps.syncFs, path);
+  };
   const load = async file => {
     const info = await lstat(file);
     if (!info || !info.isFile() || info.size > IGN_MAX_BYTES * 4) return [];
@@ -165,8 +209,8 @@ function ignCreate(deps) {
       let directory = root;
       let repo = null;
       for (;;) {
-        const info = await lstat(path.join(directory, '.git'));
-        if (info) { repo = { directory, isDirectory: info.isDirectory() }; break; }
+        const gitDir = await findGitDirectory(directory);
+        if (gitDir) { repo = { directory, gitDir }; break; }
         const parent = path.dirname(directory);
         if (parent === directory) break;
         directory = parent;
@@ -182,7 +226,7 @@ function ignCreate(deps) {
         const rules = [];
         if (index === 0) {
           for (const file of deps.extraFiles || []) rules.push(...await load(file));
-          if (repo.isDirectory) rules.push(...await load(path.join(directory, '.git', 'info', 'exclude')));
+          if (repo.gitDir === path.join(directory, '.git')) rules.push(...await load(path.join(repo.gitDir, 'info', 'exclude')));
         }
         rules.push(...await loadDirectory(directory, true));
         push(directory, rules);
@@ -193,11 +237,11 @@ function ignCreate(deps) {
       let inRepo = parentInRepo;
       const rules = [];
       if (!parentInRepo) {
-        const info = await lstat(path.join(directory, '.git'));
-        if (info) {
+        const gitDir = await findGitDirectory(directory);
+        if (gitDir) {
           inRepo = true;
           for (const file of deps.extraFiles || []) rules.push(...await load(file));
-          if (info.isDirectory()) rules.push(...await load(path.join(directory, '.git', 'info', 'exclude')));
+          if (gitDir === path.join(directory, '.git')) rules.push(...await load(path.join(gitDir, 'info', 'exclude')));
         }
       }
       rules.push(...await loadDirectory(directory, inRepo));

@@ -78,6 +78,7 @@ export const TokenUsageSchema = z
 		totalTokens: count,
 		cachedTokens: count,
 		cacheWriteTokens: count,
+		cacheTokensInPrompt: count.optional(),
 		reasoningTokens: count.optional(),
 		cacheTtlMs: count.optional(),
 		cacheWriteTtlTokens: z
@@ -94,6 +95,7 @@ export const CostInfoSchema = z
 		totalCost: z.number().nonnegative(),
 		cacheDiscount: z.number(),
 		unpricedTokens: count,
+		includedTokens: count.optional(),
 	})
 	.strict()
 

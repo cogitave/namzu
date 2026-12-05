@@ -1952,6 +1952,7 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 			contributions: promptContributions,
 		})
 
+		ctx.recorder.budget?.setCostLimit(turnConfig.costLimitUsd)
 		const guard = new GuardCoordinator({
 			tokenBudget: turnConfig.tokenBudget,
 			timeoutMs: turnConfig.timeoutMs,

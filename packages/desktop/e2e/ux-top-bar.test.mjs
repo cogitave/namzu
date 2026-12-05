@@ -140,7 +140,7 @@ test("column is 768 px at most, and the bar holds at 960 px with a long title", 
 			assert.equal(fit.wrapped, 36, `bar stays 36 px at ${width}`);
 			assert.equal(fit.clipped, false, `nothing clipped at ${width}`);
 			assert.equal(fit.outside, 0, `buttons reachable at ${width}: ${fit.outsideNames.join("; ")}`);
-			assert.ok(fit.count >= 5, `five buttons at ${width}`);
+			assert.ok(fit.count >= (width === 1280 ? 6 : 1), `pane controls at ${width}`);
 			assert.ok(fit.titleEnd <= fit.buttonsStart, `the title gives way to the buttons at ${width}`);
 		}
 		failed = false;
@@ -206,6 +206,46 @@ test("a draft kept in a blank conversation stays reachable: the bar lists it and
 		await drafts.click();
 		await w.page.locator("[data-kept-draft]").click();
 		await expect(box).toHaveValue("keep this draft", { timeout: T });
+		failed = false;
+	} finally {
+		await dispose(w, { failed });
+	}
+});
+
+test("View options keeps pane controls reachable at the minimum window width", { timeout: 280000 }, async () => {
+	const w = await createWorld({ rules, tabs: "hidden" });
+	let failed = true;
+	try {
+		await launch(w);
+		await openProject(w);
+		await converse(w, ONE);
+		await size(w, 560, 480);
+		// Exercise the Windows caption reservation on every host.
+		await w.page.locator("html").evaluate((root) => root.style.setProperty("--frame-controls-inset", "142px"));
+		await w.page.keyboard.press("Control+n");
+		await expect(frontTitle(w)).toHaveText("New conversation");
+		const view = bar(w).getByRole("button", { name: "View options" });
+		await expect(view).toBeVisible();
+		const bounds = await view.boundingBox();
+		assert.ok(bounds && bounds.x + bounds.width <= 560 - 142, "View options clears the caption buttons");
+		const panes = bar(w).getByRole("toolbar", { name: "Panes" });
+		await expect(panes.getByRole("button")).toHaveCount(1);
+		await view.click();
+		const menu = w.page.getByRole("menu", { name: "View options" });
+		for (const name of ["Session", "Terminal", "Changes", "Browser", "Files"]) {
+			await expect(menu.getByRole("menuitemcheckbox", { name, exact: true })).toBeVisible();
+		}
+		await expect(menu.getByRole("menuitemcheckbox", { name: /Keep computer awake/ })).toBeVisible();
+		await menu.getByRole("menuitemcheckbox", { name: "Session", exact: true }).click();
+		await expect(menu).toBeHidden();
+		await view.click();
+		await expect(menu.getByRole("menuitemcheckbox", { name: "Session", exact: true })).toBeChecked();
+		await w.page.keyboard.press("Escape");
+
+		await size(w, 1280, 700);
+		await expect(panes.getByRole("button", { name: "Session" })).toHaveAttribute("aria-pressed", "true");
+		await view.click();
+		await expect(menu.getByRole("menuitemcheckbox", { name: "Session", exact: true })).toHaveCount(0);
 		failed = false;
 	} finally {
 		await dispose(w, { failed });

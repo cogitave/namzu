@@ -1,4 +1,5 @@
-import type { SessionEvent } from '@namzu/sdk'
+import { type SessionEvent, describeCost } from '@namzu/sdk'
+import { readSessionTreeCost } from '../integrations/spend/session-cost.js'
 
 /**
  * The desktop's feed of how full a conversation is and whether it is being
@@ -22,6 +23,7 @@ export interface UsageNotification {
 	readonly contextMeasuredBy?: 'provider' | 'estimate'
 	/** Cost so far in US dollars; present only when every token was priced. */
 	readonly cost?: number
+	readonly costDescription?: string
 	/** `started` while a pass runs, `finished` when it ends (`failed` when it changed nothing). */
 	readonly compaction?: 'started' | 'finished' | 'failed'
 	readonly tokensBefore?: number
@@ -38,7 +40,7 @@ export interface UsageFeedOptions {
 }
 
 export interface UsageFeed {
-	observe(sessionId: string, event: SessionEvent): void
+	observe(sessionId: string, event: SessionEvent, logPath?: string): void
 	/** Drop everything pending; nothing is sent afterwards. */
 	close(): void
 }
@@ -52,6 +54,7 @@ interface Pending {
 	dirty: boolean
 	/** A turn ended; the entry goes once nothing of it is left to send. */
 	ended: boolean
+	savedRead?: object
 }
 
 const finite = (value: unknown): value is number =>
@@ -60,6 +63,17 @@ const finite = (value: unknown): value is number =>
 /** Absent fields stay absent on the wire. */
 const defined = <T extends object>(value: T): T =>
 	Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T
+
+export async function readDesktopSavedCost(
+	logPath: string,
+): Promise<Pick<UsageNotification, 'cost' | 'costDescription'> | undefined> {
+	const reading = await readSessionTreeCost(logPath)
+	if (!reading.hasCalls) return undefined
+	const cost = reading.cost
+	return cost.unpricedTokens === 0 && cost.includedTokens === undefined
+		? { cost: cost.totalCost }
+		: { costDescription: describeCost(cost) }
+}
 
 export function createUsageFeed(options: UsageFeedOptions): UsageFeed {
 	const interval = options.intervalMs ?? USAGE_COALESCE_MS
@@ -113,7 +127,7 @@ export function createUsageFeed(options: UsageFeedOptions): UsageFeed {
 		}, interval - since)
 	}
 	return {
-		observe(sessionId, event) {
+		observe(sessionId, event, logPath) {
 			if (closed) return
 			if (
 				event.type === 'turn_completed' ||
@@ -122,6 +136,29 @@ export function createUsageFeed(options: UsageFeedOptions): UsageFeed {
 			) {
 				// Each turn reports its own figures, so an idle conversation keeps no entry.
 				const pending = sessions.get(sessionId)
+				if (logPath !== undefined) {
+					const current = entry(sessionId)
+					current.ended = true
+					current.cancel?.()
+					current.cancel = undefined
+					const read = {}
+					current.savedRead = read
+					void readDesktopSavedCost(logPath)
+						.then((cost) => {
+							if (closed || sessions.get(sessionId) !== current || current.savedRead !== read)
+								return
+							if (cost) {
+								current.snapshot = { ...current.snapshot, ...cost }
+								send(sessionId, current)
+							}
+							sessions.delete(sessionId)
+						})
+						.catch(() => {
+							if (sessions.get(sessionId) === current && current.savedRead === read)
+								sessions.delete(sessionId)
+						})
+					return
+				}
 				if (pending) {
 					pending.ended = true
 					if (!pending.cancel && !pending.dirty) sessions.delete(sessionId)
@@ -131,19 +168,28 @@ export function createUsageFeed(options: UsageFeedOptions): UsageFeed {
 			if (event.type === 'token_usage_updated') {
 				const pending = entry(sessionId)
 				pending.ended = false
+				pending.savedRead = undefined
 				const snapshot: Writable<Pending['snapshot']> = { ...pending.snapshot }
 				if (finite(event.contextTokens)) snapshot.contextTokens = event.contextTokens
 				if (finite(event.contextWindowTokens) && event.contextWindowTokens > 0)
 					snapshot.contextWindowTokens = event.contextWindowTokens
 				if (event.contextMeasuredBy) snapshot.contextMeasuredBy = event.contextMeasuredBy
 				// A cost is shown only when every token was priced; otherwise the old figure goes too.
-				if (
-					finite(event.cost?.totalCost) &&
-					event.cost.totalCost > 0 &&
-					(event.cost.unpricedTokens ?? 0) === 0
+				const cost = event.budget?.treeCost ?? event.cost
+				if (logPath === undefined && cost?.includedTokens !== undefined) {
+					snapshot.cost = undefined
+					snapshot.costDescription = describeCost(cost)
+				} else if (
+					cost &&
+					logPath === undefined &&
+					finite(cost.totalCost) &&
+					cost.totalCost > 0 &&
+					(cost.unpricedTokens ?? 0) === 0
 				)
-					snapshot.cost = event.cost.totalCost
+					snapshot.cost = cost.totalCost
 				else snapshot.cost = undefined
+				if (cost?.includedTokens === undefined || logPath !== undefined)
+					snapshot.costDescription = undefined
 				pending.snapshot = snapshot
 				usage(sessionId, pending)
 			} else if (event.type === 'compaction_started') {

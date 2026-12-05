@@ -389,6 +389,7 @@ export class IterationOrchestrator {
 	private stopHookActive = false
 	/** End-of-turn refusals honoured since the last tool call. */
 	private consecutiveHookRefusals = 0
+	private readonly schemaFailures = new Map<string, number>()
 	/** The cap was reached and its notice recorded; refusals are ignored for the rest of the turn. */
 	private hookRefusalCapReached = false
 	get turnEndHooksFired(): boolean {
@@ -1509,6 +1510,7 @@ export class IterationOrchestrator {
 						usage: recorder.tokenUsage,
 						budget: recorder.budget?.summary(),
 						cost: recorder.costInfo,
+						...(response.usage.billingRoute ? { billingRoute: response.usage.billingRoute } : {}),
 						...(response.usage.cacheTtlMs !== undefined
 							? {
 									cache: {
@@ -2250,18 +2252,19 @@ export class IterationOrchestrator {
 						return
 					}
 
-					// A hook asked for the turn to stop once this step's calls were
-					// answered. Every `tool_use` has its `tool_result` by now, so the
-					// transcript is whole; what is left is to end the turn and say why.
+					// End only after the batch has answered every tool call.
 					const hookHalt = this.ctx.toolExecutor.takeHalt?.()
-					if (hookHalt !== undefined) {
-						this.ctx.log.info('A hook stopped the turn', {
-							[NAMZU.TURN_ID]: recorder.turnId,
-							[NAMZU.ITERATION]: iterationNum,
-							'namzu.hook.reason': hookHalt,
-						})
-						recorder.setLastError(`Stopped by a hook: ${hookHalt}`)
-						recorder.setStopReason('stop_condition')
+					const validationHalt = this.repeatedValidationFailure(reviewOutcome.results)
+					if (hookHalt !== undefined || validationHalt !== undefined) {
+						if (hookHalt !== undefined) {
+							this.ctx.log.info('A hook stopped the turn', {
+								[NAMZU.TURN_ID]: recorder.turnId,
+								[NAMZU.ITERATION]: iterationNum,
+								'namzu.hook.reason': hookHalt,
+							})
+							recorder.setLastError(`Stopped by a hook: ${hookHalt}`)
+							recorder.setStopReason('stop_condition')
+						}
 						await this.ctx.emitEvent({
 							type: 'iteration_completed',
 							turnId: recorder.turnId,
@@ -2269,6 +2272,9 @@ export class IterationOrchestrator {
 							hasToolCalls: true,
 						})
 						yield* this.ctx.drainPending()
+						if (hookHalt === undefined && validationHalt !== undefined) {
+							throw new Error(validationHalt)
+						}
 						break
 					}
 
@@ -2975,6 +2981,21 @@ export class IterationOrchestrator {
 		this.ctx.recorder.setLastError(reason)
 		this.ctx.recorder.setStopReason('error')
 		return true
+	}
+
+	/** Admission failures have no execution receipt for the repeat-call advisory. */
+	private repeatedValidationFailure(results: readonly ToolCallOutcome[]): string | undefined {
+		for (const { toolName, inputFailure, output } of results) {
+			// Structured output has a separate, configurable correction allowance.
+			if (inputFailure !== 'schema_validation' || toolName === STRUCTURED_OUTPUT_TOOL_NAME) continue
+			const key = JSON.stringify([toolName, output])
+			const count = (this.schemaFailures.get(key) ?? 0) + 1
+			this.schemaFailures.set(key, count)
+			if (count === 4) {
+				return `Stopped after ${count} identical validation failures for "${toolName}" in this turn. ${output}`
+			}
+		}
+		return undefined
 	}
 
 	private async recordToolStructuredFailure(

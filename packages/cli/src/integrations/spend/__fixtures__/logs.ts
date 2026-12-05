@@ -21,6 +21,7 @@ export interface FixtureCall {
 	readonly cacheWrite?: number
 	readonly costUsd: number
 	readonly unpriced?: number
+	readonly included?: number
 	/** `compaction` writes the snapshot a compaction pass writes. */
 	readonly kind?: 'reply' | 'compaction'
 	/** A route change before this call. */
@@ -67,6 +68,7 @@ interface Cum {
 	cacheWrite: number
 	cost: number
 	unpriced: number
+	included?: number
 }
 
 const usageOf = (c: Cum) => ({
@@ -81,6 +83,7 @@ const costOf = (c: Cum) => ({
 	totalCost: c.cost,
 	cacheDiscount: 0,
 	unpricedTokens: c.unpriced,
+	...(c.included === undefined ? {} : { includedTokens: c.included }),
 })
 
 export function sessionLogText(session: FixtureSession): { id: string; text: string } {
@@ -217,6 +220,7 @@ export function sessionLogText(session: FixtureSession): { id: string; text: str
 			cum.cacheWrite += call.cacheWrite ?? 0
 			cum.cost += call.costUsd
 			cum.unpriced += call.unpriced ?? 0
+			if (call.included !== undefined) cum.included = (cum.included ?? 0) + call.included
 			if (!turn.noSnapshots) {
 				push(call.at, {
 					type: 'token_usage_updated',

@@ -283,3 +283,45 @@ it('drops a schedule card that does not read in full, so the host is told it was
 	await owner.send(session.id, 'remind me')
 	expect(owner.needsYou()).toEqual([])
 })
+
+it('opens and answers a project server approval card while the conversation is idle', async () => {
+	const questionId = 'project-mcp-approval'
+	const { owner, question } = harness({
+		FIXTURE_MCP: JSON.stringify({ servers: [] }),
+		FIXTURE_IDLE_QUESTION: JSON.stringify({
+			questionId,
+			question: 'Start files from this project’s .mcp.json?',
+			header: 'Tool server approval',
+			multiSelect: false,
+			allowFreeText: false,
+			options: [
+				{ id: 'approve', label: 'Approve' },
+				{ id: 'later', label: 'Not now' },
+				{ id: 'never', label: 'Never' },
+			],
+		}),
+	})
+	const project = await owner.openProject(process.cwd())
+	const session = await owner.newConversation(project.id)
+	const asked = question()
+	await owner.mcpServers(project.id)
+	const request = await asked
+	expect(request.sessionId).toBe(session.id)
+	expect(request.question?.questions[0]?.options.map(({ label }) => label)).toEqual([
+		'Approve',
+		'Not now',
+		'Never',
+	])
+	expect(() => owner.respondPermission(session.id, request.id, { outcome: 'approve' })).toThrow(
+		'is a question',
+	)
+	// The open card is the host's, not a running turn's, so it does not hold a plugin change.
+	await owner.setPluginEnabled(session.id, 'fixture', true).catch((error: unknown) => {
+		expect(String(error)).not.toContain('Stop this conversation')
+	})
+	await owner.answerQuestion(session.id, request.id, {
+		kind: 'answer',
+		answers: [{ questionId, selectedOptionIds: ['approve'] }],
+	})
+	expect(owner.needsYou()).not.toContain(session.id)
+}, 30_000)

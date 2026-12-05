@@ -847,7 +847,7 @@ describe('@namzu/http — streaming', () => {
 })
 
 describe('@namzu/http — anthropic dialect usage', () => {
-	it('reports the whole prompt, cache included, beside the uncached remainder', async () => {
+	it('counts the cache in prompt and total tokens even when the final frame only reports output', async () => {
 		vi.stubGlobal(
 			'fetch',
 			vi
@@ -865,13 +865,15 @@ describe('@namzu/http — anthropic dialect usage', () => {
 			apiKey: 'test',
 			dialect: 'anthropic',
 		})
-		const chunks = await collectChatCompletionStream(
+		const { usage } = await collectChatCompletion(
 			provider.chatStream({ model: 'm', messages: [{ role: 'user', content: 'hi' }] }),
 		)
-		const first = chunks.flatMap((c) => (c.usage ? [c.usage] : []))[0]
-		expect(first?.promptTokens).toBe(2)
-		expect(first?.cachedTokens).toBe(26378)
-		expect(first?.cacheWriteTokens).toBe(163)
-		expect(first?.fullPromptTokens).toBe(2 + 26378 + 163)
+		expect(usage).toMatchObject({
+			promptTokens: 2 + 26378 + 163,
+			totalTokens: 2 + 26378 + 163 + 40,
+			cachedTokens: 26378,
+			cacheWriteTokens: 163,
+			cacheTokensInPrompt: 26378 + 163,
+		})
 	})
 })

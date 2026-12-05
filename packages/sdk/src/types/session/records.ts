@@ -189,6 +189,7 @@ const tokenBudgetSummary = z
 		limit: z.number().nonnegative(),
 		ownTokens: count,
 		treeTokens: count,
+		treeCost: CostInfoSchema.optional(),
 		reservedTokens: count,
 		remainingTokens: z.number().nullable(),
 		inFlightRequests: count,

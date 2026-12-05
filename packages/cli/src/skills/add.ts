@@ -500,6 +500,8 @@ export interface InstallContext {
 	readonly yes: boolean
 	/** `--replace`: a skill of the same name in the target tier may be replaced. */
 	readonly replace: boolean
+	/** Refuse an occupied destination even when consent to run has been granted. */
+	readonly newOnly?: boolean
 	/** Ask the person; absent when there is no terminal to ask at. */
 	readonly ask?: (question: string, preview: readonly string[]) => Promise<boolean>
 	readonly now?: () => Date
@@ -653,7 +655,7 @@ export async function installPrepared(
 
 		let result: { readonly backup?: string }
 		try {
-			result = staged.commit(staged.exists)
+			result = staged.commit(staged.exists && !ctx.newOnly)
 		} catch (error) {
 			return {
 				...base,

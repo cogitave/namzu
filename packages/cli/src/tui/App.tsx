@@ -218,6 +218,7 @@ import {
 	type QuestionGate,
 	createQuestionGate,
 } from '../integrations/learning/generator-trigger.js'
+import { watchProjectMcpApprovals } from '../integrations/mcp/live-project-approval.js'
 import { mcpPersonCommand } from '../integrations/mcp/person-commands.js'
 import {
 	approveShownMcpServers,
@@ -285,7 +286,11 @@ import { journalOf } from '../integrations/sessions/journal-trail.js'
 import { generatePromptSuggestion } from '../integrations/sessions/prompt-suggestion.js'
 import { generateRecap } from '../integrations/sessions/recap.js'
 import { savedPermissionMode } from '../integrations/sessions/saved-mode.js'
-import { askSideQuestion } from '../integrations/sessions/side-question.js'
+import {
+	SideChat,
+	type SideChatState,
+	askSideQuestion,
+} from '../integrations/sessions/side-question.js'
 import {
 	type CliSessions,
 	ConversationIndexRefreshError,
@@ -319,6 +324,7 @@ import {
 	writeConversationExport,
 } from '../integrations/sessions/transcript-export.js'
 import type { SideModel } from '../integrations/small-model/side-model.js'
+import { readSessionTreeCost } from '../integrations/spend/session-cost.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import {
 	DEFAULT_AGENT_WORKFLOW,
@@ -909,6 +915,7 @@ import { ApprovalNotifier } from '../integrations/notifications/approval.js'
 import { IdleNotifier } from '../integrations/notifications/idle.js'
 import { startupMark, startupNow, startupReady, startupSpan } from '../startup-record.js'
 import { type AgentsFocus, hostSlot } from '../workspaces/signal.js'
+import { SideChatPanel } from './SideChatPanel.js'
 import { UpdateNoticeRow, noticeHoldsFooter } from './UpdateNoticeRow.js'
 import { wroteBy, wroteLineText, wroteOf } from './agent-tokens.js'
 import { agentViewCommandClass } from './agent-view-commands.js'
@@ -992,7 +999,6 @@ import {
 	type CommandPickerEntry,
 	type SessionSpend,
 	type SlashContext,
-	addSessionSpend,
 	baseBranchReviewPrompt,
 	commandPickerDescription,
 	commitReviewPrompt,
@@ -2709,7 +2715,6 @@ function AppBody({
 			}
 		})
 	}, [announceUnfinishedRuns, session])
-	const [sessionSpend, setSessionSpend] = useState<SessionSpend | null>(null)
 	const [usage, setUsage] = useState<{
 		budget?: Extract<AgentEvent, { kind: 'usage' }>['budget']
 		totalTokens: number
@@ -2991,6 +2996,15 @@ function AppBody({
 		textPromptRef.current = next
 		setTextPromptState(next)
 	}, [])
+	const [sideChat, setSideChat] = useState<SideChatState | null>(null)
+	const sideChatRef = useRef<SideChat | null>(null)
+	const sideChatSpendRef = useRef<{ sessionId: SessionId; turnId: TurnId } | null>(null)
+	const closeSideChat = useCallback(() => {
+		sideChatRef.current?.close()
+		sideChatRef.current = null
+		setSideChat(null)
+	}, [])
+	useEffect(() => () => sideChatRef.current?.close(), [])
 	const [composerDraft, setComposerDraft] = useState<ComposerDraft | null>(null)
 	const [composerHasDraft, setComposerHasDraft] = useState(false)
 	// The rows the message box takes now (its margin, rules, update row and draft lines), measured
@@ -4493,6 +4507,38 @@ function AppBody({
 	 * deliberately leaves this value alone.
 	 */
 	const conversationGenRef = useRef<number>(0)
+	const readSavedSpend = useCallback(
+		async (conversationId: string): Promise<SessionSpend | null> => {
+			const sessions = sessionsRef.current
+			if (!sessions) return null
+			try {
+				const logPath = sessions.paths.sessionLog({ sessionId: conversationId as SessionId })
+				const reading = await readSessionTreeCost(logPath)
+				if (!reading.hasCalls) return null
+				return {
+					replies: 0,
+					tokens: reading.tokens,
+					totalCost: reading.cost.totalCost,
+					unpricedTokens: reading.cost.unpricedTokens,
+					includedTokens: reading.cost.includedTokens,
+					resumed: true,
+					...(reading.agents
+						? {
+								agents: {
+									tokens: reading.agents.tokens,
+									totalCost: reading.agents.cost.totalCost,
+									unpricedTokens: reading.agents.cost.unpricedTokens,
+									includedTokens: reading.agents.cost.includedTokens,
+								},
+							}
+						: {}),
+				}
+			} catch {
+				return null
+			}
+		},
+		[],
+	)
 	const peersRef = useRef<LivePeers | null>(null)
 	/** What this session lists of its own agents for a workspaces host; only built inside one. */
 	/** The workspaces host was put up around this terminal by its `←`; the agents list is then written to the record. */
@@ -8555,7 +8601,7 @@ function AppBody({
 					const { pending } = pendingProjectMcpServers({
 						cwd: trustedCwdRef.current,
 					})
-					if (pending.length > 0) {
+					if (pending.length > 0 && !stdout.isTTY) {
 						pushMessage('system', pendingServersMessage(pending))
 					}
 				} catch {
@@ -8573,7 +8619,7 @@ function AppBody({
 			setTrustListNotice(problem ? unreadableTrustListNotice(problem) : undefined)
 			setPhase('trust')
 		}
-	}, [activateTrustedProject, pushMessage, runProbe])
+	}, [activateTrustedProject, pushMessage, runProbe, stdout.isTTY])
 
 	// Starts the settle window when the gate is on screen, and clears it when it
 	// leaves so a later stray key can never be measured against a stale one.
@@ -8656,29 +8702,43 @@ function AppBody({
 		enabled: stdout.isTTY === true && phase !== 'trust',
 		cwd: ctx.cwd,
 		columns: terminal.columns,
-		read: () => ({
-			sessionId: scopeRef.current?.sessionId,
-			cwd: ctx.cwd,
-			projectDir: trustedCwdRef.current,
-			addedDirs: ctx.additionalDirectories ?? [],
-			model: session?.modelSummary ?? null,
-			version: ctx.version,
-			permissionMode,
-			...(reasoningEffort ? { effort: reasoningEffort } : {}),
-			...(palDefinitionRef.current ? { agentName: palDefinitionRef.current.name } : {}),
-			pr: prStatus,
-			totalCostUsd: usage?.cost.totalCost ?? 0,
-			sessionStartedAt: statusLineStartedAt.current,
-			...(usage?.context
-				? {
-						context: {
-							tokens: usage.context.tokens,
-							windowTokens: usage.context.windowTokens,
-						},
-					}
-				: {}),
-		}),
+		read: async () => {
+			const sessionId = scopeRef.current?.sessionId
+			const reading = sessionId ? await readSavedSpend(sessionId) : null
+			const spend = sessionId === scopeRef.current?.sessionId ? reading : null
+			return {
+				sessionId,
+				cwd: ctx.cwd,
+				projectDir: trustedCwdRef.current,
+				addedDirs: ctx.additionalDirectories ?? [],
+				model: session?.modelSummary ?? null,
+				version: ctx.version,
+				permissionMode,
+				...(reasoningEffort ? { effort: reasoningEffort } : {}),
+				...(palDefinitionRef.current ? { agentName: palDefinitionRef.current.name } : {}),
+				pr: prStatus,
+				...(spend
+					? {
+							...(spend.unpricedTokens === 0 && spend.includedTokens !== spend.tokens
+								? { totalCostUsd: spend.totalCost }
+								: {}),
+							includedTokens: spend.includedTokens,
+							unpricedTokens: spend.unpricedTokens,
+						}
+					: {}),
+				sessionStartedAt: statusLineStartedAt.current,
+				...(usage?.context
+					? {
+							context: {
+								tokens: usage.context.tokens,
+								windowTokens: usage.context.windowTokens,
+							},
+						}
+					: {}),
+			}
+		},
 		triggers: [
+			scopeRef.current?.sessionId,
 			usage?.totalTokens,
 			usage?.context?.tokens,
 			permissionMode,
@@ -8936,13 +8996,23 @@ function AppBody({
 		// From the session, not re-resolved: resolving builds a provider, and a
 		// second one would describe a different sandbox than the turn is using.
 		sandbox: session?.sandbox ?? null,
-		mcp: () =>
-			session
-				? (session.mcpStatus?.() ?? {
-						connected: session.mcpConnected,
-						failed: session.mcpFailed,
-					})
-				: null,
+		mcp: () => {
+			if (!session) return null
+			const current = session.mcpStatus?.() ?? {
+				connected: session.mcpConnected,
+				failed: session.mcpFailed,
+			}
+			if (ctx.strictMcpConfig || ctx.palId) return current
+			try {
+				const waiting = pendingProjectMcpServers({ cwd: ctx.cwd }).pending.filter(
+					(name) => !Object.hasOwn(ctx.mcpServers ?? {}, name),
+				)
+				return { ...current, waiting }
+			} catch {
+				// The configuration loader reports unreadable project files.
+				return current
+			}
+		},
 		providerSummary: session?.providerSummary ?? null,
 		modelSummary: session?.modelSummary ?? null,
 		reasoningEffort: {
@@ -8952,7 +9022,6 @@ function AppBody({
 		// The same state the status bar reads, unformatted. `/cost` prints exact
 		// figures where the bar abbreviates to fit.
 		usage,
-		sessionSpend,
 		permissions: {
 			currentMode: () => ({
 				mode: permissionModeRef.current,
@@ -9468,7 +9537,7 @@ function AppBody({
 					clock: systemClock(),
 				})
 				setMessages((rows) => rows.filter((row) => row.id !== progressId))
-				pushMessage('system', renderSpend(report))
+				pushMessage('system', renderSpend(report, terminal.columns))
 			} catch (err) {
 				setMessages((rows) => rows.filter((row) => row.id !== progressId))
 				pushSystem('error', explainFailure(err, 'Could not read the spend.'))
@@ -9476,7 +9545,7 @@ function AppBody({
 				spendRunningRef.current = false
 			}
 		},
-		[pushMessage, pushSystem],
+		[pushMessage, pushSystem, terminal.columns],
 	)
 
 	/** `/keybindings`: make the file if it is missing, open it, and read it again when the editor closes. */
@@ -9970,7 +10039,7 @@ function AppBody({
 			wakeGoalDriver()
 			cancelPendingModelSwitch()
 			conversationGenRef.current += 1
-			setSessionSpend(null)
+			setUsage(null)
 			// A pause belongs to the conversation it paused; another one does not inherit it.
 			setHandoffPark(null)
 			pausedTurnMayBeWaitingRef.current = false
@@ -10229,7 +10298,7 @@ function AppBody({
 				cancelPendingModelSwitch()
 				switched = true
 				conversationGenRef.current += 1
-				setSessionSpend(null)
+				setUsage(null)
 				// A pause belongs to the conversation it paused; another one does not inherit it.
 				setHandoffPark(null)
 				pausedTurnMayBeWaitingRef.current = false
@@ -10451,8 +10520,7 @@ function AppBody({
 		// A different conversation: nothing about the old one's countdown applies.
 		awayRecapRef.current?.reset()
 		manualRecapRef.current?.abort()
-		for (const asking of sideQuestionRefs.current) asking.abort()
-		sideQuestionRefs.current.clear()
+		closeSideChat()
 		setConversationNames({})
 		const sessions = sessionsRef.current
 		if (!sessionId || !sessions || !conversationMaterializedRef.current) return
@@ -11062,7 +11130,7 @@ function AppBody({
 		const store = session?.checkpoints
 		void (async () => {
 			if (store) await store.open().catch(() => undefined)
-			const rows = buildRewindRows(candidates, store ? store.list() : undefined, history)
+			const rows = buildRewindRows(candidates, store?.list({ includeSkipped: true }), history)
 			const generation = rewindGenRef.current + 1
 			rewindGenRef.current = generation
 			setEditList(candidates)
@@ -11183,7 +11251,7 @@ function AppBody({
 
 				cancelPendingModelSwitch()
 				conversationGenRef.current += 1
-				setSessionSpend(null)
+				setUsage(null)
 				// A pause belongs to the conversation it paused; another one does not inherit it.
 				setHandoffPark(null)
 				autoResumeAttemptRef.current = 0
@@ -11579,6 +11647,36 @@ function AppBody({
 			}),
 		[closeLiveReply, announceApproval, setQuestionDialog, setJobSurface, resolveQuestion],
 	)
+	useEffect(() => {
+		const start = session?.startApprovedProjectServer
+		if (!start || phase !== 'ready' || !stdout.isTTY || ctx.strictMcpConfig || ctx.palId) return
+		return watchProjectMcpApprovals({
+			cwd: ctx.cwd,
+			profile: ctx.configDebug?.selectedProfile?.name,
+			ask: askQuestion,
+			isShadowed: (name) => Object.hasOwn(ctx.mcpServers ?? {}, name),
+			canAsk: () =>
+				stateRef.current === 'idle' &&
+				abortRef.current === null &&
+				!questionRef.current &&
+				!permissionResolveRef.current,
+			start,
+			onError: (error) =>
+				pushSystem('error', explainFailure(error, 'Could not review tool servers.')),
+		})
+	}, [
+		askQuestion,
+		ctx.cwd,
+		ctx.configDebug?.selectedProfile?.name,
+		ctx.mcpServers,
+		ctx.palId,
+		ctx.strictMcpConfig,
+		phase,
+		pushSystem,
+		session,
+		stdout.isTTY,
+	])
+
 	/**
 	 * `exit_plan_mode`, on screen. The box shows the plan from the file; the
 	 * answer is applied here, before the tool's promise resolves, so the next
@@ -13715,10 +13813,6 @@ function AppBody({
 						setQueuePause({ outcome: abnormalTerminal.outcome })
 					}
 					modelHistoryRef.current = nextModelHistory
-					if (st.lastUsage) {
-						const spent = st.lastUsage
-						setSessionSpend((total) => addSessionSpend(total, spent))
-					}
 					if (st.completed && st.text.trim().length > 0) {
 						lastCompletedOutputRef.current = {
 							text: st.text,
@@ -15101,6 +15195,36 @@ function AppBody({
 		},
 		[onOpenWorkspaces, ctx.tui?.workspacesScreen],
 	)
+	const openSideChat = useCallback(
+		(question: string) => {
+			const sideModel = idleStateRef.current.session?.sideModel
+			const sessionId = scopeRef.current?.sessionId
+			if (!sideModel || !sessionId) {
+				pushSystem('warning', "Couldn't open a side chat: no model is connected yet.")
+				return
+			}
+			closeSideChat()
+			const turns = recapTurns(messagesLiveRef.current)
+			const turn = recapTurnRef.current
+			const earlier = sideChatSpendRef.current
+			const turnId =
+				turn?.sessionId === sessionId
+					? turn.turnId
+					: earlier?.sessionId === sessionId
+						? earlier.turnId
+						: generateTurnId()
+			sideChatSpendRef.current = { sessionId, turnId }
+			const chat = new SideChat(
+				(question, history, signal) =>
+					askSideQuestion({ sideModel, sessionId, turnId, question, turns, history, signal }),
+				setSideChat,
+			)
+			sideChatRef.current = chat
+			setSideChat({ messages: [], pending: false, failed: false })
+			void chat.send(question)
+		},
+		[closeSideChat, pushSystem],
+	)
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the list predates linting of .tsx files; changing it changes when this runs, so it is left as written.
 	const handleSubmit = useCallback(
 		(
@@ -15230,6 +15354,18 @@ function AppBody({
 					return
 				}
 				setViewNotice(undefined)
+			}
+			// A temporary question must bypass the persistent prompt history.
+			if (meta.source !== 'model-loop' && meta.source !== 'launch-message') {
+				const parsed = parseSlash(value)
+				if (parsed?.name === 'btw' && hostCommands.some((command) => command.name === 'btw')) {
+					if (attachments?.length) {
+						pushSystem('warning', 'The side chat takes text only.')
+						return
+					}
+					openSideChat(parsed.args.join(' '))
+					return
+				}
 			}
 			// A turn a tool paused for a person goes on with what they typed: it
 			// is their answer. A slash command that does not take the turn keeps
@@ -15472,6 +15608,23 @@ function AppBody({
 				queueMicrotask(() => {
 					slashWhileReplyRef.current = false
 				})
+			}
+			if (operatorText && /^\/cost(?:\s+(?:details|all))?\s*$/i.test(dispatch.trim())) {
+				const generation = conversationGenRef.current
+				const id = scopeRef.current?.sessionId
+				const settled = (id ? readSavedSpend(id) : Promise.resolve(null)).then((sessionSpend) => {
+					if (generation !== conversationGenRef.current) return
+					const result = runSlash(dispatch, { ...slashCtx, sessionSpend }, hostCommands)
+					if (result?.kind !== 'message') return
+					if (commandCaptureRef.current && result.content.startsWith('Usage:')) {
+						commandRefusalRef.current = result.content
+					}
+					pushMessage('system', dispatch.trim(), false, '›', undefined, tokenColor('accent.user'))
+					pushMessage(result.role, result.content, false, '⎿')
+				})
+				if (commandCaptureRef.current) hostCommandSettledRef.current = settled
+				tipHistory?.recordUse('cost')
+				return
 			}
 			const slash = operatorText ? runSlash(dispatch, slashCtx, hostCommands) : null
 			if (slash) {
@@ -16273,38 +16426,9 @@ function AppBody({
 						}
 						return
 					}
-					case 'side-question': {
-						const sideModel = idleStateRef.current.session?.sideModel
-						const sessionId = scopeRef.current?.sessionId
-						if (!sideModel || !sessionId) {
-							pushSystem('warning', "Couldn't answer a side question: no model is connected yet.")
-							return
-						}
-						const controller = new AbortController()
-						sideQuestionRefs.current.add(controller)
-						const generation = conversationGenRef.current
-						const turn = recapTurnRef.current
-						void askSideQuestion({
-							sideModel,
-							sessionId,
-							turnId: turn?.sessionId === sessionId ? turn.turnId : generateTurnId(),
-							question: slash.question,
-							turns: recapTurns(messagesLiveRef.current),
-							signal: controller.signal,
-						})
-							.catch(() => undefined)
-							.then((answer) => {
-								sideQuestionRefs.current.delete(controller)
-								if (conversationGenRef.current !== generation || controller.signal.aborted) return
-								pushSystem(
-									answer === undefined ? 'warning' : 'notice',
-									answer === undefined
-										? "Couldn't answer the side question. Ask it in the main conversation instead."
-										: `/btw ${slash.question}\n${answer}`,
-								)
-							})
+					case 'side-question':
+						openSideChat(slash.question)
 						return
-					}
 					case 'permission-mode-picker': {
 						if (!session?.hasProvider) {
 							pushMessage('system', 'Choose a model before changing permissions.')
@@ -17727,6 +17851,7 @@ function AppBody({
 			setChoicePicker,
 			setCopyPicker,
 			setReasoningEffort,
+			readSavedSpend,
 			// biome-ignore lint/correctness/useExhaustiveDependencies: the list predates linting of .tsx files; changing it changes when this runs, so it is left as written.
 			slashCtx,
 			stableExportSource,
@@ -17835,7 +17960,6 @@ function AppBody({
 		readonly turnId: TurnId
 	} | null>(null)
 	const manualRecapRef = useRef<AbortController | null>(null)
-	const sideQuestionRefs = useRef<Set<AbortController>>(new Set())
 	const pushRecap = useCallback(
 		(text: string) => {
 			const id = nextId()
@@ -19067,10 +19191,29 @@ function AppBody({
 		applyPermissionAnswer(answer, plainNo(endsTurnOnNo(permission)))
 	}
 
+	const sideChatActive =
+		sideChat !== null &&
+		phase === 'ready' &&
+		!transcriptScreen &&
+		!fullscreenSearching &&
+		!scrollOpen &&
+		jobSurface === null &&
+		permission === null &&
+		saveSkillPrompt === null &&
+		planPrompt === null &&
+		questionDialog === null &&
+		scheduleReviewPrompt === null &&
+		textPrompt === null &&
+		choicePicker === null &&
+		copyPicker === null &&
+		externalEditorRequest === null &&
+		(agentSurface === null || viewingAgentRef.current !== null)
+
 	useInput(
 		(input, key) => {
 			lastKeyAtRef.current = Date.now()
 			terminalFocus.noteInput()
+			if (sideChatActive) return
 			if (transcriptScreen || (scrollOpen && permission === null)) return
 			// The fullscreen search line owns typed keys; only Esc (closes it) and
 			// Ctrl+C (interrupt) stay the App's.
@@ -21398,6 +21541,16 @@ function AppBody({
 								</Box>
 							) : null}
 							<Box ref={composerBoxRef} flexDirection="column" flexShrink={0}>
+								{sideChat && (
+									<SideChatPanel
+										state={sideChat}
+										columns={Math.max(1, terminal.columns - SCREEN_MARGIN)}
+										rows={Math.max(2, Math.floor(terminal.rows / 3))}
+										active={sideChatActive}
+										onSend={(text) => void sideChatRef.current?.send(text)}
+										onClose={closeSideChat}
+									/>
+								)}
 								<ComposerFrame
 									above={
 										<UpdateNoticeRow
@@ -21432,6 +21585,7 @@ function AppBody({
 										!childSurfaceOpen
 									}
 									hidden={
+										sideChatActive ||
 										permission !== null ||
 										saveSkillPrompt !== null ||
 										planPrompt !== null ||
@@ -21485,6 +21639,7 @@ function AppBody({
 											childSurfaceOpen
 										}
 										hidden={
+											sideChatActive ||
 											permission !== null ||
 											saveSkillPrompt !== null ||
 											planPrompt !== null ||

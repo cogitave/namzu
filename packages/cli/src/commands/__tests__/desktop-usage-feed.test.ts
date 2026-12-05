@@ -1,5 +1,10 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { SessionEvent } from '@namzu/sdk'
 import { describe, expect, it } from 'vitest'
+import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { type FixtureTurn, writeSession } from '../../integrations/spend/__fixtures__/logs.js'
 import { USAGE_NOTIFICATION, createUsageFeed } from '../desktop-usage-feed.js'
 
 function harness() {
@@ -204,4 +209,39 @@ describe('the desktop usage feed', () => {
 		h.advance(1000)
 		expect(h.sent.map((body) => body.contextTokens)).toEqual([1, 2])
 	})
+})
+
+it('publishes the saved conversation cost including a delegated call', async () => {
+	const home = mkdtempSync(join(tmpdir(), 'namzu-desktop-cost-'))
+	let publish!: (value: Record<string, unknown>) => void
+	const saved = new Promise<Record<string, unknown>>((resolve) => {
+		publish = resolve
+	})
+	const feed = createUsageFeed({
+		notify: (_method, params) => {
+			if (params.cost !== undefined) publish(params)
+		},
+		now: () => 0,
+		schedule: () => () => {},
+	})
+	try {
+		const turn = (costUsd: number): FixtureTurn => ({
+			model: 'priced-model',
+			startAt: '2026-11-10T08:00:00.000Z',
+			calls: [{ at: '2026-11-10T08:01:00.000Z', prompt: 10, completion: 1, costUsd }],
+			endAt: '2026-11-10T08:02:00.000Z',
+		})
+		const root = writeSession(home, { turns: [turn(0.25)] })
+		writeSession(home, { rootId: root.id, parentKind: 'agent_spawn', turns: [turn(0.5)] })
+		feed.observe(root.id, usage(1200), root.path)
+		feed.observe(root.id, { type: 'turn_completed', sessionId: root.id } as SessionEvent, root.path)
+		expect(await saved).toMatchObject({
+			sessionId: root.id,
+			cost: 0.75,
+			contextTokens: 1200,
+		})
+	} finally {
+		feed.close()
+		await removeTempDir(home)
+	}
 })

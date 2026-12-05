@@ -987,6 +987,7 @@ type CoreSessionEvent =
 	  }
 	| {
 			type: 'token_usage_updated'
+			billingRoute?: TokenUsage['billingRoute']
 			/** Aggregate tree spend, distinct from this turn's own usage. */
 			budget?: SessionTokenBudgetSummary
 			sessionId: SessionId

@@ -43,6 +43,8 @@ import type {
 	PluginUpdateCheckView,
 	PluginUpdateView,
 	SkillCatalogView,
+	SkillChange,
+	SkillChangeView,
 	SkillCreateView,
 	SkillFileTextView,
 	SkillFilesView,
@@ -453,6 +455,12 @@ export interface EngineTimingReport {
 		totalMs: number
 		reused?: boolean
 	}
+}
+export interface SideChatRequest {
+	requestId: string
+	question: string
+	turns: readonly Pick<ChatMessage, 'role' | 'text'>[]
+	history: readonly Pick<ChatMessage, 'role' | 'text'>[]
 }
 export interface ChatMessage {
 	/** First host observation or durable journal time; absent when timing is unknown. */
@@ -1272,6 +1280,7 @@ export interface DesktopApi {
 		},
 		projectId?: string,
 	): Promise<SkillCreateView | null>
+	changeSkill?(change: SkillChange, projectId?: string): Promise<SkillChangeView | null>
 	/** Moves a skill the person added into the backups folder. */
 	removeSkill?(name: string, tier: SkillScope, projectId?: string): Promise<SkillRemoveView | null>
 	/** The file dialog for a plugin archive (.zip, .plugin); what was chosen, registered for staging. Empty when cancelled. */
@@ -1511,6 +1520,8 @@ export interface DesktopApi {
 	/** Desktop-local pin; pinned conversations lead their project list and Recents. */
 	setConversationPinned?(sessionId: string, pinned: boolean): Promise<ConversationView>
 	/** Copies a Namzu conversation's history into a new conversation in the same project. */
+	askSideChat?(sessionId: string, request: SideChatRequest): Promise<string | null>
+	cancelSideChat?(sessionId: string, requestId: string): Promise<void>
 	forkConversation?(sessionId: string): Promise<ConversationView>
 	/** The conversation as Markdown, bounded to 4 MiB UTF-8. */
 	conversationMarkdown?(sessionId: string): Promise<{ markdown: string; truncated: boolean }>

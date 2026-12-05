@@ -189,24 +189,9 @@ export function modelStep(
 	if (listing.kind === 'unsupported') {
 		return fallback('This provider does not publish a model list. Showing namzu’s pick for it.')
 	}
-	if (listing.kind === 'timeout') {
-		// Deliberately not "no models". The provider may have hundreds; it just
-		// did not answer inside 3s, and that is a retryable condition.
-		const who = productName(options.providerId) ?? 'The provider'
-		return fallback(
-			`${who} did not answer in time. Showing namzu’s pick for it — try again to list.`,
-		)
-	}
-	if (listing.kind === 'failed') {
-		const localAt = localEndpoint(options.providerId, options.baseUrl)
-		const sentence = plainListingFailure(listing.cause ?? 'unknown', {
-			name: productName(options.providerId) ?? 'The provider',
-			keyEntryReachable: options.keyEntryReachable === true,
-			credentialGone: listing.failure === 'credential-unavailable',
-			...(localAt !== undefined ? { localAt } : {}),
-		})
-		const raw = (options.debug ?? debugRequested()) ? ` Details: ${rawDetail(listing.reason)}` : ''
-		return fallback(`${sentence}${raw} Showing namzu’s pick for it.`)
+	if (listing.kind === 'timeout' || listing.kind === 'failed') {
+		const problem = listingProblem(listing, options)
+		return fallback(`${problem} Showing namzu’s pick for it.`)
 	}
 	if (listing.models.length === 0) {
 		return fallback('The provider returned no models. Showing namzu’s pick for it.')
@@ -256,6 +241,35 @@ export function modelStep(
 	const idx = choices.findIndex((c) => c.id === wanted)
 
 	return { choices, notice: null, initialIndex: idx >= 0 ? idx : 0 }
+}
+
+/** The key that asks the provider for its list again. */
+export const RETRY_HINT = 'Press Ctrl+R to try again.'
+
+/**
+ * One plain sentence for a list that did not arrive: the provider did not answer in time, or why
+ * it failed. Deliberately not "no models": the provider may have hundreds.
+ */
+export function listingProblem(
+	listing: Extract<ModelListing, { kind: 'timeout' | 'failed' }>,
+	options: {
+		readonly providerId?: string
+		readonly baseUrl?: string
+		readonly keyEntryReachable?: boolean
+		readonly debug?: boolean
+	},
+): string {
+	const who = productName(options.providerId) ?? 'The provider'
+	if (listing.kind === 'timeout') return `${who} did not answer in time.`
+	const localAt = localEndpoint(options.providerId, options.baseUrl)
+	const sentence = plainListingFailure(listing.cause ?? 'unknown', {
+		name: who,
+		keyEntryReachable: options.keyEntryReachable === true,
+		credentialGone: listing.failure === 'credential-unavailable',
+		...(localAt !== undefined ? { localAt } : {}),
+	})
+	const raw = (options.debug ?? debugRequested()) ? ` Details: ${rawDetail(listing.reason)}` : ''
+	return `${sentence}${raw}`
 }
 
 /** Whether a list holds both Zen groups, which is when a picker draws their headings. */

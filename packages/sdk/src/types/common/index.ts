@@ -12,6 +12,11 @@ export interface TokenUsage {
 	cachedTokens: number
 	cacheWriteTokens: number
 
+	/** Cache reads and writes already included in the prompt count, when explicitly measured. */
+	cacheTokensInPrompt?: number
+	/** Billing route selected for this model request. */
+	billingRoute?: 'subscription' | 'api'
+
 	/**
 	 * The whole prompt this call processed, cache reads and cache writes
 	 * included: the size of the context the model was given.
@@ -155,6 +160,12 @@ export function accumulateTokenUsage(current: TokenUsage, addition: TokenUsage):
 		totalTokens: current.totalTokens + addition.totalTokens,
 		cachedTokens: current.cachedTokens + addition.cachedTokens,
 		cacheWriteTokens: current.cacheWriteTokens + addition.cacheWriteTokens,
+		...(current.cacheTokensInPrompt !== undefined || addition.cacheTokensInPrompt !== undefined
+			? {
+					cacheTokensInPrompt:
+						(current.cacheTokensInPrompt ?? 0) + (addition.cacheTokensInPrompt ?? 0),
+				}
+			: {}),
 		// Summed only when at least one side reported it. Coercing absent to
 		// zero would turn 'this driver does not tell us' into 'it spent none',
 		// and a turn mixing a reporting driver with a silent one would read as
@@ -202,6 +213,17 @@ export function mergeTokenUsage(current: TokenUsage, next: TokenUsage): TokenUsa
 		totalTokens: Math.max(current.totalTokens, next.totalTokens, promptTokens + completionTokens),
 		cachedTokens: Math.max(current.cachedTokens, next.cachedTokens),
 		cacheWriteTokens: Math.max(current.cacheWriteTokens, next.cacheWriteTokens),
+		...((next.billingRoute ?? current.billingRoute)
+			? { billingRoute: next.billingRoute ?? current.billingRoute }
+			: {}),
+		...(current.cacheTokensInPrompt !== undefined || next.cacheTokensInPrompt !== undefined
+			? {
+					cacheTokensInPrompt: Math.max(
+						current.cacheTokensInPrompt ?? 0,
+						next.cacheTokensInPrompt ?? 0,
+					),
+				}
+			: {}),
 		...(current.fullPromptTokens !== undefined || next.fullPromptTokens !== undefined
 			? { fullPromptTokens: Math.max(current.fullPromptTokens ?? 0, next.fullPromptTokens ?? 0) }
 			: {}),
@@ -241,6 +263,8 @@ export function mergeTokenUsage(current: TokenUsage, next: TokenUsage): TokenUsa
 }
 
 export interface CostInfo {
+	/** Tokens covered by a subscription plan. */
+	includedTokens?: number
 	/**
 	 * The input rate this total was accumulated at — present only when ONE rate
 	 * card describes the whole total.

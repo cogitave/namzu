@@ -35,6 +35,7 @@ import {
 	type GoalGateHost,
 	type GoalGateResult,
 	type GoalGateRunInput,
+	SESSION_CHILD_ENV,
 	type Sandbox,
 	type SandboxProvider,
 	goalGateCommandText,
@@ -158,6 +159,8 @@ export function gateEnvironment(
 		env[key] = value
 	}
 	env.NAMZU_GOAL_GATE = '1'
+	// A gate runs on a session's behalf, so a person-only command it starts says so (the kernel's marker).
+	env[SESSION_CHILD_ENV] = '1'
 	return isGitProgram(argv[0] ?? '') ? withSafeGitConfig(env) : env
 }
 

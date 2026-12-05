@@ -46,6 +46,10 @@ function input(g: GoalGates) {
 	return { goal: {} as never, gates: g, round: 1, sessionId: 's', turnId: 't' }
 }
 
+it('tells a person-only command a gate starts that a session started it', () => {
+	expect(gateEnvironment(['namzu', 'send'], {}).NAMZU_STARTED_BY_SESSION).toBe('1')
+})
+
 describe('where a gate runs', () => {
 	it('accepts the project folder and a folder inside it', () => {
 		const root = projectDir()

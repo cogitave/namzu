@@ -193,7 +193,7 @@ export interface NamzuStateReport {
 interface Entry {
 	readonly absolute: string
 	readonly relative: string
-	readonly kind: 'directory' | 'file' | 'symlink' | 'other'
+	readonly kind: 'directory' | 'file' | 'symlink' | 'socket' | 'other'
 	readonly size: number
 	readonly device: number
 	readonly inode: number
@@ -409,7 +409,18 @@ function entryKind(stat: Stats): Entry['kind'] {
 			? 'file'
 			: stat.isSymbolicLink()
 				? 'symlink'
-				: 'other'
+				: stat.isSocket()
+					? 'socket'
+					: 'other'
+}
+
+/**
+ * Namzu's own runtime sockets (`run/netctl.sock`, `run/<session-id>.sock`) sit
+ * directly under `run/`; a socket anywhere else is still not expected.
+ */
+function isRuntimeSocket(relative: string): boolean {
+	const parts = relative.split('/')
+	return parts.length === 2 && parts[0] === 'run' && parts[1]?.endsWith('.sock') === true
 }
 
 function rootEntry(root: string, stat: Stats): Entry {
@@ -475,7 +486,10 @@ async function walk(
 					path: entry.relative,
 					detail: 'Symbolic link was counted as an entry but its target was not read.',
 				})
-			} else if (entry.kind === 'other') {
+			} else if (
+				entry.kind === 'other' ||
+				(entry.kind === 'socket' && !isRuntimeSocket(entry.relative))
+			) {
 				pushIssue(sink, {
 					code: 'unsupported_entry',
 					path: entry.relative,

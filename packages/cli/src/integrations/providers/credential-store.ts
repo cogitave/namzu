@@ -79,6 +79,16 @@ export const CREDENTIALS_FILE_VERSION = 1 as const
 /** Thrown when a credential could not be stored *privately*. Never carries a secret. */
 export class CredentialStoreError extends Error {
 	override readonly name = 'CredentialStoreError'
+	/**
+	 * True when Windows did not answer (a helper timed out, an answer could not be read back) as
+	 * opposed to answering that another account has access. The first is worth asking again; the
+	 * second is not.
+	 */
+	readonly transient: boolean
+	constructor(message: string, options: { readonly transient?: boolean } = {}) {
+		super(message)
+		this.transient = options.transient === true
+	}
 }
 
 export type ConditionalCredentialWrite =
@@ -956,6 +966,7 @@ function restrictToOwnerWindows(path: string, once: boolean): void {
 	if (!sid) {
 		throw new CredentialStoreError(
 			`could not determine the current account’s security identifier, so the protection of ${path} cannot be established.`,
+			{ transient: true },
 		)
 	}
 	const stat = statSync(path, { bigint: true })
@@ -975,6 +986,7 @@ function restrictToOwnerWindows(path: string, once: boolean): void {
 			} catch (err) {
 				throw new CredentialStoreError(
 					`icacls.exe could not secure ${path} (${err instanceof Error ? err.message : String(err)}). namzu will not keep a credential in a file it cannot prove is private.`,
+					{ transient: true },
 				)
 			}
 		},
@@ -1024,6 +1036,7 @@ export function restrictToOwnerWindowsWith(path: string, once: boolean, io: Wind
 	if (saved === null) {
 		throw new CredentialStoreError(
 			`could not read back the access-control list of ${path}, so its privacy is unestablished.`,
+			{ transient: true },
 		)
 	}
 	if (!directory) {
@@ -1036,6 +1049,7 @@ export function restrictToOwnerWindowsWith(path: string, once: boolean, io: Wind
 			if (saved === null) {
 				throw new CredentialStoreError(
 					`could not read back the access-control list of ${path}, so its privacy is unestablished.`,
+					{ transient: true },
 				)
 			}
 		}

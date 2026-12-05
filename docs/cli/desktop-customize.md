@@ -44,7 +44,7 @@ Groups in this order, each with a count: **This project**, **Yours**, **From plu
 and the time it was last changed (**3d ago**, or **Nov 19** after a week; none for a built-in skill,
 whose file says only when Namzu was installed). **Off** rows show their name in the muted colour.
 The **⋯** menu holds **Turn off** or **Turn on** and, for a skill of your own or the project's,
-**Remove** (see below); a plugin's skill has no menu, because it follows its plugin. **Add** holds
+**Edit**, **Copy**, and **Remove** (see below). A plugin's skill follows its plugin. **Add** holds
 **Upload skill**, **Create a skill** and **Create with Namzu**, which starts the same conversation
 as Settings' *Create skill*; an engine that cannot add skills hides the first two. There is no
 *Record your screen* entry. With no skill, the page says where to put one (`.namzu/skills/`,
@@ -55,8 +55,9 @@ Pressing a row opens the skill. The header has **Try in chat** (a new conversati
 setting Settings' switch writes, so Settings, the terminal's `/skills` and this page agree. A per-project
 state from the terminal's `/skills` screen (`skills.overrides`) wins over that list, so a skill
 whose state the list alone would not give (name only, user only, or off or on by an override) has
-its switch and menu locked, with a note that says where it was set; this page does not change it. **Overview** shows the uses in the last seven days, when it was last
-used, the description and the folder (with `~` for home). **Contents** shows the folder's files in a
+its switch locked, with a note that says where it was set. Edit and Copy remain available for
+custom skills. **Overview** shows the uses in the last seven days, when it was last used, the
+description and the folder (with `~` for home). **Contents** shows the folder's files in a
 tree and one file at a time, read-only: Markdown is rendered (its settings block left out), with a
 switch to the source; any other text file is plain monospace; a binary file or one over 256 KiB is
 refused or cut, and the viewer says so. Escape goes back to the list.
@@ -117,6 +118,13 @@ shape it expects, caps the counts and lengths and drops the rest.
   **Where to save**. **Create** stays off until the name and description are valid. A name that is
   taken says *You already have a skill named "x".* and offers **Replace**. On success the new skill
   opens. No model is involved. There is no attached-files list: an optional **Add file** (extra files beside `SKILL.md`) was left out on purpose, and `namzu/skills/create` takes no files; a skill with extra files is added with **Upload skill**. Whatever keeps **Create** off is written beside it (*Add a valid name and description before saving.*, *Write what the skill should do.*, the length limit, XML tags), and a disabled primary button is drawn flat and muted so it does not read as live.
+- **Edit** opens the existing `SKILL.md` in a text editor. You can update its description and
+  instructions while keeping its name. Saving keeps any supporting files in place and asks you to
+  reopen the editor if the file changed on disk while you were editing.
+- **Copy** asks for a new skill name, then copies the skill and its supporting files into the same
+  scope and opens the new skill's details. You can edit the copy independently. Existing names are
+  refused. Both actions are available for your own and trusted project skills in `.namzu/skills/`
+  with an engine that advertises `skillsChange`. Changes load in new conversations.
 - **Remove** in a row's menu (user and project skills only) asks **Remove skill?** with *"x" will
   be removed from this computer. A copy is kept in Namzu's backups, so you can put it back.* and
   moves the folder to the backups.

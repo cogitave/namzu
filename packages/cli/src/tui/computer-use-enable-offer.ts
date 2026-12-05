@@ -200,7 +200,9 @@ export function createComputerUseEnableTool(deps: ComputerUseEnableToolDeps): To
 						`Computer use is held off by ${outcome.by}; nothing was changed. Tell the person.`,
 					)
 				case 'failed':
-					return fail(`${outcome.message} Computer use was not turned on.`)
+					return fail(
+						`${outcome.message} Computer use was not turned on. Tell the person this reason and what to do about it.`,
+					)
 			}
 		},
 	})

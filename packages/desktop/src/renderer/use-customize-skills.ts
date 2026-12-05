@@ -18,6 +18,7 @@ export interface CustomizeSkills {
 	basic: boolean
 	/** The engine can add, make and remove skills. */
 	canManage: boolean
+	canChange: boolean
 	error?: string
 	reload: () => void
 }
@@ -37,10 +38,12 @@ export function useCustomizeSkills(
 		rows?: SkillRowModel[]
 		basic: boolean
 		canManage: boolean
+		canChange: boolean
 		error?: string
 	}>({
 		basic: false,
 		canManage: false,
+		canChange: false,
 	})
 	const latest = useRef(0)
 	const disabledRef = useRef(disabled)
@@ -57,12 +60,14 @@ export function useCustomizeSkills(
 					rows: catalog.skills as SkillRowModel[],
 					basic: false,
 					canManage: catalog.canManage === true,
+					canChange: catalog.canChange === true,
 				}
 			const installed = api.installedSkills ? await api.installedSkills(projectId) : null
 			return {
 				rows: installed ? basicSkillRows(installed.skills, disabledRef.current) : [],
 				basic: true,
 				canManage: false,
+				canChange: false,
 			}
 		}
 		read().then(

@@ -243,6 +243,7 @@ export function composeSessionSystemPrompt(input: SessionPromptInput): string | 
 		attributionNote(input.attribution),
 		input.browserDesktopRouting,
 		input.browserWebTask,
+		'To add a packaged MCP tool server, use `namzu mcp add <name> -- npx -y <package> <args>`. Prefer `-s local` for the person’s own server in this folder. Use `-s project` only when they want to share it. The person answers project server approvals.',
 		// Advice on delegating, for a turn that has the Agent tool: a run whose
 		// job withholds it would only be told how to use a tool it was not sent.
 		!input.delegationAvailable ? undefined : NAMZU_DELEGATION_DOCTRINE,

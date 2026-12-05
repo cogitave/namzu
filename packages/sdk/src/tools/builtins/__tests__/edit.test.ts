@@ -1,12 +1,23 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import {
+	chmodSync,
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	statSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { removeTempDirs } from '../../../__fixtures__/temp-dir.js'
+import { LocalSandboxProvider } from '../../../sandbox/provider/local.js'
 import { fixtureId } from '../../../test-support/ids.js'
 import { testToolset } from '../../../test-support/toolset.js'
 import { ToolManager } from '../../../toolsets/manager.js'
 import type { Sandbox } from '../../../types/sandbox/index.js'
 import type { ToolContext } from '../../../types/tool/index.js'
+import { NOOP_LOGGER } from '../../../utils/log/create-logger.js'
 import { atomicWriteFile } from '../atomic-write-file.js'
 import { EditTool } from '../edit.js'
 
@@ -285,6 +296,43 @@ describe('EditTool', () => {
 		)
 		expect(result.error).not.toContain('Accepted shapes')
 	})
+
+	it.skipIf(process.platform === 'win32').each(['host', 'local sandbox'])(
+		'respects file permissions on the %s',
+		async (location) => {
+			const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-permissions-'))
+			const sandbox =
+				location === 'local sandbox'
+					? await new LocalSandboxProvider(NOOP_LOGGER).create({ workingDirectory: dir })
+					: undefined
+			try {
+				const file = join(dir, 'readonly.txt')
+				writeFileSync(file, 'read only')
+				chmodSync(file, 0o444)
+				const registry = new ToolManager({ toolsets: [testToolset(EditTool)], messages: () => [] })
+				const edit = () =>
+					registry.execute(
+						'edit',
+						{ path: 'readonly.txt', old_string: 'read only', new_string: 'read only\nnew line' },
+						{ ...makeContext(dir), sandbox },
+					)
+
+				const denied = await edit()
+				expect(denied.success).toBe(false)
+				expect(denied.error).toMatch(/EACCES|permission denied/i)
+				expect(readFileSync(file, 'utf-8')).toBe('read only')
+				expect(statSync(file).mode & 0o7777).toBe(0o444)
+
+				chmodSync(file, 0o775)
+				expect((await edit()).success).toBe(true)
+				expect(readFileSync(file, 'utf-8')).toBe('read only\nnew line')
+				expect(statSync(file).mode & 0o7777).toBe(0o775)
+			} finally {
+				await sandbox?.destroy()
+				await removeTempDirs([dir])
+			}
+		},
+	)
 
 	it('serializes independent EditTool read-modify-write cycles for one sandbox path', async () => {
 		let body = Buffer.from('alpha')

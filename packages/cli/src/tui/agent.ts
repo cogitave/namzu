@@ -374,6 +374,7 @@ import {
 	type ConnectedMcpServer,
 	type FailedMcpServer,
 	type McpResourceListing,
+	type McpServerSpec,
 	type McpServersConfig,
 	connectMcpServers,
 	startMcpServers,
@@ -461,6 +462,12 @@ import {
 	retirementNotice,
 } from '../integrations/providers/key-migration.js'
 import {
+	type CachedModelListing,
+	type ModelListingCache,
+	defaultModelListingCache,
+	modelListingCacheKey,
+} from '../integrations/providers/model-listing-cache.js'
+import {
 	PickerProviderTimeoutError,
 	runPickerProviderOperation,
 } from '../integrations/providers/picker-operation.js'
@@ -489,7 +496,7 @@ import { createTaskContextStep } from '../integrations/sessions/task-context.js'
 import { closeTurnWithoutCheckpoint } from '../integrations/sessions/uncheckpointed-turn.js'
 import { parseSmallModel } from '../integrations/small-model/route.js'
 import { type SideModel, createSideModel } from '../integrations/small-model/side-model.js'
-import { buildSessionCostTool, fileLogBytes } from '../integrations/spend/session-cost.js'
+import { buildSessionCostTool } from '../integrations/spend/session-cost.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import { readIdentity } from '../integrations/state/identity.js'
 import { ensurePrivateStateDirectory } from '../integrations/state/private-directory.js'
@@ -630,7 +637,6 @@ import {
 	type ProgressNudgeSettings,
 	QuietStretch,
 	createCliReminderSource,
-	hypermodeExitOwed,
 } from '../reminders/index.js'
 import { goalJudgeWiring } from '../rounds/goal-judge.js'
 import { createSessionSkillCatalog } from '../skills/catalog.js'
@@ -656,21 +662,28 @@ import { admitToolView, createCliToolPresenter, hasOwnedView } from './tool-pres
 /**
  * The kernel's own tools (the task tools, the hand-back tool, the tool search)
  * at the given availability, each `disabled` when `--tools` leaves it out. The
- * tool search stays unless the list is empty, because a listed tool may be one
- * that is only found through it.
+ * tool search stays when a listed tool needs discovery.
  */
 function runtimeToolOverridesFor(
 	only: readonly string[] | undefined,
 	availability: 'active' | 'deferred',
+	toolsets: readonly Toolset[],
 ): Record<string, 'active' | 'deferred' | 'disabled'> {
 	const pick = (name: string): 'active' | 'deferred' | 'disabled' =>
 		toolOnOffer(only, name) ? availability : 'disabled'
-	return {
+	const tasks = {
 		task_create: pick('task_create'),
 		task_update: pick('task_update'),
 		task_list: pick('task_list'),
+	}
+	// The SDK counts empty live toolsets so unrestricted turns can discover tools
+	// that arrive later. With an explicit list, use the filtered turn roster.
+	const needsDiscovery =
+		only === undefined || Object.values(tasks).includes('deferred') || anyDeferred(toolsets)
+	return {
+		...tasks,
 		...(only === undefined ? {} : { hand_back_task: pick('hand_back_task') }),
-		...(only !== undefined && only.length === 0 ? { search_tools: 'disabled' as const } : {}),
+		...(needsDiscovery ? {} : { search_tools: 'disabled' as const }),
 	}
 }
 
@@ -854,10 +867,9 @@ export type AgentEvent =
 			/** The output share of `totalTokens`: what the model has written this turn. */
 			readonly outputTokens?: number
 			/**
-			 * The input share of `totalTokens`, cumulative for the turn. For a
-			 * driver that keeps cache tokens apart this is
-			 * only the uncached remainder: add the two cache figures below for
-			 * what the model was sent.
+			 * The input share of `totalTokens`, cumulative for the turn: the whole
+			 * prompt on every driver, cache reads and writes included. The two cache
+			 * figures below are parts of it, not additions.
 			 */
 			readonly inputTokens?: number
 			/** Input tokens served from the prompt cache, cumulative for the turn. */
@@ -1960,6 +1972,7 @@ export interface AgentSession {
 	 */
 	readonly mcpFailed: readonly FailedMcpServer[]
 	/** One coherent present-tense view for operator surfaces such as `/mcp`. */
+	readonly startApprovedProjectServer?: (name: string, spec: McpServerSpec) => void
 	readonly mcpStatus?: () => {
 		readonly connected: readonly ConnectedMcpServer[]
 		readonly failed: readonly FailedMcpServer[]
@@ -5048,7 +5061,7 @@ export async function createAgentSession(
 			toolset('session-cost', [
 				buildSessionCostTool((context) => {
 					const owner = owned(context.turnId)
-					if (sessions) return fileLogBytes(conversationLogPath(sessions, owner.sessionId))
+					if (sessions) return conversationLogPath(sessions, owner.sessionId)
 					const log = ephemeralLogs.get(ephemeralScopeKey(owner))
 					if (!log) throw new Error('No transient log exists for this conversation.')
 					return log.medium.stream(0)
@@ -6362,7 +6375,7 @@ export async function createAgentSession(
 	const delegationOffered =
 		(workflowHost !== undefined && options.workflow?.enabled !== false) ||
 		toolsets.some((ts) => ts.tools().some((tool) => tool.name === 'agent'))
-	const sessionToolsets: readonly Toolset[] = sessionToolsetsWith(
+	let sessionToolsets = sessionToolsetsWith(
 		eagerToolsWithDelegation(eagerToolNames, delegationOffered),
 	)
 	// The same toolsets with the agent and workflow tools loaded, for a turn that
@@ -6390,11 +6403,13 @@ export async function createAgentSession(
 	// `toolResultScreens`) — never for execution, which `query()` does with
 	// its own manager built fresh per turn from the same toolsets. `messages`
 	// is a constant empty window: nothing here reads derived availability.
-	const manager = new ToolManager({
-		toolsets: sessionToolsets,
-		...(screensConfig !== undefined ? { resultGuardrails: screensConfig } : {}),
-		messages: () => [],
-	})
+	const makeManager = () =>
+		new ToolManager({
+			toolsets: sessionToolsets,
+			...(screensConfig !== undefined ? { resultGuardrails: screensConfig } : {}),
+			messages: () => [],
+		})
+	let manager = makeManager()
 	// Read per turn: computer use can be switched on after the session starts, and the host is
 	// only there from then.
 	const browserDesktopRouting = (): string | undefined =>
@@ -7079,7 +7094,11 @@ export async function createAgentSession(
 					// A resumed turn re-registers the task tools; leaving them at
 					// the kernel's `deferred` default would hand the model a plan
 					// it started with active tools and can no longer update.
-					runtimeToolOverrides: runtimeToolOverridesFor(options.onlyTools, 'active'),
+					runtimeToolOverrides: runtimeToolOverridesFor(
+						options.onlyTools,
+						'active',
+						sessionToolsets,
+					),
 					...(subagentRuntime
 						? {
 								taskScheduler: await subagentRuntime.gatewayForTurn(entry.turnId),
@@ -7994,6 +8013,18 @@ export async function createAgentSession(
 			return mcp.failed
 		},
 		mcpStatus: () => mcp.current(),
+		startApprovedProjectServer: (name, spec) => {
+			const additions = mcp.addServer?.(name, spec)
+			if (!additions?.length) return
+			toolsets.push(...additions)
+			sessionToolsets = sessionToolsetsWith(
+				eagerToolsWithDelegation(eagerToolNames, delegationOffered),
+			)
+			busySessionToolsets = undefined
+			const previous = manager
+			manager = makeManager()
+			previous.dispose()
+		},
 		...(pluginRemote
 			? {
 					pluginRemoteStatus: () => pluginRemote.status(),
@@ -8620,13 +8651,6 @@ export async function createAgentSession(
 						}
 						claimTurn(turnId)
 						const turnTaskStore = selectTaskStore(turnScope)
-						// The standing hypermode is told to the model through the same
-						// channel, so what was said is read back from the conversation.
-						// A host without the other reminders still gets this one while the
-						// mode is on.
-						// A conversation that was told "on" is still owed the exit text
-						// when the mode is off now, whatever the host feeds otherwise.
-						const turnHypermode = opts?.hypermode === true || hypermodeExitOwed(messages)
 						// Plan mode's instructions are the plan-mode reminder, sent
 						// whenever this turn has a plan file, so the cached system prompt
 						// does not change when the mode is toggled.
@@ -8929,6 +8953,7 @@ export async function createAgentSession(
 								runtimeToolOverrides: runtimeToolOverridesFor(
 									options.onlyTools,
 									toolLoadingDeferred ? 'deferred' : 'active',
+									runToolsets,
 								),
 								onSessionEvent: (event) => {
 									// A model that refused an image: remember it, so the next turn
@@ -9533,16 +9558,47 @@ export async function describeProviderReasoning(
 
 const readCatalogueCredential = createCurrentCredentialReader()
 
+/** Seams of `describeProviderModels`: how long it waits, where the last good list is kept, the clock. */
+export interface DescribeModelsOptions {
+	/** How long the live request may take; the side-call deadline when absent. */
+	readonly deadlineMs?: number
+	/** Where a good list is kept; the application home's file when absent, `null` for nowhere. */
+	readonly cache?: ModelListingCache | null | undefined
+	/** Let a one-shot caller finish saving before it exits. */
+	readonly awaitCacheWrite?: boolean
+	readonly now?: () => number
+}
+
+/** The last good list of a provider and account, if one was kept. Never throws. */
+export async function readCachedModelListing(
+	id: ProviderId,
+	det: DetectedProvider,
+	cache: ModelListingCache | undefined = defaultModelListingCache(),
+): Promise<CachedModelListing | undefined> {
+	try {
+		const found = await cache?.read(modelListingCacheKey(id, det))
+		if (!found) return undefined
+		return {
+			at: found.at,
+			models: found.models.filter((m) => isOfferableModel(id, m.id)),
+		}
+	} catch {
+		return undefined
+	}
+}
+
 /**
  * Ask a detected provider what models it has.
  *
- * Instantiates the provider and calls its optional `listModels()`, inside a 3s
- * race so a wedged local server or a slow catalog cannot stall the UI.
+ * Instantiates the provider and calls its optional `listModels()`, inside a bounded
+ * race (3s unless `deadlineMs` says otherwise) so a wedged local server cannot stall the UI.
+ * A good answer is kept in the application home for the next slow one.
  */
 export async function describeProviderModels(
 	id: ProviderId,
 	det: DetectedProvider,
 	signal?: AbortSignal,
+	options: DescribeModelsOptions = {},
 ): Promise<ModelListing> {
 	try {
 		signal?.throwIfAborted()
@@ -9552,20 +9608,24 @@ export async function describeProviderModels(
 		// listing path must do the same or every provider returns nothing.
 		await ensureRegistered(id)
 		signal?.throwIfAborted()
-		const models = await runPickerProviderOperation(signal, async (operationSignal) => {
-			// Renewal belongs to the same bounded operation as its catalogue.
-			const current = await readCatalogueCredential(det, operationSignal)
-			const provider = constructProvider(id, current, det.entry.defaultModel) as LLMProvider & {
-				listModelsStrict?(signal?: AbortSignal): Promise<ModelInfo[]>
-			}
-			if (typeof provider.listModelsStrict === 'function')
-				return provider.listModelsStrict(operationSignal)
-			if (typeof provider.listModels === 'function') return provider.listModels(operationSignal)
-			return undefined
-		})
+		const models = await runPickerProviderOperation(
+			signal,
+			async (operationSignal) => {
+				// Renewal belongs to the same bounded operation as its catalogue.
+				const current = await readCatalogueCredential(det, operationSignal)
+				const provider = constructProvider(id, current, det.entry.defaultModel) as LLMProvider & {
+					listModelsStrict?(signal?: AbortSignal): Promise<ModelInfo[]>
+				}
+				if (typeof provider.listModelsStrict === 'function')
+					return provider.listModelsStrict(operationSignal)
+				if (typeof provider.listModels === 'function') return provider.listModels(operationSignal)
+				return undefined
+			},
+			options.deadlineMs,
+		)
 		if (models === undefined) return { kind: 'unsupported' }
 
-		return {
+		const listing: ModelListing = {
 			kind: 'ok',
 			// A Zen id served with no known wire is listed by the driver for hosts
 			// that can name a protocol. This one cannot, so it is not offered.
@@ -9599,6 +9659,15 @@ export async function describeProviderModels(
 					),
 			),
 		}
+		// The picker can show the live list while it is being saved.
+		if (listing.models.length > 0) {
+			const cache = options.cache === undefined ? defaultModelListingCache() : options.cache
+			const saved = cache
+				?.write(modelListingCacheKey(id, det), listing.models, (options.now ?? Date.now)())
+				.catch(() => undefined)
+			if (options.awaitCacheWrite) await saved
+		}
+		return listing
 	} catch (err) {
 		if (signal?.aborted) throw signal.reason
 		if (err instanceof PickerProviderTimeoutError) return { kind: 'timeout' }

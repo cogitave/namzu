@@ -11,8 +11,9 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
+import { lstatSync, readFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute } from 'node:path'
+import { atomicWriteFile } from '@namzu/sdk'
 
 import { readSkillHooks } from '../config/skill-hooks-reader.js'
 import { namzuHomePath } from '../integrations/state/home.js'
@@ -26,14 +27,16 @@ import {
 	skillsFolderFor,
 } from '../skills/add.js'
 import { createSkill } from '../skills/create.js'
-import { digestFiles } from '../skills/install.js'
+import { assertNoLinkBelow, digestFiles } from '../skills/install.js'
 import { removeSkill } from '../skills/remove.js'
 import { type SkillSaveScope, planSkillTargets } from '../skills/save.js'
-import { parseSkillMarkdown } from '../skills/store.js'
+import { discoverSkillRoster, parseSkillMarkdown } from '../skills/store.js'
 import {
 	SKILL_BODY_MAX_BYTES,
 	SKILL_DESCRIPTION_MAX_CHARS,
 	SKILL_NAME_MAX_CHARS,
+	validateSkillDescription,
+	validateSkillName,
 } from '../skills/validate.js'
 
 export const SKILL_STAGE_TTL_MS = 10 * 60 * 1000
@@ -45,6 +48,8 @@ export const SKILL_STAGES_BYTES_MAX = 128 * 1024 * 1024
 export const SKILL_PATH_MAX_CHARS = 4096
 const FINDINGS_MAX = 20
 const LINE_MAX = 300
+const SKILL_MARKDOWN_MAX = 128 * 1024
+const revisionOf = (markdown: string): string => createHash('sha256').update(markdown).digest('hex')
 
 export const STAGE_CHANGED_MESSAGE = 'What it does changed. Read it again.'
 export const STAGE_GONE_MESSAGE = 'This was shown a while ago. Choose the file again.'
@@ -171,6 +176,7 @@ function hookNotes(prepared: PreparedSkill): string[] {
 export function createDesktopSkillActions(deps: SkillActionDeps) {
 	const now = deps.now ?? (() => Date.now())
 	const stages = new Map<string, Stage>()
+	const editing = new Set<string>()
 
 	const guard = (scope?: SkillSaveScope): void => {
 		if (deps.pal()) throw new Error(SKILL_PAL_MESSAGE)
@@ -448,6 +454,79 @@ export function createDesktopSkillActions(deps: SkillActionDeps) {
 					note: LOADS_NEXT_NOTE,
 				}
 			return { outcome: 'failed' as const, error: line(outcome.message) }
+		},
+		'namzu/skills/change': async (params: Record<string, unknown>) => {
+			guard()
+			const action = params?.action
+			if (action !== 'read' && action !== 'edit' && action !== 'copy')
+				throw new Error('Invalid skill action.')
+			const keys = ['action', 'name', 'tier']
+			if (action === 'edit') keys.push('markdown', 'revision')
+			if (action === 'copy') keys.push('copyName')
+			const record = exactKeys(params, keys, keys, 'skill change')
+			const tier = scopeOf(record, 'tier')
+			guard(tier)
+			const name = field(record, 'name', 200)
+			const ctx = { cwd: effectiveCwd(), ...home }
+			const roster = discoverSkillRoster({ ...ctx, config: { builtin: true, disabled: [] } })
+			const all = [...roster.skills, ...roster.shadowed]
+			const matches = all.filter((skill) => skill.name === name && skill.tier === tier)
+			const skill = matches[0]
+			if (!skill || matches.length !== 1) throw new Error('Could not identify that custom skill.')
+			const { anchor } = skillsFolderFor(tier, ctx)
+			const read = () => {
+				assertNoLinkBelow(anchor, skill.path)
+				const stat = lstatSync(skill.path)
+				if (!stat.isFile() || stat.size > SKILL_MARKDOWN_MAX)
+					throw new Error('SKILL.md must be a plain text file of at most 128 KiB.')
+				return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+					readFileSync(skill.path),
+				)
+			}
+			const markdown = read()
+			if (action === 'read')
+				return { outcome: 'read' as const, markdown, revision: revisionOf(markdown) }
+			if (action === 'copy') {
+				const copyName = validateSkillName(field(record, 'copyName', SKILL_NAME_MAX_CHARS))
+				if (all.some((entry) => entry.name === copyName) || exists(tier, copyName))
+					throw new Error(`A skill named "${copyName}" is already there. Choose another name.`)
+				const prepared = readSkillInput(dirname(skill.path), { name: copyName })
+				const result = await installPrepared(prepared, name, {
+					...ctx,
+					scope: tier,
+					yes: true,
+					replace: false,
+					newOnly: true,
+				})
+				if (result.status !== 'added') throw new Error(result.message)
+				return { outcome: 'copied' as const, name: copyName }
+			}
+			const next = field(record, 'markdown', SKILL_MARKDOWN_MAX)
+			if (Buffer.byteLength(next, 'utf8') > SKILL_MARKDOWN_MAX)
+				throw new Error('SKILL.md must be at most 128 KiB.')
+			const revision = field(record, 'revision', 64)
+			const parsed = parseSkillMarkdown(next, 'SKILL.md')
+			if ((parsed.name ?? basename(dirname(skill.path))) !== name)
+				throw new Error('Keep the skill name when editing. Use Copy to give it a separate name.')
+			validateSkillDescription(parsed.description ?? '', { rejectMarkup: true })
+			if (!parsed.body.trim() || Buffer.byteLength(parsed.body, 'utf8') > SKILL_BODY_MAX_BYTES)
+				throw new Error('Enter instructions of at most 64 KiB.')
+			const checkRevision = (current: string) => {
+				if (revisionOf(current) !== revision)
+					throw new Error('The skill changed on disk. Reopen Edit to load the latest text.')
+			}
+			checkRevision(markdown)
+			if (editing.has(skill.path)) throw new Error('An edit is already saving. Try again.')
+			editing.add(skill.path)
+			try {
+				await atomicWriteFile(skill.path, next, {
+					refuseLinksBelow: anchor,
+					beforeCommit: async () => checkRevision(read()),
+				})
+			} finally {
+				editing.delete(skill.path)
+			}
+			return { outcome: 'edited' as const, name }
 		},
 		/** Moves a skill the person added into the backups folder; never deletes it. */
 		'namzu/skills/remove': async (params: Record<string, unknown>) => {

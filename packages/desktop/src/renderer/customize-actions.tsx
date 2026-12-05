@@ -1,6 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type {
+	SkillChange,
 	SkillPathChoiceView,
 	SkillScope,
 	SkillStageView,
@@ -655,6 +656,146 @@ export function CreateSkillDialog({
 			locked={busy}
 		>
 			<CreateSkillForm onClose={onClose} {...form} onPending={setBusy} />
+		</Overlay>
+	)
+}
+
+export function ChangeSkillDialog({
+	target,
+	changeSkill,
+	projectId,
+	returnFocus,
+	onClose,
+	onSaved,
+}: {
+	target: { name: string; tier: SkillScope; action: 'edit' | 'copy' }
+	changeSkill: NonNullable<DesktopApi['changeSkill']>
+	projectId: string | undefined
+	returnFocus: () => HTMLElement | null
+	onClose: () => void
+	onSaved: (name: string) => void
+}) {
+	const id = useId()
+	const { name, tier, action } = target
+	const copy = action === 'copy'
+	const [markdown, setMarkdown] = useState('')
+	const [revision, setRevision] = useState<string>()
+	const [copyName, setCopyName] = useState('')
+	const [error, setError] = useState<string>()
+	const [busy, setBusy] = useState(false)
+	const saving = useRef(false)
+	useEffect(() => {
+		if (copy) return
+		let current = true
+		changeSkill({ action: 'read', name, tier }, projectId).then(
+			(answer) => {
+				if (!current) return
+				if (answer?.outcome === 'read') {
+					setMarkdown(answer.markdown)
+					setRevision(answer.revision)
+				} else setError('The skill could not be opened for editing.')
+			},
+			(failure) => {
+				if (current) setError(plainErrorText(failure, 'open the skill'))
+			},
+		)
+		return () => {
+			current = false
+		}
+	}, [changeSkill, copy, name, projectId, tier])
+
+	const submit = async () => {
+		if (saving.current || (copy ? !copyName.trim() : !revision || !markdown.trim())) return
+		const change: SkillChange = copy
+			? { action: 'copy', name, tier, copyName: copyName.trim() }
+			: { action: 'edit', name, tier, markdown, revision: revision ?? '' }
+		saving.current = true
+		setBusy(true)
+		setError(undefined)
+		try {
+			const answer = await changeSkill(change, projectId)
+			if (!answer || answer.outcome === 'read') throw new Error('The skill could not be saved.')
+			notify(`${copy ? 'Copied' : 'Updated'} ${answer.name}. It loads in new conversations.`, {
+				tone: 'success',
+			})
+			onSaved(answer.name)
+		} catch (failure) {
+			setError(plainErrorText(failure, copy ? 'copy the skill' : 'save the skill'))
+		} finally {
+			saving.current = false
+			setBusy(false)
+		}
+	}
+
+	return (
+		<Overlay
+			title={copy ? 'Copy skill' : 'Edit skill'}
+			size={copy ? 'form' : 'wide'}
+			onClose={onClose}
+			returnFocus={returnFocus}
+			locked={busy}
+		>
+			<form
+				className="customize-form"
+				onSubmit={(event) => {
+					event.preventDefault()
+					void submit()
+				}}
+			>
+				<p className="dialog-body">
+					{copy
+						? `Create a separate copy of "${name}" in the same scope.`
+						: `Update the description and instructions for "${name}". Keep its name to save changes here.`}
+				</p>
+				{(copy || revision) && (
+					<div className="customize-field">
+						<label className="customize-field-label" htmlFor={id}>
+							{copy ? 'New skill name' : 'SKILL.md'}
+						</label>
+						{copy ? (
+							<input
+								id={id}
+								data-autofocus
+								className="customize-input"
+								value={copyName}
+								placeholder="my-skill-copy"
+								spellCheck={false}
+								maxLength={64}
+								disabled={busy}
+								onChange={(event) => setCopyName(event.target.value)}
+							/>
+						) : (
+							<textarea
+								id={id}
+								className="customize-input customize-mono"
+								rows={12}
+								value={markdown}
+								spellCheck={false}
+								disabled={busy}
+								onChange={(event) => setMarkdown(event.target.value)}
+							/>
+						)}
+					</div>
+				)}
+				{!copy && !revision && !error && <output>Reading SKILL.md…</output>}
+				{error && (
+					<p className="customize-error" role="alert">
+						{error}
+					</p>
+				)}
+				<div className="dialog-actions customize-dialog-actions">
+					<Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+						Cancel
+					</Button>
+					<Button
+						type="submit"
+						className="customize-primary"
+						disabled={busy || (copy ? !copyName.trim() : !revision || !markdown.trim())}
+					>
+						{copy ? (busy ? 'Copying…' : 'Copy') : busy ? 'Saving…' : 'Save'}
+					</Button>
+				</div>
+			</form>
 		</Overlay>
 	)
 }

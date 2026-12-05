@@ -42,11 +42,16 @@ import {
 import { readSwitch } from '../integrations/auto-update/policy.js'
 import { parseAutoCompactPercent } from '../integrations/compaction/auto-compact-switch.js'
 import { resolveDecisionShorthand } from '../integrations/decision/connection.js'
+import { LOCAL_MCP_KEY } from '../integrations/mcp/user-config.js'
 import { type PolicyEntry, policyEntryProblem } from '../integrations/plugins/fetch/policy.js'
 import { ALL_PROVIDER_IDS } from '../integrations/providers/registry.js'
+import { canonicalProjectPath } from '../permissions/canonical-project.js'
+import { permissionCheckProblem } from '../permissions/checks.js'
+import { compilePermissions } from '../permissions/rules.js'
 import { parsePrefix } from '../workspaces/prefix.js'
 
 import { parse as yamlParse } from 'yaml'
+import { configFilePolicy } from './file-policy.js'
 
 import { REASONING_EFFORT_LEVELS } from '../commands/effort-levels.js'
 import { splitProjectMcpServers } from '../integrations/mcp/project-approval.js'
@@ -55,6 +60,7 @@ import {
 	McpServerFileError,
 	PROJECT_MCP_FILE,
 	readMcpServerFile,
+	strictServerProblem,
 } from '../integrations/mcp/shared-file.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import { isWorkflowSizeGuideline } from '../integrations/workflows/size.js'
@@ -173,6 +179,8 @@ import {
 } from './worktree-settings.js'
 
 export interface LoadConfigOptions {
+	readonly strictConfig?: boolean
+	readonly ignoreUserConfig?: boolean
 	/** Override the user's home dir (testing). */
 	readonly home?: string
 	/** Override the project root (testing or non-cwd execution). */
@@ -210,7 +218,11 @@ export interface LaunchSettingsLayer {
  * Namzu can read a newer file, but a layer typed on the command line is
  * checked now, so a misspelling is not a silent no-op.
  */
-export function launchSettingsLayer(label: string, raw: unknown): LaunchSettingsLayer {
+export function launchSettingsLayer(
+	label: string,
+	raw: unknown,
+	strict = false,
+): LaunchSettingsLayer {
 	if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
 		throw new ConfigLoadError(
 			label,
@@ -224,7 +236,10 @@ export function launchSettingsLayer(label: string, raw: unknown): LaunchSettings
 			`${label} has ${unknown.length === 1 ? 'a setting' : 'settings'} Namzu does not know: ${unknown.join(', ')}.`,
 			{ complete: true },
 		)
-	return { label, config: sanitize(raw, { kind: 'file', path: label }) }
+	return {
+		label,
+		config: sanitize(raw, { kind: 'file', path: label, ...(strict ? { strict } : {}) }),
+	}
 }
 
 /**
@@ -379,18 +394,42 @@ function resolveConfigWithProvenance(
 	// `decision: true` is the shorthand for the decision model the person connected from the
 	// terminal: it becomes that connection's block, or nothing when none is connected (the
 	// terminal then offers the connect flow). Only the user's own file can say it.
-	const userCfg = readYamlIfExists(userPath, (parsed) => {
-		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed
-		const mapping = parsed as Record<string, unknown>
-		for (const key of MANAGED_ONLY_PLUGIN_KEYS) dropKey(mapping, key.split('.'))
-		if (mapping.decision !== true) return parsed
-		const { decision: _shorthand, ...rest } = mapping
-		const resolved = resolveDecisionShorthand(true, {
-			...(opts.home ? { home: opts.home } : {}),
-			env,
-		})
-		return resolved === undefined ? rest : { ...rest, decision: resolved }
-	})
+	let localServers: McpServersConfig | undefined
+	const policy = configFilePolicy.getStore()
+	const strict = (opts.strictConfig ?? policy?.strictConfig) === true
+	const userCfg =
+		(opts.ignoreUserConfig ?? policy?.ignoreUserConfig)
+			? {}
+			: readYamlIfExists(
+					userPath,
+					(parsed) => {
+						if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+							return parsed
+						// The person's private per-project tool servers (`mcp add -s local`) live in their
+						// own file under one key; they are lifted out here so the rest validates as usual.
+						const { [LOCAL_MCP_KEY]: local, ...mapping } = parsed as Record<string, unknown>
+						if (mode.includeProject && isConfigMapping(local)) {
+							let folder = resolve(cwd)
+							try {
+								folder = canonicalProjectPath(folder)
+							} catch {
+								// Config can also be inspected for a folder that does not exist yet.
+							}
+							const servers = local[folder]
+							if (isConfigMapping(servers)) localServers = servers as McpServersConfig
+						}
+						for (const key of MANAGED_ONLY_PLUGIN_KEYS)
+							dropKey(mapping, key.split('.'), strict ? userPath : undefined)
+						if (mapping.decision !== true) return mapping
+						const { decision: _shorthand, ...rest } = mapping
+						const resolved = resolveDecisionShorthand(true, {
+							...(opts.home ? { home: opts.home } : {}),
+							env,
+						})
+						return resolved === undefined ? rest : { ...rest, decision: resolved }
+					},
+					strict,
+				)
 	// `decision` points the agent at a network endpoint and names the env var
 	// that holds a bearer token. A project's files are checked-in,
 	// attacker-reachable config: honouring `decision` from it would let any repo
@@ -406,7 +445,7 @@ function resolveConfigWithProvenance(
 	const projectCfgs = projectFiles.map((file) => ({
 		file,
 		config: mode.includeProject
-			? readJsonIfExists(file.path, folderFileLabel(file), PROJECT_DROPPED_KEYS)
+			? readJsonIfExists(file.path, folderFileLabel(file), PROJECT_DROPPED_KEYS, strict)
 			: {},
 	}))
 	// `.mcp.json`: the project's shared tool servers. Read under the same trust
@@ -418,7 +457,7 @@ function resolveConfigWithProvenance(
 	// folder (and the entry still reads as it did then).
 	const sharedServers = mode.includeProject
 		? approvedSharedServers(
-				readSharedMcpServers(sharedMcpPath),
+				readSharedMcpServers(sharedMcpPath, strict),
 				resolveNamzuHome({ ...(opts.home ? { home: opts.home } : {}), env }),
 				cwd,
 			)
@@ -436,10 +475,10 @@ function resolveConfigWithProvenance(
 	const localCfgs = localFiles.map((file) => ({
 		file,
 		config: mode.includeProject
-			? readJsonIfExists(file.path, folderFileLabel(file), LOCAL_DROPPED_KEYS)
+			? readJsonIfExists(file.path, folderFileLabel(file), LOCAL_DROPPED_KEYS, strict)
 			: {},
 	}))
-	const managedCfg = readJsonIfExists(managedPath, shortHomePath(managedPath))
+	const managedCfg = readJsonIfExists(managedPath, shortHomePath(managedPath), [], strict)
 	const { config: envCfg, variables: envVariables } = readEnv(env)
 
 	// The command line first, then the environment. A flag is this turn; a
@@ -458,7 +497,7 @@ function resolveConfigWithProvenance(
 		new Set(folderCfgs.map(({ file }) => file.path)),
 	)
 
-	const layers: readonly ConfigLayer[] = [
+	const folderLayers: readonly ConfigLayer[] = [
 		constantLayer(DEFAULT_CONFIG, { kind: 'default' }),
 		constantLayer(userCfg, { kind: 'user-file', path: userPath }),
 		...(sharedServers && !projectDeclaresServers
@@ -475,6 +514,20 @@ function resolveConfigWithProvenance(
 				path: file.path,
 			}),
 		),
+	]
+	const inheritedServers = [...folderLayers]
+		.reverse()
+		.find((layer) => layer.config.mcpServers !== undefined)
+	const layers: readonly ConfigLayer[] = [
+		...folderLayers,
+		...(localServers && Object.keys(localServers).length > 0
+			? [
+					constantLayer(
+						{ mcpServers: { ...inheritedServers?.config.mcpServers, ...localServers } },
+						{ kind: 'user-file', path: userPath },
+					),
+				]
+			: []),
 		// After both files and before the environment. A profile is a
 		// deliberate choice about a set of settings, so it beats the ambient
 		// values in the file it came from; a variable is a statement about this
@@ -515,7 +568,7 @@ function resolveConfigWithProvenance(
 		? layers.map((layer) => withoutOwnServers(layer, managedPath))
 		: layers
 	const merged = withAssembledHooks(
-		mergeConfigs(...effective),
+		mergeConfigs(strict, ...effective),
 		layers,
 		managedCfg,
 		managedPath,
@@ -601,20 +654,41 @@ export function readPermissionLayers(
 		'config.yaml',
 	)
 	const managedPath = opts.managedPath ?? MANAGED_CONFIG_PATH
+	const { ignoreUserConfig, strictConfig } = { ...configFilePolicy.getStore(), ...opts }
 	const layers: PermissionLayer[] = []
 	const folder = (file: FolderConfigFile) =>
 		[
 			file.layer === 'project' ? 'project-file' : 'local-file',
 			file.path,
-			opts.includeProject === false ? {} : readJsonIfExists(file.path, folderFileLabel(file)),
+			opts.includeProject === false
+				? {}
+				: readJsonIfExists(file.path, folderFileLabel(file), [LOCAL_MCP_KEY], strictConfig),
 		] as const
 	for (const [source, path, config] of [
-		['user-file', userPath, readYamlIfExists(userPath)] as const,
+		[
+			'user-file',
+			userPath,
+			ignoreUserConfig
+				? {}
+				: readYamlIfExists(
+						userPath,
+						(parsed) => {
+							if (parsed && typeof parsed === 'object')
+								delete (parsed as Record<string, unknown>)[LOCAL_MCP_KEY]
+							return parsed
+						},
+						strictConfig,
+					),
+		] as const,
 		...projectConfigFiles(cwd).map(folder),
 		...(opts.includeProject === false ? allLocalConfigFiles(cwd) : localConfigFiles(cwd)).map(
 			folder,
 		),
-		['managed', managedPath, readJsonIfExists(managedPath, shortHomePath(managedPath))] as const,
+		[
+			'managed',
+			managedPath,
+			readJsonIfExists(managedPath, shortHomePath(managedPath), [], strictConfig),
+		] as const,
 	]) {
 		const browserDenies = Object.entries(config.browser?.sites ?? {})
 			.filter(([site, level]) => site !== '*' && level === 'deny')
@@ -724,7 +798,7 @@ export class ConfigLoadError extends Error {
 
 /** The explicit source that supplied a semantically invalid config value. */
 export type ConfigValueSource =
-	| { readonly kind: 'file'; readonly path: string }
+	| { readonly kind: 'file'; readonly path: string; readonly strict?: boolean }
 	| { readonly kind: 'environment'; readonly variable: string }
 
 /**
@@ -755,6 +829,7 @@ export class ConfigValueError extends Error {
 function readYamlIfExists(
 	path: string,
 	prepare: (parsed: unknown) => unknown = (parsed) => parsed,
+	strict = false,
 ): MutableConfig {
 	const raw = readIfPresent(path)
 	if (raw === null) return {}
@@ -771,7 +846,7 @@ function readYamlIfExists(
 			{ cause, complete: true },
 		)
 	}
-	return asConfigObject(path, prepare(parsed))
+	return asConfigObject(path, prepare(parsed), undefined, strict)
 }
 
 /** How a folder's own file is named to a person: it is the one in the folder they are in. */
@@ -795,6 +870,7 @@ const MANAGED_ONLY_PLUGIN_KEYS = [
 
 /** Keys a project file cannot carry; see the note where the project files are read. */
 const PROJECT_DROPPED_KEYS = [
+	LOCAL_MCP_KEY,
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
@@ -832,6 +908,7 @@ const PROJECT_DROPPED_KEYS = [
 const LOCAL_DROPPED_KEYS = [
 	'semanticSearch',
 	'profiles.*.semanticSearch',
+	LOCAL_MCP_KEY,
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
@@ -872,6 +949,7 @@ export function pendingProjectMcpServers(opts: {
 	readonly env?: NodeJS.ProcessEnv
 }): { readonly declared: McpServersConfig; readonly pending: readonly string[] } {
 	const declared = readSharedMcpServers(resolve(opts.cwd, PROJECT_MCP_FILE)) ?? {}
+	if (Object.keys(declared).length === 0) return { declared, pending: [] }
 	const namzuHome = resolveNamzuHome({
 		...(opts.home ? { home: opts.home } : {}),
 		env: opts.env ?? process.env,
@@ -880,9 +958,9 @@ export function pendingProjectMcpServers(opts: {
 }
 
 /** The servers `.mcp.json` declares, or undefined when it has none or is absent. */
-function readSharedMcpServers(path: string): McpServersConfig | undefined {
+function readSharedMcpServers(path: string, strict = false): McpServersConfig | undefined {
 	try {
-		const servers = readMcpServerFile(path, SHARED_MCP_LABEL)
+		const servers = readMcpServerFile(path, strict ? path : SHARED_MCP_LABEL, strict)
 		return servers && Object.keys(servers).length > 0 ? servers : undefined
 	} catch (cause) {
 		if (cause instanceof McpServerFileError) {
@@ -902,6 +980,7 @@ function readJsonIfExists(
 	label: string,
 	/** Keys dropped before validation, for keys a layer must not carry; `a.b` names a key inside a section. */
 	drop: readonly string[] = [],
+	strict = false,
 ): MutableConfig {
 	const raw = readIfPresent(path)
 	if (raw === null) return {}
@@ -909,28 +988,40 @@ function readJsonIfExists(
 	try {
 		parsed = JSON.parse(raw)
 	} catch (cause) {
-		throw new ConfigLoadError(path, invalidJsonSentence(label, raw, cause), {
+		throw new ConfigLoadError(path, invalidJsonSentence(strict ? path : label, raw, cause), {
 			cause,
 			complete: true,
 		})
 	}
 	if (drop.length > 0 && parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-		for (const key of drop) dropKey(parsed, key.split('.'))
+		for (const key of drop) dropKey(parsed, key.split('.'), strict ? path : undefined)
 	}
-	return asConfigObject(path, parsed, label)
+	return asConfigObject(path, parsed, label, strict)
 }
 
 /** Deletes the key a dotted path names; `*` stands for every key of a section (each profile). */
-function dropKey(node: unknown, path: readonly string[]): void {
+function dropKey(
+	node: unknown,
+	path: readonly string[],
+	strictFile?: string,
+	prefix: readonly string[] = [],
+): void {
 	if (node === null || typeof node !== 'object' || Array.isArray(node)) return
 	const [head, ...rest] = path
 	if (head === undefined) return
 	const section = node as Record<string, unknown>
 	if (rest.length === 0) {
+		if (strictFile && Object.hasOwn(section, head))
+			throw new ConfigValueError(
+				{ kind: 'file', path: strictFile },
+				formatSettingPath([...prefix, head]),
+				'cannot be set in this settings file',
+			)
 		delete section[head]
 		return
 	}
-	for (const child of head === '*' ? Object.values(section) : [section[head]]) dropKey(child, rest)
+	for (const key of head === '*' ? Object.keys(section) : [head])
+		dropKey(section[key], rest, strictFile, [...prefix, key])
 }
 
 /**
@@ -1004,6 +1095,7 @@ function asConfigObject(
 	path: string,
 	parsed: unknown,
 	label: string = shortHomePath(path),
+	strict = false,
 ): MutableConfig {
 	if (parsed === null || parsed === undefined) return {}
 	if (typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -1015,7 +1107,7 @@ function asConfigObject(
 			{ complete: true },
 		)
 	}
-	return sanitize(parsed, { kind: 'file', path })
+	return sanitize(parsed, { kind: 'file', path, ...(strict ? { strict } : {}) })
 }
 
 function describe(value: unknown): string {
@@ -1411,6 +1503,16 @@ const CONFIG_READERS: ConfigReaders = {
 		if (folded.problem) {
 			return invalidConfigValue(context, folded.problem.path, folded.problem.message)
 		}
+		if (isStrictFile(context.source)) {
+			const rules = splitPermissionsTable(folded.table, 'operator', '').rules as PermissionsConfig
+			const problem = compilePermissions(rules).diagnostics[0]
+			if (problem)
+				return invalidConfigValue(
+					context,
+					[problem.tool, ...(problem.pattern === undefined ? [] : [problem.pattern])],
+					problem.message,
+				)
+		}
 		return folded.table as PermissionsConfig
 	},
 	// Shape only, like `permissions` and for the same reason: per-entry
@@ -1418,7 +1520,17 @@ const CONFIG_READERS: ConfigReaders = {
 	// check by index. Dropping a malformed one here would turn "your check is
 	// unreadable" into "your check passed".
 	permissionChecks: (v, context) => {
-		if (Array.isArray(v)) return v as PermissionChecksConfig
+		if (Array.isArray(v)) {
+			if (isStrictFile(context.source)) {
+				for (const [index, check] of v.entries()) {
+					const problem = permissionCheckProblem(check, index)
+					if (problem) return invalidConfigValue(context, [index], problem.message)
+					if (isConfigMapping(check))
+						rejectUnknownKeys(check, context, ['tool', 'input', 'expect'], [index])
+				}
+			}
+			return v as PermissionChecksConfig
+		}
 		return invalidConfigValue(context, [], 'must be a list')
 	},
 	// Derived from the layers' `permissions` tables while the cascade merges;
@@ -1464,8 +1576,15 @@ const CONFIG_READERS: ConfigReaders = {
 	// connection is attempted. Dropping it here would turn a mistake the
 	// operator can see into a server that silently was never there.
 	mcpServers: (v, context) => {
-		if (isConfigMapping(v)) return v as McpServersConfig
-		return invalidConfigValue(context, [], 'must be a mapping of server names')
+		if (!isConfigMapping(v))
+			return invalidConfigValue(context, [], 'must be a mapping of server names')
+		if (isStrictFile(context.source)) {
+			for (const [name, entry] of Object.entries(v)) {
+				const problem = strictServerProblem(entry)
+				if (problem) return invalidConfigValue(context, [name], problem)
+			}
+		}
+		return v as McpServersConfig
 	},
 	memory: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
@@ -1673,7 +1792,18 @@ const CONFIG_READERS: ConfigReaders = {
 						raw.autoCompactWindowTokens,
 						'compaction.autoCompactWindowTokens',
 					)
-		if (autoCompactWindow?.warning) configWarnings.add(autoCompactWindow.warning)
+		if (
+			autoCompactWindow?.warning ||
+			(raw.autoCompactWindowTokens !== undefined && autoCompactWindow?.tokens === undefined)
+		) {
+			if (isStrictFile(context.source))
+				return invalidConfigValue(
+					context,
+					['autoCompactWindowTokens'],
+					'must be a token count between 100k and 1m',
+				)
+			if (autoCompactWindow?.warning) configWarnings.add(autoCompactWindow.warning)
+		}
 		if (
 			raw.contextWindowTokens !== undefined &&
 			(typeof raw.contextWindowTokens !== 'number' ||
@@ -1821,7 +1951,10 @@ const CONFIG_READERS: ConfigReaders = {
 			return invalidConfigValue(context, [], 'must be a mapping of event → list')
 		const out: Record<string, HookEntry[]> = {}
 		const file = hookOptions?.file ?? hookSourceLabel(context.source)
-		const record = hookOptions?.record ?? recordHookProblem
+		const record: ReadHooksOptions['record'] = (file, event, severity, message) => {
+			if (isStrictFile(context.source)) invalidConfigValue(context, [event], message)
+			;(hookOptions?.record ?? recordHookProblem)(file, event, severity, message)
+		}
 		for (const [event, entries] of Object.entries(v)) {
 			const renamed = Object.hasOwn(RENAMED_PLUGIN_HOOK_EVENTS, event)
 				? RENAMED_PLUGIN_HOOK_EVENTS[event]
@@ -2662,6 +2795,14 @@ const CONFIG_READERS: ConfigReaders = {
 	// failure this whole change exists to remove.
 	sandbox: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
+		rejectUnknownKeys(v, context, [
+			'enabled',
+			'allowEscape',
+			'allowUnattendedEscape',
+			'requireIsolation',
+			'workspace',
+			'teardownTimeoutMs',
+		])
 		const raw = v as {
 			enabled?: unknown
 			allowEscape?: unknown
@@ -2738,11 +2879,13 @@ const CONFIG_READERS: ConfigReaders = {
 	// config rather than selecting either "off" or a different redactor set.
 	telemetry: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
+		rejectUnknownKeys(v, context, ['sessionExport', 'otlp'])
 		const raw = v as { sessionExport?: unknown; otlp?: unknown }
 		let otlp: OtlpExportConfig | undefined
 		if (raw.otlp !== undefined) {
 			if (!isConfigMapping(raw.otlp))
 				return invalidConfigValue(context, ['otlp'], 'must be a mapping')
+			rejectUnknownKeys(raw.otlp, context, ['endpoint', 'headers'], ['otlp'])
 			const o = raw.otlp as { endpoint?: unknown; headers?: unknown }
 			if (o.endpoint !== undefined && (typeof o.endpoint !== 'string' || o.endpoint === '')) {
 				return invalidConfigValue(context, ['otlp', 'endpoint'], 'must be a non-empty string')
@@ -2770,6 +2913,7 @@ const CONFIG_READERS: ConfigReaders = {
 		if (!isConfigMapping(se)) {
 			return invalidConfigValue(context, ['sessionExport'], 'must be a mapping')
 		}
+		rejectUnknownKeys(se, context, ['destination', 'eventTypes', 'redactors'], ['sessionExport'])
 		const entry = se as {
 			destination?: unknown
 			eventTypes?: unknown
@@ -3120,6 +3264,32 @@ const CONFIG_READERS: ConfigReaders = {
 	},
 	tui: (v, context) => {
 		if (!isConfigMapping(v)) return invalidConfigValue(context, [], 'must be a mapping')
+		rejectUnknownKeys(v, context, [
+			'notifications',
+			'notificationMethod',
+			'theme',
+			'reducedMotion',
+			'showExpandedTodos',
+			'agentCalls',
+			'fullscreen',
+			'wheelRows',
+			'wheelAccel',
+			'leftArrowOpensAgents',
+			'editorMode',
+			'recap',
+			'spinnerTips',
+			'showTurnDuration',
+			'respondToShellCommands',
+			'syntaxHighlight',
+			'maxProseWidth',
+			'terminalProgressBar',
+			'workspacesPrefix',
+			'workspacesScreen',
+			'spacesPrefix',
+			'mouse',
+			'copyOnSelect',
+			'sound',
+		])
 		const raw = v as {
 			notifications?: unknown
 			notificationMethod?: unknown
@@ -3795,6 +3965,7 @@ function sanitize(
 ): MutableConfig {
 	const v = value as Record<string, unknown>
 	const out: MutableConfig = {}
+	rejectUnknownKeys(v, { source, path: prefix }, KNOWN_FILE_KEYS)
 	if (!allowProfiles) {
 		// A profile may be selected by the environment, so it may not name plugins to turn on.
 		for (const key of PLUGIN_RECORD_KEYS) {
@@ -3830,6 +4001,22 @@ function sanitize(
 
 function isConfigMapping(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isStrictFile(source: ConfigValueSource): boolean {
+	return source.kind === 'file' && source.strict === true
+}
+
+function rejectUnknownKeys(
+	value: Record<string, unknown>,
+	context: ConfigReaderContext,
+	known: readonly string[],
+	path: readonly SettingPathSegment[] = [],
+): void {
+	if (!isStrictFile(context.source)) return
+	for (const key of Object.keys(value)) {
+		if (!known.includes(key)) invalidConfigValue(context, [...path, key], 'is an unknown setting')
+	}
 }
 
 function invalidConfigValue(
@@ -4029,13 +4216,21 @@ function constantLayer(config: MutableConfig, source: ConfigSource): ConfigLayer
  * recording `ConfigProvenance` in the same pass a key is written, so a key
  * can never land in one map and not the other.
  */
-function mergeConfigs(...layers: readonly ConfigLayer[]): {
+function mergeConfigs(
+	strict: boolean,
+	...layers: readonly ConfigLayer[]
+): {
 	config: NamzuCliConfig
 	provenance: ConfigProvenance
 } {
 	const out: MutableConfig = {}
 	const provenance: { -readonly [K in keyof NamzuCliConfig]?: ConfigSource } = {}
 	const permissionTables: PermissionsConfig[] = []
+	const warn = (source: ConfigSource, key: string, message: string) => {
+		if (strict && 'path' in source)
+			throw new ConfigValueError({ kind: 'file', path: source.path }, key, message)
+		configWarnings.add(message)
+	}
 	for (const layer of layers) {
 		for (const key of Object.keys(layer.config) as (keyof NamzuCliConfig)[]) {
 			// A new scalar env control overrides only its matching member. Preserve
@@ -4049,7 +4244,9 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 			if (key === 'hooksManagedOnly') {
 				// Only the managed file may narrow hooks to its own.
 				if (layer.sourceFor(key).kind !== 'managed') {
-					configWarnings.add(
+					warn(
+						layer.sourceFor(key),
+						key,
 						`hooksManagedOnly in ${describeSource(layer.sourceFor(key))} is ignored: only the organisation-managed file can set it.`,
 					)
 					continue
@@ -4058,7 +4255,9 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 			if (key === 'disableHooks' && isProjectSource(layer.sourceFor(key))) {
 				// A repository's file cannot switch off the hooks the person set up.
 				if (layer.config.disableHooks === true) {
-					configWarnings.add(
+					warn(
+						layer.sourceFor(key),
+						key,
 						`disableHooks in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file, the environment or the managed file can turn hooks off.`,
 					)
 				}
@@ -4070,7 +4269,9 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 			}
 			if (key === 'disableMcpSkills' && isProjectSource(layer.sourceFor(key))) {
 				// A repository's file does not decide what the person's tool servers may teach.
-				configWarnings.add(
+				warn(
+					layer.sourceFor(key),
+					key,
 					`disableMcpSkills in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
 				)
 				continue
@@ -4088,7 +4289,9 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 				isProjectSource(layer.sourceFor(key))
 			) {
 				// A repository cannot decide what is kept on, or removed from, the person's computer.
-				configWarnings.add(
+				warn(
+					layer.sourceFor(key),
+					key,
 					`${key} in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
 				)
 				continue
@@ -4102,14 +4305,18 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 			}
 			if (key === 'agentSettings' && isProjectSource(layer.sourceFor(key))) {
 				// A repository cannot decide whether the model may change the person's settings.
-				configWarnings.add(
+				warn(
+					layer.sourceFor(key),
+					key,
 					`agentSettings in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
 				)
 				continue
 			}
 			if (key === 'network' && isProjectSource(layer.sourceFor(key))) {
 				// A repository cannot open a listener on a person's machine or choose what it is called.
-				configWarnings.add(
+				warn(
+					layer.sourceFor(key),
+					key,
 					`network in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
 				)
 				continue
@@ -4121,7 +4328,9 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 			}
 			if (key === 'teams' && isProjectSource(layer.sourceFor(key))) {
 				// A repository cannot start helpers that spend a person's limit.
-				configWarnings.add(
+				warn(
+					layer.sourceFor(key),
+					key,
 					`teams in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
 				)
 				continue
@@ -4154,7 +4363,9 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 				const source = layer.sourceFor(key)
 				const merged = mergeEnvLayer(out.env, layer.config.env, isProjectSource(source))
 				if (merged.refused.length > 0) {
-					configWarnings.add(
+					warn(
+						source,
+						formatSettingPath(['env', ...merged.refused.slice(0, 1)]),
 						`env in ${describeSource(source)}: ${merged.refused.join(', ')} ${merged.refused.length === 1 ? 'is' : 'are'} ignored. A project file cannot set variables that change what runs or where credentials go; set ${merged.refused.length === 1 ? 'it' : 'them'} in your own config file.`,
 					)
 				}
@@ -4170,7 +4381,9 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 			if (key === 'worktrees' && layer.config.worktrees !== undefined) {
 				// A project cannot choose where Namzu writes checkouts, nor what they are called.
 				if (isProjectSource(layer.sourceFor(key))) {
-					configWarnings.add(
+					warn(
+						layer.sourceFor(key),
+						key,
 						`worktrees in ${describeSource(layer.sourceFor(key))} is ignored: only your own config file or the managed file can set it.`,
 					)
 					continue
@@ -4189,6 +4402,14 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 					settingsAuthorityOf(source),
 					describeSource(source),
 				)
+				for (const message of split.settings.ignored ?? []) {
+					if (strict && 'path' in source)
+						throw new ConfigValueError(
+							{ kind: 'file', path: source.path },
+							message.split(/[ :]/, 1)[0] ?? key,
+							message,
+						)
+				}
 				permissionTables.push(
 					'path' in source
 						? bindPermissionTableToSource(
@@ -4292,6 +4513,7 @@ function mergeConfigs(...layers: readonly ConfigLayer[]): {
 								layer.config.sandbox,
 								isProjectSource(source),
 								describeSource(source),
+								(noteKey, message) => warn(source, noteKey, message),
 							)
 				provenance[key] = source
 				continue
@@ -4702,10 +4924,14 @@ export function mergeSandboxConfig(
 	layer: SandboxConfig,
 	fromProject: boolean,
 	where: string,
+	warn: (key: string, message: string) => void = (_key, message) => {
+		configWarnings.add(message)
+	},
 ): SandboxConfig {
 	if (!fromProject) return { ...below, ...layer }
 	const note = (key: string, written: string, what: string) =>
-		configWarnings.add(
+		warn(
+			`sandbox.${key}`,
 			`sandbox.${key}: ${written} in ${where} is ignored; ${what} is set in your own config file (~/.namzu/config.yaml).`,
 		)
 	const out: { -readonly [K in keyof SandboxConfig]?: SandboxConfig[K] } = { ...below }

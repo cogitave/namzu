@@ -1,5 +1,6 @@
 import { Box, Text, useWindowSize } from 'ink'
 
+import { SKIP_TEXT } from '../checkpoints/store.js'
 import { boxedHintWidth, fitHints } from './key-hints.js'
 import {
 	NOTHING_TO_REWIND,
@@ -19,6 +20,7 @@ import {
 	rewindRowDetail,
 } from './rewind.js'
 import { selectionWindow } from './selection-window.js'
+import { choiceDisplayText, wrapChoiceText } from './terminal-choice-text.js'
 import { theme } from './theme.js'
 
 export interface RewindPickerProps {
@@ -73,7 +75,7 @@ export function RewindPicker(props: RewindPickerProps) {
 			) : state.stage === 'list' ? (
 				<RewindList {...props} />
 			) : (
-				<RewindConfirm {...props} />
+				<RewindConfirm {...props} contentWidth={boxedHintWidth(terminal.columns)} />
 			)}
 			<Box paddingTop={1}>
 				<Text color={theme.text.muted}>{state.busy ? (props.working ?? 'Working…') : hints}</Text>
@@ -133,12 +135,19 @@ function RewindList({ rows, state, checkpointing }: RewindPickerProps) {
 	)
 }
 
-function RewindConfirm({ rows, state, options, now }: RewindPickerProps) {
+function RewindConfirm({
+	rows,
+	state,
+	options,
+	now,
+	contentWidth,
+}: RewindPickerProps & { readonly contentWidth: number }) {
 	const row = state.target === undefined ? undefined : rows[state.target]
 	if (!row?.prompt) return null
 	const canRestoreCode = canRestoreCodeAt(row)
 	const age = ageText(row.prompt.message.timestamp, now)
 	const code = codeLine(state.option, row.files)
+	const skipped = 'skipped' in row.files ? row.files.skipped : undefined
 	return (
 		<Box flexDirection="column" paddingTop={1}>
 			<Text color={theme.text.primary}>{confirmHeader(canRestoreCode)}</Text>
@@ -160,6 +169,19 @@ function RewindConfirm({ rows, state, options, now }: RewindPickerProps) {
 				<Text color={theme.text.muted}>{conversationLine(state.option)}</Text>
 				{code ? <Text color={theme.text.muted}>{code}</Text> : null}
 			</Box>
+			{skipped ? (
+				<Box flexDirection="column" paddingTop={1}>
+					<Text color={theme.text.muted}>Edits that cannot be undone:</Text>
+					{skipped.map(({ path, reason }) => (
+						<Text key={`${reason}:${path}`} color={theme.text.muted}>
+							{wrapChoiceText(
+								`  ${choiceDisplayText(path)} (${SKIP_TEXT[reason]})`,
+								contentWidth,
+							).join('\n')}
+						</Text>
+					))}
+				</Box>
+			) : null}
 			<Box flexDirection="column" paddingTop={1}>
 				{options.map((option) => {
 					const focused = option === state.option

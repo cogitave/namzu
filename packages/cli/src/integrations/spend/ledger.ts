@@ -22,7 +22,7 @@ import { temporaryNameFor } from '../../temp-name.js'
 import { LogFolder, type ModelKey, ModelTable, type SpendRow } from './fold.js'
 
 /** Raise when the file's shape changes; an older or newer file is then rebuilt, never migrated. */
-export const SPEND_LEDGER_VERSION = 3
+export const SPEND_LEDGER_VERSION = 4
 
 export const SPEND_LEDGER_FILE = 'spend-ledger.json'
 
@@ -168,7 +168,7 @@ async function loadLedger(home: string): Promise<Ledger | undefined> {
 
 const isRow = (row: unknown): boolean =>
 	Array.isArray(row) &&
-	row.length === 11 &&
+	(row.length === 11 || row.length === 12) &&
 	row.every((n) => typeof n === 'number' && Number.isFinite(n))
 
 /** A session entry of the shape this version writes. Anything else makes the file unusable, so it is rebuilt. */

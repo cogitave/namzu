@@ -45,6 +45,7 @@ export interface SpendTotals {
 	estimatedCostUsd: number
 	/** Tokens with no known price: not in `estimatedCostUsd`, and not free. */
 	unpricedTokens: number
+	includedTokens?: number
 }
 
 export type SpendKindName = 'replies' | 'subagents' | 'compaction' | 'internal'
@@ -125,6 +126,7 @@ function addRow(into: SpendTotals, row: SpendRow): void {
 	into.outputTokens += row[8]
 	into.estimatedCostUsd += row[9]
 	into.unpricedTokens += row[10]
+	if (row[11] !== undefined) into.includedTokens = (into.includedTokens ?? 0) + row[11]
 }
 
 const UNMETERED = new Set(VENDOR_RATES.filter((v) => v.unmetered).map((v) => v.providerId))
@@ -185,6 +187,7 @@ export function buildSpendReport(query: SpendQuery): SpendReport {
 	const from = shiftDay(today, days - 1)
 
 	const total = emptyTotals()
+	const conversationTrees = new Map<string, SpendTotals>()
 	const byDay = new Map<string, { totals: SpendTotals; models: Map<number, SpendTotals> }>()
 	const byModel = new Map<number, SpendTotals>()
 	const byProject = new Map<string, SpendTotals>()
@@ -196,7 +199,8 @@ export function buildSpendReport(query: SpendQuery): SpendReport {
 	let ahead = 0
 
 	for (const [key, session] of ledger.sessions) {
-		const mine = emptyTotals()
+		const [projects, slug, rootName, nested] = key.split('/', 4)
+		const root = nested === 'subagents' ? `${projects}/${slug}/${rootName}.jsonl` : key
 		let touched = false
 		for (const row of rowsOf(session)) {
 			const day = keyer(row[0] * SLOT_MS)
@@ -204,7 +208,7 @@ export function buildSpendReport(query: SpendQuery): SpendReport {
 			touched = true
 			if (day > today) ahead += row[3]
 			addRow(total, row)
-			addRow(mine, row)
+			addRow(slot(conversationTrees, root), row)
 			let dayEntry = byDay.get(day)
 			if (dayEntry === undefined) {
 				dayEntry = { totals: emptyTotals(), models: new Map() }
@@ -220,11 +224,13 @@ export function buildSpendReport(query: SpendQuery): SpendReport {
 		}
 		if (!touched) continue
 		if (session.engineId !== undefined) engineConversations += 1
+	}
+	for (const [key, totals] of conversationTrees) {
 		conversations.push({
 			id: conversationId(key),
-			slug: session.slug,
-			subagent: session.parentKind ?? null,
-			...mine,
+			slug: key.split('/')[1] as string,
+			subagent: null,
+			...totals,
 		})
 	}
 
@@ -287,7 +293,7 @@ export function buildSpendReport(query: SpendQuery): SpendReport {
 	}
 	notes.push(
 		'The record marks compaction passes and the replies of sub-agents, so those are shown apart. It does not mark other internal calls: one made between two replies is counted with the next reply, and only what the turn settled beyond its last reply is shown as internal.',
-		'Which subscription or free quota paid for a call is not recorded, so none is claimed. A route is called local only when the catalogue says it bills nothing per token.',
+		'Tokens covered by a recorded subscription route are included in your plan.',
 	)
 
 	return {

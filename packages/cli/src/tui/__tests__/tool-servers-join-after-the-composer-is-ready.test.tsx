@@ -121,5 +121,7 @@ it('says in /mcp which servers are still connecting', async () => {
 	await waitFor('/mcp')
 	mounted.stdin.write('\r')
 	await waitFor('2 connecting')
-	expect(shown()).toContain('docs: connecting')
+	// Rows are padded so the names line up, so the gap after the colon is not fixed.
+	expect(shown()).toMatch(/docs:\s+connecting/)
+	expect(shown()).toMatch(/tickets:\s+connecting/)
 })
