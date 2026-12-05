@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Turn undo](cli/turn-undo.md), [File checkpoints](cli/file-checkpoints.md) and [Desktop](cli/desktop.md#undoing-a-reply) describe undo for covered command and child edits, its workspace limits and the preview of files that cannot be restored.
 - **Update** [Model prices](sdk/model-prices.md), [Spend by day and model](cli/cost.md) and [Token budgets](sdk/token-budgets.md) describe cache-inclusive token counts, length and cache-lifetime pricing, subscription usage and conversation-tree spend.
 - **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.

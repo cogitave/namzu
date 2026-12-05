@@ -48,6 +48,7 @@ function Row({
 			</span>
 			<span className="undo-row-path" title={file.path}>
 				{file.rel}
+				{file.source && <small> · {file.source === 'shell' ? 'Command' : 'Delegated work'}</small>}
 			</span>
 			{file.action === 'conflict' && (
 				<div className="undo-row-conflict">
@@ -160,10 +161,10 @@ export function UndoPlanBody({
 			)}
 			{preview.skipped.length > 0 && (
 				<>
-					<h3 className="undo-heading">Not covered</h3>
-					<ul className="undo-rows" aria-label="Files undo does not cover">
+					<h3 className="undo-heading">Not restorable</h3>
+					<ul className="undo-rows" aria-label="Files that cannot be restored">
 						{preview.skipped.map((item) => (
-							<li key={item.path} className="undo-row" data-action="skipped">
+							<li key={`${item.path}:${item.reason}`} className="undo-row" data-action="skipped">
 								<span className="undo-row-path" title={item.path}>
 									{item.path}
 								</span>
@@ -184,8 +185,8 @@ export function UndoPlanBody({
 				</p>
 			)}
 			<p className="undo-fine">
-				Undo covers files the edit and write tools changed. Edits made by sub-agents are not
-				covered. Your own changes are never overwritten without keeping a copy.
+				Undo uses saved versions of files. If a file changed since the reply, you can leave it alone
+				or restore it and keep a copy when available.
 			</p>
 		</div>
 	)

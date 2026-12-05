@@ -104,6 +104,7 @@ export function readUndoPreview(value: unknown): DesktopUndoPreview | undefined 
 			turnId: file.turnId,
 			path: file.path,
 			rel: file.rel || file.path,
+			...(file.source === 'shell' || file.source === 'child' ? { source: file.source } : {}),
 			action: (known ? file.action : 'conflict') as DesktopUndoFile['action'],
 			...(!known
 				? { reason: 'unavailable' as const }

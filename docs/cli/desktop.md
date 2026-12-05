@@ -3446,7 +3446,7 @@ The "..." menu of the [result line](#the-result-line-at-the-foot-of-a-reply) off
 shows no button) and the reply has a journal turn id. What the line and its menu show is only ever the
 CLI's `undo-status`, read after a conversation's history loads and after every settled reply
 and every undo; it is never kept in component state, so a reopened conversation shows the same
-line. Five states: hidden (still streaming, no turn id, nothing covered), enabled, disabled with
+line. Five states: hidden (still streaming, no turn id, no files or coverage notes), enabled, disabled with
 the reason ("Wait for the current reply", "Undo expired", a disabled menu item), undone (the check
 segment reads "Undone at 10:42" when this window saw it happen and plain "Undone" after a reopen, and the
 menu has no Undo) and partial ("Partly undone, 2 files kept", the count read from a fresh plan; the menu
@@ -3458,9 +3458,10 @@ later reply changed it too, the saved copy is gone, now a link, now outside the 
 conflict is skipped; only a changed-since file offers "Restore anyway, keep my copy", which saves
 the current file before the reply's version goes back. "Also undo later replies" appears when a
 later reply changed the same files and reloads the plan with those replies' rows under their own
-heading. Files the history cannot cover are listed under "Not covered" with the reason. A reply that
-ran shell commands says "This reply also ran shell commands. Undo cannot reverse what they changed."
-and queued messages are named, since they will run after the undo against the restored files. The
+heading. Files captured from a command or child call are labelled "Command" or "Delegated work". Files the
+history could not save or track are listed under "Not restorable" with the reason. The dialog also
+warns when a command or child call could not be covered by a workspace snapshot. Queued messages
+are named, since they will run after the undo against the restored files. The
 primary button states the count ("Undo 3 files") and is disabled when nothing would change. Focus
 starts on Cancel, Esc cancels, and nothing is written until the button is pressed. If the files or
 the history moved since the preview, the CLI answers `plan-changed` and the dialog shows the new plan

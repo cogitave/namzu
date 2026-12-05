@@ -189,7 +189,7 @@ describe('/restore through the plan', () => {
 		expect(store.list().map((t) => t.index)).toEqual([1])
 	})
 
-	it('names what no history covers and that shell commands ran', async () => {
+	it('names skipped files and incomplete command coverage', async () => {
 		const store = open()
 		const a = join(cwd, 'a.txt')
 		await writeFile(a, 'v0')
@@ -200,7 +200,7 @@ describe('/restore through the plan', () => {
 		const report = await store.restore(1)
 		const text = renderRestore(report, cwd)
 		expect(text).toContain('not covered big.bin  (too large)')
-		expect(text).toContain('also ran shell commands')
+		expect(text).toContain('Undo could not track all command or delegated file changes.')
 	})
 })
 

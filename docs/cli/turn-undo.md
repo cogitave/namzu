@@ -10,13 +10,13 @@ generated: { by: human:bahadirarda, at: 2026-10-07T00:00:00Z }
 
 # Turn undo
 
-The file history that [`/restore`](file-checkpoints.md) uses is a durable record, keyed by the journal's `TurnId`, of every file the `edit`, `write` and `notebook_edit` tools changed: the file as it was before the call and as it was after. This page describes the record and the plan that reads it. `/restore N` runs this plan for turn N and every later turn, newest first, and applies it without a conflict resolution, so every conflict is left as it is; the Desktop host reaches the same plan through the [ACP methods](#acp-methods) below.
+The file history that [`/restore`](file-checkpoints.md) uses is a durable record, keyed by the journal's `TurnId`, of files changed by `edit`, `write`, `notebook_edit`, and covered command or delegated calls: the file as it was before the call and as it was after. This page describes the record and the plan that reads it. `/restore N` runs this plan for turn N and every later turn, newest first, and applies it without a conflict resolution, so every conflict is left as it is; the Desktop host reaches the same plan through the [ACP methods](#acp-methods) below.
 
 ## What is stored
 
 Under `<session-id>/file-history/` in the conversation's directory:
 
-- `turns/<turnId>.json`, one manifest per turn: its sequence number, the prompt that began it, a status (`applied`, `undone` or `partially_undone`), one entry per path, the paths it could not cover with a reason, and whether a shell command ran in it.
+- `turns/<turnId>.json`, one manifest per turn: its sequence number, the prompt that began it, a status (`applied`, `undone` or `partially_undone`), one entry per path, the paths it could not cover with a reason, and whether command or delegated work fell outside coverage. Entries captured from a workspace scan carry a `shell` or `child` source tag.
 - `blobs/<sha256>`, the file bodies, named by their content so two turns share one copy.
 
 One entry per path per turn: the first call's before state, the last call's after state. An entry is `pending` from the moment a call starts until it settles; a crash can leave one pending. Every write is a temporary file, an fsync and a rename.
@@ -62,7 +62,7 @@ An apply re-reads each file immediately before writing it and leaves it alone if
 | Method | Request and result |
 | --- | --- |
 | `namzu/turns/undo-status` | `{sessionId, turnIds?}` returns `{turns: [{turnId, status, files, created, deleted, uncoveredShell, skipped}]}`; `files` is how many files the reply changed, `created` and `deleted` how many of those it created and deleted (counts of files, never of lines; an earlier CLI named them `added` and `removed`, which the Desktop still accepts). `status` is `applied`, `undone`, `partially_undone`, `none` (the reply changed nothing covered, or the id is unknown) or `expired`. Reads manifests only, never the disk, so it is cheap on open; without `turnIds` it lists every reply the history knows. |
-| `namzu/turns/undo-preview` | `{sessionId, turnId, alsoUndoLater?}` returns `{turnId, status, planToken, files: [{turnId, path, rel, action, reason?, blockedBy?}], skipped, uncoveredShell, laterTurnsOnSameFiles}`. Hashes the disk, writes nothing. `action` is `restore`, `delete`, `noop` or `conflict`. |
+| `namzu/turns/undo-preview` | `{sessionId, turnId, alsoUndoLater?}` returns `{turnId, status, planToken, files: [{turnId, path, rel, action, reason?, blockedBy?, source?}], skipped, uncoveredShell, laterTurnsOnSameFiles}`. Hashes the disk and writes nothing. The optional `source` is `shell` or `child`. The existing `uncoveredShell` field also signals incomplete delegated work. `action` is `restore`, `delete`, `noop` or `conflict`. |
 | `namzu/turns/undo` | `{sessionId, turnId, planToken, resolutions?, alsoUndoLater?}` returns `{turnId, status, files, later, copies}` with each file `restored`, `removed`, `skipped`, `failed` or `noop`. `resolutions` maps a path to `skip` (the default) or `keep_copy`, which saves the file as it is now before the turn's version goes back. |
 
 `undo` plans again on the server. If the disk or the history moved since the preview, nothing is written and the result is `{status: 'plan-changed', files: {}, replan}` with the new preview, so a client shows it instead of applying a plan the operator never saw. Unknown parameters, a malformed turn id or resolution, a conversation this project does not own and an untrusted folder are refused. `undo` is also refused while a reply is running or being constructed, while a background command is running, while another undo is writing, while the Pal is paused or busy, and no prompt starts under an undo.
@@ -77,7 +77,13 @@ Desktop's reply card offers Undo from `undo-status` and confirms from `undo-prev
 
 ## Not covered
 
-Shell commands (`bash`, jobs, `run_code`) change files the history cannot see. The terminal says so once, on the rewind screen (`/rewind`, `/undo`): `Changes made by shell commands or by hand are not tracked and cannot be undone.` It no longer says it under every turn. Sub-agent edits, files over 8 MiB, files outside the project and edits made inside a sandbox are recorded as skipped, with the path and the reason. Fork support exists in the store (a fork adopts its parent's manifests up to the fork point and hard-links the bodies) and is not yet wired to the fork commands.
+The parent session scans the Git checkout before and after a foreground `bash`, `run_code`, a job operation that can write, or a blocking child call. It compares the two states by content hash and file mode and keeps bodies only for changes. A file changed several times by covered calls keeps the turn's earliest saved version. A hash mismatch after the call is a conflict in the usual undo plan.
+
+Ignored files, special files, links, files outside the project, sandbox edits, separate child checkouts, and writes by work that continues after its tool call returns are outside these snapshots. Known skipped paths are shown with reasons. A scan that cannot complete, including in a folder without usable Git metadata, leaves a coverage note in the preview. Overlapping observed writers also leave a coverage note when their changes cannot be attributed safely. A person or process writing during a scan-and-call window can look like part of the call's changes. Preview the file list before confirming.
+
+Workspace capture is on by default. Set `NAMZU_CHECKPOINT_WORKSPACE=0` to turn it off. The per-file cap is 8 MiB. Each scan examines at most 6,000 paths and keeps up to 64 MiB in memory by default. Its default time budget is two seconds, checked between filesystem operations. Set `NAMZU_CHECKPOINT_WORKSPACE_BYTES` (up to 128 MiB) and `NAMZU_CHECKPOINT_WORKSPACE_MS` (up to 10,000 ms) before starting Namzu to adjust the two budgets. Files that exceed the byte limits appear as skipped. A scan that runs out of time or paths falls back to the direct file-tool history.
+
+Fork support in the store can adopt parent manifests up to a fork point and hard-link their bodies. Fork commands do not use it yet.
 
 The terminal rewind picker counts recorded skipped files in the selected range. Its confirmation lists their paths and reasons, including sandboxed edits.
 

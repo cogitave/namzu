@@ -793,7 +793,7 @@ export interface DesktopTurnUndo {
 	created: number
 	/** Of those files, how many the reply deleted (files, never lines). */
 	deleted: number
-	/** A shell command ran in the reply; undo cannot reverse what it changed. */
+	/** Some command or delegated work could not be tracked. */
 	uncoveredShell: boolean
 	skipped: DesktopUndoSkipped[]
 	/** Host clock of an undo this window observed; absent after a cold reopen. */
@@ -811,6 +811,7 @@ export interface DesktopUndoFile {
 	path: string
 	rel: string
 	action: DesktopUndoAction
+	source?: 'shell' | 'child'
 	reason?: DesktopUndoConflictReason
 	blockedBy?: string[]
 }
