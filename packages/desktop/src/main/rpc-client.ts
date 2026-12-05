@@ -93,6 +93,10 @@ export class RuntimeClient extends EventEmitter {
 	supportsBrowserRevoke(): boolean {
 		return this.browserRevoke
 	}
+	private sideChat = false
+	supportsSideChat(): boolean {
+		return this.sideChat
+	}
 	private conversationActions = false
 	supportsConversationActions(): boolean {
 		return this.conversationActions
@@ -442,6 +446,7 @@ export class RuntimeClient extends EventEmitter {
 			OPTIONAL_EXTENSION_GROUPS[group].every((method) => result.extensions?.includes(method))
 		this.tasks = offers('tasks')
 		this.palCommunication = offers('palCommunication')
+		this.sideChat = offers('sideChat')
 		this.conversationActions = offers('conversationActions')
 		this.archivedConversations = offers('archivedConversations')
 		this.terminals = offers('terminals')

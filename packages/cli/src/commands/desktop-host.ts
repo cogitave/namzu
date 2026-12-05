@@ -34,7 +34,12 @@ import {
 	archiveIdleConversations,
 	readArchiveInactive,
 } from '../integrations/sessions/archive-inactive.js'
+import type { RecapTurn } from '../integrations/sessions/recap.js'
 import { searchExcerpt, searchHitExcerpt } from '../integrations/sessions/search-excerpt.js'
+import {
+	SIDE_QUESTION_MAX_CHARS,
+	SIDE_QUESTION_TURNS,
+} from '../integrations/sessions/side-question.js'
 import {
 	type CliSessionScope,
 	archiveConversation,
@@ -1066,6 +1071,20 @@ export function createDesktopHostExtensions(
 			throw new Error('This Pal does not own the current workspace.')
 		return id
 	}
+	const sideChats = new Map<string, AbortController>()
+	const sideChatTurns = (value: unknown): RecapTurn[] => {
+		if (!Array.isArray(value) || value.length > SIDE_QUESTION_TURNS)
+			throw new Error('Invalid side-chat messages.')
+		return value.map((message) => {
+			if (
+				(message?.role !== 'user' && message?.role !== 'assistant') ||
+				typeof message.text !== 'string' ||
+				message.text.length > SIDE_QUESTION_MAX_CHARS
+			)
+				throw new Error('Invalid side-chat message.')
+			return { role: message.role, text: message.text }
+		})
+	}
 	const turnUndo = runtime.turnUndo
 	const retryStatus = runtime.providerRetryStatus?.bind(runtime)
 	const abandonPaused = runtime.abandonPausedTurn?.bind(runtime)
@@ -1706,6 +1725,35 @@ export function createDesktopHostExtensions(
 				return { title: facts ? displayTitleOf(facts) : title.trim() }
 			})
 		},
+		...(runtime.askSideChat
+			? {
+					'namzu/side-chat/ask': async (params: Record<string, unknown>) => {
+						const id = session(params)
+						const requestId = text(params, 'requestId', 64)
+						const question = text(params, 'question', SIDE_QUESTION_MAX_CHARS)
+						const turns = sideChatTurns(params.turns)
+						const history = sideChatTurns(params.history)
+						const key = JSON.stringify([id, requestId])
+						if (sideChats.has(key)) throw new Error('This side-chat request is already running.')
+						const controller = new AbortController()
+						sideChats.set(key, controller)
+						try {
+							await withReadScope((state) => liveOwner(params, state))
+							return (
+								(await runtime.askSideChat?.(id, question, turns, history, controller.signal)) ??
+								null
+							)
+						} finally {
+							sideChats.delete(key)
+						}
+					},
+					'namzu/side-chat/cancel': (params: Record<string, unknown>) => {
+						const key = JSON.stringify([session(params), text(params, 'requestId', 64)])
+						sideChats.get(key)?.abort()
+						return null
+					},
+				}
+			: {}),
 		'namzu/conversations/fork': async (params: Record<string, unknown>) => {
 			if (
 				!params ||

@@ -1996,15 +1996,14 @@ describe('/plan and /btw', () => {
 		})
 	})
 
-	it('/btw takes the whole question and explains itself without one', () => {
+	it('/btw opens a side chat with or without an opening question', () => {
 		expect(runSlash('/btw what port is it on?', context())).toEqual({
 			kind: 'side-question',
 			question: 'what port is it on?',
 		})
 		expect(runSlash('/btw', context())).toEqual({
-			kind: 'message',
-			role: 'system',
-			content: 'Usage: /btw <question>',
+			kind: 'side-question',
+			question: '',
 		})
 	})
 })

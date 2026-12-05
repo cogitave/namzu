@@ -3996,6 +3996,34 @@ export class Operator {
 		else session.view = withoutPin(session.view)
 		return this.commitConversationView(session, project)
 	}
+	async askSideChat(
+		sessionId: string,
+		request: import('../shared/protocol.js').SideChatRequest,
+	): Promise<string | null> {
+		const session = this.namzuConversation(sessionId, 'open a side chat')
+		const project = this.project(session.view.projectId)
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
+		if (!project.client.supportsSideChat())
+			throw new ExpectedHostAnswer('Update Namzu to use temporary side chats.')
+		const result = await project.client.request(
+			'namzu/side-chat/ask',
+			{ ...request, sessionId: session.runtimeSessionId },
+			50_000,
+		)
+		return typeof result === 'string' ? result : null
+	}
+
+	async cancelSideChat(sessionId: string, requestId: string): Promise<void> {
+		const session = this.conversations.get(sessionId)
+		if (!session) return
+		const { client } = this.project(session.view.projectId)
+		if (client.supportsSideChat())
+			await client.request('namzu/side-chat/cancel', {
+				sessionId: session.runtimeSessionId,
+				requestId,
+			})
+	}
+
 	async forkConversation(sessionId: string): Promise<ConversationView> {
 		const session = this.namzuConversation(sessionId, 'be forked')
 		if (!session.hasPrompted && !session.needsHistory)

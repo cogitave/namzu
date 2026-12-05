@@ -280,7 +280,11 @@ import { journalOf } from '../integrations/sessions/journal-trail.js'
 import { generatePromptSuggestion } from '../integrations/sessions/prompt-suggestion.js'
 import { generateRecap } from '../integrations/sessions/recap.js'
 import { savedPermissionMode } from '../integrations/sessions/saved-mode.js'
-import { askSideQuestion } from '../integrations/sessions/side-question.js'
+import {
+	SideChat,
+	type SideChatState,
+	askSideQuestion,
+} from '../integrations/sessions/side-question.js'
 import {
 	type CliSessions,
 	ConversationIndexRefreshError,
@@ -903,6 +907,7 @@ import { ApprovalNotifier } from '../integrations/notifications/approval.js'
 import { IdleNotifier } from '../integrations/notifications/idle.js'
 import { startupMark, startupNow, startupReady, startupSpan } from '../startup-record.js'
 import { type AgentsFocus, hostSlot } from '../workspaces/signal.js'
+import { SideChatPanel } from './SideChatPanel.js'
 import { UpdateNoticeRow, noticeHoldsFooter } from './UpdateNoticeRow.js'
 import { wroteBy, wroteLineText, wroteOf } from './agent-tokens.js'
 import { agentViewCommandClass } from './agent-view-commands.js'
@@ -2985,6 +2990,15 @@ function AppBody({
 		textPromptRef.current = next
 		setTextPromptState(next)
 	}, [])
+	const [sideChat, setSideChat] = useState<SideChatState | null>(null)
+	const sideChatRef = useRef<SideChat | null>(null)
+	const sideChatSpendRef = useRef<{ sessionId: SessionId; turnId: TurnId } | null>(null)
+	const closeSideChat = useCallback(() => {
+		sideChatRef.current?.close()
+		sideChatRef.current = null
+		setSideChat(null)
+	}, [])
+	useEffect(() => () => sideChatRef.current?.close(), [])
 	const [composerDraft, setComposerDraft] = useState<ComposerDraft | null>(null)
 	const [composerHasDraft, setComposerHasDraft] = useState(false)
 	// The rows the message box takes now (its margin, rules, update row and draft lines), measured
@@ -10375,8 +10389,7 @@ function AppBody({
 		// A different conversation: nothing about the old one's countdown applies.
 		awayRecapRef.current?.reset()
 		manualRecapRef.current?.abort()
-		for (const asking of sideQuestionRefs.current) asking.abort()
-		sideQuestionRefs.current.clear()
+		closeSideChat()
 		setConversationNames({})
 		const sessions = sessionsRef.current
 		if (!sessionId || !sessions || !conversationMaterializedRef.current) return
@@ -14998,6 +15011,36 @@ function AppBody({
 		},
 		[onOpenWorkspaces, ctx.tui?.workspacesScreen],
 	)
+	const openSideChat = useCallback(
+		(question: string) => {
+			const sideModel = idleStateRef.current.session?.sideModel
+			const sessionId = scopeRef.current?.sessionId
+			if (!sideModel || !sessionId) {
+				pushSystem('warning', "Couldn't open a side chat: no model is connected yet.")
+				return
+			}
+			closeSideChat()
+			const turns = recapTurns(messagesLiveRef.current)
+			const turn = recapTurnRef.current
+			const earlier = sideChatSpendRef.current
+			const turnId =
+				turn?.sessionId === sessionId
+					? turn.turnId
+					: earlier?.sessionId === sessionId
+						? earlier.turnId
+						: generateTurnId()
+			sideChatSpendRef.current = { sessionId, turnId }
+			const chat = new SideChat(
+				(question, history, signal) =>
+					askSideQuestion({ sideModel, sessionId, turnId, question, turns, history, signal }),
+				setSideChat,
+			)
+			sideChatRef.current = chat
+			setSideChat({ messages: [], pending: false, failed: false })
+			void chat.send(question)
+		},
+		[closeSideChat, pushSystem],
+	)
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the list predates linting of .tsx files; changing it changes when this runs, so it is left as written.
 	const handleSubmit = useCallback(
 		(
@@ -15127,6 +15170,18 @@ function AppBody({
 					return
 				}
 				setViewNotice(undefined)
+			}
+			// A temporary question must bypass the persistent prompt history.
+			if (meta.source !== 'model-loop' && meta.source !== 'launch-message') {
+				const parsed = parseSlash(value)
+				if (parsed?.name === 'btw' && hostCommands.some((command) => command.name === 'btw')) {
+					if (attachments?.length) {
+						pushSystem('warning', 'The side chat takes text only.')
+						return
+					}
+					openSideChat(parsed.args.join(' '))
+					return
+				}
 			}
 			// A turn a tool paused for a person goes on with what they typed: it
 			// is their answer. A slash command that does not take the turn keeps
@@ -16170,38 +16225,9 @@ function AppBody({
 						}
 						return
 					}
-					case 'side-question': {
-						const sideModel = idleStateRef.current.session?.sideModel
-						const sessionId = scopeRef.current?.sessionId
-						if (!sideModel || !sessionId) {
-							pushSystem('warning', "Couldn't answer a side question: no model is connected yet.")
-							return
-						}
-						const controller = new AbortController()
-						sideQuestionRefs.current.add(controller)
-						const generation = conversationGenRef.current
-						const turn = recapTurnRef.current
-						void askSideQuestion({
-							sideModel,
-							sessionId,
-							turnId: turn?.sessionId === sessionId ? turn.turnId : generateTurnId(),
-							question: slash.question,
-							turns: recapTurns(messagesLiveRef.current),
-							signal: controller.signal,
-						})
-							.catch(() => undefined)
-							.then((answer) => {
-								sideQuestionRefs.current.delete(controller)
-								if (conversationGenRef.current !== generation || controller.signal.aborted) return
-								pushSystem(
-									answer === undefined ? 'warning' : 'notice',
-									answer === undefined
-										? "Couldn't answer the side question. Ask it in the main conversation instead."
-										: `/btw ${slash.question}\n${answer}`,
-								)
-							})
+					case 'side-question':
+						openSideChat(slash.question)
 						return
-					}
 					case 'permission-mode-picker': {
 						if (!session?.hasProvider) {
 							pushMessage('system', 'Choose a model before changing permissions.')
@@ -17732,7 +17758,6 @@ function AppBody({
 		readonly turnId: TurnId
 	} | null>(null)
 	const manualRecapRef = useRef<AbortController | null>(null)
-	const sideQuestionRefs = useRef<Set<AbortController>>(new Set())
 	const pushRecap = useCallback(
 		(text: string) => {
 			const id = nextId()
@@ -18964,10 +18989,29 @@ function AppBody({
 		applyPermissionAnswer(answer, plainNo(endsTurnOnNo(permission)))
 	}
 
+	const sideChatActive =
+		sideChat !== null &&
+		phase === 'ready' &&
+		!transcriptScreen &&
+		!fullscreenSearching &&
+		!scrollOpen &&
+		jobSurface === null &&
+		permission === null &&
+		saveSkillPrompt === null &&
+		planPrompt === null &&
+		questionDialog === null &&
+		scheduleReviewPrompt === null &&
+		textPrompt === null &&
+		choicePicker === null &&
+		copyPicker === null &&
+		externalEditorRequest === null &&
+		(agentSurface === null || viewingAgentRef.current !== null)
+
 	useInput(
 		(input, key) => {
 			lastKeyAtRef.current = Date.now()
 			terminalFocus.noteInput()
+			if (sideChatActive) return
 			if (transcriptScreen || (scrollOpen && permission === null)) return
 			// The fullscreen search line owns typed keys; only Esc (closes it) and
 			// Ctrl+C (interrupt) stay the App's.
@@ -21295,6 +21339,16 @@ function AppBody({
 								</Box>
 							) : null}
 							<Box ref={composerBoxRef} flexDirection="column" flexShrink={0}>
+								{sideChat && (
+									<SideChatPanel
+										state={sideChat}
+										columns={Math.max(1, terminal.columns - SCREEN_MARGIN)}
+										rows={Math.max(2, Math.floor(terminal.rows / 3))}
+										active={sideChatActive}
+										onSend={(text) => void sideChatRef.current?.send(text)}
+										onClose={closeSideChat}
+									/>
+								)}
 								<ComposerFrame
 									above={
 										<UpdateNoticeRow
@@ -21329,6 +21383,7 @@ function AppBody({
 										!childSurfaceOpen
 									}
 									hidden={
+										sideChatActive ||
 										permission !== null ||
 										saveSkillPrompt !== null ||
 										planPrompt !== null ||
@@ -21382,6 +21437,7 @@ function AppBody({
 											childSurfaceOpen
 										}
 										hidden={
+											sideChatActive ||
 											permission !== null ||
 											saveSkillPrompt !== null ||
 											planPrompt !== null ||

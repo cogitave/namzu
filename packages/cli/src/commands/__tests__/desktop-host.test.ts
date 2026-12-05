@@ -200,6 +200,61 @@ function runtime(overrides: Partial<AcpRuntimeDependencies> = {}) {
 	)
 }
 
+it('keeps side-chat requests scoped to the published conversation and cancels them independently', async () => {
+	const owner = runtime()
+	const sessionId = generateSessionId()
+	const foreign = generateSessionId()
+	const host = createDesktopHostExtensions(owner, cwd, (id) => (id === sessionId ? cwd : undefined))
+	host['namzu/project/trust']({ confirmed: true, cwd })
+	const messages = [{ role: 'assistant', text: 'The server is on port 3000.' }] as const
+	const request = {
+		sessionId,
+		requestId: 'side-question',
+		question: 'Is it local?',
+		turns: [],
+		history: messages,
+	}
+	let entered = () => {}
+	const started = new Promise<void>((resolve) => {
+		entered = resolve
+	})
+	const ask = vi
+		.spyOn(owner, 'askSideChat')
+		.mockImplementation(async (_id, _question, _turns, _history, signal) => {
+			entered()
+			await new Promise<void>((resolve) =>
+				signal.addEventListener('abort', () => resolve(), { once: true }),
+			)
+			return undefined
+		})
+	try {
+		const send = host['namzu/side-chat/ask']
+		const cancel = host['namzu/side-chat/cancel']
+		if (!send || !cancel) throw new Error('Missing side-chat methods')
+		await expect(send({ ...request, sessionId: foreign })).rejects.toThrow('does not belong')
+		await expect(
+			send({ ...request, history: [{ role: 'tool', text: 'tool data' }] }),
+		).rejects.toThrow('Invalid side-chat message.')
+		const pending = send(request)
+		await started
+		expect(ask).toHaveBeenCalledExactlyOnceWith(
+			sessionId,
+			'Is it local?',
+			[],
+			messages,
+			expect.any(AbortSignal),
+		)
+		const signal = ask.mock.calls[0]?.[4]
+		cancel({ sessionId: foreign, requestId: request.requestId })
+		expect(signal?.aborted).toBe(false)
+		cancel(request)
+		await expect(pending).resolves.toBeNull()
+		expect(signal?.aborted).toBe(true)
+	} finally {
+		await owner.close()
+	}
+})
+
 it('admits live input only for the current published ordinary slot after fresh scoped ownership', async () => {
 	const owner = runtime()
 	const sessionId = generateSessionId()

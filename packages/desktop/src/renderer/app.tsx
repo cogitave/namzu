@@ -274,6 +274,7 @@ import { SessionPanel } from './session-panel.js'
 import { type SessionServers, type SessionWork, sessionSummary } from './session-summary-model.js'
 import { projectRemovalCopy, removalNotice, settingsRoute } from './settings-model.js'
 import { SettingsDialog } from './settings-page.js'
+import { SideChatPanel } from './side-chat-panel.js'
 import type { ArchiveView } from './sidebar-archive.js'
 import {
 	type ListOutcome,
@@ -722,6 +723,11 @@ export function App({
 	catalogueRows.current = { projects, conversations }
 	const palCatalogueActivity = useRef(new PalCatalogueActivity())
 	const [sessionId, setSessionId] = useState('')
+	const [sideChat, setSideChat] = useState<{ sessionId: string; question: string; key: string }>()
+	useEffect(() => {
+		setSideChat((current) => (current?.sessionId === sessionId ? current : undefined))
+	}, [sessionId])
+
 	useEffect(() => {
 		if (projectId) return
 		const first = projects.find((item) => !item.palId)
@@ -4279,6 +4285,7 @@ export function App({
 				rename: Boolean(api.renameConversation),
 				pin: Boolean(api.setConversationPinned),
 				fork: Boolean(api.forkConversation),
+				sideChat: Boolean(api.askSideChat) && view.id === sessionId,
 				markdown: Boolean(api.conversationMarkdown),
 				copy: Boolean(window.namzu?.copyText),
 				archive: Boolean(api.removeConversation),
@@ -4371,19 +4378,8 @@ export function App({
 				})
 				return
 			case 'side-chat':
-				if (!api.forkConversation) return
-				void act(async () => {
-					const copy = await api.forkConversation?.(view.id)
-					if (!copy) return
-					upsertConversation(copy)
-					// The copy joins this pane first so that it can leave as a split to the right.
-					const groupId = context.current.group.id
-					await onAction({ kind: 'open', tabId: copy.id, groupId })
-					// Opening activates the copy here; bring the source back before the copy leaves,
-					// so the left pane keeps showing the conversation the side chat came from.
-					await onAction({ kind: 'activate', groupId, tabId: view.id })
-					onSplit(groupId, copy.id, 'right')
-				})
+				if (api.askSideChat && view.id === sessionId)
+					setSideChat({ sessionId, question: '', key: crypto.randomUUID() })
 				return
 			case 'copy-reply': {
 				const text = lastReplyText(state.messages)
@@ -6848,7 +6844,13 @@ export function App({
 		const runAction = (id: ConversationActionId) => () => {
 			if (conversation) runConversationAction(id, conversation, null)
 		}
-		if (offered.has('side-chat')) slashHandlers.btw = runAction('side-chat')
+		if (offered.has('side-chat'))
+			slashHandlers.btw = (question) =>
+				setSideChat({
+					sessionId,
+					question: question.trim().slice(0, 2000),
+					key: crypto.randomUUID(),
+				})
 		if (offered.has('fork')) slashHandlers.fork = runAction('fork')
 		if (offered.has('rename'))
 			slashHandlers.rename = (argument) => {
@@ -7147,13 +7149,11 @@ export function App({
 						<ViewOptionsMenu
 							mac={macPlatform}
 							onSideChat={
-								api.forkConversation && !palConversation
+								api.askSideChat && !palConversation && !externalHarness
 									? () => runConversationAction('side-chat', conversation, null)
 									: undefined
 							}
-							sideChatReason={
-								loading || harnessBusy || frozen ? 'Wait for the reply to finish.' : undefined
-							}
+							sideChatReason={loading || frozen ? 'Wait for the conversation to open.' : undefined}
 						>
 							{sessionId && api.keepAwake && !palConversation ? (
 								<KeepAwakeItem api={api} sessionId={sessionId} />
@@ -7808,6 +7808,7 @@ export function App({
 				data-pane-id={group.id}
 				data-moving={frozen}
 				className="workspace"
+				data-side-chat={sideChat?.sessionId === sessionId || undefined}
 				data-conversation-bar={!stripVisible || undefined}
 				data-pal-workspace={palWorkspace}
 				data-computer-chat={computerPage ? chatMotion.renderedLayout : undefined}
@@ -8929,6 +8930,19 @@ export function App({
 								/>
 							) : undefined
 						}
+					/>
+				)}
+				{sideChat?.sessionId === sessionId && (
+					<SideChatPanel
+						key={sideChat.key}
+						api={api}
+						sessionId={sessionId}
+						context={thread.messages}
+						question={sideChat.question}
+						onClose={() => {
+							setSideChat(undefined)
+							input.current?.focus()
+						}}
 					/>
 				)}
 			</main>
