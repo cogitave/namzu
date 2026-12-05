@@ -16,7 +16,11 @@ afterEach(async () => {
 	await Promise.all(owners.splice(0).map((owner) => owner.close()))
 	await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
-async function setup(env: NodeJS.ProcessEnv = {}, existingRoot?: string) {
+async function setup(
+	env: NodeJS.ProcessEnv = {},
+	onEvent?: (event: DesktopEvent) => void,
+	existingRoot?: string,
+) {
 	const root = existingRoot ?? (await mkdtemp(join(tmpdir(), 'namzu-desktop-actions-')))
 	if (!existingRoot) directories.push(root)
 	const log = join(root, 'requests.ndjson')
@@ -50,7 +54,10 @@ async function setup(env: NodeJS.ProcessEnv = {}, existingRoot?: string) {
 			args: [fileURLToPath(new URL('./__fixtures__/rpc-process.mjs', import.meta.url))],
 			env: { ...process.env, FIXTURE_REQUEST_LOG: log, ...env },
 		},
-		(event) => events.push(event),
+		(event) => {
+			events.push(event)
+			onEvent?.(event)
+		},
 		root,
 	)
 	owners.push(owner)
@@ -141,6 +148,52 @@ it('forks into a new registered conversation that carries the draft settings and
 	})
 })
 
+it('forks at the owned journal position and saves the selected prompt as the new draft', async () => {
+	const { owner, project, root, requests } = await setup({ FIXTURE_FORK_PROMPT: '1' })
+	await owner.openConversation(project.id, 'saved')
+	await expect(
+		owner.forkConversation('saved', { userOrdinal: 0, messageId: 'stale-prompt' }),
+	).rejects.toThrow('The selected prompt has changed.')
+	expect(
+		(await requests()).filter((request) => request.method === 'namzu/conversations/fork'),
+	).toEqual([])
+
+	const fork = await owner.forkConversation('saved', {
+		userOrdinal: 0,
+		messageId: 'journal-prompt',
+	})
+	expect(fork.composerText).toBe('Selected prompt')
+	expect(owner.draft('saved')).toBe('')
+	expect(owner.draft(fork.id)).toBe('Selected prompt')
+	expect(
+		new DesktopConversationStore(root)
+			.read()
+			?.conversations.find((item) => item.view.id === fork.id)?.draft,
+	).toBe('Selected prompt')
+	expect(
+		(await requests()).find((request) => request.method === 'namzu/conversations/fork')?.params,
+	).toEqual({ sessionId: 'runtime-saved', userOrdinal: 2, expectedText: 'Selected prompt' })
+})
+
+it('refuses a prompt fork while the source is waiting for approval', async () => {
+	let approveRequested = () => {}
+	const approval = new Promise<void>((resolve) => {
+		approveRequested = resolve
+	})
+	const { owner, project, requests } = await setup({ FIXTURE_FORK_PROMPT: '1' }, (event) => {
+		if (event.kind === 'permission') approveRequested()
+	})
+	await owner.openConversation(project.id, 'saved')
+	await owner.send('saved', 'Start another turn')
+	await approval
+	await expect(
+		owner.forkConversation('saved', { userOrdinal: 0, messageId: 'journal-prompt' }),
+	).rejects.toThrow('Stop this conversation’s active work before forking it.')
+	expect((await requests()).some((request) => request.method === 'namzu/conversations/fork')).toBe(
+		false,
+	)
+})
+
 it('refuses to fork a conversation that was never prompted', async () => {
 	const { owner, project } = await setup()
 	const fresh = await owner.newConversation(project.id)
@@ -152,6 +205,9 @@ it('refuses rename, fork and export for external engines', async () => {
 	await owner.selectHarness('saved', 'codex-cli')
 	await expect(owner.renameConversation('saved', 'x')).rejects.toThrow('can’t be renamed')
 	await expect(owner.forkConversation('saved')).rejects.toThrow('can’t be forked')
+	await expect(
+		owner.forkConversation('saved', { userOrdinal: 0, messageId: 'journal-prompt' }),
+	).rejects.toThrow('can’t be forked')
 	await expect(owner.conversationMarkdown('saved')).rejects.toThrow('can’t be exported')
 	// Pinning is desktop-local, so every ordinary engine can do it.
 	await expect(owner.setConversationPinned('saved', true)).resolves.toMatchObject({ pinned: true })
@@ -417,7 +473,7 @@ for (const restart of [false, true]) {
 		if (restart) {
 			await owner.close()
 			owners.splice(owners.indexOf(owner), 1)
-			const reopened = await setup(env, root)
+			const reopened = await setup(env, undefined, root)
 			restored = reopened.owner
 			await restored.archivedConversations(reopened.project.id)
 		}

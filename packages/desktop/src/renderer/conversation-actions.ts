@@ -106,7 +106,7 @@ export function archiveBlockedReason(
 	return undefined
 }
 
-function forkBlockedReason(input: ConversationActionInput): string | undefined {
+export function forkBlockedReason(input: ConversationActionInput): string | undefined {
 	if (input.running) return 'Wait for the reply to finish.'
 	// Main refuses these for a row that has a tab in another window, and this window cannot see
 	// that, so a row it has not loaded asks to be opened first, which is true either way.

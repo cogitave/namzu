@@ -625,6 +625,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 				: appendMessage(thread, turn, {
 						role: 'user',
 						text: event.prompt,
+						...(event.messageId ? { messageId: event.messageId } : {}),
 						...(at === undefined ? {} : { time: { at, source: 'host' as const } }),
 						...(event.attachments?.length ? { attachments: event.attachments } : {}),
 					})),
@@ -679,7 +680,12 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 			...thread,
 			messages: [
 				...thread.messages,
-				{ role: 'user', text: event.prompt, ...(prior.time ? { time: prior.time } : {}) },
+				{
+					role: 'user',
+					text: event.prompt,
+					messageId: `live:${event.inputId}`,
+					...(prior.time ? { time: prior.time } : {}),
+				},
 			],
 			timeline: [
 				...thread.timeline.slice(0, insertion),

@@ -12,11 +12,13 @@ import type { LimitsNotification } from '../shared/limits-protocol.js'
 import { duplicatePalNameMessage, isDuplicatePalName } from '../shared/pal-name.js'
 import { type ThreadState, applyEvent, emptyThread, restoreMessages } from '../shared/projection.js'
 import type {
+	ChatMessage,
 	ComposerModelSettings,
 	PalComputerView as ComputerState,
 	ConversationView,
 	DesktopEvent,
 	DraftSettings,
+	ForkPrompt,
 	HarnessView,
 	HumanComputerView,
 	JobView,
@@ -94,6 +96,7 @@ import {
 	conversationActionGroups,
 	conversationShortcut,
 	conversationSources,
+	forkBlockedReason,
 	lastReplyText,
 } from './conversation-actions.js'
 import { ConversationBar, PaneButtons } from './conversation-bar.js'
@@ -170,7 +173,7 @@ import { KeepAwakeItem } from './keep-awake.js'
 import { LinkRoutedToasts } from './link-route.js'
 import { LocalSpeechReadAloud } from './local-speech-settings.js'
 import { requestAddConnector } from './mcp-servers-model.js'
-import { MessageActions } from './message-actions.js'
+import { ForkMessageAction, MessageActions } from './message-actions.js'
 import {
 	invalidateModelCatalogueDisplayCache,
 	modelCatalogueDisplayCacheForApi,
@@ -4595,6 +4598,17 @@ export function App({
 			else notify('That file is not in this project.', { tone: 'warning' })
 		})
 	}
+	const openFork = async (view: ConversationView, before?: ForkPrompt) => {
+		const copy = await api.forkConversation?.(view.id, before)
+		if (!copy) return
+		const { composerText, ...fork } = copy
+		if (composerText !== undefined) {
+			draftsRef.current[fork.id] = composerText
+			setDrafts((all) => ({ ...all, [fork.id]: composerText }))
+		}
+		upsertConversation(fork)
+		await openConversation(fork)
+	}
 	const copyToClipboard = async (text: string, done: string) => {
 		await copyPlainText(text)
 		notify(done, { tone: 'success' })
@@ -4637,12 +4651,7 @@ export function App({
 				return
 			case 'fork':
 				if (!api.forkConversation) return
-				void act(async () => {
-					const copy = await api.forkConversation?.(view.id)
-					if (!copy) return
-					upsertConversation(copy)
-					await openConversation(copy)
-				})
+				void act(() => openFork(view))
 				return
 			case 'side-chat':
 				if (api.askSideChat && view.id === sessionId)
@@ -6152,6 +6161,27 @@ export function App({
 					? 'Update Namzu to try this saved message again.'
 					: thread.retryLastTurnUnavailable
 	const stopTime = turnEndTime(thread, thread.turn) ?? thread.messages.at(-1)?.time
+	const promptForkInput = conversation ? conversationActionInput(conversation) : undefined
+	const promptForkReason =
+		promptForkInput &&
+		(forkBlockedReason(promptForkInput) ??
+			(promptForkInput.permissions ? 'Answer the pending approval first.' : undefined) ??
+			(promptForkInput.queued ? 'Clear the queued messages first.' : undefined))
+	const renderPromptAction =
+		conversation &&
+		promptForkInput?.can.fork &&
+		!promptForkInput.isPal &&
+		(!conversation.harness || conversation.harness === 'namzu')
+			? ({ messageId }: ChatMessage, userOrdinal: number) => (
+					<ForkMessageAction
+						key={`${userOrdinal}:${messageId}`}
+						reason={promptForkReason ?? (!messageId ? 'Open the conversation again.' : undefined)}
+						onFork={() => {
+							if (messageId) void act(() => openFork(conversation, { userOrdinal, messageId }))
+						}}
+					/>
+				)
+			: undefined
 	const putMessageBack = (text: string) => {
 		draftsRef.current[sessionId] = text
 		setDrafts((all) => ({ ...all, [sessionId]: text }))
@@ -8832,6 +8862,7 @@ export function App({
 																			: undefined
 																	}
 																	stopShownBelow={stopShownBelow}
+																	renderPromptAction={renderPromptAction}
 																	renderMessageAction={(message, key) => (
 																		<MessageActions
 																			text={message.text}
