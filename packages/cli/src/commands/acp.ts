@@ -141,6 +141,7 @@ import {
 	verifyCredential,
 } from '../tui/agent.js'
 import { displayPath } from '../tui/display-path.js'
+import { durableUsers, placeTurns, restoreStart } from '../tui/rewind.js'
 import { handoffContinuationNote } from '../tui/turn-interruption.js'
 import {
 	type AcpPaneLink,
@@ -515,6 +516,7 @@ export interface TurnUndoRequest {
 	readonly planToken: string
 	readonly resolutions?: Readonly<Record<string, 'skip' | 'keep_copy'>>
 	readonly alsoUndoLater?: boolean
+	readonly redo?: boolean
 }
 
 export interface TurnUndoResult {
@@ -548,6 +550,23 @@ export interface CliTurnUndo {
 		turnId: string,
 		options?: { alsoUndoLater?: boolean },
 	): Promise<UndoPreview>
+	redoPreview?(
+		sessionId: string,
+		cwd: string,
+		scope: CliSessionScope,
+		turnId: string,
+	): Promise<UndoPreview>
+	rewind?(
+		sessionId: string,
+		cwd: string,
+		scope: CliSessionScope,
+		userOrdinal: number,
+		expectedText: string,
+	): Promise<{
+		changed: number
+		kept: number
+		uncovered: boolean
+	}>
 	undo(
 		sessionId: string,
 		cwd: string,
@@ -2132,6 +2151,50 @@ export function createCliAcpRuntime(
 		})
 		return turn
 	}
+	const mutateHistory = async <T>(
+		sessionId: string,
+		requestedCwd: string,
+		scope: CliSessionScope,
+		run: (store: FileCheckpointStore, current: Awaited<ReturnType<typeof admitUndo>>) => Promise<T>,
+	): Promise<T> => {
+		const admitted = await admitUndo(sessionId, requestedCwd, scope)
+		if (undoing.has(sessionId)) throw new Error('Wait for the undo to finish.')
+		// Claimed before any further await, so no prompt can start under the undo.
+		undoing.add(sessionId)
+		try {
+			// Looked up again: a prompt may have opened the conversation since admission.
+			const current = { ...admitted, record: records.get(sessionId) }
+			const { record, binding } = current
+			if (binding?.pal.paused) throw new Error('This Pal is paused.')
+			if (record?.route || selecting.has(sessionId) || constructing.has(sessionId))
+				throw new Error('Wait for the current reply to finish before undoing.')
+			if (record?.session.jobs?.().some((job) => job.status === 'running'))
+				throw new Error('A background command is still running. Stop it before undoing.')
+			if (binding && (await deps.palRuntime?.())?.busy(binding.pal.id))
+				throw new Error('Wait for this Pal’s current work to settle before undoing.')
+			return await withUndoStore(current, scope, (store) => run(store, current))
+		} finally {
+			undoing.delete(sessionId)
+		}
+	}
+	const noteFileChanges = async (
+		current: Awaited<ReturnType<typeof admitUndo>>,
+		changed: readonly string[],
+		action: string,
+	) => {
+		if (changed.length === 0) return
+		await current.record?.session.markFilesChanged?.(changed)
+		const shown = changed.slice(0, 20).map((path) => relative(current.cwd, path) || path)
+		const more = changed.length - shown.length
+		undoNotes.set(current.sessionId, [
+			...(undoNotes.get(current.sessionId) ?? []),
+			[
+				`The operator ${action}. These files changed outside your tools, so what you remember of them may be stale. Read a file again before you edit it:`,
+				...shown.map((path) => `- ${path}`),
+				...(more > 0 ? [`- and ${more} more`] : []),
+			].join('\n'),
+		])
+	}
 	const turnUndo: CliTurnUndo = {
 		status: async (sessionId, requestedCwd, scope, turnIds) => {
 			const admitted = await admitUndo(sessionId, requestedCwd, scope)
@@ -2145,66 +2208,60 @@ export function createCliAcpRuntime(
 				store.previewUndo(turnId, { alsoUndoLater: options?.alsoUndoLater === true }),
 			)
 		},
-		undo: async (sessionId, requestedCwd, scope, request) => {
+		redoPreview: async (sessionId, requestedCwd, scope, turnId) => {
 			const admitted = await admitUndo(sessionId, requestedCwd, scope)
-			if (undoing.has(sessionId)) throw new Error('Wait for the undo to finish.')
-			// Claimed before any further await, so no prompt can start under the undo.
-			undoing.add(sessionId)
-			try {
-				// Looked up again: a prompt may have opened the conversation since admission.
-				const current = { ...admitted, record: records.get(sessionId) }
-				const { record, binding } = current
-				if (binding?.pal.paused) throw new Error('This Pal is paused.')
-				if (record?.route || selecting.has(sessionId) || constructing.has(sessionId))
-					throw new Error('Wait for the current reply to finish before undoing.')
-				if (record?.session.jobs?.().some((job) => job.status === 'running'))
-					throw new Error('A background command is still running. Stop it before undoing.')
-				if (binding && (await deps.palRuntime?.())?.busy(binding.pal.id))
-					throw new Error('Wait for this Pal’s current work to settle before undoing.')
-				return await withUndoStore(current, scope, async (store): Promise<TurnUndoResult> => {
-					const outcome = await store.undo(request.turnId, {
-						planToken: request.planToken,
-						...(request.resolutions ? { resolutions: request.resolutions } : {}),
-						...(request.alsoUndoLater ? { alsoUndoLater: true } : {}),
-						by: 'desktop',
-					})
-					if (outcome.kind === 'plan-changed')
-						return {
-							turnId: request.turnId,
-							status: 'plan-changed',
-							files: {},
-							replan: outcome.plan,
-						}
-					if (outcome.changed.length > 0) {
-						// The model's picture of these files is wrong now: refuse its next
-						// edit until it reads them again, and tell it why in plain words.
-						await record?.session.markFilesChanged?.(outcome.changed)
-						const shown = outcome.changed
-							.slice(0, 20)
-							.map((path) => relative(current.cwd, path) || path)
-						const more = outcome.changed.length - shown.length
-						// Two undos before the next prompt: the model hears about both.
-						undoNotes.set(sessionId, [
-							...(undoNotes.get(sessionId) ?? []),
-							[
-								'The operator undid the file changes of an earlier reply. These files were put back or removed outside your tools, so what you remember of them may be stale. Read a file again before you edit it:',
-								...shown.map((path) => `- ${path}`),
-								...(more > 0 ? [`- and ${more} more`] : []),
-							].join('\n'),
-						])
-					}
-					return {
-						turnId: outcome.turnId,
-						status: outcome.status,
-						files: outcome.files,
-						later: outcome.later,
-						copies: outcome.copies,
-					}
-				})
-			} finally {
-				undoing.delete(sessionId)
-			}
+			return withUndoStore(admitted, scope, (store) => store.previewRedo(turnId))
 		},
+		rewind: async (sessionId, cwd, scope, userOrdinal, expectedText) =>
+			mutateHistory(sessionId, cwd, scope, async (store, current) => {
+				if (current.binding) throw new Error('A Pal conversation cannot be rewound here.')
+				if ((await readConversationFacts(scope, asSessionId(sessionId)))?.activeTurn)
+					throw new Error('Wait for the current reply to finish before restoring files.')
+				const history = await loadConversation(scope, asSessionId(sessionId))
+				const prompt = history.filter((message) => message.role === 'user')[userOrdinal]
+				if (!prompt || prompt.content !== expectedText)
+					throw new Error('The selected prompt has changed. Open the conversation again.')
+				const turns = store.list({ includeSkipped: true, includeUnavailable: true })
+				const placed = placeTurns(turns, durableUsers(history))
+				const index = restoreStart(userOrdinal, turns, placed)
+				if (turns.some((turn) => !placed.has(turn.turnId)))
+					throw new Error('Some file changes could not be matched to a prompt.')
+				if (index === undefined) return { changed: 0, kept: 0, uncovered: false }
+				const report = await store.restore(index, { allowEmpty: true })
+				const changed = [...report.restored, ...report.removed]
+				await noteFileChanges(current, changed, 'restored files to before an earlier prompt')
+				return {
+					changed: changed.length,
+					kept: new Set([
+						...report.conflicts.map((conflict) => conflict.path),
+						...report.failed,
+						...report.notCovered.map((file) => file.path),
+					]).size,
+					uncovered: report.uncoveredShell,
+				}
+			}),
+		undo: (sessionId, cwd, scope, request) =>
+			mutateHistory(sessionId, cwd, scope, async (store, current): Promise<TurnUndoResult> => {
+				const outcome = request.redo
+					? await store.redo(request.turnId, request.planToken)
+					: await store.undo(request.turnId, { ...request, by: 'desktop' })
+				if (outcome.kind === 'plan-changed')
+					return { turnId: request.turnId, status: 'plan-changed', files: {}, replan: outcome.plan }
+				await noteFileChanges(
+					current,
+					outcome.changed,
+					request.redo
+						? 'redid the file changes of an earlier reply'
+						: 'undid the file changes of an earlier reply',
+				)
+				return {
+					turnId: outcome.turnId,
+					status: outcome.status,
+					files: outcome.files,
+					later: outcome.later,
+					copies: outcome.copies,
+				}
+			}),
 	}
 
 	return {

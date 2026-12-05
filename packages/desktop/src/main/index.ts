@@ -1482,6 +1482,7 @@ function register(): void {
 		['conversationMarkdown', 0],
 		['undoStatus', 0],
 		['undoPreview', 0],
+		['turnRestoreSupport', 0],
 		['toolOutput', 0],
 		['toolOutputSupported', 0],
 		['models', 2],
@@ -1509,6 +1510,7 @@ function register(): void {
 		['continueWithoutReply', 0],
 		['reopenLastMessage', 0],
 		['undoTurn', 0],
+		['rewindCode', 0],
 		['saveDraft', 0],
 		['saveDraftSettings', 0],
 		['voiceInputStart', 0],
@@ -2777,8 +2779,14 @@ function register(): void {
 	handle('toolOutput', (id: string, turn: string, call: string, offset?: number) =>
 		operator.toolOutput(id, turn, call, offset),
 	)
-	handle('undoPreview', (id: string, turnId: string, options?: { alsoUndoLater?: boolean }) =>
-		operator.undoPreview(id, turnId, options),
+	handle('turnRestoreSupport', (id: string) => operator.turnRestoreSupport(id))
+	handle('rewindCode', (id: string, before: Parameters<typeof operator.rewindCode>[1]) =>
+		operator.rewindCode(id, before),
+	)
+	handle(
+		'undoPreview',
+		(id: string, turnId: string, options?: { alsoUndoLater?: boolean; redo?: boolean }) =>
+			operator.undoPreview(id, turnId, options),
 	)
 	handle(
 		'undoTurn',

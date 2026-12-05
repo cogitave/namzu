@@ -111,9 +111,22 @@ export function turnUndo(
 	turn: number,
 	onUndoTurn: ((turnId: string) => void) | undefined,
 	kept?: Record<string, number>,
-): { undo?: UndoCardView; onUndo?: () => void } {
+	onRedoTurn?: (turnId: string) => void,
+): { undo?: UndoCardView; onUndo?: () => void; onRedo?: () => void } {
 	const turnId = thread.turns[turn]?.turnId
 	if (!onUndoTurn || !turnId) return {}
-	const undo = undoCardView(thread.undo?.[turnId], { busy: thread.running, kept: kept?.[turnId] })
-	return undo ? { undo, onUndo: () => onUndoTurn(turnId) } : {}
+	const row = thread.undo?.[turnId]
+	const undo = undoCardView(row, { busy: thread.running, kept: kept?.[turnId] })
+	return undo
+		? {
+				undo,
+				onUndo: () => onUndoTurn(turnId),
+				...((undo.kind === 'undone' || undo.kind === 'partial') &&
+				row?.redoAvailable &&
+				onRedoTurn &&
+				!thread.running
+					? { onRedo: () => onRedoTurn(turnId) }
+					: {}),
+			}
+		: {}
 }

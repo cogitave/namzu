@@ -1347,6 +1347,55 @@ export function createDesktopHostExtensions(
 					},
 				}
 			: {}),
+		...(turnUndo?.redoPreview
+			? {
+					'namzu/turns/redo-preview': async (params: Record<string, unknown>) => {
+						if (Object.keys(params).some((key) => !['sessionId', 'turnId'].includes(key)))
+							throw new Error('Redo preview accepts only sessionId and turnId.')
+						const turnId = undoTurnId(params)
+						const preview = turnUndo.redoPreview
+						return withReadScope(async (state) =>
+							preview?.(await ownedSessionIn(params, state), cwd, state, turnId),
+						)
+					},
+					'namzu/turns/redo': async (params: Record<string, unknown>) => {
+						if (
+							Object.keys(params).some((key) => !['sessionId', 'turnId', 'planToken'].includes(key))
+						)
+							throw new Error('Redo accepts only sessionId, turnId and planToken.')
+						const turnId = undoTurnId(params)
+						const planToken = text(params, 'planToken', 200)
+						return withReadScope(async (state) =>
+							turnUndo.undo(await ownedSessionIn(params, state), cwd, state, {
+								turnId,
+								planToken,
+								redo: true,
+							}),
+						)
+					},
+				}
+			: {}),
+		...(turnUndo?.rewind
+			? {
+					'namzu/turns/rewind': async (params: Record<string, unknown>) => {
+						const { userOrdinal, expectedText } = params
+						if (
+							Object.keys(params).some(
+								(key) => !['sessionId', 'userOrdinal', 'expectedText'].includes(key),
+							) ||
+							typeof userOrdinal !== 'number' ||
+							!Number.isSafeInteger(userOrdinal) ||
+							userOrdinal < 0 ||
+							typeof expectedText !== 'string'
+						)
+							throw new Error('Invalid prompt rewind request.')
+						const rewind = turnUndo.rewind
+						return withReadScope(async (state) =>
+							rewind?.(await ownedSessionIn(params, state), cwd, state, userOrdinal, expectedText),
+						)
+					},
+				}
+			: {}),
 		...(retryStatus && retrySession
 			? {
 					'namzu/sessions/retry-status': async (params: Record<string, unknown>) =>

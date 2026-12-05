@@ -206,6 +206,13 @@
     "toolOutput": [
       "namzu/tools/output"
     ],
+    "turnRedo": [
+      "namzu/turns/redo-preview",
+      "namzu/turns/redo"
+    ],
+    "turnRewind": [
+      "namzu/turns/rewind"
+    ],
     "turnUndo": [
       "namzu/turns/undo-status",
       "namzu/turns/undo-preview",
