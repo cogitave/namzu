@@ -255,6 +255,14 @@ iteration.
 prompt for `agent`/`script+agent` or a script for `script`/`script+agent`;
 there is no default permission set.
 
+On add and edit, `--script`, `--script-file`, `--shell` and
+`--script-timeout` require the resulting job to be `script` or
+`script+agent`. An agent job with one of these flags exits with code 64.
+Schedule commands with a fixed argument count, such as `add <name>`,
+`list` and `show <job>`, also exit with code 64 for extra arguments and
+name the unexpected input. Use `schedule note add <job> <text>` to leave
+a note for a job named `list` or `remove`.
+
 | Option | Meaning |
 |---|---|
 | `--prompt <text>` / `--prompt-file <file>` | What a model run is asked to do. Required for `agent` and `script+agent`; refused for a pure `script` job |

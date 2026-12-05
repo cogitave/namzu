@@ -68,6 +68,8 @@ import {
 	parseCount,
 	parseMs,
 	pathsFor,
+	rejectExtraArguments,
+	unexpectedArgument,
 } from './args.js'
 import { askYesNo } from './confirm-prompt.js'
 import { stageEdit } from './pending.js'
@@ -555,6 +557,12 @@ function requestFrom(
 		throw new JobRequestError(`--kind is ${RUN_KINDS.join(', ')}`)
 	}
 	const runKind: ScheduleRunKind = kindFlag ?? base?.runKind ?? 'agent'
+	if (runKind === 'agent') {
+		const scriptFlag = ['script', 'script-file', 'shell', 'script-timeout'].find((name) =>
+			has(args, name),
+		)
+		if (scriptFlag) throw new JobRequestError(`--${scriptFlag} needs --kind script or script+agent`)
+	}
 	const workspaceFlag = flag(args, 'workspace')
 	if (workspaceFlag !== undefined && workspaceFlag !== 'none' && workspaceFlag !== 'project')
 		throw new JobRequestError('--workspace is none or project')
@@ -862,6 +870,7 @@ async function confirmOnTerminal(
 
 export async function addCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ADD_FLAGS)
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0) {
 		ctx.formatter.error({
 			message: `unknown option: ${args.unknown.join(', ')}`,
@@ -967,6 +976,8 @@ export function editedJobFrom(
 	now: Date,
 ): ScheduleJob {
 	const args = parseArgs(argv, ADD_FLAGS)
+	const extra = unexpectedArgument(args, 0)
+	if (extra !== undefined) throw new JobRequestError(extra)
 	if (args.unknown.length > 0)
 		throw new JobRequestError(`unknown option: ${args.unknown.join(', ')}`)
 	const rebuilt = buildJob(requestFrom(args, current.name, current, []), {
@@ -980,6 +991,7 @@ export function editedJobFrom(
 
 export async function editCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, [...ADD_FLAGS, 'pending!', 'expect-revision'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({
 			message:
@@ -1091,6 +1103,7 @@ export async function confirmCommand(
 	argv: readonly string[],
 ): Promise<number> {
 	const args = parseArgs(argv, ['home', 'paused!'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({
 			message: 'usage: namzu schedule confirm <job> [--paused]',

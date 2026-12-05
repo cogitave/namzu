@@ -5,8 +5,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { addCommand, confirmCommand } from '../commands/add.js'
-import { pauseCommand, pruneCommand, removeCommand } from '../commands/lifecycle.js'
+import { addCommand, confirmCommand, editCommand } from '../commands/add.js'
+import { pauseCommand, pruneCommand, removeCommand, runNowCommand } from '../commands/lifecycle.js'
 import { historyCommand, listCommand, showCommand } from '../commands/list.js'
 import { findJob, readJob } from '../store/jobs.js'
 import { type Sandbox, confirmedJob, recordingContext, sandbox } from './fixtures.js'
@@ -32,6 +32,53 @@ const base = (sb: Sandbox) => [
 	'--model',
 	'deepseek/deepseek-chat',
 ]
+
+it.each([
+	['--script', 'echo ignored'],
+	['--script-file', 'missing.sh'],
+	['--shell', 'sh'],
+	['--script-timeout', '3s'],
+])('refuses %s for agent jobs on add and edit', async (option, value) => {
+	const create = recordingContext()
+	expect(
+		await addCommand(create, [...base(sb), '--permissions', 'read-only', '--yes', option, value]),
+	).toBe(64)
+	const message = `${option} needs --kind script or script+agent`
+	expect(create.out.errors).toEqual([message])
+	expect(() => findJob(sb.paths, 'nightly')).toThrow()
+
+	const job = confirmedJob(sb)
+	const edit = recordingContext()
+	expect(await editCommand(edit, [job.name, '--home', sb.home, '--yes', option, value])).toBe(64)
+	expect(edit.out.errors).toEqual([message])
+	expect(readJob(sb.paths, job.id)).toEqual(job)
+})
+
+it.each([
+	['add', addCommand, ['nightly']],
+	['edit', editCommand, ['nightly']],
+	['confirm', confirmCommand, ['nightly']],
+	['list', listCommand, []],
+	['show', showCommand, ['nightly']],
+	['history', historyCommand, ['nightly']],
+	[
+		'pause',
+		(ctx: ReturnType<typeof recordingContext>, args: readonly string[]) =>
+			pauseCommand(ctx, args, false),
+		['nightly'],
+	],
+	['remove', removeCommand, ['nightly']],
+	['run', runNowCommand, ['nightly']],
+	['prune', pruneCommand, []],
+] as const)('schedule %s rejects extra positionals', async (verb, command, words) => {
+	const ctx = recordingContext()
+	const args =
+		verb === 'add'
+			? [...base(sb), '--permissions', 'read-only', '--yes']
+			: [...words, '--home', sb.home]
+	expect(await command(ctx, [...args, 'extra', 'another'])).toBe(64)
+	expect(ctx.out.errors).toEqual(['unexpected argument extra'])
+})
 
 describe('schedule add without a terminal', () => {
 	it('refuses without --permissions (64)', async () => {

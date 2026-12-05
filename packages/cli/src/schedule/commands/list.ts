@@ -26,7 +26,15 @@ import { nextFireOf, readState } from '../store/state.js'
 import { storedScheduleTimeZone } from '../time-zone.js'
 import type { ScheduleHistoryRecord, ScheduleJob, ScheduleJobState } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
-import { ScheduleUsageError, flag, has, parseArgs, parseCount, pathsFor } from './args.js'
+import {
+	ScheduleUsageError,
+	flag,
+	has,
+	parseArgs,
+	parseCount,
+	pathsFor,
+	rejectExtraArguments,
+} from './args.js'
 
 function tzOf(job: ScheduleJob): string {
 	return storedScheduleTimeZone(job.schedule) ?? hostTimeZone()
@@ -192,6 +200,7 @@ function rowsOf(paths: SchedulePaths): {
 
 export async function listCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ['home', 'json!'])
+	if (rejectExtraArguments(ctx, args, 0)) return EXIT_USAGE
 	if (args.unknown.length > 0) {
 		ctx.formatter.error({
 			message: `unknown option: ${args.unknown.join(', ')}`,
@@ -297,6 +306,7 @@ function describeRecord(r: ScheduleHistoryRecord, tz: string): string {
 
 export async function showCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ['home', 'json!'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({
 			message: 'usage: namzu schedule show <job> [--json]',
@@ -457,6 +467,7 @@ export async function historyCommand(
 	argv: readonly string[],
 ): Promise<number> {
 	const args = parseArgs(argv, ['home', 'json!', 'limit'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({
 			message: 'usage: namzu schedule history <job> [--limit 20] [--json]',

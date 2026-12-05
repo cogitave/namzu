@@ -80,7 +80,7 @@ import { wslTaskDefinition } from '../service/wsl.js'
 import { listJobs } from '../store/jobs.js'
 import { readState } from '../store/state.js'
 import { mcpWatchConnector } from '../watch/connector.js'
-import { flag, has, parseArgs, parseMs, pathsFor } from './args.js'
+import { flag, has, parseArgs, parseMs, pathsFor, rejectExtraArguments } from './args.js'
 
 const PLATFORMS: readonly string[] = [
 	'auto',
@@ -118,8 +118,9 @@ export async function installCommand(
 		return EXIT_USAGE
 	}
 	const args = parseArgs(argv, ['home', 'platform', 'at-boot!', 'dry-run!'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	const platformFlag = flag(args, 'platform') ?? 'auto'
-	if (args.unknown.length > 0 || args.positionals.length > 1 || !PLATFORMS.includes(platformFlag)) {
+	if (args.unknown.length > 0 || !PLATFORMS.includes(platformFlag)) {
 		ctx.formatter.error({
 			message: `usage: namzu schedule service install [<name>] [--platform ${PLATFORMS.join('|')}] [--home <dir>] [--at-boot] [--dry-run]`,
 		})
@@ -483,7 +484,8 @@ export async function statusCommand(ctx: CommandContext, argv: readonly string[]
 /** `schedule service list`: every indexed service with its live state; a gone home is `missing`. */
 export async function listCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ['json!'])
-	if (args.unknown.length > 0 || args.positionals.length > 0) {
+	if (rejectExtraArguments(ctx, args, 0)) return EXIT_USAGE
+	if (args.unknown.length > 0) {
 		ctx.formatter.error({ message: 'usage: namzu schedule service list [--json]' })
 		return EXIT_USAGE
 	}
@@ -576,6 +578,7 @@ export async function startStopCommand(
 /** `schedule service daemon`: run the scheduler in this process until stopped. */
 export async function daemonCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ['home', 'foreground!', 'once-or-exit!'])
+	if (rejectExtraArguments(ctx, args, 0)) return EXIT_USAGE
 	if (args.unknown.length > 0) {
 		ctx.formatter.error({ message: `unknown option: ${args.unknown.join(', ')}` })
 		return EXIT_USAGE
@@ -673,6 +676,7 @@ export async function fireCommand(
 		'scheduled-for',
 		'epoch',
 	])
+	if (rejectExtraArguments(ctx, args, 0)) return EXIT_USAGE
 	const parsed = parseFireArgs(argv)
 	if ('error' in parsed || args.unknown.length > 0) {
 		ctx.formatter.error({
@@ -709,7 +713,8 @@ export async function moveCommand(
 	named: string | undefined,
 ): Promise<number> {
 	const args = parseArgs(argv, ['wait', 'dry-run!'])
-	if (args.unknown.length > 0 || args.positionals.length > 0 || named === undefined) {
+	if (rejectExtraArguments(ctx, args, 0)) return EXIT_USAGE
+	if (args.unknown.length > 0 || named === undefined) {
 		ctx.formatter.error({
 			message: 'usage: namzu schedule service move <name> [--dry-run] [--wait 10m]',
 		})

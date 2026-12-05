@@ -5,6 +5,7 @@
  */
 
 import { resolve } from 'node:path'
+import type { CommandContext } from '../../commands/types.js'
 import { resolveNamzuHome } from '../../integrations/state/home.js'
 import { type SchedulePaths, schedulePaths } from '../paths.js'
 import { visibleScheduleSource } from '../visible-source.js'
@@ -15,6 +16,22 @@ export interface ParsedArgs {
 	readonly positionals: string[]
 	readonly flags: Map<string, string[]>
 	readonly unknown: string[]
+}
+
+export function unexpectedArgument(args: ParsedArgs, maximum: number): string | undefined {
+	const extra = args.positionals[maximum]
+	return extra === undefined ? undefined : `unexpected argument ${extra}`
+}
+
+export function rejectExtraArguments(
+	ctx: CommandContext,
+	args: ParsedArgs,
+	maximum: number,
+): boolean {
+	const message = unexpectedArgument(args, maximum)
+	if (message === undefined) return false
+	ctx.formatter.error({ message })
+	return true
 }
 
 /** Parse `argv` against the flags this verb takes: `name` (value) or `name!` (boolean). */
