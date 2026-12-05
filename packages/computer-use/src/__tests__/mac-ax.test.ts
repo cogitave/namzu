@@ -16,8 +16,17 @@ import {
 	writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { basename, dirname, join } from 'node:path'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
+
+vi.mock(import('node:fs'), async (importOriginal) => {
+	const fs = await importOriginal()
+	return {
+		...fs,
+		existsSync: (path: Parameters<typeof fs.existsSync>[0]) =>
+			path === '/usr/bin/openssl' || fs.existsSync(path),
+	}
+})
 
 vi.mock('../util/spawn.js', () => ({
 	hasExecutable: async () => true,
@@ -567,6 +576,10 @@ describe('input to a captured window', () => {
 	})
 })
 
+function isOpenssl(command: string | undefined): boolean {
+	return command !== undefined && basename(command) === 'openssl'
+}
+
 /** Stand-ins for swiftc, openssl, security and codesign that leave what the real ones leave. */
 function toolbox(
 	options: { failIdentity?: boolean; openssl3?: boolean; unlockFails?: () => boolean } = {},
@@ -586,19 +599,19 @@ function toolbox(
 			mkdirSync(dirname(out), { recursive: true })
 			writeFileSync(out, 'binary')
 		}
-		if (command === 'openssl' && args[0] === 'req') {
+		if (isOpenssl(command) && args[0] === 'req') {
 			if (options.failIdentity)
 				return { ...ok(), exitCode: 1, stderr: 'openssl: cannot make a key' }
 			writeFileSync(args[args.indexOf('-keyout') + 1] as string, 'KEY')
 			writeFileSync(args[args.indexOf('-out') + 1] as string, 'CERT')
 		}
-		if (command === 'openssl' && args[0] === 'pkcs12')
+		if (isOpenssl(command) && args[0] === 'pkcs12')
 			writeFileSync(args[args.indexOf('-out') + 1] as string, 'P12')
-		if (command === 'openssl' && args[0] === 'x509')
+		if (isOpenssl(command) && args[0] === 'x509')
 			return ok(
 				`SHA1 Fingerprint=${'2DE953B1FAC53DB03456E6D4BC358CF84713CDA4'.match(/../g)?.join(':')}\n`,
 			)
-		if (command === 'openssl' && args[0] === 'version')
+		if (isOpenssl(command) && args[0] === 'version')
 			return ok(options.openssl3 ? 'OpenSSL 3.2.1 30 Jan 2024\n' : 'LibreSSL 3.3.6\n')
 		if (command === 'security' && args[0] === 'find-identity')
 			return existsSync(args.at(-1) as string)
@@ -701,7 +714,11 @@ describe('the helper build', () => {
 		})
 		expect(existsSync(first.executable)).toBe(true)
 		// The stand-in tools leave no certificate behind, so the identity is not made and the build is ad hoc.
-		expect(calls.map((c) => c[0]).slice(0, 3)).toEqual(['xcode-select', 'swiftc', 'openssl'])
+		expect(calls.slice(0, 3).map(([command]) => basename(command ?? ''))).toEqual([
+			'xcode-select',
+			'swiftc',
+			'openssl',
+		])
 		expect(calls.at(-1)).toEqual(
 			expect.arrayContaining(['--sign', '-', '--identifier', MAC_HELPER_BUNDLE_ID]),
 		)
@@ -781,7 +798,15 @@ describe('the helper build, signed with a local identity', () => {
 		'main.swift',
 	)
 
-	it('makes one identity in its own keychain, signs with it, and reuses both', async () => {
+	it.each([
+		{ platform: 'linux', openssl: 'openssl' },
+		{ platform: 'darwin', openssl: '/usr/bin/openssl' },
+	])('makes and reuses a signing identity on $platform', async ({ platform, openssl }) => {
+		const actualPlatform = process.platform
+		Object.defineProperty(process, 'platform', { value: platform })
+		onTestFinished(() => {
+			Object.defineProperty(process, 'platform', { value: actualPlatform })
+		})
 		const home = mkdtempSync(join(tmpdir(), 'mac-home-'))
 		const { calls, run } = toolbox()
 		const notices: string[] = []
@@ -792,6 +817,7 @@ describe('the helper build, signed with a local identity', () => {
 			hasTool: async () => true,
 			onNotice: (n) => notices.push(n),
 		})
+		expect(calls.find((c) => c[1] === 'req')?.[0]).toBe(openssl)
 		expect(notices).toHaveLength(1)
 		expect(first.bundle).toBe(join(home, 'computer-use', 'macos', 'Namzu Helper.app'))
 		const sign = calls.find((c) => c[0] === 'codesign') ?? []
@@ -830,7 +856,7 @@ describe('the helper build, signed with a local identity', () => {
 		const second = await ensureMacHelper({ env, run, hasTool: async () => true, sourcePath: other })
 		expect(second.bundle).toBe(first.bundle)
 		expect(second.hash).not.toBe(first.hash)
-		expect(calls.filter((c) => c[0] === 'openssl' && c[1] === 'req')).toHaveLength(1)
+		expect(calls.filter((c) => isOpenssl(c[0]) && c[1] === 'req')).toHaveLength(1)
 		expect(calls.filter((c) => c[0] === 'codesign')).toHaveLength(2)
 		expect(readFileSync(join(second.bundle, 'Contents', 'Info.plist'), 'utf8')).toContain(
 			second.hash,
@@ -873,7 +899,7 @@ describe('the helper build, signed with a local identity', () => {
 			sourcePath: other,
 			onNotice: (n) => notices.push(n),
 		})
-		expect(second.calls.filter((c) => c[0] === 'openssl' && c[1] === 'req')).toHaveLength(1)
+		expect(second.calls.filter((c) => isOpenssl(c[0]) && c[1] === 'req')).toHaveLength(1)
 		expect(readdirSync(paths.root).some((n) => n.startsWith('signing.broken-'))).toBe(true)
 		expect(existsSync(join(paths.signing, 'namzu-signing.keychain-db'))).toBe(true)
 		expect(notices.some((n) => /remove the old "Namzu Helper" row/.test(n))).toBe(true)
@@ -883,7 +909,7 @@ describe('the helper build, signed with a local identity', () => {
 		const home = mkdtempSync(join(tmpdir(), 'mac-home-'))
 		const { calls, run } = toolbox({ openssl3: true })
 		await ensureMacHelper({ env: { NAMZU_HOME: home }, run, hasTool: async () => true })
-		const p12 = calls.find((c) => c[0] === 'openssl' && c[1] === 'pkcs12') ?? []
+		const p12 = calls.find((c) => isOpenssl(c[0]) && c[1] === 'pkcs12') ?? []
 		expect(p12).toEqual(expect.arrayContaining(['-certpbe', 'PBE-SHA1-3DES', '-macalg', 'sha1']))
 		const plain = toolbox()
 		await ensureMacHelper({
@@ -892,7 +918,7 @@ describe('the helper build, signed with a local identity', () => {
 			hasTool: async () => true,
 		})
 		expect(
-			plain.calls.find((c) => c[0] === 'openssl' && c[1] === 'pkcs12')?.includes('-certpbe'),
+			plain.calls.find((c) => isOpenssl(c[0]) && c[1] === 'pkcs12')?.includes('-certpbe'),
 		).toBe(false)
 	})
 
@@ -945,7 +971,7 @@ describe('the helper build, signed with a local identity', () => {
 		expect(calls).toHaveLength(count)
 		writeFileSync(paths.state, JSON.stringify({ ...state, retryAfter: 1 }))
 		await ensureMacHelper({ env, run, hasTool: async () => true })
-		expect(calls.filter((c) => c[0] === 'openssl' && c[1] === 'req')).toHaveLength(2)
+		expect(calls.filter((c) => isOpenssl(c[0]) && c[1] === 'req')).toHaveLength(2)
 		expect(calls.filter((c) => c[0] === 'swiftc')).toHaveLength(1)
 		expect(
 			(JSON.parse(readFileSync(paths.state, 'utf8')) as { retryAfter: number }).retryAfter,
