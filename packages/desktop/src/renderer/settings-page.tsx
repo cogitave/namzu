@@ -1765,7 +1765,7 @@ function EngineDeliveryRows({ settings, now }: { settings: DesktopSettingsContro
 				id="engine-delivery"
 				label={labelOf('engine-delivery')}
 				description={`${
-					view.runs.commandLine ? `Running ${plainVersion(view.runs.commandLine)}. ` : ''
+					view.runs.engine ? `Running ${plainVersion(view.runs.engine)}. ` : ''
 				}${engineSourceText(view.runs, now)}`}
 			>
 				{view.canUseOwn && !chose && (
