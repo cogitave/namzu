@@ -1761,8 +1761,9 @@ function register(): void {
 	ipcMain.on('namzu:viewStateSet', (event, key: unknown, value: unknown) => {
 		const id = viewStateOwner(event)
 		if (!id || typeof key !== 'string' || typeof value !== 'string') return
-		// The window's own mode is written by the main process alone.
-		if (defineOf(key)?.id === 'window.mode') return
+		// These keys are written by the main process alone.
+		const idOfKey = defineOf(key)?.id
+		if (idOfKey === 'window.mode' || idOfKey === 'browser.tabs') return
 		viewStateOrigin = id
 		try {
 			viewState.set(key, value)
@@ -1772,7 +1773,7 @@ function register(): void {
 	})
 	ipcMain.on('namzu:viewStateRemove', (event, key: unknown) => {
 		const id = viewStateOwner(event)
-		if (!id || typeof key !== 'string') return
+		if (!id || typeof key !== 'string' || defineOf(key)?.id === 'browser.tabs') return
 		viewStateOrigin = id
 		try {
 			viewState.remove(key)
@@ -2255,7 +2256,10 @@ function register(): void {
 		releaseAwake((sessionId) => sessionId === id)
 		const result = await operator.removeConversation(id)
 		// What the window kept about it (panel tabs, presentation) goes with it.
-		if (typeof id === 'string') viewState.forgetConversation(id)
+		if (typeof id === 'string') {
+			for (const pane of browserPanes.values()) pane.forgetConversation(id)
+			viewState.forgetConversation(id)
+		}
 		return result
 	})
 	// A removal can be taken back for a few minutes. The proof is main's own, bound to this
@@ -2912,6 +2916,7 @@ async function createWindow(
 		workFolder: (sessionId) => operator.browserWorkFolder(sessionId),
 		caseless: process.platform === 'win32',
 		cookieScope: () => settingsStore.get().browserCookies,
+		tabState: viewState,
 		send: (state) => {
 			if (!window.isDestroyed()) window.webContents.send('namzu:browser-event', state)
 		},

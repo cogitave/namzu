@@ -19,6 +19,8 @@ export interface BrowserTabView {
 	/** What the address bar shows: the whole local path of a file, or the web address. */
 	address: string
 	loading: boolean
+	/** A restored page waiting for the person to activate it. */
+	dormant?: boolean
 	canGoBack: boolean
 	canGoForward: boolean
 	/** Who opened the tab; a tab the agent opened is marked in the strip. */

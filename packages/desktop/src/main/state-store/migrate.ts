@@ -97,7 +97,7 @@ export function legacyEntries(raw: unknown): Record<string, string> {
 		const def = defineOf(key)
 		if (!def || typeof value !== 'string' || Buffer.byteLength(value) > def.maxBytes) continue
 		// A key the main process alone writes is never taken from the page.
-		if (def.id === 'window.mode') continue
+		if (def.id === 'window.mode' || def.id === 'browser.tabs') continue
 		out[key] = value
 	}
 	return out
