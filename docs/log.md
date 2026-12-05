@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Start-up](cli/startup.md) is unchanged in behaviour; `--version` and `--help` no longer build the text-width tables or the grapheme splitter at start, so their CPU time dropped by about a third.
 - **Update** [Exec exit codes](cli/exec-exit-codes.md) documents exit 64 for blank values supplied to options that select permissions, an output schema, a conversation, a model, a provider, or a working directory.
 - **Update** [Eval](cli/eval.md) documents the accepted `--timeout-ms` range. Invalid values exit 3 before suites load.
 - **Update** [MCP servers](cli/mcp-servers.md#the-connect-deadline) describes how a stdio server that closes during startup is reported.

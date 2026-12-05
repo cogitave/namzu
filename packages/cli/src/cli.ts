@@ -16,7 +16,7 @@ import { usesCustomNetwork } from './network/settings.js'
 import { formatUsageError } from './usage-error.js'
 
 import { Command, CommanderError, Option } from 'commander'
-import stringWidth from 'string-width'
+import { displayWidth } from './display-width.js'
 
 import { registerCompletion } from './commands/completion.js'
 import type { DoctorCommandContext } from './commands/doctor.js'
@@ -664,7 +664,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			}
 		})
 		.enablePositionalOptions(true)
-		.configureHelp({ displayWidth: stringWidth })
+		.configureHelp({ displayWidth })
 		.exitOverride()
 		.showHelpAfterError(false)
 		.configureOutput({

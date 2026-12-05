@@ -1,0 +1,91 @@
+diff --git a/index.js b/index.js
+index cfc161a544c5b4a18128b6f8b6cc670b583de1ac..03f87d7c3b75fdbd7625fe850d6df7f1e875fae5 100644
+--- a/index.js
++++ b/index.js
+@@ -13,20 +13,26 @@ Logic:
+ 	5. Otherwise use East Asian Width of the cluster's first visible code point, and add widths for trailing Halfwidth/Fullwidth Forms within the same cluster (e.g., dakuten/handakuten/prolonged sound mark).
+ */
+ 
+-const segmenter = new Intl.Segmenter();
+-
+-// Whole-cluster zero-width
+-const zeroWidthClusterRegex = /^(?:\p{Default_Ignorable_Code_Point}|\p{Control}|\p{Format}|\p{Mark}|\p{Surrogate})+$/v;
+-
+-// Pick the base scalar if the cluster starts with Prepend/Format/Marks
+-const leadingNonPrintingRegex = /^[\p{Default_Ignorable_Code_Point}\p{Control}\p{Format}\p{Mark}\p{Surrogate}]+/v;
+-
+-// RGI emoji sequences
+-const rgiEmojiRegex = /^\p{RGI_Emoji}$/v;
++// Patched: these are built on first use, not when the module is loaded. Compiling the
++// \p{RGI_Emoji} and the other v-flag expressions costs about as much as starting the process, and
++// plain text never needs them (see the printable-ASCII fast path in stringWidth).
++let tables;
++function load() {
++	tables ??= {
++		segmenter: new Intl.Segmenter(),
++		// Whole-cluster zero-width
++		zeroWidthClusterRegex: /^(?:\p{Default_Ignorable_Code_Point}|\p{Control}|\p{Format}|\p{Mark}|\p{Surrogate})+$/v,
++		// Pick the base scalar if the cluster starts with Prepend/Format/Marks
++		leadingNonPrintingRegex: /^[\p{Default_Ignorable_Code_Point}\p{Control}\p{Format}\p{Mark}\p{Surrogate}]+/v,
++		// RGI emoji sequences
++		rgiEmojiRegex: /^\p{RGI_Emoji}$/v,
++		extendedPictographicRegex: /\p{Extended_Pictographic}/gu,
++	};
++	return tables;
++}
+ 
+ // Detect minimally-qualified/unqualified emoji sequences (missing VS16 but still render as double-width)
+ const unqualifiedKeycapRegex = /^[\d#*]\u20E3$/;
+-const extendedPictographicRegex = /\p{Extended_Pictographic}/gu;
+ 
+ function isDoubleWidthNonRgiEmojiSequence(segment) {
+ 	// Real emoji clusters are < 30 chars; guard against pathological input
+@@ -40,7 +46,7 @@ function isDoubleWidthNonRgiEmojiSequence(segment) {
+ 
+ 	// ZWJ sequences with 2+ Extended_Pictographic
+ 	if (segment.includes('\u200D')) {
+-		const pictographics = segment.match(extendedPictographicRegex);
++		const pictographics = segment.match(load().extendedPictographicRegex);
+ 		return pictographics !== null && pictographics.length >= 2;
+ 	}
+ 
+@@ -48,11 +54,11 @@ function isDoubleWidthNonRgiEmojiSequence(segment) {
+ }
+ 
+ function baseVisible(segment) {
+-	return segment.replace(leadingNonPrintingRegex, '');
++	return segment.replace(load().leadingNonPrintingRegex, '');
+ }
+ 
+ function isZeroWidthCluster(segment) {
+-	return zeroWidthClusterRegex.test(segment);
++	return load().zeroWidthClusterRegex.test(segment);
+ }
+ 
+ function isHangulLeadingJamo(codePoint) {
+@@ -80,7 +86,7 @@ function hangulClusterWidth(visibleSegment, eastAsianWidthOptions) {
+ 	const codePoints = [];
+ 
+ 	for (const character of visibleSegment) {
+-		if (zeroWidthClusterRegex.test(character)) {
++		if (load().zeroWidthClusterRegex.test(character)) {
+ 			continue;
+ 		}
+ 
+@@ -172,14 +178,14 @@ export default function stringWidth(input, options = {}) {
+ 	let width = 0;
+ 	const eastAsianWidthOptions = {ambiguousAsWide: !ambiguousIsNarrow};
+ 
+-	for (const {segment} of segmenter.segment(string)) {
++	for (const {segment} of load().segmenter.segment(string)) {
+ 		// Zero-width / non-printing clusters
+ 		if (isZeroWidthCluster(segment)) {
+ 			continue;
+ 		}
+ 
+ 		// Emoji width logic
+-		if (rgiEmojiRegex.test(segment) || isDoubleWidthNonRgiEmojiSequence(segment)) {
++		if (load().rgiEmojiRegex.test(segment) || isDoubleWidthNonRgiEmojiSequence(segment)) {
+ 			width += 2;
+ 			continue;
+ 		}
