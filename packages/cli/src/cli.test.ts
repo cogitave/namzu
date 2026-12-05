@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import {
 	existsSync,
 	mkdirSync,
@@ -9,6 +9,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { promisify } from 'node:util'
 
 import { Command, Help } from 'commander'
 import stringWidth from 'string-width'
@@ -17,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeTempDir } from './__fixtures__/temp-dir.js'
 import { printModeArgs, runCli } from './cli.js'
 import { resolveNamzuHome } from './integrations/state/home.js'
+import { fakeAgentSession } from './tui/__fixtures__/agent-session.js'
 
 /** Error text is wrapped at word boundaries; compare it as a sentence. */
 const flat = (text: string) => text.replace(/\s+/g, ' ')
@@ -353,12 +356,16 @@ describe('runCli', () => {
 	)
 
 	describe('-p with --worktree', () => {
-		const git = (cwd: string, ...args: string[]) =>
-			execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+		const runGit = promisify(execFile)
+		const git = async (cwd: string, ...args: string[]) =>
+			(await runGit('git', ['-C', cwd, ...args])).stdout.trim()
 		const saved = { home: process.env.HOME, namzu: process.env.NAMZU_HOME, cwd: process.cwd() }
 		let project: string
 
-		beforeEach(() => {
+		beforeEach(async () => {
+			vi.spyOn(process, 'stdin', 'get').mockReturnValue(
+				Object.assign(Readable.from([]), { isTTY: true }) as typeof process.stdin,
+			)
 			const root = mkdtempSync(join(tmpdir(), 'namzu-print-worktree-'))
 			tempRoots.push(root)
 			mkdirSync(join(root, 'home'))
@@ -367,40 +374,130 @@ describe('runCli', () => {
 			process.env.NAMZU_HOME = join(root, 'namzu')
 			mkdirSync(join(root, 'repo'))
 			project = realpathSync(join(root, 'repo'))
-			git(project, 'init', '-q')
+			await git(project, 'init', '-q')
 			writeFileSync(join(project, 'a.txt'), 'a\n')
-			git(project, 'add', 'a.txt')
-			git(project, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', 'one')
+			await git(project, 'add', 'a.txt')
+			await git(
+				project,
+				'-c',
+				'user.name=T',
+				'-c',
+				'user.email=t@example.com',
+				'commit',
+				'-qm',
+				'one',
+			)
 			process.chdir(project)
 		})
 
 		afterEach(() => {
+			vi.restoreAllMocks()
 			process.chdir(saved.cwd)
 			process.env.HOME = saved.home
 			if (saved.namzu === undefined) process.env.NAMZU_HOME = undefined
 			else process.env.NAMZU_HOME = saved.namzu
 		})
 
-		it('makes the worktree, runs in it, keeps it and says so on stderr only', async () => {
-			// No provider is configured, so the run itself ends in an error; what is asserted is
-			// where it ran and what was left behind.
-			await invoke(['-p', '--trust', '--worktree=demo', 'hi'])
+		it.each([
+			[['exec', '--trust', '-w', '--bogus', '--', 'go'], 64],
+			[['exec', '--trust', '-w', '--skills', 'nope', '--', 'go'], 64],
+			[['exec', '--trust', '-w', '--gate-retries', 'abc', '--', 'go'], 64],
+			[['exec', '--trust', '-w'], 2],
+			[['exec', '--trust', '-w', '--cwd', 'missing-folder', '--', 'go'], 64],
+			[['exec', '-w', '--', 'go'], 77],
+			[['-p', '--trust', '-w', '-z', 'go'], 64],
+			[['exec', '--json', '--trust', '-w', '--bogus', '--', 'go'], 0],
+		] as const)('leaves no checkout or branch when %j is refused', async (args, code) => {
+			const worktrees = await git(project, 'worktree', 'list', '--porcelain')
+			const branches = await git(project, 'branch', '--list')
+			expect(await invoke([...args])).toBe(code)
+			expect(await git(project, 'worktree', 'list', '--porcelain')).toBe(worktrees)
+			expect(await git(project, 'branch', '--list')).toBe(branches)
+			expect(stderr).not.toContain('is kept at')
+		})
+
+		async function fakeTurn() {
+			const agent = await import('./tui/agent.js')
+			vi.spyOn(agent, 'probeAgentSession').mockResolvedValue({
+				preferences: { version: 3, providers: [{ id: 'anthropic' }], subagents: { active: [] } },
+				detected: [],
+				needsRepickReason: null,
+				credentialGap: null,
+			})
+			const session = fakeAgentSession()
+			const send = vi.spyOn(session, 'send')
+			vi.spyOn(agent, 'createAgentSession').mockResolvedValue(session)
+			return send
+		}
+
+		it.each(
+			[
+				['-p', '--trust', '--worktree=demo', 'hi'],
+				['exec', '--json', '--trust', '--worktree=demo', 'hi'],
+			].map((args) => ({ args })),
+		)('keeps the checkout after a turn with $args', async ({ args }) => {
+			const send = await fakeTurn()
+			expect(await invoke(args)).toBe(0)
+			expect(send).toHaveBeenCalledOnce()
 			const line = /worktree demo \([^)]*\) is kept at (\S+?)\. Run in it again/.exec(stderr)
 			expect(line).not.toBeNull()
 			const path = line?.[1] as string
 			expect(existsSync(join(path, 'a.txt'))).toBe(true)
-			expect(git(path, 'rev-parse', '--show-toplevel')).toBe(realpathSync(path))
+			expect(await git(path, 'rev-parse', '--show-toplevel')).toBe(realpathSync(path))
 			expect(stdout).not.toContain('worktree demo')
 			expect(realpathSync(process.cwd())).toBe(project)
 		})
 
-		it('reuses the worktree of the same name on the next run', async () => {
+		it('keeps a reused named worktree when the next launch is refused', async () => {
+			await fakeTurn()
 			await invoke(['-p', '--trust', '--worktree=again', 'hi'])
 			const first = /is kept at (\S+?)\. Run in it/.exec(stderr)?.[1]
+			expect(first).toBeDefined()
+			const worktrees = await git(project, 'worktree', 'list', '--porcelain')
+			const branches = await git(project, 'branch', '--list')
 			stderr = ''
-			await invoke(['-p', '--trust', '--worktree=again', 'hi'])
+			expect(await invoke(['exec', '--trust', '--worktree=again', '--bogus', 'hi'])).toBe(64)
 			expect(/is kept at (\S+?)\. Run in it/.exec(stderr)?.[1]).toBe(first)
+			expect(await git(project, 'worktree', 'list', '--porcelain')).toBe(worktrees)
+			expect(await git(project, 'branch', '--list')).toBe(branches)
 		})
+
+		it.each(['untracked', 'committed', 'ignored'])(
+			'keeps %s files added before refusal',
+			async (kind) => {
+				const launch = await import('./integrations/worktrees/launch.js')
+				const prepare = launch.prepareLaunchWorktree
+				let path: string | undefined
+				vi.spyOn(launch, 'prepareLaunchWorktree').mockImplementationOnce(async (...args) => {
+					const worktree = await prepare(...args)
+					path = worktree.path
+					writeFileSync(join(path, 'keep.txt'), 'keep\n')
+					if (kind === 'ignored') writeFileSync(join(project, '.git/info/exclude'), 'keep.txt\n')
+					if (kind === 'committed') {
+						await git(path, 'add', 'keep.txt')
+						await git(
+							path,
+							'-c',
+							'user.name=T',
+							'-c',
+							'user.email=t@example.com',
+							'commit',
+							'-qm',
+							'keep',
+						)
+					}
+					return worktree
+				})
+
+				expect(await invoke(['exec', '--trust', '--worktree=demo', '--bogus', 'hi'])).toBe(64)
+				expect(path).toBeDefined()
+				expect(existsSync(join(path as string, 'keep.txt'))).toBe(true)
+				expect(
+					await git(project, 'branch', '--format=%(refname:short)', '--list', 'namzu/demo'),
+				).toBe('namzu/demo')
+				expect(stderr).toContain('is kept at')
+			},
+		)
 
 		it.each([
 			[['-w', '-p', 'say hi']],
@@ -408,8 +505,9 @@ describe('runCli', () => {
 			[['--worktree', '-p', 'x']],
 			[['exec', 'x', '--worktree']],
 		])('runs headlessly in a generated worktree for %j', async (args) => {
+			await fakeTurn()
 			const code = await invoke([...args, '--trust', '--max-budget-usd', '1'])
-			expect(code).not.toBe(64)
+			expect(code).toBe(0)
 			expect(stdout).not.toContain('interactive TUI requires a terminal')
 			const path = /worktree work-[a-f0-9]{8} \([^)]*\) is kept at (.+?)\. Run in it/.exec(
 				stderr,
