@@ -288,6 +288,11 @@ export function BrowserBody({ browser }: { browser: BrowserPane | undefined }) {
 		}
 	}, [act, hasPage])
 	const shown = draft ?? tab?.address ?? ''
+	const notice =
+		state?.notice ??
+		(tab && !tab.address && !tab.loading
+			? 'No page is open yet. Enter an address above.'
+			: undefined)
 	return (
 		<div className="browser-pane" data-browser-pane>
 			<div className="browser-bar">
@@ -391,7 +396,7 @@ export function BrowserBody({ browser }: { browser: BrowserPane | undefined }) {
 					)}
 				</div>
 			)}
-			{state?.notice && <output className="browser-notice">{state.notice}</output>}
+			{notice && <output className="browser-notice">{notice}</output>}
 			<div className="browser-page" ref={page} data-loading={tab?.loading || undefined}>
 				{state?.still && (
 					<img className="browser-still" src={state.still} alt="" draggable={false} />

@@ -87,6 +87,12 @@ function setup(workFolders: Record<string, string>) {
 	}
 }
 
+it('reports when the requested tab is gone before control can change', () => {
+	const { host } = setup({})
+	const state = host.handle('a', { kind: 'takeover', tabId: 'closed-tab' })
+	expect(state.notice).toBe('Could not change control. The tab is no longer available.')
+})
+
 describe('the partition a browser tab lives in', () => {
 	it('is one shared partition until the app quits, a persistent one across restarts, one per conversation otherwise', () => {
 		expect(partitionOf('quit', 'a')).toBe(partitionOf('quit', 'b'))
