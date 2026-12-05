@@ -97,7 +97,7 @@ lines.on('line', (line) => {
 	else if (method === 'namzu/conversations/fork') reply(id, { id: `fork-${randomUUID()}`, title: 'Forked conversation (fork)' })
 	else if (method === 'namzu/conversations/archived') reply(id, process.env.FIXTURE_ARCHIVED_ROWS ? JSON.parse(process.env.FIXTURE_ARCHIVED_ROWS) : [])
 	else if (method === 'namzu/jobs/list' && process.env.FIXTURE_ARCHIVE) reply(id, [])
-	else if (method === 'namzu/conversations/archive') reply(id, { sessionId: params.sessionId, archived: true })
+	else if (method === 'namzu/conversations/archive') reply(id, process.env.FIXTURE_ARCHIVE === 'missing' ? { sessionId: params.sessionId, archived: false, missing: true } : { sessionId: params.sessionId, archived: true })
 	else if (method === 'namzu/conversations/unarchive') reply(id, { id: params.sessionId, title: 'Restored title', updatedAt: '2026-10-05T00:00:00.000Z' })
 	else if (method === 'namzu/conversations/markdown') reply(id, { markdown: '# Exported', truncated: false })
 	else if (method === 'namzu/project/pr') reply(id, JSON.parse(process.env.FIXTURE_PR))

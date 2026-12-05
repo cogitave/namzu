@@ -40,11 +40,18 @@ export interface SavedDesktopAttachment extends AdmittedAttachment {
 	ownerId: string
 	draft: true
 }
+export interface SavedArchivedDraft {
+	sessionId: string
+	projectId: string
+	draft: string
+	draftSettings?: DraftSettings
+}
 export interface DesktopConversationSnapshot {
 	version: 1
 	projects: { id: string; path: string }[]
 	conversations: SavedDesktopConversation[]
 	projectDrafts: SavedDesktopProjectDraft[]
+	archivedDrafts?: SavedArchivedDraft[]
 	attachments: SavedDesktopAttachment[]
 	/** The model last picked per engine, so a new conversation continues from it. */
 	lastModels?: Record<string, SavedLastModel>
@@ -233,12 +240,45 @@ function unreadPals(input: unknown): string[] {
 	if (new Set(ids).size !== ids.length) throw new Error('Duplicate saved unread Pal.')
 	return ids
 }
+function archivedDrafts(
+	input: unknown,
+	projectIds: ReadonlySet<string>,
+	activeIds: ReadonlySet<string>,
+): SavedArchivedDraft[] {
+	if (!Array.isArray(input) || input.length > 16_384) return []
+	const drafts = new Map<string, SavedArchivedDraft>()
+	for (const entry of input) {
+		try {
+			const item = record(entry, ['sessionId', 'projectId', 'draft', 'draftSettings'])
+			const sessionId = id(item.sessionId)
+			const projectId = id(item.projectId)
+			if (
+				sessionId.startsWith('project:') ||
+				activeIds.has(sessionId) ||
+				!projectIds.has(projectId)
+			)
+				continue
+			drafts.set(sessionId, {
+				sessionId,
+				projectId,
+				draft: string(item.draft, 50_000, false),
+				...(item.draftSettings === undefined
+					? {}
+					: { draftSettings: settings(item.draftSettings) }),
+			})
+		} catch {
+			// An unrecognized archived draft does not prevent active drafts from loading.
+		}
+	}
+	return [...drafts.values()]
+}
 function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachments'> {
 	const value = record(input, [
 		'version',
 		'projects',
 		'conversations',
 		'projectDrafts',
+		'archivedDrafts',
 		'lastModels',
 		'unreadPals',
 		'collapsedSections',
@@ -281,12 +321,18 @@ function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachment
 		MAX_DRAFT_CHARACTERS
 	)
 		throw new Error('Saved desktop drafts are too large.')
+	const archived = archivedDrafts(
+		value.archivedDrafts,
+		projectIds,
+		new Set(conversations.map((item) => item.view.id)),
+	)
 	const collapsed = collapsedSectionsFrom(value.collapsedSections)
 	return {
 		version: 1,
 		projects,
 		conversations,
 		projectDrafts,
+		...(archived.length ? { archivedDrafts: archived } : {}),
 		...(value.lastModels === undefined ? {} : { lastModels: lastModels(value.lastModels) }),
 		...(value.unreadPals === undefined ? {} : { unreadPals: unreadPals(value.unreadPals) }),
 		...(collapsed.length ? { collapsedSections: collapsed } : {}),
@@ -338,7 +384,10 @@ function attachment(input: unknown): SavedDesktopAttachment {
 	}
 }
 function validateOwners(snapshot: DesktopConversationSnapshot): void {
-	const sessions = new Set(snapshot.conversations.map((item) => item.view.id))
+	const sessions = new Set([
+		...snapshot.conversations.map((item) => item.view.id),
+		...(snapshot.archivedDrafts ?? []).map((item) => item.sessionId),
+	])
 	const projects = new Set(snapshot.projects.map((item) => item.id))
 	const ids = new Set<string>()
 	const batches = new Map<string, SavedDesktopAttachment[]>()
@@ -363,6 +412,7 @@ function parsed(input: unknown): DesktopConversationSnapshot {
 		'projects',
 		'conversations',
 		'projectDrafts',
+		'archivedDrafts',
 		'lastModels',
 		'unreadPals',
 		'collapsedSections',
@@ -482,11 +532,17 @@ export class DesktopConversationStore {
 			'projects',
 			'conversations',
 			'projectDrafts',
+			'archivedDrafts',
 			'lastModels',
 			'unreadPals',
 			'collapsedSections',
 			'attachmentFile',
 		])
+		if (
+			(value.version === 1 && 'archivedDrafts' in value) ||
+			(value.version !== 1 && value.version !== 2)
+		)
+			throw new Error('Unsupported saved desktop conversation version.')
 		let attachments: unknown[] = []
 		let attachmentFile: string | undefined
 		if (value.attachmentFile !== undefined) {
@@ -499,17 +555,28 @@ export class DesktopConversationStore {
 			if (blob.version !== 1) throw new Error('Unsupported saved attachment version.')
 			attachments = array(blob.attachments, 131_072)
 		}
-		const snapshot = parsed({
-			version: value.version,
+		const saved = metadata({
+			version: 1,
 			projects: value.projects,
 			conversations: value.conversations,
 			projectDrafts: value.projectDrafts,
 			lastModels: value.lastModels,
 			unreadPals: value.unreadPals,
 			collapsedSections: value.collapsedSections,
-			attachments,
+			archivedDrafts: value.version === 2 ? value.archivedDrafts : undefined,
 		})
-		this.cachedAttachments = cloneAttachments(snapshot.attachments)
+		const sessionIds = new Set([
+			...saved.conversations.map((item) => item.view.id),
+			...(saved.archivedDrafts ?? []).map((item) => item.sessionId),
+		])
+		const storedFiles = attachments.map(attachment)
+		const files = storedFiles.filter(
+			(file) =>
+				value.version === 1 || projectDraftOwner(file.ownerId) || sessionIds.has(file.ownerId),
+		)
+		const snapshot = { ...saved, attachments: files }
+		validateOwners(snapshot)
+		this.cachedAttachments = cloneAttachments(storedFiles)
 		this.cachedAttachmentFile = attachmentFile
 		return snapshot
 	}
@@ -519,6 +586,7 @@ export class DesktopConversationStore {
 			'projects',
 			'conversations',
 			'projectDrafts',
+			'archivedDrafts',
 			'lastModels',
 			'unreadPals',
 			'collapsedSections',
@@ -533,7 +601,7 @@ export class DesktopConversationStore {
 		validateOwners(snapshot)
 		mkdirSync(this.directory, { recursive: true, mode: 0o700 })
 		let attachmentFile = this.cachedAttachmentFile
-		if (attachmentsChanged || (attachments.length && !attachmentFile)) {
+		if (attachmentsChanged || attachments.length > 0 !== Boolean(attachmentFile)) {
 			if (attachments.length) {
 				const data = `${JSON.stringify({
 					version: 1,
@@ -547,7 +615,7 @@ export class DesktopConversationStore {
 			} else attachmentFile = undefined
 		}
 		const { attachments: _attachments, ...saved } = snapshot
-		const content = `${JSON.stringify({ ...saved, ...(attachmentFile ? { attachmentFile } : {}) })}\n`
+		const content = `${JSON.stringify({ ...saved, version: saved.archivedDrafts ? 2 : 1, ...(attachmentFile ? { attachmentFile } : {}) })}\n`
 		if (content !== this.committedMetadata) {
 			atomicWrite(join(this.directory, METADATA_FILE), content)
 			// Only a completed atomic commit can authorize skipping an identical write.

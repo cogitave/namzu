@@ -539,3 +539,24 @@ describe('atomic private desktop persistence', () => {
 		expect(new DesktopConversationStore(location).read()).toEqual(original)
 	})
 })
+
+it('reads unknown archived drafts as empty while preserving active drafts and attachments', () => {
+	const root = directory()
+	const store = new DesktopConversationStore(root)
+	const active = snapshot()
+	active.attachments = [text()]
+	store.write({
+		...active,
+		archivedDrafts: [{ sessionId: 'archived', projectId: 'project', draft: 'Archived text' }],
+		attachments: [...active.attachments, text('archived')],
+	})
+	const path = join(root, 'desktop-conversations.json')
+	const metadata = JSON.parse(readFileSync(path, 'utf8'))
+	expect(metadata.version).toBe(2)
+	writeFileSync(path, JSON.stringify({ ...metadata, archivedDrafts: { future: true } }))
+	const recovered = store.read()
+	expect(recovered).toEqual(active)
+	if (!recovered) throw new Error('Expected the active drafts to load.')
+	store.write(recovered)
+	expect(new DesktopConversationStore(root).read()).toEqual(active)
+})

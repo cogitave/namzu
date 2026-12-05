@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop archiving](cli/desktop.md) preserves drafts through Undo and Restore. [Idle archiving](cli/session-storage.md#archiving-idle-conversations) skips pinned, open and draft-bearing conversations. `.changeset/desktop-archive-drafts.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

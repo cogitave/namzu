@@ -871,6 +871,12 @@ const operator = new Operator(
 		autoReconnect: true,
 		projectNames: new ProjectNameStore(join(app.getPath('userData'), 'project-names.json')),
 		viewedConversations,
+		openConversationTabs: () =>
+			new Set(
+				workspace
+					.snapshot()
+					.windows.flatMap((window) => workspaceGroups(window.root).flatMap((group) => group.tabs)),
+			),
 		attentionChanged: (_ids, byKind) => {
 			waitingByKind = byKind
 			attention.update(countedForAttention())

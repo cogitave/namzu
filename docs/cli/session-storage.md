@@ -359,8 +359,15 @@ the desktop app. Deleting old conversations is a separate setting, [`cleanupPeri
 
 When the app asks for it (`idleArchivedRows: true` in the request), the listing names each conversation it
 archived (an extra row `{ id, idleArchived: true }`); an app that does not ask gets no such rows. The desktop
-app asks, and drops its row for it the way it drops one a person archived, including a row the window still held open;
-the conversation is then in the archive list and can be restored.
+app asks and removes those rows from its active list. It also sends `protect`, a list of pinned
+conversation IDs, IDs open in any window's tabs, and IDs with unsent text or attachments.
+The sweep skips these IDs without recording a refusal. The conversations it does archive remain
+available in the Archived view.
+
+Desktop can send `archivedDraftIds` with a listing to check drafts it holds for archived conversations.
+For each requested ID whose journal is confirmed missing from the project's storage, the host appends
+`{ id, archivedDraftMissing: true }`. Desktop uses these rows to clear drafts after permanent removal,
+including retention. A conversation missing from the bounded archive list alone keeps its draft.
 
 ## Archived conversations
 

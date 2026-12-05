@@ -16,33 +16,34 @@ afterEach(async () => {
 	await Promise.all(owners.splice(0).map((owner) => owner.close()))
 	await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
-async function setup(env: NodeJS.ProcessEnv = {}) {
-	const root = await mkdtemp(join(tmpdir(), 'namzu-desktop-actions-'))
-	directories.push(root)
+async function setup(env: NodeJS.ProcessEnv = {}, existingRoot?: string) {
+	const root = existingRoot ?? (await mkdtemp(join(tmpdir(), 'namzu-desktop-actions-')))
+	if (!existingRoot) directories.push(root)
 	const log = join(root, 'requests.ndjson')
 	const events: DesktopEvent[] = []
 	const store = new DesktopConversationStore(root)
-	store.write({
-		version: 1,
-		projects: [{ id: 'project', path: process.cwd() }],
-		conversations: [
-			{
-				view: {
-					id: 'saved',
-					projectId: 'project',
-					title: 'Saved title',
-					updatedAt: '2026-10-04T00:00:00.000Z',
+	if (!existingRoot)
+		store.write({
+			version: 1,
+			projects: [{ id: 'project', path: process.cwd() }],
+			conversations: [
+				{
+					view: {
+						id: 'saved',
+						projectId: 'project',
+						title: 'Saved title',
+						updatedAt: '2026-10-04T00:00:00.000Z',
+					},
+					runtimeSessionId: 'runtime-saved',
+					hasPrompted: true,
+					draft: '',
+					draftSettings: { options: { effort: 'high' } },
+					providerSelection: { provider: 'fixture', model: 'model' },
 				},
-				runtimeSessionId: 'runtime-saved',
-				hasPrompted: true,
-				draft: '',
-				draftSettings: { options: { effort: 'high' } },
-				providerSelection: { provider: 'fixture', model: 'model' },
-			},
-		],
-		projectDrafts: [],
-		attachments: [],
-	})
+			],
+			projectDrafts: [],
+			attachments: [],
+		})
 	const owner = new Operator(
 		{
 			program: process.execPath,
@@ -379,4 +380,62 @@ it('refuses an invalid archived row from the host', async () => {
 		FIXTURE_ARCHIVED_ROWS: JSON.stringify([{ id: 'x', title: 3 }]),
 	})
 	await expect(owner.archivedConversations(project.id)).rejects.toThrow('invalid')
+})
+
+for (const restart of [false, true]) {
+	it(`restores draft text, message settings and attachment bytes ${restart ? 'after restarting' : 'on Undo'}`, async () => {
+		const env = {
+			FIXTURE_ARCHIVE: '1',
+			FIXTURE_ARCHIVED_ROWS: JSON.stringify([
+				{ id: 'saved', title: 'Saved title', updatedAt: '2026-10-04T00:00:00.000Z' },
+			]),
+		}
+		const original = await setup(env)
+		const { owner, project, root } = original
+		const settings = {
+			choice: { provider: 'fixture', model: 'model' },
+			options: { effort: 'high', hypermode: true, permissionMode: 'prompt' },
+		} as const
+		await owner.openConversation(project.id, 'saved')
+		owner.saveDraft('saved', 'Çalışma taslağı 📝 東京')
+		await owner.saveDraftSettings('saved', settings)
+		const [file] = owner.addAttachments('saved', [
+			{ name: 'notlar.txt', bytes: new TextEncoder().encode('unsent notes') },
+		])
+
+		expect(await owner.removeConversation('saved')).toMatchObject({ archived: true })
+		const store = new DesktopConversationStore(root)
+		expect(store.read()).toMatchObject({
+			archivedDrafts: [
+				{ sessionId: 'saved', draft: 'Çalışma taslağı 📝 東京', draftSettings: settings },
+			],
+			attachments: [{ ownerId: 'saved', view: file, text: 'unsent notes' }],
+		})
+		expect(store.read()?.conversations.some((item) => item.view.id === 'saved')).toBe(false)
+
+		let restored = owner
+		if (restart) {
+			await owner.close()
+			owners.splice(owners.indexOf(owner), 1)
+			const reopened = await setup(env, root)
+			restored = reopened.owner
+			await restored.archivedConversations(reopened.project.id)
+		}
+		await restored.restoreConversation('saved')
+		expect(restored.draft('saved')).toBe('Çalışma taslağı 📝 東京')
+		expect(restored.draftSettings('saved')).toEqual(settings)
+		expect(restored.attachments('saved')).toEqual([file])
+		expect(store.read()?.archivedDrafts ?? []).toEqual([])
+	})
+}
+
+it('drops draft bytes when a conversation is permanently removed without an archive', async () => {
+	const { owner, project, root } = await setup({ FIXTURE_ARCHIVE: 'missing' })
+	const view = await owner.newConversation(project.id)
+	owner.saveDraft(view.id, 'unsent')
+	owner.addAttachments(view.id, [{ name: 'draft.txt', bytes: new Uint8Array([65]) }])
+	expect(await owner.removeConversation(view.id)).toMatchObject({ archived: false })
+	const saved = new DesktopConversationStore(root).read()
+	expect(saved?.archivedDrafts ?? []).toEqual([])
+	expect(saved?.attachments).toEqual([])
 })
