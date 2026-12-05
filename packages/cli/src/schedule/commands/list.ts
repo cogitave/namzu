@@ -23,7 +23,7 @@ import { isOpen, readProposals } from '../store/proposals.js'
 import { nextFireOf, readState } from '../store/state.js'
 import type { ScheduleHistoryRecord, ScheduleJob, ScheduleJobState } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
-import { flag, has, parseArgs, parseCount, pathsFor } from './args.js'
+import { ScheduleUsageError, flag, has, parseArgs, parseCount, pathsFor } from './args.js'
 
 function tzOf(job: ScheduleJob): string {
 	return job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone()
@@ -469,6 +469,7 @@ export async function historyCommand(
 		)
 		return EXIT_OK
 	} catch (error) {
+		if (error instanceof ScheduleUsageError) throw error
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})

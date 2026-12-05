@@ -1326,6 +1326,10 @@ namzu schedule service logs [<name>] [--follow] [--job <name>]
 namzu schedule service list                # installed schedulers: name, home, state
 ```
 
+Invalid duration and count values produce a one-line error that names the flag
+and value, then exit with code 64. For example, `--older-than` accepts `30d`
+and rejects `-1d`.
+
 Every job command above takes `--service <name>` (the `service` commands take the name
 as a word right after the verb instead) to act on the scheduler that service
 serves instead of the current `NAMZU_HOME`

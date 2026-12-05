@@ -11,6 +11,7 @@
 - **Update** [Drain output and exit codes](cli/drain.md#output-and-exit-codes) documents exit 75 and the `pausedAgain` summary entries for resumed turns that remain unsettled. `.changeset/cli-drain-paused-again.md`.
 - **Update** [Workflows](cli/workflows.md) allow agent calls to set reasoning effort on the inherited model without naming it. `.changeset/cli-workflow-inherited-effort.md`.
 - **Update** [Launch flags](cli/launch-flags.md#--system-prompt) describes flag-shaped values in `exec`, and [namzu config](cli/config-command.md) shows how to set a literal value after `--`. `.changeset/cli-literal-option-values.md`.
+- **Update** [Scheduled tasks](cli/scheduled-tasks.md) explains the exit code and diagnostic for invalid schedule durations and counts.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.
