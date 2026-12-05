@@ -132,6 +132,10 @@ No conversation dump is written. The session log is appended as the turn goes, a
 a torn last line left by a crash is repaired the next time the session is
 opened, so an interrupted turn has nothing more to save.
 
+### Sockets Namzu keeps under run/
+
+`run/netctl.sock` and `run/<session-id>.sock` are Unix sockets Namzu itself opens while it runs. `namzu state` counts them as entries and does not raise `unsupported_entry` for them, so a healthy home reports `Scan complete: yes`. A socket anywhere else under the home, or any other kind of special file, is still an `unsupported_entry` issue.
+
 ## State an earlier CLI wrote
 
 This is a new storage format, and there is no migration: the CLI does not read

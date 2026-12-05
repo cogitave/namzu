@@ -10,6 +10,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from 'node:fs'
+import { type Server, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -279,4 +280,53 @@ describe('read-only state inventory, version 2', () => {
 			)
 		},
 	)
+})
+
+describe.skipIf(process.platform === 'win32')('runtime sockets', () => {
+	function listen(path: string): Promise<Server> {
+		return new Promise((resolve, reject) => {
+			const server = createServer()
+			server.once('error', reject)
+			server.listen(path, () => resolve(server))
+		})
+	}
+	const close = (server: Server): Promise<void> =>
+		new Promise((resolve) => server.close(() => resolve()))
+
+	it('takes the sockets Namzu keeps under run/ as expected, so a healthy home scans complete', async () => {
+		const cwd = temporary('sock-cwd')
+		const home = temporary('sock-os-home')
+		const stateRoot = temporary('sock-state')
+		mkdirSync(join(stateRoot, 'run'), { recursive: true })
+		const servers = [
+			await listen(join(stateRoot, 'run', 'netctl.sock')),
+			await listen(join(stateRoot, 'run', '01a2424f-6a19-70d4-be75-1a430bcc14e8.sock')),
+		]
+		try {
+			const report = await inspectNamzuState({ cwd, home, env: { NAMZU_HOME: stateRoot } })
+			const user = report.roots.find((root) => root.roles.includes('user'))
+			expect(user?.issues.filter((issue) => issue.code === 'unsupported_entry')).toEqual([])
+			expect(user?.complete).toBe(true)
+		} finally {
+			await Promise.all(servers.map(close))
+		}
+	})
+
+	it('still reports a socket anywhere else', async () => {
+		const cwd = temporary('stray-cwd')
+		const home = temporary('stray-os-home')
+		const stateRoot = temporary('stray-state')
+		mkdirSync(join(stateRoot, 'logs'), { recursive: true })
+		const server = await listen(join(stateRoot, 'logs', 'stray.sock'))
+		try {
+			const report = await inspectNamzuState({ cwd, home, env: { NAMZU_HOME: stateRoot } })
+			const user = report.roots.find((root) => root.roles.includes('user'))
+			expect(user?.issues).toContainEqual(
+				expect.objectContaining({ code: 'unsupported_entry', path: 'logs/stray.sock' }),
+			)
+			expect(user?.complete).toBe(false)
+		} finally {
+			await close(server)
+		}
+	})
 })

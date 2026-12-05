@@ -20,7 +20,7 @@
  * the kernel's `skill` tool.
  */
 
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -411,6 +411,24 @@ function skillStateFields(
 }
 
 /**
+ * Roots that resolve to one folder (project and user scope when the working
+ * directory is the home) are read once, under the highest tier that names
+ * them, so a skill never shadows itself.
+ */
+function distinctSkillRoots<T extends { readonly dir: string }>(roots: readonly T[]): T[] {
+	const real = (dir: string): string => {
+		try {
+			return realpathSync(dir)
+		} catch {
+			return resolve(dir)
+		}
+	}
+	const last = new Map<string, number>()
+	roots.forEach((root, index) => last.set(real(root.dir), index))
+	return roots.filter((root, index) => last.get(real(root.dir)) === index)
+}
+
+/**
  * Discover every tier and resolve shadowing. A name in `skills.disabled` is
  * kept in the list, marked, with the reason it cannot be used.
  */
@@ -418,7 +436,7 @@ export function discoverSkillRoster(opts: SkillDiscoveryOptions = {}): SkillRost
 	const disabled = new Set(opts.config?.disabled ?? [])
 	const overrides = opts.config?.overrides ?? {}
 	const byName = new Map<string, SkillInfo[]>()
-	for (const root of skillRoots(opts)) {
+	for (const root of distinctSkillRoots(skillRoots(opts))) {
 		for (const skill of readSkillsFrom(root.dir, root.tier)) {
 			const list = byName.get(skill.name) ?? []
 			list.push(skill)
