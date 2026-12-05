@@ -50,8 +50,8 @@ does not apply; the token rule does.
   header data, the `of N` in the partial-view note and the past-end warning agree, and no empty numbered row
   follows the last line.
 - A file whose bytes are not text (a NUL, or a share of control or replacement characters) is not numbered.
-  The result is a short note with the size that names `file` or `xxd` as the next step; it reports as a
-  failed read, like the Office note (a `.docx`, `.pptx` or `.xlsx` is pointed at a tool for its format).
+  The failed read reports the size. It suggests `file` or `xxd` when `bash` is available to call.
+  Reads of `.docx`, `.pptx` and `.xlsx` identify the document format and suggest shell extraction when `bash` is available.
 
 ### Pictures, PDFs and notebooks
 
@@ -86,7 +86,7 @@ bound by its own `maxOutputChars`.
 
 ## edit and write
 
-Results that name the next move: a successful `edit` or `write` ends with `The file on disk is now exactly this; no need to read it back.`, and a `read` or `edit` of a path that does not exist ends with `Nothing exists at that path. Find the file with \`glob\` instead of trying another guess.` A `write` refused over an existing file adds `Calling \`write\` again without reading it fails the same way.`, and `grep` refuses an inline flag such as `(?i)` with the parameter to use (`case_sensitive: false`). These five come from counting wrong next moves in 168 benchmark runs on the two small models, the commonest first (a read-back after a write, 16; a re-read of a file the refusal had just handed over, 10; a guessed second path, 9; a write over an unread file, 6; a re-asked search, 5). Tool descriptions did not change. Other candidates (a refused fetch repeated, a search for a tool already loaded, a polled background job, an edit after a command changed the file) never occurred in those runs and were left alone.
+Results that name the next move: a successful `edit` or `write` ends with `The file on disk is now exactly this; no need to read it back.`, and a `read` or `edit` of a path that does not exist adds the following hint when `glob` is available to call: `Nothing exists at that path. Find the file with \`glob\` instead of trying another guess.` A `write` refused over an existing file adds `Calling \`write\` again without reading it fails the same way.`, and `grep` refuses an inline flag such as `(?i)` with the parameter to use (`case_sensitive: false`). These five come from counting wrong next moves in 168 benchmark runs on the two small models, the commonest first (a read-back after a write, 16; a re-read of a file the refusal had just handed over, 10; a guessed second path, 9; a write over an unread file, 6; a re-asked search, 5). Tool descriptions did not change. Other candidates (a refused fetch repeated, a search for a tool already loaded, a polled background job, an edit after a command changed the file) never occurred in those runs and were left alone.
 
 `edit` on a file the session has not read reads it first. When every replacement in the call matches the body exactly
 (once, or at least once under `replace_all`) the edit is applied in the same call, the read is credited, and the result

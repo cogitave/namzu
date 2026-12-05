@@ -3,9 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+import { testToolset } from '../../../test-support/toolset.js'
+import { ToolManager } from '../../../toolsets/manager.js'
 import type { FileReadTracker, ToolContext } from '../../../types/tool/index.js'
 import { CURRENT_ON_DISK, fingerprintContent } from '../content-fingerprint.js'
 import { EditTool } from '../edit.js'
+import { GlobTool } from '../glob.js'
 import { GrepTool } from '../grep.js'
 import { ReadFileTool } from '../read-file.js'
 import { WriteFileTool } from '../write-file.js'
@@ -82,14 +85,27 @@ describe('an edit refused because the file was never read', () => {
 })
 
 describe('a path that does not exist', () => {
+	const toolRegistry = new ToolManager({
+		toolsets: [testToolset(GlobTool)],
+		messages: () => [],
+	})
+
 	it.each([
-		['read', () => ReadFileTool.execute({ path: 'src/nope.js' }, context(scratch()))],
+		[
+			'read',
+			() => ReadFileTool.execute({ path: 'src/nope.js' }, { ...context(scratch()), toolRegistry }),
+		],
 		[
 			'edit',
 			() =>
 				EditTool.execute(
-					{ path: 'src/nope.js', old_string: 'a', new_string: 'b', replace_all: false },
-					context(scratch(), tracker()),
+					{
+						path: 'src/nope.js',
+						old_string: 'a',
+						new_string: 'b',
+						replace_all: false,
+					},
+					{ ...context(scratch(), tracker()), toolRegistry },
 				),
 		],
 	])('is answered with where to look, by %s', async (_tool, run) => {

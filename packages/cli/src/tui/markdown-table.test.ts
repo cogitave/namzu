@@ -89,14 +89,20 @@ describe('layoutTable', () => {
 		for (const line of layout.lines) expect(cells(line)).toBeLessThanOrEqual(36)
 	})
 
-	it('keeps the box straight around wide characters', () => {
+	it.each([32, 100])('aligns Unicode column borders at %i cells', (width) => {
 		const layout = layoutTable(
-			table('| 名前 | 値 |\n|---|---|\n| 絵文字 🎉 | 漢字 |\n| a | b |'),
-			60,
+			table('| Dosya | Sonuç |\n|---|---|\n| Çağrı 🎉 | 漢字 |\n| Ölçüm | tamam |'),
+			width,
 		)
 		expect(layout.mode).toBe('grid')
-		const widths = new Set(layout.lines.map(cells))
-		expect(widths.size).toBe(1)
+		const rows = layout.lines.filter((line) => text(line).startsWith('│'))
+		expect(rows).toHaveLength(3)
+		const borders = rows.map((line) => {
+			const [, firstCell, secondCell] = text(line).split('│')
+			return [stringWidth(firstCell ?? ''), stringWidth(secondCell ?? '')]
+		})
+		expect(borders).toEqual([borders[0], borders[0], borders[0]])
+		for (const row of rows) expect(cells(row)).toBe(cells(layout.lines[0] ?? []))
 	})
 
 	it('never lets a grid row grow past the limit', () => {

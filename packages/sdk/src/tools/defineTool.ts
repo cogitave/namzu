@@ -8,6 +8,7 @@ import type {
 import type { ToolPresentation } from '../types/tool/presentation.js'
 import { toErrorMessage } from '../utils/error.js'
 import { failureFactsFromError } from './failure-facts.js'
+import { toolIsAvailable } from './tool-is-available.js'
 
 export interface DefineToolOptions<S extends z.ZodType> {
 	name: string
@@ -211,7 +212,7 @@ export function defineTool<S extends z.ZodType>(
 			try {
 				return await options.execute(input, context)
 			} catch (err) {
-				const message = `${toErrorMessage(err)}${missingPathNote(options.name, err)}`
+				const message = `${toErrorMessage(err)}${missingPathNote(options.name, err, context)}`
 				const facts = failureFactsFromError(err)
 				return {
 					success: false,
@@ -232,8 +233,8 @@ const PATH_GUESSING_TOOLS: ReadonlySet<string> = new Set(['read', 'edit'])
  * What to do when a path does not exist. A model that is told only "no such
  * file" tries another guess; listing the folder finds the real name in one call.
  */
-function missingPathNote(toolName: string, err: unknown): string {
-	if (!PATH_GUESSING_TOOLS.has(toolName)) return ''
+function missingPathNote(toolName: string, err: unknown, context: ToolContext): string {
+	if (!PATH_GUESSING_TOOLS.has(toolName) || !toolIsAvailable(context, 'glob')) return ''
 	return (err as { code?: unknown } | null)?.code === 'ENOENT'
 		? ' Nothing exists at that path. Find the file with `glob` instead of trying another guess.'
 		: ''
