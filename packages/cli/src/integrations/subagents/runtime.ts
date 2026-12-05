@@ -516,6 +516,7 @@ export interface SubagentRuntimeOptions {
 		turnId: TurnId,
 	) => ((signal: AbortSignal) => Promise<void>) | undefined
 	/** Use the same execution boundary the parent session reports. */
+	readonly sandboxProvider?: SandboxProvider
 	/**
 	 * The host's background job registry. Given to every child turn, so a long
 	 * foreground command can be handed to the background instead of being
@@ -523,7 +524,6 @@ export interface SubagentRuntimeOptions {
 	 * command returns.
 	 */
 	readonly backgroundJobs?: BackgroundJobRegistry
-	readonly sandboxProvider?: SandboxProvider
 	/** Bound child teardown with the parent's operator-selected value. */
 	readonly sandboxTeardownTimeoutMs?: number
 	/** The parent's `QueryParams.outsideRootAccess`, so a child asks the same question. */
@@ -3114,7 +3114,7 @@ export async function createSubagentRuntime(
 	const sendMessageTool = defineTool({
 		name: 'send_message',
 		description:
-			'Send a correction or additional context to a sub-agent of this conversation, running or finished, from any turn, addressed by its task id or the name given to Agent. A running agent\'s current shell command is moved to the background first, so it is not stopped and the message reaches the agent at its next turn; one that has not started a command yet reads it at its next tool round. A finished agent is resumed from its own transcript with the message. An agent the user stopped is not resumed.',
+			"Send a correction or additional context to a sub-agent of this conversation, running or finished, from any turn, addressed by its task id or the name given to Agent. A running agent's current shell command is moved to the background first, so it is not stopped and the message reaches the agent at its next turn; one that has not started a command yet reads it at its next tool round. A finished agent is resumed from its own transcript with the message. An agent the user stopped is not resumed.",
 		inputSchema: mcpJsonSchemaToZod({
 			type: 'object',
 			properties: {
