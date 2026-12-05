@@ -2892,6 +2892,7 @@ export async function runAcpCommand(
 		process.stderr.write(`${refusal}\n`)
 		return 1
 	}
+	const startExtensions = desktop && env.NAMZU_DESKTOP_SAFE_START !== '1'
 	const transport = new ServerStdioTransport()
 	// Desktop only: how full each conversation is, and when it is being compacted.
 	// The shared bridge carries neither, so the host announces them itself.
@@ -3014,7 +3015,7 @@ export async function runAcpCommand(
 						palInboxStart,
 						terminals,
 						limitsFeed,
-						undefined,
+						startExtensions ? undefined : {},
 						paneLink,
 						announce,
 					),
@@ -3023,7 +3024,7 @@ export async function runAcpCommand(
 	})
 
 	await server.start()
-	if (desktop) {
+	if (startExtensions) {
 		startDesktopExtensions((method, params) => {
 			if (announcing) void transport.send({ jsonrpc: '2.0', method, params })
 		})
@@ -3054,7 +3055,7 @@ export async function runAcpCommand(
 		paneLink?.close('The app closed its connection to this engine.')
 		usageFeed?.close()
 		try {
-			if (desktop) await stopDesktopExtensions()
+			if (startExtensions) await stopDesktopExtensions()
 			await terminals?.close()
 			await palInboxStart?.close()
 		} finally {

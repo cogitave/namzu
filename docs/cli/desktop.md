@@ -1651,7 +1651,13 @@ recorded." (**Cmd+Shift+L** on macOS). The heading and message sit in a `div` wi
 `role="alert"` inside `main`, so the page keeps its landmark. The top 36 px is a drag strip. The
 colours follow the scheme main last heard from the renderer (`setWindowAppearance`), dark until
 then. The Reload link is `namzu-recovery://reload`, which `will-navigate` honours only while the
-card is showing; it starts the count again. Closing a window that shows the card, or whose
+card is showing; it starts the count again. **Restart without extensions** is also available
+only from the card. It restarts Namzu with `--safe-start` for one launch and shows
+“Namzu started without extensions.” Desktop skips extension pages and passes
+`NAMZU_DESKTOP_SAFE_START=1` to its CLI hosts. A host that supports safe start skips supervising
+installed extensions and serving their methods while keeping the core engine available.
+Saved extension choices and trust decisions carry through to the next normal launch.
+Extensions that already run independently at sign-in follow their own settings. Closing a window that shows the card, or whose
 process is gone, closes it at once rather than waiting for a page to acknowledge. The preload does not
 read the boot snapshot on a `data:` page.
 

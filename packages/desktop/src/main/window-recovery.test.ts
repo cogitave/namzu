@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { RecoveryCause } from './recovery-card.js'
+import { RECOVERY_SAFE_RESTART_URL, type RecoveryCause } from './recovery-card.js'
 import {
 	HANG_GRACE_MS,
 	RELOAD_WINDOW_MS,
@@ -42,11 +42,21 @@ function fakeTimers() {
 
 function setup() {
 	const clock = fakeTimers()
-	const log = { reloads: 0, ended: 0, hangs: 0, cards: [] as RecoveryCause[], closed: false }
+	const log = {
+		reloads: 0,
+		safeRestarts: 0,
+		ended: 0,
+		hangs: 0,
+		cards: [] as RecoveryCause[],
+		closed: false,
+	}
 	const recovery = new WindowRecovery({
 		timers: clock.timers,
 		reload: () => {
 			log.reloads += 1
+		},
+		safeRestart: () => {
+			log.safeRestarts += 1
 		},
 		showCard: (cause) => log.cards.push(cause),
 		hangExpired: () => {
@@ -120,7 +130,7 @@ describe('WindowRecovery crash handling', () => {
 		recovery.unresponsive()
 		recovery.dispose()
 		clock.advance(60_000)
-		expect(log).toMatchObject({ reloads: 0, ended: 0 })
+		expect(log).toMatchObject({ reloads: 0, safeRestarts: 0, ended: 0 })
 	})
 })
 
@@ -185,6 +195,7 @@ describe('WindowRecovery hang handling', () => {
 			reload: () => {
 				reloads += 1
 			},
+			safeRestart: () => undefined,
 			showCard: () => undefined,
 			hangExpired: () => undefined,
 			endProcess: () => {
@@ -226,4 +237,16 @@ describe('WindowRecovery load failure and the card', () => {
 		clock.advance(500)
 		expect(log.reloads).toBe(5)
 	})
+})
+
+it('only restarts without extensions from an open recovery card', () => {
+	const { log, recovery } = setup()
+	expect(recovery.navigation(RECOVERY_SAFE_RESTART_URL)).toBe(true)
+	expect(log.safeRestarts).toBe(0)
+	recovery.loadFailed(-6)
+	expect(recovery.navigation(RECOVERY_SAFE_RESTART_URL)).toBe(true)
+	expect(log.safeRestarts).toBe(1)
+	log.closed = true
+	expect(recovery.navigation(RECOVERY_SAFE_RESTART_URL)).toBe(true)
+	expect(log.safeRestarts).toBe(1)
 })
