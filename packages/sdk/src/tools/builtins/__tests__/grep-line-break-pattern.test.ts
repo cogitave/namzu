@@ -86,3 +86,14 @@ describe('a line break in the pattern explains an empty search', () => {
 		expect(result.output).not.toContain('contains a line break')
 	})
 })
+
+describe('line anchors', () => {
+	it.each(['^', '$'])('counts the lines matched by %s in both search modes', async (pattern) => {
+		const { context } = workspace({ 'a.txt': 'a\nb' })
+		for (const multiline of [false, true]) {
+			const result = await run(context, { multiline, output_mode: 'count' }, pattern)
+			expect(result.success).toBe(true)
+			expect(result.output).toContain('a.txt:2')
+		}
+	})
+})

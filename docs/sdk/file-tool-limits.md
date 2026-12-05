@@ -235,7 +235,7 @@ means `head_limit` when that is absent.
 
 `multiline` (default false) lets a pattern span lines: `.` also matches a newline, `^` and `$` match at line
 starts and ends, and `content` mode prints every line a match covers (a match counts once, on the line it
-starts). `count` mode then counts the distinct lines covered. `type` limits the search to one kind of file
+starts). A zero-width match covers the line at its position. `count` mode then counts the distinct lines covered. `type` limits the search to one kind of file
 (`js`, `ts`, `py`, `rust`, `go`, `java`, `md`, `json`, `yaml` and others, with long aliases such as
 `typescript`); it narrows `include` and an unknown kind is refused with the list of known ones.
 

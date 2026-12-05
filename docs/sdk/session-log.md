@@ -181,12 +181,15 @@ Chain rules:
 - Seq 1 is `session_started`, at offset 0, and no other record is.
 - A strict read refuses any break: a `prev` that does not name the previous
   line's seq, offset, length and hash. A tolerant read stops at the first
-  break and reports how far the log is intact.
+  break and reports how far the log is intact. A verified `after` cursor
+  also satisfies `expectHead` when both pointers name the same record.
 - A torn tail (a last line with no newline, left by a crash mid-append) is
   truncated when the log is opened, and a `log_repaired` record says how many
   bytes went and which seq was the last good one.
 - An append whose `gen` is lower than the lease's fence is refused, so a
   writer that lost its lease cannot interleave with its successor.
+- If disk appends race past the size check, a writer whose bytes missed the
+  expected offset receives `SessionLogConflictError`.
 
 ## Records
 

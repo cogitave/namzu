@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Grep](sdk/file-tool-limits.md), [Session log](sdk/session-log.md), and [SQLite sessions](sdk/sqlite-sessions.md) document zero-width matches, append conflicts, resumed reads at the expected head, and child metadata refresh on demand. `.changeset/sdk-grep-and-session-fixes.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

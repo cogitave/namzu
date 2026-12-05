@@ -2,6 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { ids } from '../../../__fixtures__/session-log/build.js'
 import type { SessionId } from '../../../types/ids/index.js'
 import { discoverSessionLogs } from '../rebuild.js'
 import { SqliteSessionIndex } from '../sqlite.js'
@@ -140,14 +141,12 @@ describe('one session id under two projects', () => {
 
 	it('a read about one indexed session on an index opened on demand reads only that log', async () => {
 		const seed = await SqliteSessionIndex.open({ home, path })
-		const [known] = await seed.listSessions()
+		const id = ids.session('valid') as SessionId
 		seed.close()
 		const index = await SqliteSessionIndex.open({ home, path, syncOnDemand: true })
 		try {
-			expect(known).toBeDefined()
-			const id = known?.id as SessionId
 			expect((await index.getSession(id))?.id).toBe(id)
-			await index.listChildren(id)
+			expect(await index.listChildren(id)).toEqual([])
 			await index.listTurns(id)
 			expect(index.syncPending).toBe(true)
 			// A listing is not about one session: it reads every log first.
