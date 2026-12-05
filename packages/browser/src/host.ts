@@ -172,6 +172,7 @@ export interface PlaywrightBrowserHostOptions {
 interface Tab {
 	readonly id: string
 	readonly page: Page
+	onDialogOpened?: (() => void) | undefined
 	seen: RefSnapshot | undefined
 	/** Main-frame navigation events, including same-document history moves. */
 	mainFrameCommits: number
@@ -673,8 +674,9 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			return
 		}
 		this.pendingDialog = { tab, dialog }
+		tab.onDialogOpened?.()
 		this.notes.push(
-			`A ${dialog.type()} dialog is open on tab ${tab.id}. Take a snapshot to read it, then answer it with browser_act dialog: accept it${dialog.type() === 'prompt' ? ' (with promptText for the answer)' : ''} or dismiss it. The page waits for the answer.`,
+			`A ${dialog.type()} dialog is open on tab ${tab.id}. Answer it with browser_act dialog: accept it${dialog.type() === 'prompt' ? ' (with promptText for the answer)' : ''} or dismiss it. The page waits for the answer.`,
 		)
 	}
 
@@ -1844,7 +1846,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		for (const ref of refs) this.requireRef(tab, ref, fresh)
 		const treeBefore = baseline?.whole.text
 		const checkpoint = await this.beginDocumentResponseChange(tab)
-		let settled: SettleOutcome
+		let settled: SettleOutcome | undefined
 		const sent: NonNullable<Tab['sent']> = { count: 0, list: [] }
 		tab.sent = sent
 		const beforeDispatch = () => {
@@ -1857,34 +1859,70 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		try {
 			beforeDispatch()
 			await this.perform(tab, action, beforeDispatch)
-			settled = await this.settle(tab)
-			tab.sent = undefined
-			this.checkLanding(tab)
-			while (this.blanking.size > 0) await Promise.all([...this.blanking])
+			if (this.pendingDialog?.tab !== tab) {
+				settled = await this.untilDialog(tab, () => this.settle(tab)).catch((error) => {
+					if (this.pendingDialog?.tab !== tab) throw error
+					return undefined
+				})
+			}
 		} catch (error) {
-			tab.sent = undefined
 			await this.finishDocumentResponseChange(tab, checkpoint).catch(() => undefined)
 			throw error
+		} finally {
+			tab.sent = undefined
 		}
+		this.checkLanding(tab)
+		while (this.blanking.size > 0) await Promise.all([...this.blanking])
 		await this.finishDocumentResponseChange(tab, checkpoint)
+		const dispatch = {
+			dispatched: true as const,
+			navigationCommitted: tab.mainFrameCommits !== commitsBefore,
+		}
+		const dialog = this.pendingDialog
+		if (dialog?.tab === tab) {
+			const type = dialog.dialog.type()
+			if (type === 'alert' || type === 'confirm' || type === 'prompt') {
+				return this.result({
+					dialog: { type, message: dialog.dialog.message() },
+					effect: {
+						...dispatch,
+						dialogPending: true,
+						added: 0,
+						removed: 0,
+						addedLines: [],
+						removedLines: [],
+					},
+					...(action.snapshot
+						? { snapshot: await this.takeSnapshot(tab) }
+						: { page: await this.pageInfo(tab) }),
+				})
+			}
+		}
 		await this.checkHuman(tab)
 		const after = this.tabs.get(tab.id) ?? tab
-		const effect = await this.effectSince(
-			treeBefore,
-			urlBefore,
-			tabsBefore,
-			after,
-			settled,
-			sent,
-			!action.snapshot,
-		)
+		const observed =
+			settled &&
+			(await this.effectSince(
+				treeBefore,
+				urlBefore,
+				tabsBefore,
+				after,
+				settled,
+				sent,
+				!action.snapshot,
+			))
+		const effect = {
+			...(observed ?? { added: 0, removed: 0, addedLines: [], removedLines: [] }),
+			...dispatch,
+			...(settled ? { settle: settled } : {}),
+		}
 		if (action.snapshot) {
 			return this.result({
 				snapshot: await this.takeSnapshot(after),
-				...(effect ? { effect } : {}),
+				effect,
 			})
 		}
-		return this.result({ page: await this.pageInfo(after), ...(effect ? { effect } : {}) })
+		return this.result({ page: await this.pageInfo(after), effect })
 	}
 
 	private async answerDialog(
@@ -1950,7 +1988,10 @@ export class PlaywrightBrowserHost implements BrowserHost {
 	): Promise<void> {
 		const dispatch = (run: (begun: () => void) => Promise<unknown>) => {
 			beforeDispatch()
-			return this.unknownOnFailure(action.action, run)
+			if (this.pendingDialog?.tab === tab) {
+				throw new BrowserNoEffectError(action.action, 'a dialog opened before the action')
+			}
+			return this.unknownOnFailure(tab, action.action, run)
 		}
 		switch (action.action) {
 			case 'click': {
@@ -2175,29 +2216,34 @@ export class PlaywrightBrowserHost implements BrowserHost {
 	 * dialog is answered, and so is anything Playwright was still waiting for.
 	 */
 	private async unknownOnFailure(
+		tab: Tab,
 		action: BrowserActAction['action'],
 		run: (begun: () => void) => Promise<unknown>,
 	): Promise<void> {
 		let touched = false
-		const running = run(() => {
-			touched = true
-		})
-		let timer: ReturnType<typeof setInterval> | undefined
-		const dialogOpened = new Promise<'dialog'>((resolve) => {
-			timer = setInterval(() => {
-				if (this.pendingDialog) resolve('dialog')
-			}, 50)
-		})
 		try {
-			const outcome = await Promise.race([running, dialogOpened])
-			if (outcome === 'dialog') running.catch(() => undefined)
+			await this.untilDialog(tab, () =>
+				run(() => {
+					touched = true
+				}),
+			)
 		} catch (error) {
+			if (this.pendingDialog?.tab === tab) return
 			// A timeout whose log never reached the input step left the page alone.
 			throw !touched && failedBeforeActing(error)
 				? new BrowserNoEffectError(action, noEffectReason(error))
 				: new BrowserOutcomeUnknownError(action, error)
+		}
+	}
+
+	private async untilDialog<T>(tab: Tab, run: () => Promise<T>): Promise<T | undefined> {
+		const opened = new Promise<undefined>((resolve) => {
+			tab.onDialogOpened = () => resolve(undefined)
+		})
+		try {
+			return await Promise.race([opened, run()])
 		} finally {
-			clearInterval(timer)
+			tab.onDialogOpened = undefined
 		}
 	}
 

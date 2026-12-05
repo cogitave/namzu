@@ -42,6 +42,13 @@ async function site() {
 	const clicks = [];
 	const server = createServer((request, response) => {
 		const path = request.url ?? "/";
+		if (path === "/alert") {
+			response.setHeader("content-type", "text/html");
+			response.end(`<title>Order alert</title>
+				<button onclick="fetch('/click/alert'); alert('Order ready')">Open alert</button>
+				<p>Waiting</p>`);
+			return;
+		}
 		if (path === "/reorder") {
 			response.setHeader("content-type", "text/html");
 			response.end(`<title>Changing list</title>
@@ -592,6 +599,36 @@ chain(
 		},
 	);
 }
+
+chain(
+	"the model receives a pane alert in the click result, and the click ran exactly once",
+	(fixture) => ({
+		seed: (world) => allowFixture(world, fixture),
+		rules: [{
+			match: /report the order alert/i,
+			steps: [
+				{ tool: "search_tools", args: { query: "browser navigate snapshot browser_act click dialog" } },
+				{ tool: "browser", args: { action: "navigate", url: `${fixture.base}/alert` } },
+				{ tool: "browser_act", args: { action: "click", text: "Open alert", origin: fixture.base } },
+				{ text: "The order alert reached the model." },
+			],
+		}],
+	}),
+	async (w, fixture) => {
+		// The test's own Playwright connection is a second client of the same page, and Chromium
+		// hands a held dialog to the first client that asks, so answering is covered by the pane
+		// channel test in packages/browser. This listener only stops the harness from dismissing it.
+		w.app.context().on("dialog", () => undefined);
+		await send(w, "report the order alert");
+		await expect(w.page.getByText("The order alert reached the model.").first())
+			.toBeVisible({ timeout: T });
+		assert.match(w.model.requests.map(requestText).join("\n"), /Dialog \(alert\): Order ready/);
+		assert.match(w.model.requests.map(requestText).join("\n"), /Call browser_act dialog/);
+		assert.deepEqual(fixture.clicks, ["/click/alert"]);
+		const tabs = await paneTabs(w, await conversationId(w));
+		assert.equal(tabs.find((tab) => tab.owner === "agent")?.title, "Order alert");
+	},
+);
 
 chain(
 	"with the setting on a window of its own the app offers no pane, and the engine says so on the card",

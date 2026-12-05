@@ -16,16 +16,25 @@ export interface FixtureServer {
 	readonly port: number
 	/** Every request line the server saw, `GET /path?query` with the Host header. */
 	readonly requests: string[]
+	releaseActionFetch(): void
 	close(): Promise<void>
 }
 
 export async function startFixtureServer(): Promise<FixtureServer> {
 	const requests: string[] = []
+	let releaseActionFetch!: () => void
+	const actionFetch = new Promise<void>((resolve) => {
+		releaseActionFetch = resolve
+	})
 	let port = 0
 	const server: Server = createServer((req, res) => {
 		const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`)
 		requests.push(`${req.method} ${url.host}${url.pathname}${url.search}`)
 		const path = url.pathname
+		if (path === '/action-fetch') {
+			void actionFetch.then(() => res.end())
+			return
+		}
 		if (path === '/redirect-away') {
 			res.writeHead(302, { location: `http://localhost:${port}/index.html` })
 			res.end()
@@ -104,6 +113,7 @@ export async function startFixtureServer(): Promise<FixtureServer> {
 		other: `http://localhost:${port}`,
 		port,
 		requests,
+		releaseActionFetch,
 		close: () =>
 			new Promise<void>((resolve) => {
 				server.closeAllConnections()

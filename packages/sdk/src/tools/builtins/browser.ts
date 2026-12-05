@@ -566,8 +566,8 @@ export function formatBrowserPageHeader(page: BrowserPageInfo): string {
 	return `Page: ${headerOrigin(page)} — ${title} (tab ${tab})`
 }
 
-function wrapPageText(page: BrowserPageInfo, text: string): string {
-	const origin = headerOrigin(page)
+function wrapPageText(page: BrowserPageInfo | undefined, text: string): string {
+	const origin = page ? headerOrigin(page) : 'unknown'
 	return wrapUntrusted(
 		{
 			kind: 'web-page',
@@ -629,7 +629,14 @@ export function renderBrowserEffect(
 		effect.settle && !effect.settle.quiet
 			? ` The page was still changing after ${effect.settle.waitedMs} ms, so this may be partway; wait_for with stable, then snapshot with view "delta".`
 			: ''
-	const out = [`Effect: ${sentence}.${caution}`]
+	const state = [
+		effect.dispatched ? 'input dispatched' : undefined,
+		effect.navigationCommitted ? 'navigation committed' : undefined,
+		effect.dialogPending ? 'dialog pending' : undefined,
+		effect.dispatched && effect.settle?.quiet ? 'page quiet' : undefined,
+	].filter(Boolean)
+	if (!effect.dialogPending) state.push(sentence)
+	const out = [`Effect: ${state.join('; ')}.${caution}`]
 	const lines: string[] = []
 	if (effect.urlChanged) {
 		lines.push(
@@ -720,6 +727,17 @@ function renderResult(host: BrowserHost, result: BrowserResult): ToolResult {
 			),
 		)
 	}
+	if (result.dialog) {
+		parts.push('The page is paused. Call browser_act dialog to accept or dismiss it.')
+		if (!result.snapshot) {
+			parts.push(
+				wrapPageText(
+					result.page,
+					`Dialog (${result.dialog.type}): ${oneLine(result.dialog.message, maxChars)}`,
+				),
+			)
+		}
+	}
 	if (result.value) parts.push(renderValue(result.value))
 	else if (result.snapshot) parts.push(renderSnapshot(result.snapshot, maxChars))
 	else if (result.page && !result.screenshot) parts.push(formatBrowserPageHeader(result.page))
@@ -728,6 +746,7 @@ function renderResult(host: BrowserHost, result: BrowserResult): ToolResult {
 	const data = {
 		...(page ? { page: { origin: headerOrigin(page), url: page.url, tab: page.tab } } : {}),
 		...(result.paneFallback ? { paneFallback: result.paneFallback } : {}),
+		...(result.dialog ? { dialog: result.dialog } : {}),
 	}
 
 	if (result.screenshot) {
