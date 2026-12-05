@@ -65,6 +65,10 @@ export function parseConfigArgs(rawArgs: readonly string[]): Parsed {
 	let section: string | undefined
 	for (let index = 0; index < rawArgs.length; index++) {
 		const arg = rawArgs[index] as string
+		if (arg === '--') {
+			positional.push(...rawArgs.slice(index + 1))
+			break
+		}
 		if (arg === '--json') json = true
 		else if (arg === '--yes' || arg === '-y') yes = true
 		else if (arg === '--section') {

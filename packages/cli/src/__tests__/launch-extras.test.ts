@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
+import { parseExecFlags } from '../commands/exec-flags.js'
 import {
 	BARE_SETTINGS,
 	resolveSystemPromptFlag,
@@ -261,6 +262,23 @@ it('moves --bare, --settings and --debug-file written after exec in front of it'
 	await runCli({ argv: argv('exec', '--', '--bare') })
 	// The prompt, not a flag: it reaches exec untouched.
 	expect(execHandler.mock.calls[0]?.[0].rawArgs).toEqual(['--bare'])
+})
+
+it('keeps a launch flag used as an exec option value', async () => {
+	await expect(runCli({ argv: argv('exec', '--system-prompt', '--bare', 'P') })).resolves.toBe(0)
+	expect(parseExecFlags(execHandler.mock.calls[0]?.[0].rawArgs ?? [])).toMatchObject({
+		systemPrompt: '--bare',
+		rest: ['P'],
+	})
+})
+
+it('passes the config option terminator through to the command', async () => {
+	await expect(
+		runCli({ argv: argv('config', 'set', 'attribution', '--', '-- Alice') }),
+	).resolves.toBe(0)
+	expect(readFileSync(join(process.env.NAMZU_HOME as string, 'config.yaml'), 'utf8')).toContain(
+		'-- Alice',
+	)
 })
 
 it('writes debug-level records to --debug-file and makes the folders of the path', async () => {

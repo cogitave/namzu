@@ -19,6 +19,7 @@ import stringWidth from 'string-width'
 
 import { registerCompletion } from './commands/completion.js'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
+import { EXEC_VALUE_OPTIONS } from './commands/exec-value-options.js'
 import {
 	acpCommand,
 	agentsCommand,
@@ -1666,10 +1667,9 @@ export function printModeArgs(program: Command, args: readonly string[]): string
 }
 
 /**
- * `namzu exec … --bare --settings <x> --debug-file <p>`: these three shape the
- * process (which settings load, where logs go), not the run, so they are read
- * by the root. Written after `exec`, they are moved in front of it. Undefined
- * when the call is not `exec` or none of them follows it.
+ * `namzu exec … --bare --teams --settings <x> --debug-file <p>`: these options
+ * shape the process and are read by the root. Move them in front of `exec`
+ * when they occur as options. Return undefined when the arguments need no rewrite.
  */
 export function hoistExecLaunchFlags(
 	program: Command,
@@ -1684,18 +1684,23 @@ export function hoistExecLaunchFlags(
 		}
 	}
 	if (at === -1) return undefined
-	const end = args.indexOf('--', at)
-	const tail = end === -1 ? args.slice(at + 1) : args.slice(at + 1, end)
 	const moved: string[] = []
 	const kept: string[] = []
-	for (let i = 0; i < tail.length; i++) {
-		const arg = tail[i] as string
+	for (let i = at + 1; i < args.length; i++) {
+		const arg = args[i] as string
+		if (arg === '--') {
+			kept.push(...args.slice(i))
+			break
+		}
 		if (arg === '--bare' || arg === '--teams') moved.push(arg)
 		else if (arg === '--settings' || arg === '--debug-file') {
 			moved.push(arg)
-			if (i + 1 < tail.length) moved.push(tail[++i] as string)
+			if (i + 1 < args.length && args[i + 1] !== '--') moved.push(args[++i] as string)
 		} else if (arg.startsWith('--settings=') || arg.startsWith('--debug-file=')) moved.push(arg)
-		else kept.push(arg)
+		else {
+			kept.push(arg)
+			if (EXEC_VALUE_OPTIONS.has(arg) && i + 1 < args.length) kept.push(args[++i] as string)
+		}
 	}
 	// `namzu --add-dir <p> exec …`: the root flag names a folder for the run the
 	// command is about to make, and `exec` reads its own folders from its own
@@ -1711,7 +1716,7 @@ export function hoistExecLaunchFlags(
 		else before.push(arg)
 	}
 	if (moved.length === 0 && carried.length === 0) return undefined
-	return [...before, ...moved, 'exec', ...carried, ...kept, ...(end === -1 ? [] : args.slice(end))]
+	return [...before, ...moved, 'exec', ...carried, ...kept]
 }
 
 /**

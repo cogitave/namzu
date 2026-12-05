@@ -51,6 +51,11 @@ describe('namzu config', () => {
 		})
 		expect(parseConfigArgs(['set', 'a', '1', '-y']).yes).toBe(true)
 		expect(parseConfigArgs(['--nope']).error).toMatch(/unknown option/)
+		expect(parseConfigArgs(['set', 'attribution', '--', '--yes'])).toEqual({
+			positional: ['set', 'attribution', '--yes'],
+			json: false,
+			yes: false,
+		})
 	})
 
 	it('sets, gets, lists and unsets through the user file', async () => {
@@ -67,6 +72,13 @@ describe('namzu config', () => {
 		expect(await run('unset', 'limits.maxIterations')).toBe(1)
 		expect(await run('unset', 'limits.maxIterations', '--yes')).toBe(0)
 		expect(readFileSync(join(home, 'config.yaml'), 'utf8')).not.toContain('maxIterations')
+	})
+
+	it('stores a flag-shaped text value after the option terminator', async () => {
+		expect(await run('set', 'attribution', '--', '-- Alice')).toBe(0)
+		out = ''
+		expect(await run('get', 'attribution', '--json')).toBe(0)
+		expect(JSON.parse(out).value).toBe('-- Alice')
 	})
 
 	it('refuses with exit 1 and a risky change without --yes when there is no terminal', async () => {
