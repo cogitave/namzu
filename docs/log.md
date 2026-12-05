@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Streaming exec](cli/exec-json.md) and [exec exit codes](cli/exec-exit-codes.md) describe clean exit and session cleanup when a stdout pipe reader closes early. `.changeset/cli-exec-closed-stdout.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

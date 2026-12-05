@@ -175,6 +175,10 @@ closed the turn, records the turn as abandoned in the session log, and starts
 the new turn; it does not exit 75. A turn that did reach a checkpoint is left
 alone and refused as above.
 
+If the stdout pipe closes and a write detects it, the command cancels any
+active turn, releases the session lease, and exits 0. A follow-up invocation
+can use the same session immediately.
+
 ## Exit codes
 
 Every failure is reported in band first. The exit code then says whether the

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { type Server, createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -70,8 +70,8 @@ export interface Ran {
 	readonly code: number | null
 }
 
-/** One headless run in a scratch home; `before` goes ahead of `exec`, `after` follows it. */
-export async function run(before: readonly string[], after: readonly string[]): Promise<Ran> {
+/** Starts runs in the same scratch home. A preload can supply a model without a socket. */
+export async function createExecFixture(preload?: string) {
 	const root = mkdtempSync(join(tmpdir(), 'namzu-exec-output-e2e-'))
 	roots.push(root)
 	const home = join(root, 'home')
@@ -82,10 +82,15 @@ export async function run(before: readonly string[], after: readonly string[]): 
 	mkdirSync(work)
 	mkdirSync(runtime, { mode: 0o700 })
 	writeFileSync(join(namzuHome, 'config.yaml'), 'sandbox:\n  enabled: false\n')
-	const port = await model()
-	const child = spawn(
-		process.execPath,
-		[
+	const port = preload ? 0 : await model()
+	return async (
+		before: readonly string[],
+		after: readonly string[],
+		cutOutput?: 'line' | 'byte',
+	): Promise<Ran> => {
+		const command = [
+			process.execPath,
+			...(preload ? ['--import', preload] : []),
 			BIN,
 			...before,
 			'exec',
@@ -96,40 +101,73 @@ export async function run(before: readonly string[], after: readonly string[]): 
 			'claude-haiku-5-5',
 			...after,
 			'--',
-			'go',
-		],
-		{
-			cwd: work,
-			env: {
-				PATH: process.env.PATH,
-				HOME: home,
-				NAMZU_HOME: namzuHome,
-				NAMZU_NETWORK: 'off',
-				XDG_RUNTIME_DIR: runtime,
-				GIT_CONFIG_NOSYSTEM: '1',
-				NO_COLOR: '1',
-				CI: '1',
-				LANG: 'C.UTF-8',
-				ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
-				ANTHROPIC_AUTH_TOKEN: 'fixture',
-				ANTHROPIC_API_KEY: 'fixture',
+			cutOutput ? 'truncate' : 'go',
+		]
+		const gate = join(root, 'reader-closed')
+		const exitStatus = join(root, 'exit-status')
+		const child = spawn(
+			preload ? 'sh' : command[0],
+			preload
+				? [
+						'-c',
+						// Save the producer's exit code independently of the reader's.
+						cutOutput
+							? '("$@"; printf "%s" "$?" > "$EXEC_FIXTURE_STATUS") | ' +
+								'{ head "$EXEC_FIXTURE_HEAD" 1; exec 0<&-; ' +
+								'if [ "$EXEC_FIXTURE_HEAD" = -n ]; then printf x > "$EXEC_FIXTURE_GATE"; fi; }'
+							: 'exec "$@" > "$EXEC_FIXTURE_OUTPUT"',
+						'sh',
+						...command,
+					]
+				: command.slice(1),
+			{
+				cwd: work,
+				env: {
+					PATH: process.env.PATH,
+					ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE,
+					HOME: home,
+					NAMZU_HOME: namzuHome,
+					NAMZU_NETWORK: 'off',
+					XDG_RUNTIME_DIR: runtime,
+					GIT_CONFIG_NOSYSTEM: '1',
+					NO_COLOR: '1',
+					CI: '1',
+					LANG: 'C.UTF-8',
+					ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
+					ANTHROPIC_AUTH_TOKEN: 'fixture',
+					ANTHROPIC_API_KEY: 'fixture',
+					EXEC_FIXTURE_GATE: gate,
+					EXEC_FIXTURE_OUTPUT: join(root, 'output'),
+					EXEC_FIXTURE_STATUS: exitStatus,
+					EXEC_FIXTURE_HEAD: cutOutput === 'line' ? '-n' : '-c',
+				},
+				stdio: ['ignore', 'pipe', 'pipe'],
 			},
-			stdio: ['ignore', 'pipe', 'pipe'],
-		},
-	)
-	let stdout = ''
-	let stderr = ''
-	child.stdout.on('data', (chunk) => {
-		stdout += String(chunk)
-	})
-	child.stderr.on('data', (chunk) => {
-		stderr += String(chunk)
-	})
-	const code = await new Promise<number | null>((resolve, reject) => {
-		child.on('error', reject)
-		child.on('close', resolve)
-	})
-	return { stdout, stderr, code }
+		)
+		let stdout = ''
+		let stderr = ''
+		child.stdout.on('data', (chunk) => {
+			stdout += String(chunk)
+		})
+		child.stderr.on('data', (chunk) => {
+			stderr += String(chunk)
+		})
+		const code = await new Promise<number | null>((resolve, reject) => {
+			child.on('error', reject)
+			child.on('close', resolve)
+		})
+		return {
+			stdout: preload && !cutOutput ? readFileSync(join(root, 'output'), 'utf8') : stdout,
+			stderr,
+			code: cutOutput ? Number(readFileSync(exitStatus, 'utf8')) : code,
+		}
+	}
+}
+
+/** One headless run in a fresh scratch home. */
+export async function run(before: readonly string[], after: readonly string[]): Promise<Ran> {
+	const exec = await createExecFixture()
+	return exec(before, after)
 }
 
 export const lines = (text: string): string[] =>

@@ -25,6 +25,9 @@ formatter uses the same value in `text`. A provider failure or pause without a
 settled result may still return streamed partial text, with the nonzero exit and
 stderr explanation below.
 
+When a pipe reader closes early, a broken pipe on stdout exits 0. The
+session is released before the buffered reply is printed.
+
 Repeatable `--gate` commands review proposed prose answers and return failures
 for correction. See [Answer verification](../sdk/verification.md) for scope and
 limits: a normal reply is not automatic proof that every task requirement has
