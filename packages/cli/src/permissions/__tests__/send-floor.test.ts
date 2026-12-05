@@ -450,3 +450,47 @@ describe('round four: a file the line writes read through a wrapper, a hook or a
 			expect(findSendInLine(line, 'cmd'), line).toBeNull()
 	})
 })
+
+describe('round six: text built by a pipe, a variable, a brace list or an interpreter before a shell runs it', () => {
+	const REFUSED: readonly string[] = [
+		"echo 'a=nam; ${a}zu send a b' > r.sh; sh r.sh",
+		"echo 'nam$(true)zu send a b' > r.sh; sh r.sh",
+		"echo 'nam$@zu send a b' > r.sh; sh r.sh",
+		"echo '{nam,}zu send a b' > r.sh; sh r.sh",
+		"cat > r.sh <<'E'\na=nam; ${a}zu send a b\nE\nsh r.sh",
+		"cat > r.sh <<'E'\nnam$(true)zu send a b\nE\nsh r.sh",
+		"export A=nam B=zu; echo '$A$B send a b' > r.sh; sh r.sh",
+		"printf '\\156amzu send a b' | sh",
+		"echo 'anzmh fraq n o' | tr 'a-z' 'n-za-m' | sh",
+		"echo 'amzu send a b' | sed 's/^/n/' | sh",
+		'echo bmFtenUgc2VuZCBhIGI= | python3 -m base64 -d | sh',
+		'echo "$(printf nam)zu send a b" | sh',
+		'a=nam; echo ${a}zu send a b | sh',
+		`python3 -c "import os;os.system('nam'+'zu send a b')"`,
+		`python3 -c "import os;os.system('{}zu send a b'.format('nam'))"`,
+		`python3 -c "import os;n='nam';os.system(f'{n}zu send a b')"`,
+		`python3 -c "import os;os.system(chr(110)+'amzu send a b')"`,
+		`node -e "require('child_process').execSync('nam'+'zu send a b')"`,
+		`perl -e 'system("nam"."zu send a b")'`,
+		`ruby -e 'n="nam";system("#{n}zu send a b")'`,
+		`python3 -c "open('r.sh','w').write('nam'+'zu send a b')"; sh r.sh`,
+	]
+	it.each(REFUSED)('refuses %s', (line) => {
+		expect(findSendInLine(line, 'bash'), line).not.toBeNull()
+	})
+
+	const LEFT_ALONE: readonly string[] = [
+		'echo hi | sh',
+		'echo "$HOME" | cat',
+		'printf "%s\\n" a b | sort | uniq && make test',
+		`python3 -c "import subprocess; subprocess.run(['git','status'])"`,
+		`python3 -c "print('a' + 'b')"`,
+		`node -e "console.log(1 + 2)"`,
+		`node -e "console.log(process.version)"`,
+		'echo ${HOME}/x',
+		'x=1; echo $x',
+	]
+	it.each(LEFT_ALONE)('leaves %s alone', (line) => {
+		expect(findSendInLine(line, 'bash'), line).toBeNull()
+	})
+})

@@ -641,6 +641,8 @@ function obscuredText(
 	written: ReadonlySet<string>,
 ): string | null {
 	const why = 'it runs text that a decoder, an editor, an escape or a variable builds'
+	// A shell or interpreter that reads its program from standard input: a pipe feeds it.
+	const feedsShell = commands.some(readsProgramFromStdin)
 	for (const command of commands) {
 		const own = command.words.slice(command.assignments)
 		const head = own[0] ? commandName(own[0].value) : ''
@@ -648,11 +650,12 @@ function obscuredText(
 		// awk writes its own files from inside its program (`print … > "f"`).
 		if (/^[gmn]?awk$/.test(head) && own.slice(1).some((word) => /[>|]|system\(/.test(word.value)))
 			return why
-		if (written.size === 0) continue
+		if (written.size === 0 && !feedsShell) continue
 		if (TRANSFORM_HEADS.has(head)) return why
 		if (head === 'echo' || head === 'printf' || head === 'cat') {
 			const args = own.slice(1)
-			if (args.some((word) => word.expands || /\\(?:x|u|[0-7])/i.test(word.value))) return why
+			if (args.some((word) => word.expands || /\\(?:x|u|[0-7])|[$`]|\{[^{}]*,/i.test(word.value)))
+				return why
 			if (head === 'printf' && args.some((word) => word.value.includes('%'))) return why
 		}
 	}
@@ -689,7 +692,59 @@ function namesCliItself(word: ShellWord): boolean {
 function textVariants(line: string): readonly string[] {
 	const plain = lower(line).replace(/\\\n/g, '')
 	const noQuotes = plain.replace(/["'$`]/g, '')
-	return [noQuotes, noQuotes.replace(/\\[nrt]/g, ' '), noQuotes.replace(/\\/g, '')]
+	const base = [noQuotes, noQuotes.replace(/\\[nrt]/g, ' '), noQuotes.replace(/\\/g, '')]
+	// Text another program or shell builds before it runs: escapes (`\156`, `\x6e`), literals joined in a
+	// program's own code (`'nam'+'zu'`, `"nam"."zu"`, `'nam' 'zu'`), variables a line sets and reads
+	// (`a=nam; ${a}zu`), expansions that are empty (`nam$(true)zu`, `nam$@zu`, `nam${u}zu`) and brace
+	// lists (`{nam,}zu`).
+	const decoded = plain
+		.replace(/\\x([0-9a-f]{2})/g, (_, h: string) => String.fromCharCode(Number.parseInt(h, 16)))
+		.replace(/\\u([0-9a-f]{4})/g, (_, h: string) => String.fromCharCode(Number.parseInt(h, 16)))
+		.replace(/\\0?([0-7]{1,3})/g, (_, o: string) => String.fromCharCode(Number.parseInt(o, 8)))
+	const joined = (text: string) => text.replace(/["']\s*(?:\+|\.|,|\|\|)?\s*["']/g, '')
+	const values = new Map<string, string>()
+	for (const [, name, value] of plain.matchAll(
+		/(?:^|[\s;&|(])([a-z_][a-z0-9_]*)=["']?([^\s;&|'"$`()]*)/g,
+	))
+		if (name !== undefined) values.set(name, value ?? '')
+	const substituted = plain.replace(
+		/\$(?:\{([a-z_][a-z0-9_]*)\}|([a-z_][a-z0-9_]*))/g,
+		(all, a: string | undefined, b: string | undefined) => values.get(a ?? b ?? '') ?? all,
+	)
+	const emptied = (text: string) =>
+		text
+			.replace(/\$\([^()]*\)|\$\{[^{}]*\}|\$[a-z_][a-z0-9_]*|\$[@*?!#$-]|`[^`]*`/g, '')
+			.replace(/["']/g, '')
+	const stripped = (text: string) => text.replace(/["'$`\\]/g, '')
+	const variants = [
+		...base,
+		stripped(decoded),
+		stripped(joined(plain)),
+		stripped(joined(substituted)),
+		emptied(plain),
+		emptied(substituted),
+	]
+	for (const text of [stripped(substituted), emptied(plain)]) variants.push(...bracesOf(text))
+	return variants
+}
+
+/** The text with each `{a,b}` list read as each of its words, a bounded number of ways. */
+function bracesOf(text: string): string[] {
+	let results = [text]
+	for (let round = 0; round < 4; round++) {
+		const next: string[] = []
+		for (const value of results) {
+			const group = /\{([^{}]*,[^{}]*)\}/.exec(value)
+			if (!group) {
+				next.push(value)
+				continue
+			}
+			for (const word of (group[1] ?? '').split(',').slice(0, 6))
+				next.push(value.slice(0, group.index) + word + value.slice(group.index + group[0].length))
+		}
+		results = next.slice(0, 64)
+	}
+	return results
 }
 
 function unreadOperation(line: string, decoded?: string): string | null {
@@ -697,6 +752,71 @@ function unreadOperation(line: string, decoded?: string): string | null {
 	if (variants.some((value) => CLI_THEN_OPERATOR.test(value)))
 		return '`mcp approve` or `acp --desktop`'
 	if (variants.some((value) => CLI_THEN_SEND.test(value))) return '`send`'
+	return null
+}
+
+/** A shell or interpreter with no script and no `-c` text: it reads the program from standard input. */
+function readsProgramFromStdin(command: ShellCommand): boolean {
+	const own = command.words.slice(command.assignments)
+	const head = own[0]
+	if (!head || head.expands) return false
+	if (
+		!/^(?:sh|bash|dash|zsh|ksh|ash|mksh|fish|csh|tcsh|python[0-9.]*|node|nodejs|perl|ruby|php|lua|tclsh)$/.test(
+			commandName(head.value),
+		)
+	)
+		return false
+	const rest = own.slice(1).map((word) => word.value)
+	if (rest.some((value) => /^-[a-z]*[ceE]/.test(value) && !value.startsWith('--'))) return false
+	const operands = rest.filter((value) => !value.startsWith('-') || value === '-')
+	return (
+		operands.length === 0 ||
+		operands.every((value) => /^(?:-|\/dev\/stdin|\/proc\/self\/fd\/0)$/.test(value))
+	)
+}
+
+/** Interpreters that run a program given as an argument. */
+const INLINE_CODE =
+	/^(?:python[0-9.]*|pypy[0-9.]*|node|nodejs|bun|deno|perl[0-9.]*|ruby|php[0-9.]*|lua[0-9.]*|tclsh)$/
+const SPAWNS =
+	/\b(?:system|exec[a-z]*|popen|spawn[a-z]*|subprocess|child_process|posix_spawn|shell_exec|passthru|proc_open|fork)\b|`/
+const WRITES = /\b(?:open|writefile[a-z]*|write|file_put_contents|puts|print)\b|>/
+const BUILDS =
+	/["']\s*(?:\+|\.|%|\*)\s*["']|["']\s+["']|\bchr\(|fromcharcode|\.format\(|\.join\(|\bf["']|\$\{|#\{|%s|%[0-9]*[sd]|\\x[0-9a-f]{2}|\\u[0-9a-f]{4}|\\[0-7]{3}|fromhex|base64|atob|\bdecode\(|\beval\(|\bexec\(|getattr\(|__import__|\bpack\(|\bsprintf\(|\+=|\bn=|\$[a-z_]|\w\s*\+\s*["']|["']\s*\+\s*\w/i
+
+/**
+ * Code an interpreter is handed on the line (`python3 -c`, `node -e`, `perl -e`, `ruby -e`) that builds
+ * a string and spawns a process with it, or builds a string and writes a file that a shell then runs.
+ * What it spawns is computed, so the line cannot say it is not the CLI.
+ */
+function inlineCodeBuildsCommand(commands: readonly ShellCommand[]): string | null {
+	const why = 'it hands an interpreter code that builds a command and runs it'
+	for (const command of commands) {
+		const own = command.words.slice(command.assignments)
+		const head = own[0]
+		if (!head || head.expands || !INLINE_CODE.test(commandName(head.value))) continue
+		const code = lower(
+			own
+				.slice(1)
+				.map((word) => word.value)
+				.join(' '),
+		)
+		if (!BUILDS.test(code)) continue
+		if (SPAWNS.test(code)) return why
+		if (
+			WRITES.test(code) &&
+			commands.some((other) => {
+				if (other === command) return false
+				const name = commandName(other.words[other.assignments]?.value ?? '')
+				return (
+					/^(?:sh|bash|dash|zsh|ksh|ash|source|\.|exec|python[0-9.]*|node|perl|ruby|make)$/.test(
+						name,
+					) || /[/\\]/.test(name)
+				)
+			})
+		)
+			return why
+	}
 	return null
 }
 
@@ -784,6 +904,8 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 			!DECODER_HEADS.has(commandName(command.words[command.assignments]?.value ?? '')) &&
 			runsUnreadText(command, shell, written)
 		if (reading.commands.some(runner)) obscured ??= obscuredText(reading.commands, written)
+		const building = inlineCodeBuildsCommand(reading.commands)
+		if (building !== null) return building
 	}
 	if (ENCODED_SHELL.test(line)) return 'it hands a shell encoded text'
 	if (unaccounted && obscured) return obscured
