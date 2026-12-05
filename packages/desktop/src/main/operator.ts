@@ -1117,7 +1117,14 @@ export class Operator {
 			const cwd = this.registryDirectory ?? process.cwd()
 			await mkdir(cwd, { recursive: true, mode: 0o700 })
 			if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
-			const client = new RuntimeClient(cwd, this.command, this.diagnostics)
+			const client = new RuntimeClient(
+				cwd,
+				{
+					...this.command,
+					extraEnv: { ...this.command.extraEnv, NAMZU_DESKTOP_SCHEDULER: '1' },
+				},
+				this.diagnostics,
+			)
 			this.ownedClients.add(client)
 			client.on('closed', () => {
 				if (this.registryClient === client) this.registryClient = undefined
@@ -1146,6 +1153,9 @@ export class Operator {
 		} finally {
 			if (this.registryStarting === operation) this.registryStarting = undefined
 		}
+	}
+	async startSchedulerHost(): Promise<void> {
+		await this.startRegistry()
 	}
 	async listPals(): Promise<PalView[]> {
 		const client = await this.registry()
@@ -4647,8 +4657,8 @@ export class Operator {
 	}
 	/**
 	 * The Scheduled screen's reads. Jobs belong to the person's Namzu home, not to a project, so the
-	 * engine that answers is the person's own. Each is a plain read: the app starts no scheduler and
-	 * writes nothing, and the only thing a request carries is a job id that matched the pattern here
+	 * engine that answers is the person's own. Each is a plain read, and the only thing a
+	 * request carries is a job id that matched the pattern here
 	 * before it was sent. Null where the engine predates the reads.
 	 */
 	private async scheduleClient(): Promise<RuntimeClient | null> {

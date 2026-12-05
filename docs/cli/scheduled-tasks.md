@@ -10,7 +10,7 @@ generated: { by: process:claude-code, at: 2026-09-23T00:00:00Z }
 
 # Scheduled tasks
 
-A scheduled job runs later while namzu is closed: every night at
+A scheduled job runs later: every night at
 03:00, every 30 minutes, once tomorrow at 09:00. An `agent` run opens a
 conversation you can `/resume`; a pure `script` run uses no model or session.
 Each run gets a line in the job's history and may send a desktop notification.
@@ -22,9 +22,10 @@ A model run uses the permission set you wrote down when you created it, and a
 call that set does not allow **waits for you or is refused — it is never
 approved on its own**.
 
-Jobs are run by one small scheduler process per `NAMZU_HOME`, installed once as a
-user service. [The scheduler service](scheduler-service.md) covers installing it
-on Linux, macOS, Windows and WSL.
+[Desktop](desktop-scheduled.md) runs jobs while Namzu is open, including in the tray.
+For jobs to run while Desktop is closed, or on a machine using only the CLI, set up
+[the scheduler service](scheduler-service.md) on Linux, macOS, Windows or WSL.
+One scheduler owns each `NAMZU_HOME` at a time.
 
 ```sh
 namzu schedule service install
@@ -1432,9 +1433,10 @@ notices on. Every optional value the model set to something other than what you
 would get by leaving it out — a time zone other than this machine's, a folder
 other than the session's, the sandbox, a budget, a visible browser window —
 is marked on the confirmation: `Chosen by the model, not the default: time
-zone America/New_York, not this machine's Europe/Istanbul`. When no scheduler is
-installed, the line that says the job was created also says it does not run
-until `namzu schedule service install`. The tool's `update` changes a job in place
+zone America/New_York, not this machine's Europe/Istanbul`. Desktop can show the proposal
+as soon as the job has been checked. The scheduler looks up the credential when the
+task runs. In the terminal, the creation message mentions `namzu schedule service install`
+when no service is installed. The tool's `update` changes a job in place
 the way `schedule edit` does: the confirmation starts with what changes
 (`Changed since it was last confirmed`, `-`/`+` lines), says `THE PERMISSIONS
 CHANGE` when the rules, `unmatched`, where it runs or the browser grant do,

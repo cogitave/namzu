@@ -134,7 +134,7 @@ const PROPOSE = (name, text) => ({
 });
 
 test("sidebar and list: Scheduled sits under New conversation, and a card without a time zone has no gap", { timeout: 600000 }, async () => {
-	const world = await createWorld({ seed });
+	const world = await createWorld({ seed, electronArgs: ["--safe-start"] });
 	let failed = true;
 	try {
 		await launch(world);

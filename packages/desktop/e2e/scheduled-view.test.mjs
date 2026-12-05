@@ -25,6 +25,8 @@ const T = 60000;
 const CLOCK_AT = process.env.SCHED_CLOCK_AT ?? "2026-12-02T09:00:00Z";
 const CLOCK = join(desktopRoot, "e2e/engine-clock.cjs");
 const worldOpts = () => ({
+	// The fixture represents fixed run states for the layout and action guards.
+	electronArgs: ["--safe-start"],
 	seed: (w) => seed(w),
 	env: { NAMZU_E2E_CLOCK_PRELOAD: CLOCK, NAMZU_E2E_CLOCK_AT: CLOCK_AT },
 });
@@ -202,8 +204,7 @@ test("the list: five tasks as cards, the sidebar mark, and a clean layout at 144
 		await expect(page.locator("aside.sidebar .sidebar-scheduled-row [data-schedule-mark]")).toBeVisible();
 		await expect(held.getByRole("switch")).toBeDisabled();
 		await expect(held.getByRole("button", { name: /^Run .* now$/ })).toBeDisabled();
-		// No scheduler runs in the fixture home: the service line says so and how to install it.
-		await expect(page.getByText("No schedule service.")).toBeVisible();
+		await expect(page.getByText(/Tasks run while Namzu is open, including in the tray/)).toBeVisible();
 		const wide = await clean(world, "list 1440");
 		assert.ok(wide.width >= 900, `content width ${wide.width}`);
 		await shoot(world, "list", 1440, 960);
@@ -298,7 +299,9 @@ test("pause, resume and delete go through the engine's own rules", { skip: PHASE
 		await expect(digest.getByRole("switch")).toHaveAttribute("aria-checked", "false");
 		await digest.getByRole("switch").click();
 		await expect(digest.getByText("Active", { exact: true })).toBeVisible({ timeout: T });
-		// Run now with no schedule service: nothing is started here, and the screen says so.
+		// Safe Start leaves the scheduler offline. Its own notice holds the toast slot until it is dismissed.
+		await page.locator(".toast-close").click({ force: true });
+		await expect(page.getByText("Namzu started without extensions.")).toBeHidden({ timeout: T });
 		await digest.getByRole("button", { name: /^Run .* now$/ }).click();
 		await expect(page.getByText(/No schedule service is answering/)).toBeVisible({ timeout: T });
 		// Delete asks first, and Cancel leaves the task.

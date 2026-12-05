@@ -284,8 +284,12 @@ export async function uninstallCommand(
 	const paths = pathsFor(args)
 	const manifest = readManifest(paths)
 	const endpoint = readEndpoint(paths.endpoint)
+	if (has(args, 'purge-data') && endpoint?.desktop && (await callEndpoint(endpoint, 'status'))) {
+		ctx.formatter.error({ message: 'Quit Namzu Desktop before deleting its schedule data.' })
+		return 1
+	}
 	requestStop(paths, true)
-	if (endpoint) await callEndpoint(endpoint, 'stop')
+	if (endpoint && !endpoint.desktop) await callEndpoint(endpoint, 'stop')
 	if (manifest)
 		await stopService({ paths, run: runCommand, env: process.env, version: CLI_VERSION }, manifest)
 	if (waitMs !== undefined) {
@@ -332,6 +336,7 @@ interface Heartbeat {
 	readonly version: string
 	readonly standby: boolean
 	readonly runsInFlight: number
+	readonly desktop?: boolean
 	readonly notifications: string
 }
 
@@ -359,9 +364,10 @@ function daemonNotifications(
 
 /** Is this home's daemon answering, or recently seen? The one rule `status` and `list` share. */
 async function probeHealth(paths: SchedulePaths) {
-	const heartbeat = readHeartbeat(paths)
+	const beat = readHeartbeat(paths)
+	const heartbeat = beat?.desktop ? undefined : beat
 	const endpoint = readEndpoint(paths.endpoint)
-	const live = endpoint ? await callEndpoint(endpoint, 'status') : undefined
+	const live = endpoint && !endpoint.desktop ? await callEndpoint(endpoint, 'status') : undefined
 	const age = heartbeat ? Date.now() - Date.parse(heartbeat.at) : undefined
 	const healthy = Boolean(live) || (age !== undefined && age < 90_000)
 	return { heartbeat, live, age, healthy }
@@ -560,7 +566,7 @@ export async function startStopCommand(
 		verb === 'start' ? await startService(context, manifest) : await stopService(context, manifest)
 	if (verb === 'stop') {
 		const endpoint = readEndpoint(paths.endpoint)
-		if (endpoint) await callEndpoint(endpoint, 'stop')
+		if (endpoint && !endpoint.desktop) await callEndpoint(endpoint, 'stop')
 	}
 	if (problems.length > 0) {
 		ctx.formatter.error({ message: problems.join('\n') })
@@ -813,6 +819,9 @@ export async function moveCommand(
 		})
 		return EXIT_OK
 	}
+	const endpoint = readEndpoint(paths.endpoint)
+	if (endpoint?.desktop && (await callEndpoint(endpoint, 'status')))
+		return refuse('Quit Namzu Desktop before moving its schedule data.')
 	const context = { paths, run: runCommand, env: process.env, version: CLI_VERSION }
 	const wasRunning = (await probeHealth(paths)).healthy
 	const restart = async (): Promise<void> => {
@@ -822,8 +831,8 @@ export async function moveCommand(
 	// Stop the daemon first; a run already started finishes on its own (the
 	// unit leaves runs alone), and a move waits for it or refuses.
 	requestStop(paths, true)
-	const endpoint = readEndpoint(paths.endpoint)
-	if (endpoint) await callEndpoint(endpoint, 'stop')
+	const owner = readEndpoint(paths.endpoint)
+	if (owner && !owner.desktop) await callEndpoint(owner, 'stop')
 	await stopService(context, manifest)
 	const deadline = Date.now() + waitMs
 	while (runsInFlight(paths) > 0 && Date.now() < deadline) {
