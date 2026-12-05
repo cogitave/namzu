@@ -73,7 +73,9 @@ These options change what one launch starts with. All are session-only: nothing 
 
 `--tools "read edit bash"` offers the model only those tools; names are the ones `--allowed-tools` takes (comma or space separated, built-in names in lower case, a tool server's tools by their exact `mcp__server__tool` name). `--tools ""` offers none, and `--tools default` offers all (the same as leaving the flag out).
 
-This **removes tools**, it is not a permission rule: a tool that is not listed is not in any request, and its guidance is left out of the prompt (leave out `agent` and the delegation advice goes with it). Permission rules (`--allowed-tools`, `--disallowed-tools`, `permissions`) still decide the calls of the tools that remain. An entry with a pattern such as `bash(git status*)` is refused here with exit status 64; patterns go in `--allowed-tools`. A name no tool has is not an error: it matches nothing.
+This removes unlisted tools and their prompt guidance. Leaving out `agent`, for example, removes the delegation advice. When a listed tool is deferred at the start of a turn, Namzu also offers `search_tools` to load matching tools from the list. A list containing only ready tools, such as `--tools "read"`, needs no discovery tool.
+
+Permission rules (`--allowed-tools`, `--disallowed-tools`, `permissions`) still decide the calls of the tools that remain. Put patterns such as `bash(git status*)` in `--allowed-tools`. Passing a pattern to `--tools` exits with status 64. An unknown tool name matches nothing.
 
 ### `--name`
 
