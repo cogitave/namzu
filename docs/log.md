@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Code analysis](sdk/code-analysis.md) uses Unicode simple case folding for case-insensitive literal searches with either substring index setting. `.changeset/unicode-literal-search.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
