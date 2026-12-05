@@ -711,6 +711,7 @@ export class Operator {
 	private readonly projectFiles = new ProjectFiles({
 		respectGitignore: () => this.respectGitignore(),
 	})
+	private readonly conversationTitles = new Map<string, string>()
 	/** Archived rows last shown per project, so a restore knows which project owns the id. */
 	private readonly archivedDrafts = new Map<string, SavedArchivedDraft>()
 	private readonly archivedOwners = new Map<string, string>()
@@ -821,6 +822,8 @@ export class Operator {
 			this.unreadConversations = new ConversationUnread(readUnreadFile(registryDirectory))
 			try {
 				this.savedDesktop = this.desktopStore.read()
+				for (const [id, title] of Object.entries(this.savedDesktop?.conversationTitles ?? {}))
+					this.conversationTitles.set(id, title)
 				for (const item of this.savedDesktop?.archivedDrafts ?? [])
 					this.archivedDrafts.set(item.sessionId, item)
 				for (const item of this.savedDesktop?.projectDrafts ?? [])
@@ -977,6 +980,7 @@ export class Operator {
 			projects: [...projects.values()],
 			conversations: [...conversations.values()],
 			archivedDrafts: [...this.archivedDrafts.values()],
+			conversationTitles: Object.fromEntries(this.conversationTitles),
 			projectDrafts: [...this.projectDrafts].map(([ownerId, item]) => ({
 				ownerId,
 				...structuredClone(item),
@@ -3180,7 +3184,7 @@ export class Operator {
 		const wanted = new Set(ids)
 		return (this.savedDesktop?.conversations ?? [])
 			.filter((item) => wanted.has(item.view.id))
-			.map((item) => ({ ...item.view }))
+			.map((item) => this.displayConversation(item.view))
 	}
 	async openChat(): Promise<ProjectView> {
 		if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
@@ -3462,6 +3466,30 @@ export class Operator {
 		this.project(session.view.projectId)
 		return session
 	}
+	async admitClosedConversation(id: string, alreadyOpen: boolean): Promise<boolean> {
+		if (this.removedConversations.has(id) || this.archivedOwners.has(id)) return false
+		const view =
+			this.conversations.get(id)?.view ??
+			[...this.projects.values()]
+				.find((project) => project.conversationCatalogue?.has(id))
+				?.conversationCatalogue?.get(id) ??
+			this.savedDesktop?.conversations.find((item) => item.view.id === id)?.view
+		if (!view || this.removingProjects.has(view.projectId)) return false
+		this.assertConversationAvailable(id)
+		if (alreadyOpen) return true
+		try {
+			await this.openConversation(view.projectId, id)
+		} catch (error) {
+			if (
+				this.removedConversations.has(id) ||
+				(error instanceof Error &&
+					/does not belong to this project|no longer in this project/.test(error.message))
+			)
+				return false
+			throw error
+		}
+		return true
+	}
 	private assertConversationAvailable(id: string): void {
 		if (this.removedConversations.has(id))
 			throw new ExpectedHostAnswer('This conversation is no longer available.')
@@ -3557,7 +3585,7 @@ export class Operator {
 		if (known?.view.status === 'error')
 			return [...this.conversations.values()]
 				.filter((session) => session.view.projectId === id)
-				.map((session) => ({ ...session.view }))
+				.map((session) => this.displayConversation(session.view))
 		const project = this.project(id)
 		if (!project.view.trusted) return []
 		const assertCurrent = this.metadataRead(project)
@@ -3662,7 +3690,11 @@ export class Operator {
 				views.unshift({ ...session.view })
 		}
 		project.conversationCatalogue = new Map(views.map((view) => [view.id, { ...view }]))
-		return views
+		for (const view of views) {
+			const session = this.conversations.get(view.id)
+			if (session && view.harness && view.harness !== 'namzu') session.view.title = view.title
+		}
+		return views.map((view) => this.displayConversation(view))
 	}
 	async removeConversation(
 		sessionId: string,
@@ -3826,6 +3858,7 @@ export class Operator {
 			this.backgroundWork.invalidate(sessionId)
 			this.endPanes([sessionId])
 			this.conversations.delete(sessionId)
+			this.conversationTitles.delete(sessionId)
 			this.undoRetries.forget(view.projectId, sessionId)
 			this.attentionChanged()
 			this.attachmentPreviews.forget(sessionId)
@@ -4007,6 +4040,7 @@ export class Operator {
 			this.endPanes(sessionIds)
 			for (const id of sessionIds) {
 				this.conversations.delete(id)
+				this.conversationTitles.delete(id)
 				this.attachmentPreviews.forget(id)
 				this.backgroundWork.invalidate(id)
 			}
@@ -4054,8 +4088,13 @@ export class Operator {
 		this.emit({
 			kind: 'conversation-updated',
 			sessionId: session.view.id,
-			view: { ...session.view },
+			view: this.displayConversation(session.view),
 		})
+	}
+	private displayConversation(view: ConversationView): ConversationView {
+		const title =
+			view.harness && view.harness !== 'namzu' ? this.conversationTitles.get(view.id) : undefined
+		return { ...view, title: title ?? view.title }
 	}
 	/** Re-publishes one conversation's identity after a title, pin or fork change. */
 	private commitConversationView(session: Conversation, project: Project): ConversationView {
@@ -4070,8 +4109,9 @@ export class Operator {
 			})
 		}
 		this.persistDesktop()
-		this.emit({ kind: 'conversation-updated', sessionId: view.id, view })
-		return { ...view }
+		const display = this.displayConversation(view)
+		this.emit({ kind: 'conversation-updated', sessionId: view.id, view: display })
+		return { ...display }
 	}
 	/**
 	 * A sidebar row is catalogue-only until it is opened. Acting on it adopts it with the
@@ -4127,10 +4167,26 @@ export class Operator {
 	}
 	async renameConversation(sessionId: string, title: string): Promise<ConversationView> {
 		if (typeof title !== 'string') throw new Error('Invalid conversation title.')
-		const session = this.namzuConversation(sessionId, 'be renamed')
+		if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 400)
+			throw new Error('Invalid conversation.')
+		this.adoptCatalogued(sessionId)
+		const session = this.session(sessionId)
+		if (session.view.palId) throw new Error('A Pal conversation cannot be renamed.')
 		const cleaned = withoutControls(title).trim()
 		if (cleaned.length > 200) throw new ExpectedHostAnswer('Use a title of at most 200 characters.')
 		const project = this.project(session.view.projectId)
+		if (session.view.harness && session.view.harness !== 'namzu') {
+			const previous = this.conversationTitles.get(sessionId)
+			if (cleaned) this.conversationTitles.set(sessionId, cleaned)
+			else this.conversationTitles.delete(sessionId)
+			try {
+				return this.commitConversationView(session, project)
+			} catch (error) {
+				if (previous === undefined) this.conversationTitles.delete(sessionId)
+				else this.conversationTitles.set(sessionId, previous)
+				throw error
+			}
+		}
 		const client = this.conversationActionsClient(project)
 		const runtimeId = session.runtimeSessionId
 		const result = (await client.request('namzu/conversations/rename', {
@@ -5259,11 +5315,10 @@ export class Operator {
 		const project = this.project(projectId)
 		if (!existing) {
 			const assertCurrent = this.metadataRead(project)
-			const indexed = project.conversationCatalogue?.get(sessionId)
-			const list = indexed ? [indexed] : await this.listConversations(projectId)
+			if (!project.conversationCatalogue?.has(sessionId)) await this.listConversations(projectId)
 			assertCurrent()
 			this.assertConversationAvailable(sessionId)
-			const view = list.find((row) => row.id === sessionId)
+			const view = project.conversationCatalogue?.get(sessionId)
 			if (!view) throw new ExpectedHostAnswer('This conversation is no longer in this project.')
 			const history = (await project.client.request('namzu/conversations/history', {
 				sessionId,
@@ -7664,7 +7719,7 @@ export class Operator {
 				this.emit({
 					kind: 'conversation-updated',
 					sessionId: session.view.id,
-					view: { ...session.view },
+					view: this.displayConversation(session.view),
 				})
 			}
 			const content = [

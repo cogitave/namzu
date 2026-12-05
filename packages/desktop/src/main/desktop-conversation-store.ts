@@ -48,6 +48,7 @@ export interface DesktopConversationSnapshot {
 	conversations: SavedDesktopConversation[]
 	projectDrafts: SavedDesktopProjectDraft[]
 	archivedDrafts?: SavedArchivedDraft[]
+	conversationTitles?: Record<string, string>
 	attachments: SavedDesktopAttachment[]
 	/** The model last picked per engine, so a new conversation continues from it. */
 	lastModels?: Record<string, SavedLastModel>
@@ -268,6 +269,18 @@ function archivedDrafts(
 	}
 	return [...drafts.values()]
 }
+function conversationTitles(input: unknown): Record<string, string> {
+	if (typeof input !== 'object' || input === null || Array.isArray(input)) return {}
+	const titles = new Map<string, string>()
+	for (const [key, value] of Object.entries(input).slice(0, 16_384)) {
+		try {
+			if (typeof value === 'string' && value.trim()) titles.set(id(key), string(value, 200))
+		} catch {
+			// A malformed title must not prevent the rest of the conversation state from loading.
+		}
+	}
+	return Object.fromEntries(titles)
+}
 function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachments'> {
 	const value = record(input, [
 		'version',
@@ -275,6 +288,7 @@ function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachment
 		'conversations',
 		'projectDrafts',
 		'archivedDrafts',
+		'conversationTitles',
 		'lastModels',
 		'unreadPals',
 		'collapsedSections',
@@ -323,12 +337,14 @@ function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachment
 		new Set(conversations.map((item) => item.view.id)),
 	)
 	const collapsed = collapsedSectionsFrom(value.collapsedSections)
+	const titles = conversationTitles(value.conversationTitles)
 	return {
 		version: 1,
 		projects,
 		conversations,
 		projectDrafts,
 		...(archived.length ? { archivedDrafts: archived } : {}),
+		...(Object.keys(titles).length ? { conversationTitles: titles } : {}),
 		...(value.lastModels === undefined ? {} : { lastModels: lastModels(value.lastModels) }),
 		...(value.unreadPals === undefined ? {} : { unreadPals: unreadPals(value.unreadPals) }),
 		...(collapsed.length ? { collapsedSections: collapsed } : {}),
@@ -409,6 +425,7 @@ function parsed(input: unknown): DesktopConversationSnapshot {
 		'conversations',
 		'projectDrafts',
 		'archivedDrafts',
+		'conversationTitles',
 		'lastModels',
 		'unreadPals',
 		'collapsedSections',
@@ -529,6 +546,7 @@ export class DesktopConversationStore {
 			'conversations',
 			'projectDrafts',
 			'archivedDrafts',
+			'conversationTitles',
 			'lastModels',
 			'unreadPals',
 			'collapsedSections',
@@ -536,7 +554,8 @@ export class DesktopConversationStore {
 		])
 		if (
 			(value.version === 1 && 'archivedDrafts' in value) ||
-			(value.version !== 1 && value.version !== 2)
+			(value.version !== 3 && 'conversationTitles' in value) ||
+			(value.version !== 1 && value.version !== 2 && value.version !== 3)
 		)
 			throw new Error('Unsupported saved desktop conversation version.')
 		let attachments: unknown[] = []
@@ -559,7 +578,8 @@ export class DesktopConversationStore {
 			lastModels: value.lastModels,
 			unreadPals: value.unreadPals,
 			collapsedSections: value.collapsedSections,
-			archivedDrafts: value.version === 2 ? value.archivedDrafts : undefined,
+			archivedDrafts: value.version !== 1 ? value.archivedDrafts : undefined,
+			conversationTitles: value.conversationTitles,
 		})
 		const sessionIds = new Set([
 			...saved.conversations.map((item) => item.view.id),
@@ -583,6 +603,7 @@ export class DesktopConversationStore {
 			'conversations',
 			'projectDrafts',
 			'archivedDrafts',
+			'conversationTitles',
 			'lastModels',
 			'unreadPals',
 			'collapsedSections',
@@ -611,7 +632,7 @@ export class DesktopConversationStore {
 			} else attachmentFile = undefined
 		}
 		const { attachments: _attachments, ...saved } = snapshot
-		const content = `${JSON.stringify({ ...saved, version: saved.archivedDrafts ? 2 : 1, ...(attachmentFile ? { attachmentFile } : {}) })}\n`
+		const content = `${JSON.stringify({ ...saved, version: saved.conversationTitles ? 3 : saved.archivedDrafts ? 2 : 1, ...(attachmentFile ? { attachmentFile } : {}) })}\n`
 		if (content !== this.committedMetadata) {
 			atomicWrite(join(this.directory, METADATA_FILE), content)
 			// Only a completed atomic commit can authorize skipping an identical write.

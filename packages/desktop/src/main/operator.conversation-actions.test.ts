@@ -2,13 +2,14 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { DesktopEvent } from '../shared/protocol.js'
 import {
 	DesktopConversationStore,
 	parseDesktopConversationSnapshot,
 } from './desktop-conversation-store.js'
 import { Operator } from './operator.js'
+import { RuntimeClient } from './rpc-client.js'
 
 const owners: Operator[] = []
 const directories: string[] = []
@@ -200,10 +201,11 @@ it('refuses to fork a conversation that was never prompted', async () => {
 	await expect(owner.forkConversation(fresh.id)).rejects.toThrow('Send a message')
 })
 
-it('refuses rename, fork and export for external engines', async () => {
+const externalEngine = 'codex-cli'
+
+it('refuses fork and export for external engines', async () => {
 	const { owner } = await setup()
-	await owner.selectHarness('saved', 'codex-cli')
-	await expect(owner.renameConversation('saved', 'x')).rejects.toThrow('can’t be renamed')
+	await owner.selectHarness('saved', externalEngine)
 	await expect(owner.forkConversation('saved')).rejects.toThrow('can’t be forked')
 	await expect(
 		owner.forkConversation('saved', { userOrdinal: 0, messageId: 'journal-prompt' }),
@@ -494,4 +496,44 @@ it('drops draft bytes when a conversation is permanently removed without an arch
 	const saved = new DesktopConversationStore(root).read()
 	expect(saved?.archivedDrafts ?? []).toEqual([])
 	expect(saved?.attachments).toEqual([])
+})
+
+it('keeps a local title through catalogue refresh and restart, and clears it back to the current automatic title', async () => {
+	let row = {
+		id: 'external-session',
+		harness: externalEngine,
+		title: 'Automatic title',
+		updatedAt: '2026-10-04T00:00:00.000Z',
+	}
+	const start = vi.spyOn(RuntimeClient.prototype, 'start').mockResolvedValue()
+	const request = vi
+		.spyOn(RuntimeClient.prototype, 'request')
+		.mockImplementation(async (method) => {
+			if (method === 'namzu/project/status') return { trusted: true }
+			if (method === 'namzu/conversations/list') return [row]
+			throw new Error(`Unexpected request: ${method}`)
+		})
+	onTestFinished(() => {
+		start.mockRestore()
+		request.mockRestore()
+	})
+	const { owner, project, root } = await setup()
+	await owner.listConversations(project.id)
+	await expect(owner.renameConversation(row.id, '  Local name  ')).resolves.toMatchObject({
+		title: 'Local name',
+	})
+	row = { ...row, title: 'Updated automatic title' }
+	expect(await owner.listConversations(project.id)).toContainEqual(
+		expect.objectContaining({ id: row.id, title: 'Local name' }),
+	)
+	await owner.close()
+	const resumed = await setup({}, undefined, root)
+	expect(resumed.owner.savedConversationViews([row.id])[0]?.title).toBe('Local name')
+	expect(await resumed.owner.listConversations(resumed.project.id)).toContainEqual(
+		expect.objectContaining({ id: row.id, title: 'Local name' }),
+	)
+	await expect(resumed.owner.renameConversation(row.id, ' ')).resolves.toMatchObject({
+		title: 'Updated automatic title',
+	})
+	expect(request.mock.calls.some(([method]) => method === 'namzu/conversations/rename')).toBe(false)
 })

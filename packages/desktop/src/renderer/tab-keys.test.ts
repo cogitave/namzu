@@ -22,6 +22,17 @@ describe('tabChord', () => {
 		expect(tabChord(press('KeyC', { ctrlKey: true }), linux)).toBeUndefined()
 		expect(tabChord(press('KeyD', { ctrlKey: true }), linux)).toBeUndefined()
 	})
+	it('reopens with the primary Shift+T chord and leaves AltGr alone', () => {
+		const key = press('KeyT', { ctrlKey: true, shiftKey: true })
+		expect(tabChord(key, linux)).toEqual({ kind: 'reopen' })
+		expect(tabChord({ ...key, ctrlKey: false, metaKey: true }, { mac: true })).toEqual({
+			kind: 'reopen',
+		})
+		expect(tabChord({ ...key, altKey: true }, linux)).toBeUndefined()
+		expect(
+			tabChord({ ...key, getModifierState: (name) => name === 'AltGraph' }, linux),
+		).toBeUndefined()
+	})
 	it('switches with Ctrl+Tab and Ctrl+PageUp/PageDown', () => {
 		expect(tabChord(press('Tab', { ctrlKey: true }), linux)).toEqual({ kind: 'next' })
 		expect(tabChord(press('Tab', { ctrlKey: true, shiftKey: true }), linux)).toEqual({

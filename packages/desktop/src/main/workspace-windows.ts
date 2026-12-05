@@ -1,6 +1,8 @@
 import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import type { WorkspaceAction, WorkspaceView } from '../shared/protocol.js'
+import { isTerminalTabId } from '../shared/terminal-tabs.js'
 import {
+	MAX_CLOSED_TABS,
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceMoveTab,
 	type WorkspaceWindowBounds,
@@ -260,6 +262,56 @@ export class WorkspaceWindows {
 				: opened,
 		)
 	}
+	/** Reopen one tab and consume the used history in the same layout write. */
+	async reopen(
+		windowId: string,
+		admit: (id: string, alreadyOpen: boolean) => Promise<boolean>,
+	): Promise<string | undefined> {
+		this.assertWindowWritable(windowId)
+		this.assertNotClosing(windowId)
+		const window = this.layout.windows.find((item) => item.id === windowId)
+		const entries = window?.closedTabs
+		if (!window || !entries?.length) return
+		const before = this.layout
+		let next = before
+		let target: string | undefined
+		let consumed = 0
+		for (const entry of entries) {
+			consumed++
+			const tabId = entry.conversationId
+			if (isTerminalTabId(tabId)) continue
+			const owner = locateWorkspaceTab(next, tabId)
+			const available = await admit(tabId, Boolean(owner))
+			if (this.layout !== before) return this.reopen(windowId, admit)
+			this.assertNotClosing(windowId)
+			if (!available) continue
+			this.assertUnreserved(tabId)
+			target = owner?.windowId ?? windowId
+			this.assertNotClosing(target)
+			this.assertWindowWritable(target)
+			const group = findWorkspaceGroup(window.root, entry.groupId)
+			if (!owner && group) this.assertProjectDraft(windowId, group.id)
+			const opened = owner
+				? activateWorkspaceTab(next, { ...owner, tabId })
+				: openWorkspaceTab(next, {
+						windowId,
+						tabId,
+						groupId: group?.id,
+						newGroupId: `home-${windowId}`,
+						index: group ? Math.min(entry.index, group.tabs.length) : undefined,
+					})
+			if (!opened) throw new ExpectedHostAnswer('This workspace changed. Try the action again.')
+			next = opened
+			break
+		}
+		const closedTabs = entries.slice(consumed)
+		this.commit({
+			...next,
+			revision: this.layout.revision + 1,
+			windows: next.windows.map((item) => (item.id === windowId ? { ...item, closedTabs } : item)),
+		})
+		return target
+	}
 	/** Confirmed profile/session retirement removes every view without changing runtime authority. */
 	retireTabs(tabIds: readonly string[]): void {
 		const retired = new Set(tabIds)
@@ -273,6 +325,16 @@ export class WorkspaceWindows {
 			if (!closed) throw new Error('The retired conversation’s workspace could not close.')
 			next = closed
 		}
+		const windows = next.windows.map((window) =>
+			window.closedTabs?.some((tab) => retired.has(tab.conversationId))
+				? {
+						...window,
+						closedTabs: window.closedTabs.filter((tab) => !retired.has(tab.conversationId)),
+					}
+				: window,
+		)
+		if (windows.some((window, index) => window !== next.windows[index]))
+			next = { ...next, revision: this.layout.revision + 1, windows }
 		const closing = [...this.closing.values()].map((close) => ({ close, before: close.tabIds }))
 		for (const { close, before } of closing)
 			close.tabIds = before.filter((tabId) => !retired.has(tabId))
@@ -343,18 +405,40 @@ export class WorkspaceWindows {
 					}),
 				)
 				break
-			case 'close':
+			case 'close': {
 				this.assertWindowWritable(windowId)
 				this.assertOwner(windowId, action.tabId)
 				this.assertUnreserved(action.tabId)
-				this.commit(
-					closeWorkspaceTab(this.layout, {
-						windowId,
+				const next = closeWorkspaceTab(this.layout, {
+					windowId,
+					groupId: action.groupId,
+					tabId: action.tabId,
+				})
+				if (!next || action.remember !== true || isTerminalTabId(action.tabId)) {
+					this.commit(next)
+					break
+				}
+				const before = this.layout.windows.find((item) => item.id === windowId)
+				const index =
+					findWorkspaceGroup(before?.root ?? null, action.groupId)?.tabs.indexOf(action.tabId) ?? -1
+				if (index < 0) throw new Error('Unknown conversation tab.')
+				const closedTabs = [
+					{
+						kind: 'conversation' as const,
+						conversationId: action.tabId,
 						groupId: action.groupId,
-						tabId: action.tabId,
-					}),
-				)
+						index,
+					},
+					...(before?.closedTabs ?? []).filter((tab) => tab.conversationId !== action.tabId),
+				].slice(0, MAX_CLOSED_TABS)
+				this.commit({
+					...next,
+					windows: next.windows.map((item) =>
+						item.id === windowId ? { ...item, closedTabs } : item,
+					),
+				})
 				break
+			}
 			case 'move':
 				if (
 					action.sourceWindowId &&

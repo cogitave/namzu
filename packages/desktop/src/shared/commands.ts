@@ -61,6 +61,7 @@ export const COMMANDS = {
 	'toggle-terminal': command('Toggle Terminal pane', 'Window', ["Primary+'"], true),
 	'toggle-browser': command('Toggle Browser pane', 'Window', ['Primary+Shift+B'], true),
 	'toggle-files': command('Toggle Files pane', 'Window', ['Primary+Shift+F'], true),
+	'reopen-closed-tab': command('Reopen closed tab', 'Window', ['Primary+Shift+T'], true),
 	'close-tab': command('Close tab', 'Window', ['Primary+W', 'Ctrl+F4'], true),
 	'next-tab': command('Next tab', 'Window', ['Ctrl+Tab', 'Ctrl+PageDown'], true),
 	'previous-tab': command('Previous tab', 'Window', ['Ctrl+Shift+Tab', 'Ctrl+PageUp'], true),
