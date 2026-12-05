@@ -325,10 +325,14 @@ fails, is slow or is unsure is the same as none, and with no advisor the tool ha
   `pick({ intent, candidates, chosen })` about the controls the latest reading of that window showed,
   where `chosen` is the ref the model itself used, and the tool does not wait for the answer or use it.
 - With an advisor whose `acts` is true, the tool also offers `ui_do { target, action, value, window_id }`.
-  It asks `pick({ intent: target, candidates })` over the controls of the latest `ui_snapshot` that offer
-  the action and acts, as `ui_act` on that ref, only when the best control has a confidence of 0.85 or more
-  and leads the next by 0.4 or more. Otherwise nothing is sent and the failure (`Not delivered`, safe to
-  retry) lists the closest controls. The result names the control it chose and how sure the advisor was.
+  It first looks for a unique exact name among the controls in the window's latest `ui_snapshot`
+  that offer the action. It ignores case, surrounding whitespace and accelerator marks such as the
+  ampersand in “Save &As”. When the target includes a role, as in “the Save As button”, the role
+  must agree. The result says “ui_do chose <ref> by exact name”.
+  If no control or several controls match exactly, the tool asks `pick({ intent: target, candidates })`.
+  The advisor's best control must have a confidence of 0.85 or more and lead the next by 0.4 or more.
+  Otherwise nothing is sent and the failure (`Not delivered`, safe to retry) lists the closest controls.
+  Both paths act as `ui_act` on the chosen ref, including its checks for stale or ambiguous controls.
   Refused with no snapshot taken, with no control offering the action, and for `set_value` without `value`.
 
 The advisor sees control refs, kinds and names (cut), never a screenshot. The CLI builds one from its

@@ -398,6 +398,11 @@ metadata remain available to the native observer. The separate
 text and keys on the existing guest desktop. It never targets the operator's
 host desktop or exposes the worker endpoint or token to the renderer.
 
+Pal work guidance asks the agent to take a fresh observation before GUI input
+and after human control returns. Use `ui_snapshot` to read the window's controls
+when the tool offers it. Take a screenshot when using coordinates or when the
+controls do not name the target. The live viewer is for the operator.
+
 `returnControl()` refuses pending input and changes only authority. It does
 not restart queries, run queued messages or replay a failed action. The provider
 requires a fresh screenshot before subsequent agent GUI input. The SDK also
