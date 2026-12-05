@@ -21,6 +21,7 @@ import {
 	normalizeEditInput,
 } from './edit-apply.js'
 import { withFileMutationLock } from './file-mutation-lock.js'
+import { decodeFileText, unreadableFileText } from './file-text.js'
 import { jsonStringEscapes } from './json-string-hint.js'
 import { lineDiff } from './line-diff.js'
 import { notebookRefusal } from './notebook-guard.js'
@@ -557,7 +558,10 @@ async function refuseEditBeforeReview(
 		if (context.sandbox && allowed === undefined)
 			return staleBeforeReview(context, parsed.data.path, 'edit')
 		key = allowed ?? (await resolveWithinAnyReal(toolRoots(context), parsed.data.path))
-		content = await readFile(key, 'utf-8')
+		const bytes = await readFile(key)
+		const decoded = decodeFileText(bytes)
+		if (decoded === undefined) return { error: unreadableFileText(bytes.length) }
+		content = decoded
 	} catch {
 		return undefined
 	}
@@ -725,7 +729,10 @@ export const EditTool = defineTool({
 		return withFileMutationLock(lockKey, async () => {
 			if (sandbox) {
 				const buffer = await sandbox.readFile(parsed.data.path)
-				const content = buffer.toString('utf-8')
+				const content = decodeFileText(buffer)
+				if (content === undefined) {
+					return { success: false as const, output: '', error: unreadableFileText(buffer.length) }
+				}
 				const admitted = admitAgainstRead(context, parsed.data.path, content, normalized.operations)
 				if (!admitted.success) return admitted
 				const result = admitted.result
@@ -749,7 +756,11 @@ export const EditTool = defineTool({
 			}
 
 			const hostPath = filePath as string
-			const content = await readFile(hostPath, 'utf-8')
+			const buffer = await readFile(hostPath)
+			const content = decodeFileText(buffer)
+			if (content === undefined) {
+				return { success: false as const, output: '', error: unreadableFileText(buffer.length) }
+			}
 
 			const admitted = admitAgainstRead(context, hostPath, content, normalized.operations)
 			if (!admitted.success) return admitted

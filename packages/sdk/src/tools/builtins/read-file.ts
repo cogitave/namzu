@@ -10,6 +10,7 @@ import { looksBinary } from '../text-window.js'
 import { toolIsAvailable } from '../tool-is-available.js'
 import { TEXT_MAX_INPUT_BYTES, readBoundedChunks, readBoundedFile } from './bounded-file-read.js'
 import { fingerprintContent } from './content-fingerprint.js'
+import { decodeFileText, unreadableFileText } from './file-text.js'
 import {
 	type MediaRead,
 	NOTEBOOK_MAX_BYTES,
@@ -126,8 +127,8 @@ export const ReadFileTool = defineTool({
 					},
 				}
 			}
-			const content = buffer.toString('utf-8')
-			if (looksBinary(content))
+			const content = decodeFileText(buffer)
+			if (content === undefined || looksBinary(content))
 				return unreadableAsText(input.path, buffer.length, true, shellAvailable)
 			const capped = renderCappedRead(content, buffer.length, input, capOptions(input, context))
 			if (!capped.ok) return refusedRead(input.path, buffer.length, capped.message, true)
@@ -184,8 +185,8 @@ export const ReadFileTool = defineTool({
 				},
 			}
 		}
-		const content = buffer.toString('utf-8')
-		if (looksBinary(content))
+		const content = decodeFileText(buffer)
+		if (content === undefined || looksBinary(content))
 			return unreadableAsText(filePath, buffer.length, false, shellAvailable)
 		const capped = renderCappedRead(content, buffer.length, input, capOptions(input, context))
 		if (!capped.ok) return refusedRead(filePath, buffer.length, capped.message, false)
@@ -295,6 +296,10 @@ async function readMediaFile(
 			)
 		}
 	}
+	const notebookText = kind === 'notebook' ? decodeFileText(buffer) : undefined
+	if (kind === 'notebook' && notebookText === undefined) {
+		return unreadableAsText(path, buffer.length, sandboxed)
+	}
 	const media: MediaRead =
 		kind === 'pdf'
 			? await readPdfPages(buffer, input.pages, path, context.abortSignal)
@@ -303,7 +308,7 @@ async function readMediaFile(
 	// A notebook shown whole is a read like any other: the body is what a later
 	// edit of it is checked against, and `notebook_edit` refuses a notebook the
 	// session has not read.
-	if (kind === 'notebook') context.fileReadTracker?.recordRead(path, buffer.toString('utf-8'))
+	if (notebookText !== undefined) context.fileReadTracker?.recordRead(path, notebookText)
 	const text = media.parts
 		.filter((part) => part.type === 'text')
 		.map((part) => part.text)
