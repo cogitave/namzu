@@ -1,5 +1,12 @@
 # @namzu/desktop
 
+## 0.8.25
+
+### Patch Changes
+
+- 318fbf7: Open the engine’s command line in a new terminal tab from an existing conversation, even while a reply is running. The model picker explains when CLI is unavailable.
+- feb964a: Keep failed replies readable in Desktop after reopening a conversation, reconnecting, or sending another message. Restore the saved error when available and show a plain fallback when the journal has no message.
+
 ## 0.8.24
 
 ### Patch Changes
