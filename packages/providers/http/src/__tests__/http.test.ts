@@ -729,6 +729,42 @@ describe('@namzu/http — DialectMismatchError', () => {
 // ---------------------------------------------------------------------------
 
 describe('@namzu/http — streaming', () => {
+	it.each(['openai', 'anthropic'] as const)(
+		'cancels the %s response body on early exit',
+		async (dialect) => {
+			const frame =
+				dialect === 'openai'
+					? 'data: {"choices":[{"delta":{"content":"x"},"finish_reason":null}]}\n\n'
+					: 'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"x"}}\n\n'
+			const bytes = new TextEncoder().encode(frame.repeat(3))
+			const cancel = vi.fn()
+			const body = new ReadableStream({
+				start(controller) {
+					controller.enqueue(bytes)
+				},
+				cancel,
+			})
+			vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body)))
+			const provider = new HttpProvider({
+				baseURL: 'https://example.test/v1',
+				apiKey: 'test-key',
+				dialect,
+			})
+
+			let content = ''
+			for await (const chunk of provider.chatStream({
+				model: 'm',
+				messages: [{ role: 'user', content: 'hi' }],
+			})) {
+				content += chunk.delta.content
+				if (content === 'xxx') break
+			}
+
+			expect(cancel).toHaveBeenCalledTimes(1)
+			expect(body.locked).toBe(false)
+		},
+	)
+
 	it('openai dialect: parses SSE data frames into StreamChunks and stops on [DONE]', async () => {
 		vi.stubGlobal(
 			'fetch',
