@@ -768,6 +768,8 @@ export async function execJson(
 		// this turn starts in its place (see `closeUncheckpointedTurn`).
 		for (let closedDead = false; ; ) {
 			let retry = false
+			let failed: string | undefined
+			let done: Extract<AgentEvent, { kind: 'done' }> | undefined
 			for await (const event of session.send(turn, {
 				...turnOptions,
 				...(typedInput !== undefined ? { typedInput } : {}),
@@ -796,10 +798,24 @@ export async function execJson(
 					}
 					busy = dead
 					writeRun({ ...event, code: 'turn_in_progress' })
-				} else if (event.kind === 'done') terminalEvent = event
-				else writeRun(event)
+				} else if (event.kind === 'done') done = event
+				else {
+					if (event.kind === 'error') failed = event.message
+					writeRun(event)
+				}
 			}
-			if (!retry) return
+			if (!retry) {
+				if (done) terminalEvent = done
+				else if (failed !== undefined && !paused && !busy) {
+					terminalEvent = {
+						kind: 'done',
+						stopReason: 'error',
+						...(!structuredOutput ? { text: failed } : {}),
+						...(conversationId ? { sessionId: conversationId } : {}),
+					}
+				}
+				return
+			}
 		}
 	}
 	try {

@@ -137,6 +137,11 @@ stream and a host can parse every stderr line as JSON.
 | `error` | A failure, in band. A refusal to start a turn in a busy session has `code: "turn_in_progress"` and names the active turn. An invocation stopped by SIGTERM, SIGHUP or SIGINT writes one with `code: "terminated"` just before its last `done` (see below). |
 | `done` | Always last. `text` is the settled answer — use it, not the concatenated deltas. Carries `sessionId`, `turnId` and `stopReason`, and `outcome` when the turn kept a [record of what it changed and what checked it](../sdk/turn-outcome.md), and `claimMismatch` when the answer says a check passed and that record says otherwise ([the answer against the record](../sdk/turn-outcome.md#the-answer-against-the-record)): `claim`, `said`, `quote`, `record` and `recordSays`. It is absent in every other case, and shadow only. `backgroundWait` (`finished`, `ceiling` or `interrupted`) when the run stayed open for [background work still running after the last turn](background-jobs.md#learning-that-it-ended) (absent when it did not wait; at `ceiling` a `notice` event carries the line saying the work was stopped). `handedBack` (`kind`, `blocker`, `tried`, `needed`) when the model [handed the task back to a person](../sdk/hand-back.md) (only with `--hand-back` or `handBack.enabled`; the process still exits 0 here, and `namzu exec` exits 3). `goalEnding` (`goalId`, `ending`, `sentence`, `refusals`, and `handedBack` when the goal ended because the model handed the round back) when a goal confirmed by the record [ended in the command](goals.md#what-you-see-and-scripts); `exec` sets no goals today, so it is not yet present. |
 
+If a started turn ends with an `error` and supplies no settled answer event,
+its final `done` carries `stopReason: "error"` and the error message in `text`.
+With `--output-schema`, a failed turn leaves `text` absent. The `error` event
+carries the failure details in either case.
+
 ## History: `--session`
 
 With `--session <key>`, the turn is bound to a persisted conversation in the

@@ -50,7 +50,7 @@ describe('EditTool', () => {
 				new_string: {
 					type: 'string',
 					description:
-						'Exact replacement text. May be empty to delete old_string. Keep it under 12000 characters, because a longer one can be cut off mid-call and fail.',
+						'Required for a single replacement or insertion. May be empty to delete old_string. Keep it under 12000 characters, because a longer one can be cut off mid-call and fail.',
 				},
 				insertLine: {
 					anyOf: [{ type: 'integer' }, { type: 'string', const: 'end' }],
@@ -332,6 +332,13 @@ describe('EditTool', () => {
 						{ ...makeContext(dir), sandbox },
 					)
 
+				const insert = await registry.execute(
+					'edit',
+					{ path: 'readonly.txt', insertLine: 'end', content: 'new line' },
+					{ ...makeContext(dir), sandbox },
+				)
+				expect(insert.success).toBe(false)
+				expect(insert.error).toMatch(/EACCES.*file is read-only/)
 				const denied = await edit()
 				expect(denied.success).toBe(false)
 				expect(denied.error).toMatch(/EACCES|permission denied/i)
