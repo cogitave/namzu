@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop](cli/desktop.md) keeps streamed reply text visible after Stop, including when the conversation is reopened. `.changeset/desktop-keep-stopped-reply.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

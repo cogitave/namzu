@@ -466,7 +466,11 @@ function settledAnswer(
 				})
 			: thread
 	if (selected.map((index) => thread.messages[index]?.text).join('\n\n') === result) return thread
-	if (!result) return removeMessages(thread, selected)
+	if (!result)
+		return removeMessages(
+			thread,
+			selected.filter((index) => thread.messages[index]?.stopReason !== 'cancelled'),
+		)
 	const first = selected[0]
 	if (first === undefined || !thread.messages[first]) return thread
 	return removeMessages(
