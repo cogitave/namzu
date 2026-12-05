@@ -115,6 +115,27 @@ describe('the exit code', () => {
 		expect((await run()).code).toBe(EVAL_EXIT.ok)
 	})
 
+	it.each([
+		{ args: ['--timeout-ms', 'abc'] },
+		{ args: ['--timeout-ms', '-5'] },
+		{ args: ['--timeout-ms=0'] },
+		{ args: ['--timeout-ms=-5'] },
+		{ args: ['--timeout-ms='] },
+		{ args: ['--timeout-ms=1.5'] },
+		{ args: ['--timeout-ms=100ms'] },
+		{ args: ['--timeout-ms=2147483648'] },
+	])('rejects $args before loading suites', async ({ args }) => {
+		await writeFile(join(dir, 'a.eval.js'), "throw new Error('suite was loaded')", 'utf-8')
+		const { code, errors } = await run(args)
+		expect(code).toBe(EVAL_EXIT.usage)
+		expect(errors).toEqual(['--timeout-ms takes a whole number from 1 to 2147483647.'])
+	})
+
+	it.each(['1', '2147483647'])('accepts a timeout of %s milliseconds', async (timeout) => {
+		await writeFile(join(dir, 'a.eval.js'), suiteSource(), 'utf-8')
+		expect((await run(['--timeout-ms', timeout])).code).toBe(EVAL_EXIT.ok)
+	})
+
 	it('is 1 on a failure — the regression signal', async () => {
 		await writeFile(join(dir, 'a.eval.js'), suiteSource({ failed: 1 }), 'utf-8')
 		expect((await run()).code).toBe(EVAL_EXIT.failed)
