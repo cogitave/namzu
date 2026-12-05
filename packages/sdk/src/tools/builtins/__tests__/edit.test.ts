@@ -16,9 +16,10 @@ import { fixtureId } from '../../../test-support/ids.js'
 import { testToolset } from '../../../test-support/toolset.js'
 import { ToolManager } from '../../../toolsets/manager.js'
 import type { Sandbox } from '../../../types/sandbox/index.js'
-import type { ToolContext } from '../../../types/tool/index.js'
+import type { FileReadTracker, ToolContext } from '../../../types/tool/index.js'
 import { NOOP_LOGGER } from '../../../utils/log/create-logger.js'
 import { atomicWriteFile } from '../atomic-write-file.js'
+import { fingerprintContent } from '../content-fingerprint.js'
 import { EditTool } from '../edit.js'
 
 function makeContext(workingDirectory: string): ToolContext {
@@ -460,6 +461,110 @@ describe('EditTool', () => {
 
 		expect(result.success).toBe(true)
 		expect(readFileSync(join(dir, 'doc.md'), 'utf-8')).toBe('alpha\nomega\n')
+	})
+
+	// A lossy utf-8 read would turn the bytes below into `alpha` with
+	// replacement characters and write that back, so the refusal is checked
+	// against the bytes rather than against a decoded string: the file must
+	// still hold exactly what it held before the call.
+	it('refuses a UTF-16 file instead of re-encoding it', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'utf16.txt')
+		const original = Buffer.from('\uFEFFalpha\nbeta\n', 'utf16le')
+		writeFileSync(file, original)
+
+		const result = await EditTool.execute(
+			{ path: 'utf16.txt', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			makeContext(dir),
+		)
+
+		expect(result.success).toBe(false)
+		expect(result.error).toContain(file)
+		expect(result.error).toContain('not UTF-8')
+		expect(result.error).toContain('`bash`')
+		expect(readFileSync(file).equals(original)).toBe(true)
+	})
+
+	// The big-endian UTF-32 mark is `00 00 FE FF`, which starts with two NUL
+	// bytes that are themselves valid UTF-8; only the `FE FF` after them fails
+	// to decode, so without its own check the refusal would blame an invalid
+	// sequence rather than the mark that actually explains the file.
+	it('reports a UTF-32 big-endian byte-order mark and leaves the file untouched', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'utf32be.txt')
+		const original = Buffer.from([
+			0x00, 0x00, 0xfe, 0xff, 0x00, 0x00, 0x00, 0x61, 0x00, 0x00, 0x00, 0x0a,
+		])
+		writeFileSync(file, original)
+
+		const result = await EditTool.execute(
+			{ path: 'utf32be.txt', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			makeContext(dir),
+		)
+
+		expect(result.success).toBe(false)
+		expect(result.error).toContain(file)
+		expect(result.error).toContain('byte-order mark')
+		expect(result.error).not.toContain('invalid UTF-8 sequence')
+		expect(readFileSync(file).equals(original)).toBe(true)
+	})
+
+	it('refuses a file with an invalid UTF-8 byte and leaves it untouched', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'latin1.txt')
+		const original = Buffer.from([0x61, 0x6c, 0x70, 0x68, 0x61, 0x0a, 0xff, 0x0a])
+		writeFileSync(file, original)
+
+		const result = await EditTool.execute(
+			{ path: 'latin1.txt', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			makeContext(dir),
+		)
+
+		expect(result.success).toBe(false)
+		expect(result.error).toContain(file)
+		expect(result.error).toContain('invalid UTF-8 sequence')
+		expect(readFileSync(file).equals(original)).toBe(true)
+	})
+
+	it('keeps a UTF-8 byte-order mark when the body is otherwise valid UTF-8', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'bom.md')
+		writeFileSync(file, Buffer.from('\uFEFFalpha\n', 'utf8'))
+
+		const result = await EditTool.execute(
+			{ path: 'bom.md', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			makeContext(dir),
+		)
+
+		expect(result.success).toBe(true)
+		expect(readFileSync(file).equals(Buffer.from('\uFEFFgamma\n', 'utf8'))).toBe(true)
+	})
+
+	// A NUL is valid UTF-8 and round-trips, so a file that holds one is still a
+	// text file this tool may edit: an exact replacement next to the byte leaves
+	// it where it was, as it did before the UTF-8 check existed.
+	it('edits an already-read file that contains a NUL byte without moving that byte', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'nul.txt')
+		const original = Buffer.from('alpha\u0000beta\n', 'utf8')
+		writeFileSync(file, original)
+		const store = new Map<string, string>()
+		const tracker: FileReadTracker = {
+			recordRead: (key, content) => {
+				if (content !== undefined) store.set(key, fingerprintContent(content))
+			},
+			hasRead: (key) => store.has(key),
+			fingerprint: (key) => store.get(key),
+		}
+		tracker.recordRead(file, original.toString('utf-8'))
+
+		const result = await EditTool.execute(
+			{ path: 'nul.txt', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			{ ...makeContext(dir), fileReadTracker: tracker },
+		)
+
+		expect(result.success).toBe(true)
+		expect(readFileSync(file).equals(Buffer.from('gamma\u0000beta\n', 'utf8'))).toBe(true)
 	})
 })
 

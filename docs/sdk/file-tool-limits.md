@@ -154,6 +154,10 @@ The reason codes (`text_not_found`, `not_unique`) are unchanged. A `not_unique` 
 On the host and in a local sandbox, `edit`, `write`, and `notebook_edit` return a permission error when the file is read-only.
 The file contents and mode stay intact. Successful updates preserve the existing mode.
 
+### A file that is not UTF-8 text
+
+`edit` and `notebook_edit` read their target as bytes and refuse it when those bytes are not UTF-8, instead of decoding them lossily and writing the replacement characters back. The refusal names the file, says the file was not changed, and gives the reason: a UTF-16 or UTF-32 byte-order mark, or an invalid UTF-8 sequence. It points at `bash` for a conversion with a static example (`iconv -f UTF-16 -t UTF-8 source.txt > converted.txt`), because a name with spaces cannot be pasted into that command safely, and the file is left byte-for-byte unchanged. A NUL byte is valid UTF-8, so a file that contains one is edited normally and the byte stays where it was. A UTF-8 byte-order mark is valid UTF-8 and the decoder accepts it without stripping it; an edit below the mark leaves it in place, though an insertion at line 0 writes ahead of it. The sandbox branch of `edit` applies the same rule to the bytes the backend returns.
+
 ### One shape per call
 
 An `edit` call is a single edit (`old_string` and `new_string`, or `insertLine` and `new_string`) or a batch
