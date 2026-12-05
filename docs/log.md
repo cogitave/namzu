@@ -61,6 +61,8 @@
 - **Update** [Desktop](cli/desktop.md) reopens closed conversation tabs across restarts and saves local titles for conversations using external engines. `.changeset/desktop-reopen-tab-and-local-rename.md`.
 - **Update** [Browser tools](cli/browser.md): `tabs select` and `tabs close` are allowed without a question under the site rules as the page says (the rule behind it never matched `select`, a shell keyword, and now also reads the tab id), and a result that says the engine fell back from the Browser pane is sent live, so Desktop's notice appears while the turn runs. `.changeset/browser-pane-fallback-notice-and-tab-select.md`.
 - **Update** [Permission layers](cli/permission-layers.md): the send floor refuses an expanding program name only when a guarded verb or a second expanding word follows it, and an interpreter run after a written file only when it is handed that file. `.changeset/send-floor-ordinary-lines.md`.
+- **Update** [Updates](cli/updates.md#package-managers-on-wsl) describes Linux package manager selection for migration and updates on WSL.
+- **Update** [Credentials](cli/credentials.md) explains how subscription sign-ins recover when another process rotates the refresh grant. `.changeset/cli-recover-rotated-subscription.md`.
 - **Update** [Schedules](sdk/schedules.md) documents calendar and clock validation for ISO instants with an explicit offset. `.changeset/sdk-reject-invalid-iso-schedule-dates.md`.
 - **Update** [Schedules](sdk/schedules.md) explains how explicit weekday steps can reach Sunday at `7`.
 - **Update** [Computer use host](sdk/computer-use-host.md#the-macos-helper-windows-the-controls-tree-and-scroll) documents the signing test stand-ins and the stubbed compiler probe in the desktop guard test.

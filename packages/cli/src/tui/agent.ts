@@ -445,7 +445,7 @@ import {
 	describeAcceptedMismatch,
 	describeCapabilityRefusal,
 	discoverProviders,
-	ensureFreshAnthropicToken,
+	ensureFreshAnthropicCredential,
 	ensureFreshStoredCodexCredential,
 	ensureRegistered,
 	findDetected,
@@ -3865,7 +3865,8 @@ export async function createAgentSession(
 	const credentialOrigin = det?.oauth?.origin ?? 'keychain'
 	const credentialPath = det?.oauth?.sourcePath
 	let currentToken = det?.apiKey
-	let currentCodexAccount = det?.codex?.accountId
+	let currentOAuth = det?.oauth
+	let currentCodex = det?.codex
 	let credentialTail: Promise<void> = Promise.resolve()
 	let rejectedRefresh:
 		| {
@@ -3889,46 +3890,38 @@ export async function createAgentSession(
 		// A different non-null credential is an external winner (usually a fresh
 		// login). The old grant's refusal says nothing about this one.
 		rejectedRefresh = undefined
-		let fresh: string
-		try {
-			fresh = await ensureFreshAnthropicToken(
-				cred.accessToken,
-				{
-					refreshToken: cred.refreshToken,
-					expiresAt: cred.expiresAt,
-					scopes: cred.scopes,
-					origin: credentialOrigin,
-					sourcePath: credentialPath,
-				},
-				signal,
-			)
-		} catch (error) {
-			if (error instanceof CredentialRefreshRejectedError) {
-				// Cache only if the same credential is still authoritative after the
-				// network wait. A concurrent login must not inherit the old grant's
-				// permanent classification.
-				signal?.throwIfAborted()
-				const current = readSubscriptionCredential(credentialOrigin, credentialPath)
-				if (!current) throw new CredentialWithdrawnError()
-				if (sameOAuthCredential(current, cred)) {
-					rejectedRefresh = { credential: cred, error }
-				}
-			}
-			throw error
-		}
+		const fresh = await ensureFreshAnthropicCredential(
+			cred.accessToken,
+			{ ...cred, origin: credentialOrigin, sourcePath: credentialPath },
+			signal,
+			(credential, error) => {
+				rejectedRefresh = { credential, error }
+			},
+		)
 		signal?.throwIfAborted()
-		if (fresh === currentToken) return
+		const oauth = {
+			refreshToken: fresh.refreshToken,
+			expiresAt: fresh.expiresAt,
+			scopes: fresh.scopes,
+			origin: credentialOrigin,
+			sourcePath: credentialPath,
+		}
+		if (fresh.accessToken === currentToken) {
+			currentOAuth = oauth
+			return
+		}
 		try {
 			const refreshedProvider = constructProvider(
 				'anthropic',
-				{ ...(det as DetectedProvider), apiKey: fresh },
+				{ ...(det as DetectedProvider), apiKey: fresh.accessToken, oauth },
 				model,
 				{ sessionId: scope.sessionId },
 			)
 			// Publish the pair together. If construction fails, both old values
 			// remain live and the next operation can retry against the stored token.
 			provider = refreshedProvider
-			currentToken = fresh
+			currentToken = fresh.accessToken
+			currentOAuth = oauth
 		} catch (err) {
 			// Keep the previous client; the turn may still 401 but won't crash.
 			// Silent until now — a client rebuild failing after a token refresh
@@ -3940,6 +3933,21 @@ export async function createAgentSession(
 				exceptionAttributes(err),
 			)
 		}
+	}
+	const adoptCodexCredential = (
+		accessToken: string,
+		codex: NonNullable<DetectedProvider['codex']>,
+	): void => {
+		if (accessToken !== currentToken || codex.accountId !== currentCodex?.accountId) {
+			provider = constructProvider(
+				'codex',
+				{ ...(det as DetectedProvider), apiKey: accessToken, codex },
+				model,
+				{ sessionId: scope.sessionId },
+			)
+			currentToken = accessToken
+		}
+		currentCodex = codex
 	}
 	const rereadBorrowedCodex = (signal?: AbortSignal): void => {
 		signal?.throwIfAborted()
@@ -3955,26 +3963,11 @@ export async function createAgentSession(
 				'The Codex sign-in on this computer has expired. Run `codex login` to refresh it, then retry in Namzu.',
 			)
 		}
-		if (credential.accessToken === currentToken && credential.accountId === currentCodexAccount) {
-			return
-		}
-		const refreshedProvider = constructProvider(
-			'codex',
-			{
-				...(det as DetectedProvider),
-				apiKey: credential.accessToken,
-				codex: {
-					accountId: credential.accountId,
-					expiresAt: credential.expiresAt,
-					origin: 'codex-file',
-				},
-			},
-			model,
-			{ sessionId: scope.sessionId },
-		)
-		provider = refreshedProvider
-		currentToken = credential.accessToken
-		currentCodexAccount = credential.accountId
+		adoptCodexCredential(credential.accessToken, {
+			accountId: credential.accountId,
+			expiresAt: credential.expiresAt,
+			origin: 'codex-file',
+		})
 	}
 	const rereadBorrowedAnthropic = (signal?: AbortSignal): void => {
 		signal?.throwIfAborted()
@@ -3990,37 +3983,31 @@ export async function createAgentSession(
 				'The Claude sign-in on this computer has expired. Run `claude login` to refresh it, then retry in Namzu.',
 			)
 		}
-		if (credential.accessToken === currentToken) return
-		provider = constructProvider(
-			'anthropic',
-			{ ...(det as DetectedProvider), apiKey: credential.accessToken },
-			model,
-			{ sessionId: scope.sessionId },
-		)
-		currentToken = credential.accessToken
+		const oauth = {
+			refreshToken: credential.refreshToken,
+			expiresAt: credential.expiresAt,
+			scopes: credential.scopes,
+			origin: credentialOrigin,
+			sourcePath: credentialPath,
+		}
+		if (credential.accessToken !== currentToken) {
+			provider = constructProvider(
+				'anthropic',
+				{ ...(det as DetectedProvider), apiKey: credential.accessToken, oauth },
+				model,
+				{ sessionId: scope.sessionId },
+			)
+			currentToken = credential.accessToken
+		}
+		currentOAuth = oauth
 	}
 	const refreshStoredCodex = async (signal?: AbortSignal): Promise<void> => {
 		const credential = await ensureFreshStoredCodexCredential(signal)
-		if (credential.accessToken === currentToken && credential.accountId === currentCodexAccount) {
-			return
-		}
-		const refreshedProvider = constructProvider(
-			'codex',
-			{
-				...(det as DetectedProvider),
-				apiKey: credential.accessToken,
-				codex: {
-					accountId: credential.accountId,
-					expiresAt: credential.expiresAt,
-					origin: 'stored',
-				},
-			},
-			model,
-			{ sessionId: scope.sessionId },
-		)
-		provider = refreshedProvider
-		currentToken = credential.accessToken
-		currentCodexAccount = credential.accountId
+		adoptCodexCredential(credential.accessToken, {
+			accountId: credential.accountId,
+			expiresAt: credential.expiresAt,
+			origin: 'stored',
+		})
 	}
 	// A Codex account that owns a private home is read, and refreshed when due,
 	// before every turn: the registry holds the refresh lock across it, so two
@@ -4042,26 +4029,12 @@ export async function createAgentSession(
 			}
 			throw error
 		}
-		if (credential.accessToken === currentToken && credential.accountId === currentCodexAccount) {
-			return
-		}
 		if (credential.accountId === undefined) return
-		provider = constructProvider(
-			'codex',
-			{
-				...(det as DetectedProvider),
-				apiKey: credential.accessToken,
-				codex: {
-					accountId: credential.accountId,
-					...(credential.expiresAt !== undefined ? { expiresAt: credential.expiresAt } : {}),
-					origin: 'stored',
-				},
-			},
-			model,
-			{ sessionId: scope.sessionId },
-		)
-		currentToken = credential.accessToken
-		currentCodexAccount = credential.accountId
+		adoptCodexCredential(credential.accessToken, {
+			accountId: credential.accountId,
+			expiresAt: credential.expiresAt,
+			origin: 'stored',
+		})
 	}
 	const prepareProviderCredential = (signal?: AbortSignal): Promise<void> => {
 		if (helperProvider) {
@@ -4100,7 +4073,14 @@ export async function createAgentSession(
 		const found = findDetected(detected, id)
 		if (id === primary.id) {
 			await prepareProviderCredential(signal)
-			return found ? { ...found, apiKey: currentToken ?? found.apiKey } : found
+			return found
+				? {
+						...found,
+						apiKey: currentToken ?? found.apiKey,
+						oauth: currentOAuth,
+						codex: currentCodex,
+					}
+				: found
 		}
 		return readCurrentAuxiliaryCredential(found, signal)
 	}
@@ -5995,8 +5975,8 @@ export async function createAgentSession(
 			primaryId: primary.id,
 			prepare: async (signal) => {
 				await prepareProviderCredential(signal)
-				return currentToken !== undefined && currentCodexAccount !== undefined
-					? { accessToken: currentToken, accountId: currentCodexAccount }
+				return currentToken !== undefined && currentCodex !== undefined
+					? { accessToken: currentToken, accountId: currentCodex.accountId }
 					: undefined
 			},
 		})

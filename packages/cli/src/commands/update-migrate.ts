@@ -31,6 +31,7 @@ import type { InstallKind } from '../integrations/auto-update/install-kind.js'
 import { describeInstall, describeRefusal } from '../integrations/auto-update/install-plan.js'
 import { acquireUpdateLock, installScope } from '../integrations/auto-update/state.js'
 import type { NpmUpdateRequest } from '../integrations/npm-global.js'
+import { NoLinuxPackageManagerError } from '../integrations/npm-invocation.js'
 import type { NamzuRelease } from '../integrations/updates.js'
 import type { CommandDef } from './types.js'
 
@@ -244,7 +245,10 @@ export async function migrateInstall(input: MigrateInput): Promise<number> {
 			})
 		} catch (error) {
 			ctx.formatter.error({
-				message: `Could not start npm: ${error instanceof Error ? error.message : String(error)}. Your current copy was not touched.`,
+				message:
+					error instanceof NoLinuxPackageManagerError
+						? error.message
+						: `Could not start npm: ${error instanceof Error ? error.message : String(error)}. Your current copy was not touched.`,
 			})
 			return EXIT_FAIL
 		}

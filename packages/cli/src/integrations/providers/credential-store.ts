@@ -770,7 +770,7 @@ function sameCredential(left: AgentOAuthCredential | null, right: AgentOAuthCred
 	)
 }
 
-function sameCodexCredential(
+export function sameCodexCredential(
 	left: StoredCodexCredential | null,
 	right: StoredCodexCredential,
 ): boolean {
