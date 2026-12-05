@@ -26,6 +26,7 @@ import { attributionHeaders } from '@namzu/sdk'
 import type { Logger } from '@namzu/sdk'
 import { NOOP_LOGGER } from '@namzu/sdk'
 import { createParser } from 'eventsource-parser'
+import { eventStreamResponse } from './event-stream-check.js'
 import { parseKeyLimits } from './limits.js'
 import type { OpenRouterConfig } from './types.js'
 
@@ -1081,17 +1082,15 @@ export class OpenRouterProvider implements LLMProvider {
 			}
 		}
 
-		const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-		if (mediaType !== 'text/event-stream') {
-			void response.body?.cancel().catch(() => undefined)
-			throw new ProviderRequestError({
-				kind: 'bad_request',
-				providerId: 'openrouter',
-				shouldRetry: false,
-				detail: 'the endpoint did not return an event stream. Check the base URL or gateway',
-			})
+		let streamed: Response
+		try {
+			streamed = await eventStreamResponse(response, 'openrouter', (read) => timeout.run(read))
+		} catch (err) {
+			if (isProviderRequestError(err)) throw err
+			if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
+			throw providerVendorError({ providerId: 'openrouter', error: err })
 		}
-		if (!response.body) {
+		if (!streamed.body) {
 			throw new ProviderRequestError({
 				kind: 'server',
 				providerId: 'openrouter',
@@ -1100,7 +1099,7 @@ export class OpenRouterProvider implements LLMProvider {
 			})
 		}
 
-		const reader = response.body.getReader()
+		const reader = streamed.body.getReader()
 		const decoder = new TextDecoder()
 		const events: string[] = []
 		const parser = createParser({ onEvent: ({ data }) => events.push(data) })
