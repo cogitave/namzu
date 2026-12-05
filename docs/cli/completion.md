@@ -42,6 +42,10 @@ add just the `source` command after that call.
 autoload -Uz compinit && compinit && source <(namzu completion zsh)
 ```
 
+Zsh completes file and directory names in positional arguments and option
+values, such as `namzu exec --cwd <path>` and `namzu exec --output-schema <file>`.
+Type `-` to see flags when entering a new argument.
+
 ## Fish
 
 Save the script where Fish loads completions. Run this again when you update
