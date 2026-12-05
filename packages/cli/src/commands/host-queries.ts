@@ -14,6 +14,7 @@ import type {
 	CachedModelListing,
 	ModelListingCache,
 } from '../integrations/providers/model-listing-cache.js'
+import { EXIT_USAGE } from '../exit-codes.js'
 import {
 	closeSessions,
 	findMappedConversation,
@@ -26,6 +27,16 @@ import type { DescribeModelsOptions, ModelListing } from '../tui/agent.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { parseExecFlags, resolveWorkingDirectory } from './exec-flags.js'
 import type { CommandContext, CommandDef } from './types.js'
+
+function parseHostQueryFlags(ctx: CommandContext, rawArgs: readonly string[]) {
+	try {
+		return parseExecFlags(rawArgs)
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		ctx.formatter.error({ message })
+		return null
+	}
+}
 
 export const historyCommand: CommandDef = {
 	name: 'history',
@@ -41,6 +52,8 @@ export const historyCommand: CommandDef = {
 		'exit status. With redirected stdout, lookup failures print [] and exit 0.',
 	].join('\n'),
 	handler: async ({ ctx, rawArgs }) => {
+		const flags = parseHostQueryFlags(ctx, rawArgs)
+		if (flags === null) return EXIT_USAGE
 		const fail = (message: string): number => {
 			if (process.stdout.isTTY) {
 				ctx.formatter.error({ message: terminalDisplayText(message) })
@@ -52,7 +65,6 @@ export const historyCommand: CommandDef = {
 
 		let cli: Awaited<ReturnType<typeof openSessions>> | undefined
 		try {
-			const flags = parseExecFlags(rawArgs)
 			const key = flags.session
 			const resolved = resolveWorkingDirectory(flags.cwd)
 			if ('error' in resolved) return fail(resolved.error)
@@ -90,7 +102,7 @@ export const historyCommand: CommandDef = {
 
 // `skills list --json` — read-only skill discovery for a host UI (the Namzu
 // tab's skill chips). Prints the cwd-resolved skills as a JSON array of
-// {name, description, source}. Empty array on any failure.
+// {name, description, source}. Empty array if discovery fails.
 export async function printSkillsJson(
 	ctx: CommandContext,
 	rawArgs: readonly string[],
@@ -100,7 +112,9 @@ export async function printSkillsJson(
 	// the wrong project's chips — and then `exec --json --cwd <that
 	// checkout> --skills <name>` could not find the skill it had just
 	// offered. Same flag, same directory, both ends.
-	const resolved = resolveWorkingDirectory(parseExecFlags(rawArgs).cwd)
+	const flags = parseHostQueryFlags(ctx, rawArgs)
+	if (flags === null) return EXIT_USAGE
+	const resolved = resolveWorkingDirectory(flags.cwd)
 	if ('error' in resolved) {
 		process.stdout.write('[]\n')
 		return 0

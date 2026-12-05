@@ -666,7 +666,8 @@ it is operator-only or gated, and why one cannot be used. `namzu --format json
 skills list` adds `tier`, `shadows`, `disabled`, `invocation` and
 `requiresTools` to each item. `namzu skills list --json` (for host UIs) prints
 `{ name, description, source }` with `source` one of `system`, `user` or
-`project`, and leaves disabled skills out.
+`project`, and leaves disabled skills out. Passing `--cwd` without a value
+prints a usage error on stderr and exits with code 64.
 
 ### Audit model readiness
 
