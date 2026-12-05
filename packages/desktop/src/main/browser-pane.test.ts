@@ -1,4 +1,4 @@
-import type { BrowserWindow, Session, WebContentsView } from 'electron'
+import type { BrowserWindow, Input, Session, WebContentsView } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 import type { BrowserCookieScope } from '../shared/settings-protocol.js'
 import { BrowserPaneHost, partitionOf } from './browser-pane.js'
@@ -16,12 +16,20 @@ type OpenHandler = (details: { url: string }) => {
 const openHandlers = new Map<number, OpenHandler>()
 const destroyedListeners = new Map<number, () => void>()
 
-function fakeView(id: number, partition: string): WebContentsView {
+type BeforeInput = (event: { preventDefault(): void }, input: Input) => void
+
+function fakeView(
+	id: number,
+	partition: string,
+	onInput?: (listener: BeforeInput) => void,
+): WebContentsView {
 	const contents = {
 		id,
 		partition,
 		getURL: () => '',
-		on: () => undefined,
+		on: (event: string, listener: BeforeInput) => {
+			if (event === 'before-input-event') onInput?.(listener)
+		},
 		setWindowOpenHandler: (handler: OpenHandler) => openHandlers.set(id, handler),
 		once: (event: string, listener: () => void) => {
 			if (event === 'destroyed') destroyedListeners.set(id, listener)
@@ -31,7 +39,7 @@ function fakeView(id: number, partition: string): WebContentsView {
 		close: () => undefined,
 		navigationHistory: { canGoBack: () => false, canGoForward: () => false },
 	}
-	return { webContents: contents } as unknown as WebContentsView
+	return { webContents: contents, setBounds: () => undefined } as unknown as WebContentsView
 }
 
 function setup(workFolders: Record<string, string>) {
@@ -39,13 +47,16 @@ function setup(workFolders: Record<string, string>) {
 	let next = 1
 	const requests = new Map<string, Before>()
 	const views: WebContentsView[] = []
+	const keyListeners: BeforeInput[] = []
+	const forward = vi.fn().mockResolvedValue(undefined)
 	const host = new BrowserPaneHost({
 		window: {
+			webContents: { focus: () => undefined, executeJavaScript: forward },
 			isDestroyed: () => false,
 			contentView: { addChildView: () => undefined, removeChildView: () => undefined },
 		} as unknown as BrowserWindow,
 		createView: (partition) => {
-			const view = fakeView(next++, partition)
+			const view = fakeView(next++, partition, (listener) => keyListeners.push(listener))
 			views.push(view)
 			return view
 		},
@@ -64,6 +75,8 @@ function setup(workFolders: Record<string, string>) {
 	})
 	return {
 		host,
+		keyListeners,
+		forward,
 		requests,
 		views,
 		scope: (value: BrowserCookieScope) => {
@@ -215,4 +228,58 @@ describe('a page that opens a window', () => {
 		destroyedListeners.get(2)?.()
 		expect(pane.host.handle('a', { kind: 'state' }).tabs).toHaveLength(1)
 	})
+})
+
+it('forwards only pane focus chords from the attached guest', () => {
+	const pane = setup({})
+	pane.host.handle('a', { kind: 'new' })
+	const mac = process.platform === 'darwin'
+	const send = (over: Partial<Input>) => {
+		const preventDefault = vi.fn()
+		const [listener] = pane.keyListeners
+		expect(listener).toBeDefined()
+		listener?.(
+			{ preventDefault },
+			{
+				type: 'keyDown',
+				isAutoRepeat: false,
+				isComposing: false,
+				key: 'J',
+				code: 'KeyJ',
+				shift: true,
+				control: !mac,
+				meta: mac,
+				alt: false,
+				location: 0,
+				modifiers: [],
+				...over,
+			},
+		)
+		return preventDefault
+	}
+	expect(send({})).not.toHaveBeenCalled()
+	pane.host.handle('a', { kind: 'place', bounds: { x: 0, y: 0, width: 300, height: 200 } })
+	for (const over of [
+		{ code: 'KeyB' },
+		{ code: 'KeyF' },
+		{ code: 'Tab' },
+		{ shift: false },
+		{ alt: true },
+		{ modifiers: ['altGr'] },
+		{ control: false, meta: false },
+		{ isComposing: true },
+	]) {
+		expect(send(over)).not.toHaveBeenCalled()
+	}
+	expect(pane.forward).not.toHaveBeenCalled()
+	for (const [code, action] of [
+		['KeyJ', 'next-pane'],
+		['KeyH', 'previous-pane'],
+		['KeyM', 'focus-conversation'],
+	]) {
+		expect(send({ code })).toHaveBeenCalledOnce()
+		expect(send({ code, type: 'keyUp' })).toHaveBeenCalledOnce()
+		expect(pane.forward).toHaveBeenLastCalledWith(expect.stringContaining(action))
+	}
+	expect(pane.forward).toHaveBeenCalledTimes(3)
 })

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { BrowserWindow, Rectangle, Session, WebContents, WebContentsView } from 'electron'
+import { BROWSER_PANE_FOCUS_EVENT, paneFocusChord } from '../renderer/pane-keys.js'
 import {
 	type BrowserBounds,
 	type BrowserPaneRequest,
@@ -297,6 +298,33 @@ export class BrowserPaneHost {
 
 	private watch(sessionId: string, tab: Tab): void {
 		const contents: WebContents = tab.view.webContents
+		contents.on('before-input-event', (event, input) => {
+			if (this.attached?.tab !== tab || input.isComposing) return
+			const action = paneFocusChord(
+				{
+					key: input.key,
+					code: input.code,
+					ctrlKey: input.control,
+					metaKey: input.meta,
+					shiftKey: input.shift,
+					altKey: input.alt,
+					getModifierState: () => input.modifiers.includes('altGr'),
+				},
+				process.platform === 'darwin',
+			)
+			if (!action) return
+			event.preventDefault()
+			const window = this.deps.window
+			if (input.type !== 'keyDown' || window.isDestroyed()) return
+			const renderer = window.webContents
+			// Send the matched action to the app page. The guest supplies no script or event data.
+			renderer.focus()
+			void renderer
+				.executeJavaScript(
+					`window.dispatchEvent(new CustomEvent(${JSON.stringify(BROWSER_PANE_FOCUS_EVENT)}, { detail: ${JSON.stringify(action)} }))`,
+				)
+				.catch(() => undefined)
+		})
 		const changed = () => this.emit(sessionId)
 		contents.on('page-title-updated', (_event, title) => {
 			tab.title = title
