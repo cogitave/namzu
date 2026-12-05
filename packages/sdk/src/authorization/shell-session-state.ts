@@ -61,6 +61,11 @@ export function currentShellAttributes(): ShellAttributes | undefined {
 	return id === undefined ? undefined : sessions.get(id)
 }
 
+/** The id of the shell session the caller runs in, or undefined outside one. */
+export function currentShellSessionId(): string | undefined {
+	return scope.getStore()?.sessionId
+}
+
 /** The host folder the running session's next command starts in, or undefined when not known. */
 export function currentShellDirectory(): string | undefined {
 	return scope.getStore()?.directory

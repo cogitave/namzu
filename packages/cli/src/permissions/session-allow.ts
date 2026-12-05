@@ -57,7 +57,11 @@ export interface AllowableCall {
 	readonly input: unknown
 	readonly isDestructive?: boolean
 	readonly requiresApproval?: boolean
-	readonly authorization?: { readonly explicitReview?: boolean; readonly askRule?: boolean }
+	readonly authorization?: {
+		readonly explicitReview?: boolean
+		readonly askRule?: boolean
+		readonly installs?: boolean
+	}
 	readonly hookPermission?: { readonly decision?: string }
 	readonly escalation?: unknown
 }
@@ -129,6 +133,35 @@ const NO_PREFIX_PROGRAMS: ReadonlySet<string> = new Set([
 	'pkexec',
 	'su',
 	'runuser',
+	// Interpreters and launchers: the word after one is a program, a script or a package, not a subcommand,
+	// so `python build *` or `npx tool *` would cover whatever that word names.
+	'python',
+	'python3',
+	'py',
+	'pypy',
+	'node',
+	'nodejs',
+	'deno',
+	'perl',
+	'ruby',
+	'php',
+	'lua',
+	'java',
+	'npx',
+	'bunx',
+	'pnpx',
+	'uvx',
+	'start',
+	'explorer',
+	'msiexec',
+	'wscript',
+	'cscript',
+	'mshta',
+	'rundll32',
+	'regsvr32',
+	'source',
+	'eval',
+	'exec',
 ])
 
 /** A subcommand word: lower-case words joined by single hyphens (`commit`, `cherry-pick`). */
@@ -141,6 +174,19 @@ const NOT_EXACT = /[\n\r;&|<>`$()*?{}\\]/
 
 function programName(word: string): string {
 	return word.slice(word.lastIndexOf('/') + 1)
+}
+
+/**
+ * A program a prefix rule must not name: a shell, a wrapper, an interpreter, or a file run by a path.
+ * The one path form kept is a project's own wrapper script in the folder itself (`./gradlew`).
+ */
+function noPrefix(word: string): boolean {
+	const name = programName(word)
+		.toLowerCase()
+		.replace(/\.(?:exe|cmd|bat|ps1)$/, '')
+	if (NO_PREFIX_PROGRAMS.has(name) || /^(?:python|py|pypy)[\d.]*$/.test(name)) return true
+	if (/^\.\/[\w-][\w.-]*$/.test(word)) return false
+	return /[\\/]/.test(word) || word.startsWith('.')
 }
 
 /**
@@ -159,7 +205,7 @@ export function twoWordPrefix(command: string): string | undefined {
 	const [program, subcommand] = words
 	if (words.length < 2 || program === undefined || subcommand === undefined) return undefined
 	if (ASSIGNMENT.test(program)) return undefined
-	if (!PLAIN_PROGRAM.test(program) || NO_PREFIX_PROGRAMS.has(programName(program))) return undefined
+	if (!PLAIN_PROGRAM.test(program) || noPrefix(program)) return undefined
 	if (!SUBCOMMAND.test(subcommand)) return undefined
 	return `${program} ${subcommand}`
 }

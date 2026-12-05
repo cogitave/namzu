@@ -1,5 +1,7 @@
 import { allowRuleScope } from '../../../../authorization/gate.js'
 import type { AuthorizationGate } from '../../../../authorization/index.js'
+import { dangerousFindingFor } from '../../../../authorization/rules.js'
+import { withShellSession } from '../../../../authorization/shell-session-state.js'
 import {
 	HAND_BACK_SIBLING_REFUSAL,
 	HAND_BACK_TOOL_NAME,
@@ -684,6 +686,19 @@ export async function* runToolReview(
 				gr.gateResult.decision === 'review' &&
 				gr.gateResult.matchedRule !== null &&
 				gr.gateResult.matchedRule.type !== 'deny_dangerous_patterns'
+			// The floor's question about software that installs and runs: no standing
+			// answer covers it (`mustAskPerson`). Read from the same finding the gate
+			// acted on, so the two cannot disagree.
+			const installs =
+				gr.gateResult.decision === 'review' &&
+				gr.gateResult.matchedRule?.type === 'deny_dangerous_patterns' &&
+				withShellSession(
+					ctx.recorder.sessionId,
+					() =>
+						dangerousFindingFor(ctx.tools.get(gr.toolCall.name), gr.toolCall.input, {
+							commandDialect: dialectFor(gr.toolCall.name).commandDialect ?? 'sh',
+						})?.kind === 'install',
+				)
 			// An `allow` rule was written about a tool, not about a path outside
 			// the working directory or a command outside the sandbox, which
 			// were refused outright when it was written. So an escalated call
@@ -724,6 +739,7 @@ export async function* runToolReview(
 				...(gateResult.reason ? { reason: gateResult.reason } : {}),
 				...(ruleAsked || hookAsked ? { explicitReview: true as const } : {}),
 				...(ruleAsked || hookAsked ? { askRule: true as const } : {}),
+				...(installs ? { installs: true as const } : {}),
 				...(gateResult.decision === 'allow' && allowRuleScope(gateResult.matchedRule)
 					? { allowScope: allowRuleScope(gateResult.matchedRule) }
 					: {}),
@@ -792,7 +808,12 @@ export async function* runToolReview(
 	if (ctx.skillGrants && ctx.skillGrants.size > 0) {
 		for (const tc of toolCallSummaries) {
 			if (gateDenied.has(tc.id)) continue
-			if (tc.authorization?.decision === 'deny' || tc.authorization?.explicitReview) continue
+			if (
+				tc.authorization?.decision === 'deny' ||
+				tc.authorization?.explicitReview ||
+				tc.authorization?.installs
+			)
+				continue
 			if (tc.isDestructive || tc.escalation !== undefined || tc.requiresApproval) continue
 			const skill = ctx.skillGrants.coveringSkill(tc, ctx.tools.get(tc.name), dialectFor(tc.name))
 			if (skill !== undefined) tc.skillGrant = { skill }
@@ -841,7 +862,10 @@ export async function* runToolReview(
 		// operator's ask rule or a hook's ask: those exist to put THIS call to a
 		// person each time.
 		toolCallSummaries.every(
-			(tc) => !tc.authorization?.askRule && !tc.authorization?.explicitReview,
+			(tc) =>
+				!tc.authorization?.askRule &&
+				!tc.authorization?.explicitReview &&
+				!tc.authorization?.installs,
 		) &&
 		toolCallSummaries.every((tc) => ctx.toolGrants?.covers(tc))
 	) {

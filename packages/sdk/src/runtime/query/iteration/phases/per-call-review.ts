@@ -328,6 +328,7 @@ export class PerCallReview implements ReviewedExecution {
 			call.requiresApproval === true ||
 			call.authorization?.askRule === true ||
 			call.authorization?.explicitReview === true ||
+			call.authorization?.installs === true ||
 			call.hookPermission?.decision === 'ask'
 		)
 	}

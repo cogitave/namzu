@@ -183,7 +183,20 @@ What the answer remembers:
 - **One rule per command** for a compound line (`a && b | c`), up to five; the line must be made of plain commands, so one with a glob, a substitution, a redirection or several lines gets no such answer.
 - **The host** of a fetched URL (`http://host/*` and `https://host/*`) and **one MCP tool** by name.
 
-An answer never covers a call that is asked every time: a sandbox escape, a path outside the roots, a protected path, a catastrophic removal, a rule's `ask`, a destructive call. A `deny` in any layer still beats it.
+An answer never covers a call that is asked every time: a sandbox escape, a path outside the roots, a protected path, a catastrophic removal, a rule's `ask`, a destructive call, and a command that installs software or runs a download (below). A `deny` in any layer still beats it.
+
+A command whose first word runs what follows it (an interpreter such as `python`, `node`, `perl`, a launcher such as `npx`, `uvx`, `start`, `msiexec`) and a program named by a path other than a project wrapper in the folder (`./gradlew`) is remembered as the exact command, never as a prefix, so `python build` cannot become a rule for `python <anything>`.
+
+## Software that installs and downloads that run
+
+In `prompt` and `accept-edits`, a command that brings software onto the machine and runs it is asked about every time, and the card shows the whole command. No answer covers it: not "Allow for this conversation", not a remembered rule (`pip install *`, `npm install *`, `powershell ...`), not a whole-shell allow such as the sandbox's, not a skill's `allowed-tools`. The question belongs to the dangerous-command floor, which is read before every rule, so a rule cannot allow it. It is asked about as:
+
+- a package install or an installer: `pip install` and `python -m pip install`, `pipx`, `uv pip install`, `npm`, `pnpm`, `yarn` and `bun` install, add, update and `dlx`, `npx --yes`, `cargo install`, `go install`, `gem install`, `dotnet tool install`, `winget`, `choco`, `scoop`, `brew`, `apt`, `dnf`, `snap`, `msiexec`, `dpkg -i`, `make install`, an installer program or script run with silent-install options (`/quiet`, `/S`, `InstallAllUsers=0`) or named for what it does (`setup.exe`, `install.sh`);
+- a download that is run in the same line (`curl -o x && chmod +x x && ./x`, `wget -O s.py && python s.py`, `Invoke-WebRequest ... ; Start-Process`, a download piped into a shell, `sh -c "$(curl ...)"`), and a download of a file that is not plainly data (`curl -o tools/jq`, `curl -O .../setup.exe`; `.json`, `.zip`, `.tar.gz` and similar are data);
+- the next call that runs a file an earlier call of the same conversation downloaded (`./tools/jq --version`, `chmod +x`, `bash file`, `Start-Process file`);
+- PowerShell, `cmd` and inline Python or Node scripts that do any of the above, a here-document handed to a shell, and a PowerShell `-EncodedCommand` (decoded and read, or asked about when it cannot be read).
+
+`bypass`, `auto` and the unattended modes lift this question like every other question of the floor: they are what a person chose to stop asking in. `plan` and `strict` refuse it as they refuse any call that would prompt. The line is read from the commands it runs, not from its words, so `echo "pip install x"` and `grep "winget install" README.md` are not asked about. This is not a sandbox: a command assembled at run time (a name built from pieces, a script written to a file by an earlier call and run later) is read as far as the lexer can see.
 
 ## Shell commands that run without a prompt
 
