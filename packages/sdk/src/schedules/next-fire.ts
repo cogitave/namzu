@@ -107,8 +107,8 @@ function validEvery(spec: { everyMs: number; anchorAt: string }): number {
 
 /**
  * The first instant strictly after `afterExclusive` at which `spec` fires,
- * or `null` when there is none (a past `at`, or a cron expression with no
- * occurrence in the next five years).
+ * or `null` when there is none within the supported date range (or, for cron,
+ * within the next five years).
  */
 export function nextFireTime(spec: ScheduleSpec, afterExclusive: Date): Date | null {
 	const after = afterExclusive.getTime()
@@ -123,7 +123,8 @@ export function nextFireTime(spec: ScheduleSpec, afterExclusive: Date): Date | n
 		case 'every': {
 			const anchor = validEvery(spec)
 			const k = after < anchor ? 1 : Math.floor((after - anchor) / spec.everyMs) + 1
-			return new Date(anchor + Math.max(1, k) * spec.everyMs)
+			const next = new Date(anchor + Math.max(1, k) * spec.everyMs)
+			return Number.isFinite(next.getTime()) ? next : null
 		}
 		case 'cron': {
 			const expr = cronOf(spec.expr)
@@ -259,7 +260,9 @@ export function assertSpecFires(spec: ScheduleSpec, now: Date): void {
 		throw new ScheduleValidationError(
 			spec.kind === 'at'
 				? `${spec.at} is in the past`
-				: `"${spec.kind === 'cron' ? spec.expr : ''}" never fires in the next five years`,
+				: spec.kind === 'every'
+					? 'the next interval is outside the supported date range'
+					: `"${spec.expr}" never fires in the next five years`,
 			spec.kind === 'cron' ? spec.expr : spec.kind === 'at' ? spec.at : undefined,
 		)
 	}

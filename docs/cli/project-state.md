@@ -169,7 +169,9 @@ the names above, `cli.json`, `cli/`, `projects/`, `attachments/`,
 them (`config.yaml`, `credentials.json`, `identity.json`, `preferences.json`,
 `plugin-settings/`, `trust.json`). What you author there (`agents`, `skills`,
 `commands`, `plugins`, `rules`, `MEMORY.md`) and the settings files are not;
-a name no version wrote is yours and is counted as `unknown`.
+a name no version wrote is yours and is counted as `unknown`. The
+`cache/compile` tree is counted as transient state and the `schedule` tree as
+runtime state, with any temporary files and locks counted as transient.
 
 Because that state sits in the checkout, a session in a trusted git checkout
 keeps git from listing it: the first time it finds such a name, it appends one

@@ -27,6 +27,6 @@ export const providersRegisteredCheck: DoctorCheck = {
 	run: async (): Promise<DoctorCheckResult> => ({
 		status: 'skipped',
 		message:
-			'no provider auto-discovery in v1; register a provider check via registerDoctorCheck for your specific provider configuration (call provider.doctorCheck?() per registered provider)',
+			'This check does not contact model providers. See the other provider checks for your configuration.',
 	}),
 }

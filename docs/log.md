@@ -56,6 +56,7 @@
 - **Update** [Project state](cli/project-state.md) and [Skills](cli/skills.md) document exit code 64 for missing flag values in history and JSON skill queries. `.changeset/cli-host-query-usage-errors.md`.
 - **Update** [Project state](cli/project-state.md) documents that `namzu history` rejects unknown options and positional arguments before reading a conversation. `.changeset/cli-history-arguments.md`.
 - **Update** [Launch flags](cli/launch-flags.md), [session storage](cli/session-storage.md), [permission layers](cli/permission-layers.md) and [cost](cli/cost.md) document conversation ID validation, interactive failure exits, peer sends launched through Node and concise argument errors. `.changeset/cli-session-polish.md`.
+- **Update** Learning, scheduling, eval, Pal, provider, state, and startup commands now give clearer outcomes and usage errors. Catalogue refresh warnings identify the fallback in use. See `.changeset/operations-command-diagnostics.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

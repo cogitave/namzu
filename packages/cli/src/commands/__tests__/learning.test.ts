@@ -244,7 +244,7 @@ it('refuses a module name that is not a learning module before importing anythin
 	const path = join(root, 'host.mjs')
 	writeFileSync(path, 'throw new Error("must not load")')
 	const response = await command(['learn', path, '--trust'])
-	expect(response.code).toBe(1)
+	expect(response.code).toBe(64)
 	expect(response.errors.join('\n')).toContain('.learning.js')
 })
 
@@ -319,7 +319,7 @@ it('`namzu learn` runs a module into a named target and `namzu learning` lists w
 	// Another name is another target: nothing recorded there.
 	const other = await command(['learning', '--agent', 'other'])
 	expect(other.printed[0]?.text).toBe('No learning experiments recorded.')
-	expect((await command(['learn', path, '--trust', '--agent', 'Not A Name'])).code).toBe(1)
+	expect((await command(['learn', path, '--trust', '--agent', 'Not A Name'])).code).toBe(64)
 })
 
 /**
@@ -513,4 +513,22 @@ it('inspects the rejected cycle reported by built-in learn, with its reason and 
 	} finally {
 		vi.doUnmock('../../tui/agent.js')
 	}
+})
+
+it.each([
+	[['learning', '--limit', 'abc'], 'whole number'],
+	[['learning', '--events'], 'cycle ID'],
+	[['learning', '--sessions', '--limit', '0'], '--limit'],
+	[['learning', '--sessions', '--observations'], '--sessions'],
+	[['learning', '--agent', '../x'], 'target name'],
+	[['learn', 'a', 'b'], 'too many arguments'],
+])('reports invalid learning arguments %j in plain text', async (args, message) => {
+	const result = await command(args)
+	expect(result.code).toBe(64)
+	expect(result.errors).toEqual([expect.stringContaining(message)])
+	expect(result.errors[0]).not.toMatch(/Error:|error:/)
+})
+
+it('documents every learn outcome', () => {
+	expect(learnCommand.help).toMatch(/0 .*1 .*2 .*64 .*77 .*130 /)
 })

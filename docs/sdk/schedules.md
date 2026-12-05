@@ -29,6 +29,11 @@ The SDK decides **when** something is due. It does not store jobs, run them, or 
 
 The unions `ScheduleDecision`, `ScheduleSkipReason` and `ScheduleMissedReason` may grow in a minor release. Switch over them with a `default:` branch.
 
+
+An `at` spec can carry an optional `tz` for display. The saved `at` instant still
+determines when the job runs. Interval parsing rejects a next occurrence outside
+the supported date range.
+
 ## Spec grammar
 
 | Input | Spec |

@@ -329,4 +329,17 @@ describe.skipIf(process.platform === 'win32')('runtime sockets', () => {
 			await close(server)
 		}
 	})
+	})
+})
+
+it('recognizes the compile cache and scheduled jobs in the application home', async () => {
+	const home = temporary('ops')
+	const stateRoot = temporary('ops-state')
+	write(join(stateRoot, 'cache', 'compile', 'entry'), 'cache')
+	write(join(stateRoot, 'schedule', 'jobs', 'job.json'), '{}')
+	const report = await inspectNamzuState({ cwd: home, home, env: { NAMZU_HOME: stateRoot } })
+	const user = report.roots.find((root) => root.roles.includes('user'))
+	expect(user?.categories.transient.files).toBe(1)
+	expect(user?.categories.runtime.files).toBe(1)
+	expect(user?.categories.unknown.files).toBe(0)
 })

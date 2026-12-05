@@ -80,15 +80,21 @@ export function parseMs(label: string, text: string | undefined): number | undef
 	const n = Number(match[1])
 	const unit = match[2] ?? 'ms'
 	const scale: Record<string, number> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 }
-	return n * (scale[unit] ?? 1)
+	const duration = n * (scale[unit] ?? 1)
+	if (!Number.isSafeInteger(duration)) throw new ScheduleUsageError(`${label}: duration is too large`)
+	return duration
 }
 
 export function parseCount(label: string, text: string | undefined): number | undefined {
 	if (text === undefined) return undefined
 	const n = Number(text.replaceAll('_', ''))
-	if (!Number.isSafeInteger(n) || n < 0)
+	if (!Number.isInteger(n) || n < 0)
 		throw new ScheduleUsageError(
 			`${label}: ${visibleScheduleSource(JSON.stringify(text)).text} is not a whole number`,
+		)
+	if (!Number.isSafeInteger(n))
+		throw new ScheduleUsageError(
+			`${label}: ${visibleScheduleSource(JSON.stringify(text)).text} is too large`,
 		)
 	return n
 }

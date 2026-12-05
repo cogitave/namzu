@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { describeSchedule } from '../describe.js'
 import { ScheduleValidationError } from '../errors.js'
+import { nextFireTime } from '../next-fire.js'
 import { parseDuration, parseScheduleSpec, upcomingFireTimes } from '../spec.js'
 import { validateTimeZone } from '../tz.js'
 
@@ -119,4 +120,22 @@ describe('describeSchedule and upcoming times', () => {
 			'2026-09-26T03:00:00.000Z',
 		])
 	})
+})
+
+it('rejects an interval outside the supported date range', () => {
+	expect(() =>
+		parseScheduleSpec('every 150000000000m', {
+			now: new Date('2026-01-01T00:00:00Z'),
+			tz: 'UTC',
+		}),
+	).toThrow(/supported date range/)
+})
+
+it('returns no next fire for an existing interval beyond the date range', () => {
+	const spec = {
+		kind: 'every',
+		everyMs: 9_000_000_000_000_000,
+		anchorAt: now.toISOString(),
+	} as const
+	expect(nextFireTime(spec, now)).toBeNull()
 })

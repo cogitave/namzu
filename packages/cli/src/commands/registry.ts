@@ -1,5 +1,7 @@
 import type { Command } from 'commander'
 
+import { EXIT_USAGE } from '../exit-codes.js'
+import { scriptText } from '../tui/terminal-display.js'
 import { renderActionIndex, resolveActionHelp } from './action-help.js'
 import { type LazyCommandDef, isLazyCommand } from './lazy.js'
 import type { CommandContext, CommandDef } from './types.js'
@@ -71,6 +73,23 @@ export function registerCommandOrLazy(
 					return
 				}
 
+				if (real.requiresAction && real.actions) {
+					const words = [...new Set(real.actions.map((action) => action.path[0]))]
+					const word = rawArgs[0]
+					if (word === undefined || !words.includes(word)) {
+						const problem =
+							word === undefined
+								? "missing required argument 'command'"
+								: `unknown command '${scriptText(word)}'`
+						cmd.error(
+							`${problem}. Commands: ${words.join(', ')}. Run namzu ${real.name} --help for details.`,
+							{
+								exitCode: EXIT_USAGE,
+								code: word === undefined ? 'commander.missingArgument' : 'commander.unknownCommand',
+							},
+						)
+					}
+				}
 				const code = await real.handler({ ctx: opts.getContext(), rawArgs })
 				opts.setExitCode(code)
 			})

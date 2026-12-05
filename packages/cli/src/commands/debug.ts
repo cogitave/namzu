@@ -8,6 +8,7 @@
  * written: it only reads.
  */
 
+import stringWidth from 'string-width'
 import { EXIT_OK, EXIT_USAGE } from '../exit-codes.js'
 import {
 	KEEP_STARTS,
@@ -17,6 +18,8 @@ import {
 	slowestFirst,
 	startupRecordDir,
 } from '../startup-record.js'
+import { scriptText } from '../tui/terminal-display.js'
+import { wrapAtWords } from '../usage-error.js'
 import type { CommandDef } from './types.js'
 
 const HELP = `namzu debug — look at how Namzu itself behaves
@@ -33,8 +36,9 @@ export interface DebugStartupArgs {
 	readonly json: boolean
 }
 
-/** `undefined` for arguments the command does not take. */
-export function parseDebugStartupArgs(args: readonly string[]): DebugStartupArgs | undefined {
+export function parseDebugStartupArgs(
+	args: readonly string[],
+): DebugStartupArgs | { error: string } {
 	let last = 10
 	let spans = false
 	let json = false
@@ -48,10 +52,12 @@ export function parseDebugStartupArgs(args: readonly string[]): DebugStartupArgs
 				i += 1
 				value = args[i]
 			} else value = arg.slice('--last='.length)
-			if (value === undefined || !/^[1-9]\d?$/.test(value)) return undefined
+			if (value === undefined || !/^[1-9]\d?$/.test(value) || Number(value) > KEEP_STARTS)
+				return {
+					error: `--last takes a whole number from 1 to ${KEEP_STARTS}${value === undefined ? '' : `, got ${scriptText(value)}`}.`,
+				}
 			last = Number(value)
-			if (last > KEEP_STARTS) return undefined
-		} else return undefined
+		} else return { error: `Unknown debug startup option or argument: ${scriptText(arg)}.` }
 	}
 	return { last, spans, json }
 }
@@ -76,7 +82,11 @@ function stepList(record: StartRecord, count: number): string {
 }
 
 /** The table, newest first. */
-export function renderStartups(records: readonly StartRecord[], showSpans: boolean): string {
+export function renderStartups(
+	records: readonly StartRecord[],
+	showSpans: boolean,
+	columns = process.stdout.columns ?? Number.POSITIVE_INFINITY,
+): string {
 	if (records.length === 0) {
 		return [
 			'No starts are recorded yet. Start Namzu once (or run `namzu exec`) and ask again.',
@@ -87,29 +97,56 @@ export function renderStartups(records: readonly StartRecord[], showSpans: boole
 	const newest = [...records].reverse()
 	const rows = newest.map((record) => ({
 		when: when(record.at),
-		mode: record.wsl ? `${record.mode} (WSL)` : record.mode,
+		mode: scriptText(record.wsl ? `${record.mode} (WSL)` : record.mode, {
+			maxCells: Math.max(4, columns - 34),
+		}),
 		ready: record.readyMs === null ? 'not ready' : ms(record.readyMs),
 		steps: stepList(record, 3),
 		record,
 	}))
 	const width = (pick: (row: (typeof rows)[number]) => string, head: string): number =>
-		Math.max(head.length, ...rows.map((row) => pick(row).length))
+		Math.max(stringWidth(head), ...rows.map((row) => stringWidth(pick(row))))
 	const w = {
 		when: width((r) => r.when, 'start (UTC)'),
 		mode: width((r) => r.mode, 'mode'),
 		ready: width((r) => r.ready, 'ready ms'),
 	}
-	const line = (a: string, b: string, c: string, d: string): string =>
-		`${a.padEnd(w.when)}  ${b.padEnd(w.mode)}  ${c.padStart(w.ready)}  ${d}`
+	const tableWidth = w.when + w.mode + w.ready + 4
+	const stepWidth = columns - tableWidth - 2
+	const inlineSteps = stepWidth >= stringWidth('slowest steps first')
+	const stacked = columns < tableWidth
+	const line = (a: string, b: string, c: string): string =>
+		`${a}${' '.repeat(w.when - stringWidth(a))}  ${b}${' '.repeat(w.mode - stringWidth(b))}  ${' '.repeat(w.ready - stringWidth(c))}${c}`
 	const out: string[] = [
-		`The last ${rows.length} start${rows.length === 1 ? '' : 's'}, newest first. Times are milliseconds; 0 is when the process started.`,
+		...wrapAtWords(
+			`The last ${rows.length} start${rows.length === 1 ? '' : 's'}, newest first. Times are milliseconds; 0 is when the process started.`,
+			columns,
+		),
 		'',
-		line('start (UTC)', 'mode', 'ready ms', 'slowest steps first'),
 	]
+	if (!stacked) {
+		const heading = line('start (UTC)', 'mode', 'ready ms')
+		out.push(inlineSteps ? `${heading}  slowest steps first` : heading)
+	}
 	for (const row of rows) {
-		out.push(line(row.when, row.mode, row.ready, row.steps))
+		if (stacked) {
+			out.push(...wrapAtWords(`${row.when} UTC`, columns))
+			const ready = row.record.readyMs === null ? row.ready : `${row.ready} ms`
+			out.push(...wrapAtWords(`  ${row.mode} · ${ready}`, columns))
+		} else {
+			const summary = line(row.when, row.mode, row.ready)
+			if (inlineSteps) {
+				const [first, ...rest] = wrapAtWords(row.steps, stepWidth)
+				out.push(`${summary}  ${first}`)
+				for (const step of rest) out.push(`${' '.repeat(tableWidth + 2)}${step}`)
+			} else {
+				out.push(summary)
+			}
+		}
+		if (!inlineSteps) out.push(...wrapAtWords(`  ${row.steps}`, columns))
 		if (showSpans) {
-			for (const span of row.record.spans) out.push(`    ${spanLine(span)}`)
+			for (const span of row.record.spans)
+				out.push(...wrapAtWords(`    ${spanLine(span)}`, columns))
 		}
 	}
 	out.push('')
@@ -173,9 +210,16 @@ export const debugCommand: CommandDef = {
 	],
 	handler: async ({ ctx, rawArgs }) => {
 		const [area, ...rest] = rawArgs
-		const parsed = area === 'startup' ? parseDebugStartupArgs(rest) : undefined
-		if (parsed === undefined) {
-			ctx.formatter.error({ message: HELP })
+		const parsed =
+			area === 'startup'
+				? parseDebugStartupArgs(rest)
+				: {
+						error: area
+							? `Unknown debug command: ${scriptText(area)}.`
+							: 'A debug command is required.',
+					}
+		if ('error' in parsed) {
+			ctx.formatter.error({ message: `${parsed.error} See namzu debug --help.` })
 			return EXIT_USAGE
 		}
 		const dir = startupRecordDir()

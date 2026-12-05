@@ -255,51 +255,46 @@ export async function providerModels(
 // Provider+model discovery for a host UI (the Namzu tab's provider/model
 // pickers) and for `providers list`. Every PROVIDER_REGISTRY entry with
 // detection state + a best-effort live model list. Empty models[] → the host
-// falls back to a free-text model field seeded with `default`. Never throws;
-// returns [] on failure.
+// falls back to a free-text model field seeded with `default`.
 export async function collectProviders(ctx: CommandContext): Promise<ProviderRow[]> {
-	try {
-		// Always NDJSON on stderr — the same reasoning as `exec --json`'s own
-		// sink: this command answers a host UI polling for a picker list,
-		// not a person reading a terminal.
-		const logging = contextLogging(ctx)
-		installCliLogging(jsonLinesSink(process.stderr), logging.level)
-		const { PROVIDER_REGISTRY, ALL_PROVIDER_IDS, findDetected } = await import(
-			'../integrations/providers/index.js'
-		)
-		const { probeAgentSession, describeProviderModels, readCachedModelListing } = await import(
-			'../tui/agent.js'
-		)
-		const { PICKER_LISTING_DEADLINE_MS } = await import(
-			'../integrations/providers/picker-operation.js'
-		)
-		const probe = await probeAgentSession()
-		const deps: ProviderRowDeps = {
-			describe: describeProviderModels,
-			readCached: (id, det) => readCachedModelListing(id, det),
-			now: Date.now,
-			deadlineMs: PICKER_LISTING_DEADLINE_MS,
-		}
-		// Every provider is asked at once: one slow route must not hold the others back.
-		const out: ProviderRow[] = await Promise.all(
-			ALL_PROVIDER_IDS.map(async (id): Promise<ProviderRow> => {
-				const entry = PROVIDER_REGISTRY[id]
-				const det = findDetected(probe.detected, id) ?? null
-				return {
-					provider: id,
-					label: entry.label,
-					detected: Boolean(det),
-					default: entry.defaultModel,
-					...(det
-						? await providerModels(id, det, deps)
-						: { models: [], modelsSource: 'none' as const }),
-				}
-			}),
-		)
-		// Detected providers first, so the picker defaults to a usable one.
-		out.sort((a, b) => Number(b.detected) - Number(a.detected))
-		return out
-	} catch {
-		return []
+	// Always NDJSON on stderr — the same reasoning as `exec --json`'s own
+	// sink: this command answers a host UI polling for a picker list,
+	// not a person reading a terminal.
+	const logging = contextLogging(ctx)
+	installCliLogging(jsonLinesSink(process.stderr), logging.level)
+	const { PROVIDER_REGISTRY, ALL_PROVIDER_IDS, findDetected } = await import(
+		'../integrations/providers/index.js'
+	)
+	const { probeAgentSession, describeProviderModels, readCachedModelListing } = await import(
+		'../tui/agent.js'
+	)
+	const { PICKER_LISTING_DEADLINE_MS } = await import(
+		'../integrations/providers/picker-operation.js'
+	)
+	const probe = await probeAgentSession()
+	const deps: ProviderRowDeps = {
+		describe: describeProviderModels,
+		readCached: (id, det) => readCachedModelListing(id, det),
+		now: Date.now,
+		deadlineMs: PICKER_LISTING_DEADLINE_MS,
 	}
+	// Every provider is asked at once: one slow route must not hold the others back.
+	const out: ProviderRow[] = await Promise.all(
+		ALL_PROVIDER_IDS.map(async (id): Promise<ProviderRow> => {
+			const entry = PROVIDER_REGISTRY[id]
+			const det = findDetected(probe.detected, id) ?? null
+			return {
+				provider: id,
+				label: entry.label,
+				detected: Boolean(det),
+				default: entry.defaultModel,
+				...(det
+					? await providerModels(id, det, deps)
+					: { models: [], modelsSource: 'none' as const }),
+			}
+		}),
+	)
+	// Detected providers first, so the picker defaults to a usable one.
+	out.sort((a, b) => Number(b.detected) - Number(a.detected))
+	return out
 }

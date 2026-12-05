@@ -58,5 +58,7 @@ export interface CommandDef {
 	 * action. See `action-help.ts`.
 	 */
 	readonly actions?: readonly ActionHelp[]
+	/** Require the first operand to name one of the declared actions. */
+	readonly requiresAction?: boolean
 	readonly handler: CommandHandler
 }

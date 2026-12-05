@@ -53,6 +53,7 @@ import { resolveSessionTarget } from '../session-target.js'
 import { appendHistory, readHistory } from '../store/history.js'
 import { createJob, findJob, updateJob } from '../store/jobs.js'
 import { readState, restartFailureStreak } from '../store/state.js'
+import { storedScheduleTimeZone } from '../time-zone.js'
 import type { ScheduleJob, ScheduleRunKind, SessionDelivery } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
 import { folderMcpServers } from '../watch/connector.js'
@@ -540,11 +541,12 @@ function requestFrom(
 				: {}),
 	}
 	const approval = parseMs('--approval-ttl', flag(args, 'approval-ttl'))
+	if (approval === 0) throw new JobRequestError('--approval-ttl must be greater than zero')
 	const keep = parseCount('--keep-sessions', flag(args, 'keep-sessions'))
 	const pauseAfter = parseCount('--pause-after-failures', flag(args, 'pause-after-failures'))
 	const model = flag(args, 'model')
 	const effort = flag(args, 'effort')
-	const tz = flag(args, 'tz') ?? (base?.schedule.kind === 'cron' ? base.schedule.tz : undefined)
+	const tz = flag(args, 'tz') ?? storedScheduleTimeZone(base?.schedule)
 	const expiresFlag = flag(args, 'expires')
 	if (expiresFlag === 'never' && !base)
 		throw new JobRequestError('--expires never needs an existing job')
@@ -704,7 +706,7 @@ function requestFrom(
 					],
 				}
 			: {}),
-		...(tz ? { tz } : {}),
+		...(tz !== undefined ? { tz } : {}),
 		// A new time box, or the job's own kept; `--expires never` removes it.
 		// When the schedule changes the kept one is checked against it again.
 		...(expiresFlag !== undefined && expiresFlag !== 'never'

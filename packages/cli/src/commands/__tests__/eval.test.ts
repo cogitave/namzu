@@ -268,6 +268,13 @@ describe('filtering and artifacts', () => {
 		}
 	})
 
+	it.each(['a.eval.js/report.json', '.'])('refuses --out %s before loading suites', async (out) => {
+		await writeFile(join(dir, 'a.eval.js'), "throw new Error('suite was loaded')", 'utf-8')
+		const result = await run(['--out', join(dir, out)])
+		expect(result.code).toBe(64)
+		expect(result.errors[0]).toContain('Cannot write report to --out')
+	})
+
 	it('refuses an empty or whitespace-only --out and names the flag', async () => {
 		// An empty path resolves to the working directory, so the run either
 		// writes nothing at all or dies in writeFile with a bare filesystem
@@ -275,11 +282,11 @@ describe('filtering and artifacts', () => {
 		await writeFile(join(dir, 'a.eval.js'), suiteSource(), 'utf-8')
 
 		const blank = await run(['--out', ''])
-		expect(blank.code).toBe(EVAL_EXIT.usage)
+		expect(blank.code).toBe(64)
 		expect(blank.errors[0]).toMatch(/--out/)
 
 		const spaces = await run(['--out', '   '])
-		expect(spaces.code).toBe(EVAL_EXIT.usage)
+		expect(spaces.code).toBe(64)
 		expect(spaces.errors[0]).toMatch(/--out/)
 	})
 })
