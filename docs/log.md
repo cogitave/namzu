@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop](cli/desktop.md) documents the collapsed New conversation button, new-file approval previews in private chat workspaces, named delegation summaries, and the Desktop identity in the assistant prompt. `.changeset/desktop-qa-observations.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

@@ -403,6 +403,7 @@ function staleResultsDeps(sessionId: string): IdleCompactorDeps {
 interface AcpRuntimeRecord {
 	readonly conversations?: Awaited<ReturnType<typeof openSessions>>
 	readonly cwd: string
+	readonly workspace: string
 	readonly session: AcpLiveSession
 	/** Host-validated Pal binding, never a wire-supplied scope claim. */
 	readonly ownedPal: boolean
@@ -1193,11 +1194,13 @@ export function createCliAcpRuntime(
 								),
 							})
 						: undefined
+				const workspace = chatScope?.workspace ?? cwd
 				candidate = await deps.createSession(prefs, probe.detected, {
 					...(chatScope ? { memoryDirectory: chatScope.memoryDirectory } : {}),
 					// What a background command did between prompts rides with the next prompt, as a monitor's events do.
 					jobExitsInInbox: true,
 					...(palEnvironment ? { palEnvironment } : {}),
+					...(runtimeOptions.announce ? { hostName: 'Namzu Desktop' } : {}),
 					// The desktop shows what a turn writes in its Browser and Files panes; the model is told so.
 					...(runtimeOptions.announce && !palEnvironment ? { desktop: true } : {}),
 					// The agent may ask the person a question, and the app draws it as a card. Only the
@@ -1252,7 +1255,7 @@ export function createCliAcpRuntime(
 					projectCtx.config.agentSettings !== false
 						? { settingsTools: settingsContext(cwd) }
 						: {}),
-					cwd: chatScope?.workspace ?? cwd,
+					cwd: workspace,
 					sessionId: target.sessionId,
 					...(conversationState
 						? {
@@ -1379,6 +1382,7 @@ export function createCliAcpRuntime(
 
 				const record: AcpRuntimeRecord = {
 					cwd,
+					workspace,
 					session: candidate,
 					ownedPal: !!palBinding,
 					...(palBinding
@@ -1529,7 +1533,7 @@ export function createCliAcpRuntime(
 						sessionId,
 						...(teammate ? { teammate } : {}),
 						...(request.signal ? { signal: request.signal } : {}),
-						toolCalls: await withPreviews(request.toolCalls, [record.cwd], {
+						toolCalls: await withPreviews(request.toolCalls, [record.workspace], {
 							askEveryCall: request.screenConsent === true,
 							computer: (call) =>
 								record.session.describeComputerUseCall?.(call.name, call.input) ??
@@ -1789,7 +1793,7 @@ export function createCliAcpRuntime(
 						const outcome = await ask({
 							sessionId,
 							...(teammate ? { teammate } : {}),
-							toolCalls: await withPreviews(request.toolCalls, [record.cwd], {
+							toolCalls: await withPreviews(request.toolCalls, [record.workspace], {
 								askEveryCall: request.screenConsent === true,
 								computer: (call) =>
 									record.session.describeComputerUseCall?.(call.name, call.input) ??

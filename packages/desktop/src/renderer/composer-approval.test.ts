@@ -182,7 +182,7 @@ it('starts with Accept announced as unavailable while the click guard runs', () 
 	)
 })
 
-it('explains the added-lines badge to a screen reader and on hover', () => {
+it('identifies a new file and shows its proposed contents and added line count', () => {
 	const html = draw({
 		id: 'r2',
 		sessionId: 's',
@@ -193,10 +193,13 @@ it('explains the added-lines badge to a screen reader and on hover', () => {
 				name: 'write',
 				input: { path: 'index.html' },
 				isDestructive: false,
-				preview: { path: '/work/index.html', before: null, after: 'a\nb\n' },
+				preview: { path: '/work/index.html', before: null, after: 'Hello 🌿\nMerhaba 東京\n' },
 			},
 		],
 	})
+	expect(html).toContain('This creates a new file.')
+	expect(html).toContain('Hello 🌿')
+	expect(html).toContain('Merhaba 東京')
 	expect(html).toContain('aria-label="2 lines added"')
 	expect(html).toContain('title="2 lines added"')
 })

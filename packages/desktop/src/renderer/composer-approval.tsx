@@ -614,7 +614,7 @@ export function ComposerApproval({
 						<span>{flag}</span>
 					</p>
 				))}
-				{(model.previewMissing || model.unchanged) && (
+				{(model.kind === 'create' || model.previewMissing || model.unchanged) && (
 					<p className="approval-note">{previewNote(model)}</p>
 				)}
 				{preview && showBlock && (

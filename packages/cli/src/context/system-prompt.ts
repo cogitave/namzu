@@ -40,7 +40,7 @@ import {
 	NAMZU_WORKING_DOCTRINE,
 	NAMZU_WORKING_DOCTRINE_WITHOUT_CLOSING,
 } from './doctrine.js'
-import { AGENT_LAUNCH_TOOL, NAMZU_IDENTITY } from './identity.js'
+import { AGENT_LAUNCH_TOOL, namzuIdentity } from './identity.js'
 
 /**
  * Said only where a person is typing at the session. They can run any line
@@ -86,6 +86,7 @@ const MEMORY_DEFERRED_NOTE =
 	'The memory tools (save_memory, update_memory, search_memory, read_memory, delete_memory) are deferred: load the one you need with search_tools, by exact name, before the first call.'
 
 export interface SessionPromptInput {
+	readonly hostName?: string | undefined
 	/** Pre-rendered optional blocks, in the order they are read. */
 	readonly browserDesktopRouting?: string | null | undefined
 	/** {@link BROWSER_WEB_TASK_GUIDANCE}, when the browser tools are mounted and can run. */
@@ -124,6 +125,7 @@ export interface SessionPromptInput {
 
 /** What a session knows when it builds a turn's prompt, whichever path builds it. */
 export interface SessionPromptFacts {
+	readonly hostName?: string | undefined
 	readonly browserDesktopRouting?: string | null | undefined
 	readonly browserWebTask?: string | null | undefined
 	readonly palBlock?: string | undefined
@@ -180,6 +182,7 @@ export function sessionPromptInput(
 	const withNote = <T extends string | null | undefined>(section: T, note: string): T =>
 		section && toolsDeferred ? (`${section}\n${note}` as T) : section
 	return {
+		hostName: facts.hostName,
 		browserDesktopRouting: facts.browserDesktopRouting,
 		browserWebTask: withNote(facts.browserWebTask, BROWSER_DEFERRED_NOTE),
 		palBlock: facts.palBlock,
@@ -235,7 +238,7 @@ export function composeSessionSystemPrompt(input: SessionPromptInput): string | 
 		)
 	}
 	const sections: (string | null | undefined)[] = [
-		NAMZU_IDENTITY,
+		namzuIdentity(input.hostName),
 		input.closingSummary === false
 			? NAMZU_WORKING_DOCTRINE_WITHOUT_CLOSING
 			: NAMZU_WORKING_DOCTRINE,

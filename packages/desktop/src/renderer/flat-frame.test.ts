@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { SidebarFoot } from './navigation-rail.js'
+import { NavigationRail, SidebarFoot } from './navigation-rail.js'
 
 const read = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8')
 const theme = read('./theme.css')
@@ -93,6 +93,13 @@ describe('the frame is two flat regions', () => {
 		expect(style).not.toContain('--frame-header-height: ')
 		expect(host).not.toContain('--workspace-topbar-height: ')
 	})
+})
+
+it('offers New conversation as an icon button in the collapsed rail', () => {
+	const markup = renderToStaticMarkup(
+		createElement(NavigationRail, { section: 'home', onHome: () => {}, onSettings: () => {} }),
+	)
+	expect(markup).toMatch(/<button[^>]*aria-label="New conversation"[^>]*>/)
 })
 
 describe('the foot of the sidebar', () => {
