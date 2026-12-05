@@ -661,21 +661,28 @@ import { admitToolView, createCliToolPresenter, hasOwnedView } from './tool-pres
 /**
  * The kernel's own tools (the task tools, the hand-back tool, the tool search)
  * at the given availability, each `disabled` when `--tools` leaves it out. The
- * tool search stays unless the list is empty, because a listed tool may be one
- * that is only found through it.
+ * tool search stays when a listed tool needs discovery.
  */
 function runtimeToolOverridesFor(
 	only: readonly string[] | undefined,
 	availability: 'active' | 'deferred',
+	toolsets: readonly Toolset[],
 ): Record<string, 'active' | 'deferred' | 'disabled'> {
 	const pick = (name: string): 'active' | 'deferred' | 'disabled' =>
 		toolOnOffer(only, name) ? availability : 'disabled'
-	return {
+	const tasks = {
 		task_create: pick('task_create'),
 		task_update: pick('task_update'),
 		task_list: pick('task_list'),
+	}
+	// The SDK counts empty live toolsets so unrestricted turns can discover tools
+	// that arrive later. With an explicit list, use the filtered turn roster.
+	const needsDiscovery =
+		only === undefined || Object.values(tasks).includes('deferred') || anyDeferred(toolsets)
+	return {
+		...tasks,
 		...(only === undefined ? {} : { hand_back_task: pick('hand_back_task') }),
-		...(only !== undefined && only.length === 0 ? { search_tools: 'disabled' as const } : {}),
+		...(needsDiscovery ? {} : { search_tools: 'disabled' as const }),
 	}
 }
 
@@ -7081,7 +7088,11 @@ export async function createAgentSession(
 					// A resumed turn re-registers the task tools; leaving them at
 					// the kernel's `deferred` default would hand the model a plan
 					// it started with active tools and can no longer update.
-					runtimeToolOverrides: runtimeToolOverridesFor(options.onlyTools, 'active'),
+					runtimeToolOverrides: runtimeToolOverridesFor(
+						options.onlyTools,
+						'active',
+						sessionToolsets,
+					),
 					...(subagentRuntime
 						? {
 								taskScheduler: await subagentRuntime.gatewayForTurn(entry.turnId),
@@ -8924,6 +8935,7 @@ export async function createAgentSession(
 								runtimeToolOverrides: runtimeToolOverridesFor(
 									options.onlyTools,
 									toolLoadingDeferred ? 'deferred' : 'active',
+									runToolsets,
 								),
 								onSessionEvent: (event) => {
 									// A model that refused an image: remember it, so the next turn
