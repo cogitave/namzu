@@ -69,6 +69,14 @@ async function createKiro(world) {
 	await customize.getByRole("textbox", { name: "Pal name" }).fill("Kiro");
 	await customize.getByRole("textbox", { name: "Pal name" }).press("Enter");
 	await expect(page.getByRole("tab", { name: "Kiro" })).toBeVisible({ timeout: 60000 });
+	// The Pal's tab shows before its opening has finished: the conversation is still being read and
+	// the empty "New conversation" that was open is closed last. A click or a message sent before
+	// then lands in a navigation the opening replaces, so the test goes on once Kiro is the one
+	// open conversation, shown and ready.
+	await expect(page.getByRole("tab")).toHaveCount(1, { timeout: 60000 });
+	await expect(page.getByRole("tab", { name: "Kiro" })).toHaveAttribute("aria-selected", "true");
+	await expect(page.getByRole("log", { name: "Kiro messages" })).toBeVisible({ timeout: 60000 });
+	await expect(page.getByRole("textbox", { name: "Message Namzu" })).toBeEnabled();
 	return readdirSync(join(world.home, "pals"))[0];
 }
 
@@ -193,6 +201,9 @@ function messageRules(palId) {
 async function messageKiro(world) {
 	const page = world.page;
 	await page.getByRole("button", { name: "New conversation" }).first().click();
+	// The message goes to the new conversation only once it is the one shown; sent while Kiro's
+	// is still shown, it would reach Kiro itself and the send_pal_message call to Kiro would fail.
+	await expect(page.getByRole("tab", { name: "Kiro" })).toHaveAttribute("aria-selected", "false");
 	await send(world, "Ask Kiro to check the note");
 	const approval = page.getByRole("region", { name: "Permission to act" });
 	await expect(approval).toBeVisible({ timeout: 60000 });
