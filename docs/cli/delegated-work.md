@@ -309,10 +309,23 @@ path outside the roots, which is refused; `plan` and `strict` refuse. `namzu
 exec` resumes under the mode the session was started with.
 
 `send_message` takes `task_id` and `message`. The task may come from any turn of
-the conversation, running or finished. A running or queued child of the
-conversation is sent the message for its next tool round
-("Message queued for delivery … at its next tool round"); acceptance confirms
-queuing, not delivery or execution. A **finished** child is resumed from its own
+the conversation, running or finished. A running child's open foreground command
+is **moved to the background first** and keeps running as a job — it is not
+stopped — so the child reaches its next turn with the message waiting
+("Message queued for delivery … Its running command was moved to the background
+as a job, not stopped"; with no command open, the reply says the message is
+delivered "at its next tool round"). The hand-over needs the session's
+background job registry and a command the bash tool has offered for it; with a
+child under a sandbox, with `NAMZU_DISABLE_BACKGROUND_TASKS` set, with no
+registry, or for a command that has not run long enough to be offered, nothing
+moves and the message waits at the child's next tool boundary instead. The
+hand-over does not change the command's deadline: a command that runs past its
+timeout in a delegated child is still killed, as it was before the child had a
+registry, and only a person's hand-over or a message keeps it running. A moved
+command becomes a job of the session: it is listed and stoppable with the
+session's other shells, and its exit reaches the person and the model's next
+turn like any other. Acceptance confirms queuing, not delivery
+or execution. A **finished** child is resumed from its own
 transcript with the message ("Resuming agent …") and notifies again when it
 ends. A child the user stopped is refused: "Agent … was stopped by the user and
 was not resumed. Treat its work as cancelled; only start a new agent for it if

@@ -468,6 +468,11 @@ export interface ToolExecutorConfig {
 	 */
 	backgroundJobOwner?: string
 	/**
+	 * Whether a command past its timeout is kept as a job (the default) or
+	 * killed. See `BaseAgentConfig.backgroundJobAdoptOnTimeout`.
+	 */
+	backgroundJobAdoptOnTimeout?: boolean
+	/**
 	 * Where `wait_for_job` records that the model is waiting on a job.
 	 *
 	 * A callback rather than the recorder itself: the executor's part is to
@@ -2943,6 +2948,11 @@ export class ToolExecutor {
 								...(this.config.onJobCollected ? { onCollected: this.config.onJobCollected } : {}),
 								...(this.config.monitorTimeoutCapMs !== undefined
 									? { monitorTimeoutCapMs: this.config.monitorTimeoutCapMs }
+									: {}),
+								// A turn handed the registry only for a message to move its
+								// command keeps the timeout kill it had without one.
+								...(this.config.backgroundJobAdoptOnTimeout === false
+									? { adoptOnTimeout: false }
 									: {}),
 								...(this.config.onMonitorStarted
 									? { onMonitorStarted: this.config.onMonitorStarted }

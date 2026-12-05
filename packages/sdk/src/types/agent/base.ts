@@ -82,6 +82,34 @@ export interface BaseAgentConfig {
 	sandbox?: import('../session/config.js').TurnConfig['sandbox']
 
 	/**
+	 * The host's background job registry for this turn. A turn given one can
+	 * offer a long foreground command for hand-over to the background, so the
+	 * command keeps running while the turn reads the next message.
+	 *
+	 * The registry alone moves nothing on a message: `AgentManager.continueTask`
+	 * only queues it, and the task reads it at its next tool boundary. The
+	 * CLI's delegated-messaging layer is the caller that moves the command
+	 * first — `BackgroundJobRegistry.backgroundForeground(owner, 'message')`,
+	 * then `continueTask` — and it can only move a command the turn has
+	 * offered for hand-over.
+	 */
+	backgroundJobs?: import('../../runtime/jobs/registry.js').BackgroundJobRegistry
+	/**
+	 * Who owns this turn's background jobs. Absent, the turn id does; a host
+	 * that keeps one registry per conversation names the owner so that
+	 * messaging layer can find the command holding the task.
+	 */
+	backgroundJobOwner?: string
+	/**
+	 * Whether a command that runs past its timeout is kept as a background job
+	 * instead of killed. The default, when `backgroundJobs` is given, is to keep
+	 * it. A host that supplies the registry only so a message can move a
+	 * running command — a delegated child handed the session's registry — sets
+	 * this false and keeps the timeout kill it had before.
+	 */
+	backgroundJobAdoptOnTimeout?: boolean
+
+	/**
 	 * The tools this turn may use, narrowing whatever its registry holds.
 	 *
 	 * `allowedTools` existed on `QueryParams` and on `ToolContext` and

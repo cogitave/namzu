@@ -48,6 +48,7 @@ import {
 	AgentRegistry,
 	type AgentTaskContext,
 	type AuthorizationGateConfig,
+	type BackgroundJobRegistry,
 	type BaseAgentConfig,
 	type BaseAgentResult,
 	type CancelCause,
@@ -518,6 +519,13 @@ export interface SubagentRuntimeOptions {
 	) => ((signal: AbortSignal) => Promise<void>) | undefined
 	/** Use the same execution boundary the parent session reports. */
 	readonly sandboxProvider?: SandboxProvider
+	/**
+	 * The host's background job registry. Given to every child turn, so a long
+	 * foreground command can be handed to the background instead of being
+	 * stopped, and a message to a running child is not read only after that
+	 * command returns.
+	 */
+	readonly backgroundJobs?: BackgroundJobRegistry
 	/** Bound child teardown with the parent's operator-selected value. */
 	readonly sandboxTeardownTimeoutMs?: number
 	/** The parent's `QueryParams.outsideRootAccess`, so a child asks the same question. */
@@ -839,6 +847,30 @@ const refuseUnownedChildReview: ResumeHandler = async () => ({
 	action: 'abort',
 	reason: 'The parent turn no longer owns an interactive review channel for this sub-agent.',
 })
+
+/**
+ * The background-job owner of one child, given the row id the conversation
+ * knows it by. The row id rather than the task id, so a resumed run keeps
+ * answering for the same agent: a message resolves the conversation it is
+ * addressed to and then moves whichever command that conversation holds.
+ * Exported so a host and a test that hand a command over name the same owner.
+ */
+export function childJobOwner(viewId: string): string {
+	return `subagent:${viewId}`
+}
+
+/** Every delegated child's job owner starts with this. */
+const CHILD_JOB_OWNER_PREFIX = 'subagent:'
+
+/**
+ * Whether a job owner names a delegated child rather than the session itself.
+ * The CLI keeps one registry per session, so a child-owned job is that
+ * session's work: it must reach the session's job list, stop control and
+ * exit notifications like a job the session started.
+ */
+export function isChildJobOwner(owner: string): boolean {
+	return owner.startsWith(CHILD_JOB_OWNER_PREFIX)
+}
 
 /**
  * Stand up the AgentManager + gateway + `Agent` tool. Returns the tool to
@@ -1946,6 +1978,21 @@ export async function createSubagentRuntime(
 			...(selection ? { model: selection.model, effort: selection.effort } : {}),
 			// The same object, not a copy: a variable a hook sets later reaches a child that is still working.
 			...(context.env !== undefined ? { env: context.env } : {}),
+			// The host's job registry, owned by this child's row. A foreground
+			// command it runs is offered for hand-over once it has run long
+			// enough, and a message to this child moves it before the message is
+			// queued, so the child reads it at its next turn rather than after
+			// the command returns.
+			...(opts.backgroundJobs
+				? {
+						backgroundJobs: opts.backgroundJobs,
+						backgroundJobOwner: childJobOwner(tracker.viewId),
+						// The registry is here so a message can move a running command;
+						// a command past its timeout is still killed, as it was before
+						// this child had a registry at all.
+						backgroundJobAdoptOnTimeout: false,
+					}
+				: {}),
 			// The parent turn's tool-result screens, so a sub-agent judges a
 			// connected answer the way the turn that asked for the work
 			// does. Without it the child's executor installs the shipped
@@ -3112,7 +3159,7 @@ export async function createSubagentRuntime(
 	const sendMessageTool = defineTool({
 		name: 'send_message',
 		description:
-			'Send a correction or additional context to a sub-agent of this conversation, running or finished, from any turn, addressed by its task id or the name given to Agent. A running or queued agent receives it at its next tool round; acceptance is not delivery. A finished agent is resumed from its own transcript with the message. An agent the user stopped is not resumed.',
+			"Send a correction or additional context to a sub-agent of this conversation, running or finished, from any turn, addressed by its task id or the name given to Agent. A running agent's open shell command is moved to the background first when this session has a job registry and the command has been offered for hand-over, so it is not stopped and the message reaches the agent at its next turn; with no registry, or before the command is offered, the message waits at the agent's next tool round. A finished agent is resumed from its own transcript with the message. An agent the user stopped is not resumed.",
 		inputSchema: mcpJsonSchemaToZod({
 			type: 'object',
 			properties: {
@@ -3269,6 +3316,15 @@ export async function createSubagentRuntime(
 				}
 			}
 			context.abortSignal.throwIfAborted()
+			// A command still running would hold the message until it returns, which
+			// can be minutes. Hand the command to the background first: it keeps
+			// running untouched, and the child reaches its next turn with the
+			// message waiting for it.
+			const ownerViewId = taskViews.get(String(task.taskId))
+			const moved =
+				opts.backgroundJobs && ownerViewId !== undefined
+					? opts.backgroundJobs.backgroundForeground(childJobOwner(ownerViewId), 'message')
+					: 0
 			await gateway.continueTask(taskId, message)
 			// Only after delivery is accepted: a row claiming a correction was
 			// sent must never precede the send it describes, and a refused or
@@ -3276,8 +3332,15 @@ export async function createSubagentRuntime(
 			activity.recordMessage(String(taskId), message, 'to-child')
 			return {
 				success: true,
-				output: `Message queued for delivery to task ${taskId} at its next tool round. If it finishes first, it is resumed with the message and notifies again, so wait for that notification before resending.`,
-				data: { task_id: taskId, status: 'queued' },
+				output:
+					moved > 0
+						? `Message queued for delivery to task ${taskId}. Its running command was moved to the background as a job, not stopped, so the task reads the message at its next turn; you are told when the job ends.`
+						: `Message queued for delivery to task ${taskId} at its next tool round. If it finishes first, it is resumed with the message and notifies again, so wait for that notification before resending.`,
+				data: {
+					task_id: taskId,
+					status: 'queued',
+					...(moved > 0 ? { movedToBackground: moved } : {}),
+				},
 			}
 		},
 	})
@@ -3631,6 +3694,9 @@ export async function createSubagentRuntime(
 			const current = owned.gateway.getTask(owned.task.taskId) ?? owned.task
 			let task: TaskHandle
 			if (!isTerminalAgentTaskState(current.state)) {
+				// A message the operator typed is not read until the running command
+				// returns; hand the command to the background and let it keep running.
+				opts.backgroundJobs?.backgroundForeground(childJobOwner(viewId), 'message')
 				await owned.gateway.continueTask(current.taskId, delivered)
 				task = current
 			} else {
@@ -3665,6 +3731,13 @@ export async function createSubagentRuntime(
 						workspace: { mode: 'shared' },
 						configOverrides: {
 							...owned.config,
+							...(opts.backgroundJobs
+								? {
+										backgroundJobs: opts.backgroundJobs,
+										backgroundJobOwner: childJobOwner(viewId),
+										backgroundJobAdoptOnTimeout: false,
+									}
+								: {}),
 							...turnConfigFields(resolveTurnGuards(opts, opts.resolveLimits?.(turnId)), {
 								detectChanges: changeDetectorFor(opts.cwd, {
 									active: opts.sandboxProvider !== undefined,
@@ -4976,6 +5049,21 @@ function buildDefinition(
 					? { effort: selection?.effort ?? file?.effort ?? opts.defaultEffort }
 					: {}),
 				toolsets: resolvedToolsets,
+				// The host's job registry, when the launcher passed it: a long
+				// foreground command can be offered for hand-over, and a message
+				// to this child moves it before the message is queued. The
+				// deadline still kills a command that runs past its timeout.
+				...(options.backgroundJobs
+					? {
+							backgroundJobs: options.backgroundJobs,
+							...(options.backgroundJobOwner
+								? { backgroundJobOwner: options.backgroundJobOwner }
+								: {}),
+							...(options.backgroundJobAdoptOnTimeout === false
+								? { backgroundJobAdoptOnTimeout: false }
+								: {}),
+						}
+					: {}),
 				systemPrompt: [
 					base,
 					// A fork continues the caller's conversation under the caller's own

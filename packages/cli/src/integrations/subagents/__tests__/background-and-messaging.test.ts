@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+	BackgroundJobRegistry,
 	type ChatCompletionParams,
 	type LLMProvider,
 	MockLLMProvider,
@@ -19,7 +20,7 @@ import { afterEach, expect, it } from 'vitest'
 
 import { removeTempDir } from '../../../__fixtures__/temp-dir.js'
 import { subagentParentFixture } from '../__fixtures__/parent.js'
-import { createSubagentRuntime } from '../runtime.js'
+import { childJobOwner, createSubagentRuntime } from '../runtime.js'
 
 function deferred<T>() {
 	let resolve!: (value: T) => void
@@ -37,8 +38,26 @@ afterEach(() => {
 const CORRECTION = 'CORRECTION: inspect the beta branch and retain the exact identifier.'
 const CHILD_RESULT = 'BACKGROUND_CHILD_EVIDENCE: beta branch identifier 719.'
 
-/** Real parent and child queries, with only the child's first model response held. */
-async function backgroundTurn() {
+/** The command a child holds open, as the hand-over sees it. */
+interface HeldCommandState {
+	/** Resolves once the child has offered its command for hand-over. */
+	readonly started: Promise<void>
+	/** The reasons the command was asked to move; one `message` for a sent message. */
+	readonly moved: ('user' | 'message')[]
+	/** Whether the command is still running. The test ends it. */
+	alive: boolean
+}
+
+/**
+ * Real parent and child queries, with only the child's first model response
+ * held — unless `holdCommand` runs instead, which keeps a command open until
+ * a message moves it.
+ */
+async function backgroundTurn(
+	backgroundJobs?: BackgroundJobRegistry,
+	options: { holdCommand?: boolean } = {},
+) {
+	const holdCommand = options.holdCommand === true
 	const cwd = mkdtempSync(join(tmpdir(), 'namzu-background-message-'))
 	workdirs.push(cwd)
 	const parent = await subagentParentFixture(cwd)
@@ -54,15 +73,29 @@ async function backgroundTurn() {
 	let childCount = 0
 	let independentWhileHeld = false
 	let taskId: string | undefined
+	const commandStarted = deferred<void>()
+	const commandMoved = deferred<void>()
+	const secondChildRequest = deferred<void>()
+	const heldCommand: HeldCommandState = {
+		started: commandStarted.promise,
+		moved: [],
+		alive: false,
+	}
 	const childScript = new MockLLMProvider({
-		turns: [
-			{ toolCalls: [{ id: 'child_probe_1', name: 'child_probe', args: {} }] },
-			{ toolCalls: [{ id: 'child_probe_2', name: 'child_probe', args: {} }] },
-			{ text: CHILD_RESULT },
-		],
+		turns: holdCommand
+			? [
+					{ toolCalls: [{ id: 'child_hold_1', name: 'hold_command', args: {} }] },
+					{ text: CHILD_RESULT },
+				]
+			: [
+					{ toolCalls: [{ id: 'child_probe_1', name: 'child_probe', args: {} }] },
+					{ toolCalls: [{ id: 'child_probe_2', name: 'child_probe', args: {} }] },
+					{ text: CHILD_RESULT },
+				],
 	})
 	const runtime = await createSubagentRuntime({
 		resolveParent: parent.resolveParent,
+		...(backgroundJobs ? { backgroundJobs } : {}),
 		cwd,
 		model: 'mock-model',
 		tokenBudget: 1_000_000,
@@ -81,6 +114,40 @@ async function backgroundTurn() {
 					concurrencySafe: true,
 					execute: async () => ({ success: true, output: 'child observation' }),
 				}),
+				...(holdCommand
+					? [
+							defineTool({
+								name: 'hold_command',
+								description: 'Hold a command open until a message moves it to the background.',
+								inputSchema: mcpJsonSchemaToZod({ type: 'object', properties: {} }),
+								category: 'custom',
+								permissions: [],
+								readOnly: false,
+								destructive: false,
+								concurrencySafe: false,
+								async execute(_input, toolContext) {
+									const withdraw = toolContext.backgroundJobs?.registerForeground?.({
+										command: 'pnpm test',
+										background: (reason) => {
+											heldCommand.moved.push(reason)
+											// The command keeps running as a job; nothing here stops it.
+											heldCommand.alive = true
+											commandMoved.resolve()
+											return true
+										},
+									})
+									if (!withdraw) throw new Error('the child turn was not given a job registry')
+									commandStarted.resolve()
+									await commandMoved.promise
+									withdraw()
+									return {
+										success: true,
+										output: 'This command is a background job now and still running.',
+									}
+								},
+							}),
+						]
+					: []),
 			]),
 		],
 		buildProvider: () => {
@@ -97,13 +164,16 @@ async function backgroundTurn() {
 						try {
 							// Ignore cancellation until explicitly released: the runtime
 							// must fence late output as well as abort the transport signal.
-							await childRelease.promise
+							if (!holdCommand) await childRelease.promise
 							order.push('child released')
 							yield* childScript.chatStream(params)
 						} finally {
 							childUnwound.resolve()
 						}
-					} else yield* childScript.chatStream(params)
+					} else {
+						if (index === 1) secondChildRequest.resolve()
+						yield* childScript.chatStream(params)
+					}
 				},
 			} satisfies LLMProvider
 		},
@@ -179,6 +249,9 @@ async function backgroundTurn() {
 					const signal = await childStarted.promise
 					independentWhileHeld = !childReleased && !signal.aborted
 					order.push('parent independent work')
+					// The message must follow the command's offer, so the test does
+					// not depend on which turn gets scheduled first.
+					if (holdCommand) await commandStarted.promise
 					return { success: true, output: 'Independent parent work completed.' }
 				},
 			}),
@@ -244,6 +317,8 @@ async function backgroundTurn() {
 		taskId: () => taskId,
 		childCount: () => childCount,
 		independentWhileHeld: () => independentWhileHeld,
+		heldCommand,
+		secondChildRequest: secondChildRequest.promise,
 		release,
 		async close() {
 			caller.abort(new TurnCancelled('user'))
@@ -277,6 +352,9 @@ it('does independent work, delivers one correction at the next child boundary, a
 		)
 		expect(acknowledgement).not.toMatchObject({ isError: true })
 		expect(String(acknowledgement?.content)).toContain('Message queued')
+		// No registry was given, so no running command was handed over and the
+		// reply must not claim one was.
+		expect(String(acknowledgement?.content)).not.toContain('moved to the background')
 		expect(turn.childRequests[0]?.messages.some((message) => message.content === CORRECTION)).toBe(
 			false,
 		)
@@ -493,6 +571,88 @@ it('refuses a message to an agent the user stopped, in plain words, and writes n
 			.getSnapshot()
 			.find((entry) => entry.viewId === shown?.viewId)?.transcript
 		expect(rows?.some((row) => row.kind === 'system' && row.text.includes('MUST_NOT'))).toBe(false)
+	} finally {
+		await turn.close()
+	}
+}, 30_000)
+
+it('moves a running command to the background before queueing a message for the child', async () => {
+	const registry = new BackgroundJobRegistry()
+	const turn = await backgroundTurn(registry)
+	try {
+		await turn.fourthRequestOrStop
+		const taskId = turn.taskId()
+		expect(taskId).toBeDefined()
+		const row = turn.runtime.activity.getSnapshot().find((entry) => entry.taskId === taskId)
+		if (!row) throw new Error('the launched child never reached the monitor')
+		const reasons: string[] = []
+		const withdraw = registry.registerForeground(childJobOwner(row.viewId), {
+			command: 'pnpm test',
+			background: (reason) => {
+				reasons.push(reason)
+				return true
+			},
+		})
+		try {
+			const sent = await turn.runtime.sendMessageTool.execute(
+				{ task_id: taskId, message: 'SHIFTED_CORRECTION' },
+				turn.context,
+			)
+			expect(sent.success).toBe(true)
+			// The command is handed over for the message, and the reply says so.
+			expect(reasons).toEqual(['message'])
+			expect(sent.output).toContain('moved to the background')
+			expect(sent.data).toMatchObject({ status: 'queued', movedToBackground: 1 })
+			expect(registry.foregroundCommands(childJobOwner(row.viewId))).toEqual([])
+		} finally {
+			withdraw()
+		}
+	} finally {
+		await turn.close()
+	}
+}, 30_000)
+
+it('returns a child whose command was moved to its next turn before that command ends', async () => {
+	const registry = new BackgroundJobRegistry()
+	const turn = await backgroundTurn(registry, { holdCommand: true })
+	try {
+		await turn.heldCommand.started
+		await turn.fourthRequestOrStop
+		expect(turn.parentRequests).toHaveLength(4)
+		const taskId = turn.taskId()
+		expect(taskId).toBeDefined()
+		const row = turn.runtime.activity.getSnapshot().find((entry) => entry.taskId === taskId)
+		if (!row) throw new Error('the launched child never reached the monitor')
+
+		// The child offered the command through its own turn's binding, and the
+		// message asked for it before it was queued.
+		expect(turn.heldCommand.moved).toEqual(['message'])
+		expect(registry.foregroundCommands(childJobOwner(row.viewId))).toEqual([])
+		const acknowledgement = turn.parentRequests[3]?.messages.find(
+			(message) => message.role === 'tool' && message.toolCallId === 'correction',
+		)
+		expect(String(acknowledgement?.content)).toContain('moved to the background')
+
+		// The held command returned from its tool call, and the child's next
+		// request carries the correction while the command is still running.
+		await turn.secondChildRequest
+		const toolResult = turn.childRequests[1]?.messages.find(
+			(message) => message.role === 'tool' && message.toolCallId === 'child_hold_1',
+		)
+		expect(String(toolResult?.content)).toContain('still running')
+		expect(
+			turn.childRequests[1]?.messages.some((message) => message.content === CORRECTION),
+		).toBe(true)
+		expect(turn.heldCommand.alive).toBe(true)
+
+		// Only now is the command allowed to end.
+		turn.heldCommand.alive = false
+		turn.release()
+		const result = await turn.pending
+		expect(result.status).toBe('completed')
+		expect(result.messages.some((message) => String(message.content).includes(CHILD_RESULT))).toBe(
+			true,
+		)
 	} finally {
 		await turn.close()
 	}

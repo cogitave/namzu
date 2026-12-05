@@ -942,7 +942,13 @@ const BashToolBase = defineTool({
 		const adoptLabel = input.description?.replace(/\s+/gu, ' ').trim() || undefined
 		const canHandOff =
 			adopt !== undefined && context.sandbox === undefined && !backgroundTasksDisabled()
-		const canMoveOnTimeout = canHandOff && !startsWithSleep(input.command)
+		// A turn given a registry only so a message can move its running command
+		// keeps the kill on a deadline: the hand-over changes nothing until a
+		// message arrives. See `BackgroundJobRegistryRef.adoptOnTimeout`.
+		const canMoveOnTimeout =
+			canHandOff &&
+			context.backgroundJobs?.adoptOnTimeout !== false &&
+			!startsWithSleep(input.command)
 		const adoptRunning = (running: {
 			child: Parameters<NonNullable<typeof adopt>>[0]['child']
 			initialOutput: Parameters<NonNullable<typeof adopt>>[0]['initialOutput']
