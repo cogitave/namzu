@@ -4369,12 +4369,16 @@ function AppBody({
 	const exitNow = useCallback(() => {
 		// Whatever still waits stays in the conversation's folder for the next resume.
 		leaveWaitingMessages(true)
-		onExitSummary?.({
-			...(palDefinitionRef.current ? { palId: palDefinitionRef.current.id } : {}),
-			...(conversationMaterializedRef.current && scopeRef.current?.sessionId
-				? { conversationId: scopeRef.current.sessionId }
-				: {}),
-		})
+		onExitSummary?.(
+			phaseRef.current === 'unhealthy'
+				? { startupFailed: true }
+				: {
+						...(palDefinitionRef.current ? { palId: palDefinitionRef.current.id } : {}),
+						...(conversationMaterializedRef.current && scopeRef.current?.sessionId
+							? { conversationId: scopeRef.current.sessionId }
+							: {}),
+					},
+		)
 		closeAndExit()
 	}, [closeAndExit, leaveWaitingMessages, onExitSummary])
 	const exitAsking = useRef(false)

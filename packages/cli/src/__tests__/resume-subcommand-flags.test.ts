@@ -33,6 +33,7 @@ const flat = (text: string) => text.replace(/\s+/g, ' ')
 
 describe('namzu resume with launch flags', () => {
 	const originalIsTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+	const originalInputTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
 	const savedEnv = { ...process.env }
 	let home: string
 	let stdout: string
@@ -43,6 +44,7 @@ describe('namzu resume with launch flags', () => {
 		process.env.NAMZU_HOME = home
 		for (const key of ['NAMZU_PROVIDER', 'NAMZU_MODEL', 'NAMZU_EFFORT']) delete process.env[key]
 		Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
+		Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true })
 		stdout = ''
 		stderr = ''
 		vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string | Uint8Array) => {
@@ -64,6 +66,8 @@ describe('namzu resume with launch flags', () => {
 		process.env = { ...savedEnv }
 		if (originalIsTTY) Object.defineProperty(process.stdout, 'isTTY', originalIsTTY)
 		else Reflect.deleteProperty(process.stdout, 'isTTY')
+		if (originalInputTTY) Object.defineProperty(process.stdin, 'isTTY', originalInputTTY)
+		else Reflect.deleteProperty(process.stdin, 'isTTY')
 		removeTempDir(home)
 	})
 
@@ -217,6 +221,7 @@ describe('namzu resume with launch flags', () => {
 
 describe('the root forms keep working', () => {
 	const originalIsTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+	const originalInputTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
 	const savedEnv = { ...process.env }
 	let home: string
 
@@ -224,6 +229,7 @@ describe('the root forms keep working', () => {
 		home = mkdtempSync(join(tmpdir(), 'namzu-resume-flags-root-'))
 		process.env.NAMZU_HOME = home
 		Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
+		Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true })
 		vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
 		vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 		consent.hasAcknowledgedBypass.mockReturnValue(true)
@@ -236,6 +242,8 @@ describe('the root forms keep working', () => {
 		process.env = { ...savedEnv }
 		if (originalIsTTY) Object.defineProperty(process.stdout, 'isTTY', originalIsTTY)
 		else Reflect.deleteProperty(process.stdout, 'isTTY')
+		if (originalInputTTY) Object.defineProperty(process.stdin, 'isTTY', originalInputTTY)
+		else Reflect.deleteProperty(process.stdin, 'isTTY')
 		removeTempDir(home)
 	})
 

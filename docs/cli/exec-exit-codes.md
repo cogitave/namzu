@@ -125,3 +125,5 @@ turn that cannot produce a conforming answer within its retries stops with
 `structured_output_failed` and exits 1. Passed before the command
 (`namzu --output-schema f exec …`) the option is refused, because there it
 belongs to the interactive TUI.
+
+`exec --resume` takes a full conversation UUID and accepts uppercase letters. Malformed IDs and the all-zero UUID exit 64 with a conversation error.

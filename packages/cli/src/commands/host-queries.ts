@@ -6,7 +6,7 @@
  * array on failure when stdout is redirected.
  */
 
-import { asSessionId, isEntityId, jsonLinesSink } from '@namzu/sdk'
+import { jsonLinesSink } from '@namzu/sdk'
 
 import { isModelOnlyContext } from '../context/runtime-message.js'
 import type { DetectedProvider, ProviderId } from '../integrations/providers/index.js'
@@ -25,6 +25,7 @@ import {
 import { contextLogging, installCliLogging } from '../logging.js'
 import type { DescribeModelsOptions, ModelListing } from '../tui/agent.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
+import { parseConversationId } from './conversation-id.js'
 import { parseExecFlags, resolveWorkingDirectory } from './exec-flags.js'
 import type { CommandContext, CommandDef } from './types.js'
 
@@ -72,6 +73,8 @@ export const historyCommand: CommandDef = {
 		'',
 		'At a terminal, lookup failures are reported on stderr with a nonzero',
 		'exit status. With redirected stdout, lookup failures print [] and exit 0.',
+		'--session accepts a conversation UUID or a host session key; anything',
+		'else prints [], explains itself on stderr and exits 64.',
 	].join('\n'),
 	handler: async ({ ctx, rawArgs }) => {
 		const flags = parseHistoryFlags(rawArgs)
@@ -94,12 +97,25 @@ export const historyCommand: CommandDef = {
 			const resolved = resolveWorkingDirectory(flags.cwd)
 			if ('error' in resolved) return fail(resolved.error)
 			cli = await openSessions(resolved.cwd)
-			// Host keys are case sensitive. UUIDs also accept uppercase spelling.
-			const existing = key
-				? ((await findMappedConversation(cli, key)) ??
-					(isEntityId(key, 'session') ? asSessionId(key.toLowerCase()) : null))
+			// Host keys and CLI conversation UUIDs are distinct entry points. Both
+			// must pass the same workspace membership check before reading content.
+			let existing = key
+				? await findMappedConversation(cli, key)
 				: (await listRecent(cli, 1))[0]?.id
+			let code = 0
+			if (key && !existing) {
+				try {
+					existing = parseConversationId(key)
+				} catch (error) {
+					ctx.formatter.error({ message: (error as Error).message })
+					code = EXIT_USAGE
+				}
+			}
 			if (!existing) {
+				if (key && code === EXIT_USAGE) {
+					process.stdout.write('[]\n')
+					return code
+				}
 				return fail(
 					key
 						? `No conversation with id ${JSON.stringify(key)}`

@@ -158,6 +158,8 @@ An unknown provider, or one the session cannot start on, does not leave an unusa
 
 The terminal app draws live in a terminal even when the shell exports `CI` or a similar marker; only its own drawing is affected, and the commands the agent runs still see the same variables. With output or input piped, the usual detection applies.
 
+An explicit conversation launch such as `namzu -c` or `namzu resume <conversation-id>` exits 1 when it has no terminal. Bare `namzu` prints the terminal requirement and exits 0. A launch that stops on a startup error exits 64 when you dismiss the error screen. The `resume` subcommand takes a full UUID and accepts uppercase letters.
+
 ## The desktop's terminal tabs
 
 The Desktop's "CLI" surface for the Namzu engine starts this same command in a terminal tab with the composer's choices as these flags, and the composer's text as the one argument after `--`, which is why they are session-only: the person's saved preferences are theirs, and a tab started for one task must not rewrite them. See [Desktop](desktop.md#host-terminals).

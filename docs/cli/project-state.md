@@ -42,15 +42,17 @@ Project. `namzu worktree fork` copies a settled conversation into the new
 Project when you want its history there.
 
 `namzu history --session <id> --cwd <directory>` accepts a conversation UUID
-or a host session key and reads that directory's Project. Omitting `--session`
-selects the most recent conversation for the directory. Both options accept
-`--option=value` as well as `--option value`. Unknown options, positional
-arguments, and `--session` or `--cwd` without its value print a usage error on
-stderr, exit with status 64 and leave stdout empty; this check runs before any
-lookup. Lookup failures print an error and exit 1 when stdout is a terminal.
-With redirected stdout, a lookup failure returns `[]` with exit 0 for host
-callers. The resume picker and `--continue` list sessions through the session
-index, scoped to the Project.
+or a host session key and reads that directory's Project. UUIDs can use
+uppercase letters. Omitting `--session` selects the most recent conversation
+for the directory. Both options accept `--option=value` as well as
+`--option value`. Unknown options, positional arguments, and `--session` or
+`--cwd` without its value print a usage error on stderr, exit with status 64
+and leave stdout empty; this check runs before any lookup. A `--session` value
+that is neither a host key in that Project nor a valid conversation UUID prints
+`[]`, a diagnostic on stderr and exits 64. Other lookup failures print an error
+and exit 1 when stdout is a terminal; with redirected stdout they return `[]`
+with exit 0 for host callers. The resume picker and `--continue` list sessions
+through the session index, scoped to the Project.
 
 Tool execution, project trust and configuration continue to use the selected
 working directory. Conversations, checkpoints, file copies, memory and the

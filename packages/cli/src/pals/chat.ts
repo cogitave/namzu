@@ -56,7 +56,7 @@ export async function runPalChat(
 			...(ctx.config.statusLine ? { statusLine: ctx.config.statusLine } : {}),
 		}
 		const { launchTui } = await import('../tui/index.js')
-		await launchTui(tui, options)
+		code = (await launchTui(tui, options)) ?? EXIT_OK
 	} catch (error) {
 		ctx.formatter.error({ message: error instanceof Error ? error.message : String(error) })
 		code = EXIT_UNAVAILABLE

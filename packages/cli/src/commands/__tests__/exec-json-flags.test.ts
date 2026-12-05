@@ -84,7 +84,7 @@ vi.mock('../../tui/agent.js', () => ({
  * actually honouring the flag that was advertised.
  */
 
-const ctx = { config: {} } as unknown as CommandContext
+const ctx = { config: {}, formatter: { error: vi.fn() } } as unknown as CommandContext
 
 function capture(): { lines: string[]; restore: () => void } {
 	const lines: string[] = []

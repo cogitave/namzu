@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -68,7 +69,9 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 		expect(await historyCommand.handler({ rawArgs: [...cwdArgs, ...args], ctx })).toBe(0)
 		return JSON.parse(write.mock.calls.map(([text]) => String(text)).join(''))
 	}
-	expect(await invoke(['--session', id])).toEqual([{ role: 'user', content: 'UUID history' }])
+	expect(await invoke(['--session', id.toUpperCase()])).toEqual([
+		{ role: 'user', content: 'UUID history' },
+	])
 	expect(await invoke([`--session=${id}`], [`--cwd=${cwd}`])).toEqual([
 		{ role: 'user', content: 'UUID history' },
 	])
@@ -81,8 +84,6 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 	expect(await invoke(['--session', id.toUpperCase()])).toEqual([
 		{ role: 'user', content: 'UUID history' },
 	])
-	expect(await invoke(['--session', 'missing'])).toEqual([])
-	expect(await invoke(['--session', '00000000-0000-4000-8000-000000000000'])).toEqual([])
 
 	const stdoutTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
 	const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
@@ -91,9 +92,16 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 		const empty = await startConversation(sessions)
 		expect(await invoke(['--session', empty])).toEqual([])
 		expect(stderr).not.toHaveBeenCalled()
+		// A value that is no conversation id at all is a usage error: 64 wins over the lookup path.
+		for (const args of [['--session', 'missing'], ['--session', '00000000-0000-4000-8000-000000000000']]) {
+			write.mockClear()
+			stderr.mockClear()
+			expect(await historyCommand.handler({ rawArgs: ['--cwd', cwd, ...args], ctx })).toBe(64)
+			expect(write).toHaveBeenCalledWith('[]\n')
+			expect(stderr).toHaveBeenCalled()
+		}
 		for (const args of [
-			['--session', 'missing'],
-			['--session', '00000000-0000-4000-8000-000000000000'],
+			['--session', randomUUID()],
 			['--cwd', join(root, 'missing')],
 		]) {
 			write.mockClear()

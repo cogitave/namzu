@@ -16,6 +16,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { ConfigLoadError } from '../../config/load.js'
 import type { Preferences } from '../../integrations/providers/index.js'
+import type { TuiExitSummary } from '../exit-summary.js'
 import { type Screen, renderToScreen } from './support/screen.js'
 
 const PREFS: Preferences = {
@@ -68,13 +69,19 @@ afterEach(async () => {
 	for (const dir of dirs.splice(0)) await rm(dir, { force: true, recursive: true })
 })
 
-async function open(cols: number): Promise<string[]> {
+async function open(
+	cols: number,
+	onExitSummary?: (summary: TuiExitSummary) => void,
+): Promise<string[]> {
 	const cwd = mkdtempSync(join(tmpdir(), 'namzu-app-config-stop-'))
 	dirs.push(cwd)
-	const screen = await renderToScreen(<App ctx={{ cwd, version: '0.0.0-test' }} />, {
-		cols,
-		rows: 20,
-	})
+	const screen = await renderToScreen(
+		<App ctx={{ cwd, version: '0.0.0-test' }} {...(onExitSummary ? { onExitSummary } : {})} />,
+		{
+			cols,
+			rows: 20,
+		},
+	)
 	mounted = screen
 	await vi.waitFor(async () => {
 		await screen.waitForRender()
@@ -104,9 +111,13 @@ it.each([40, 80, 116])(
 
 it('keeps "Startup stopped" where the error does not say what to do', async () => {
 	lifecycle.complete = false
-	const viewport = await open(80)
+	const onExitSummary = vi.fn<(summary: TuiExitSummary) => void>()
+	const viewport = await open(80, onExitSummary)
 	const text = viewport.join('\n')
 	expect(text).toContain('Startup stopped')
 	expect(text).toContain('Resolve the error above, then restart Namzu.')
 	expect(text).not.toContain('shift+tab')
+	mounted?.press('\x03')
+	await mounted?.waitForRender()
+	expect(onExitSummary).toHaveBeenCalledWith({ startupFailed: true })
 })

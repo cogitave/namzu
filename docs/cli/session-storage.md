@@ -400,7 +400,8 @@ interrupted until you explicitly resume or abandon it.
 Use `/unarchive` to choose one of this project's most recent 100 archived
 conversations, restore it and open it. From a shell, `namzu archive list` shows
 the first 100, `namzu archive list --page 2` shows the next 100, and
-`namzu archive restore <conversation-id>` restores an exact id. Then run
+`namzu archive restore <conversation-id>` restores a full UUID, including
+uppercase spelling. Invalid arguments exit 64 with a one-line usage hint. Then run
 `namzu resume <conversation-id>` in the same project. An empty archived
 conversation still appears in the archive list, but has no messages to resume.
 Neither command looks in another project's logs.
