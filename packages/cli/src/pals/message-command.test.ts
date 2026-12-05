@@ -30,7 +30,8 @@ beforeEach(() => {
 	root = realpathSync(mkdtempSync(join(tmpdir(), 'namzu-pal-message-command-')))
 	mkdirSync(join(root, 'state'))
 	vi.stubEnv('NAMZU_HOME', join(root, 'state'))
-	ctx = { config: {}, formatter: createFormatter('text', { quiet: false }) }
+	// Machine-shaped output is asserted below; the readable text form has its own test.
+	ctx = { config: {}, formatter: createFormatter('json', { quiet: false }) }
 	print = vi.spyOn(ctx.formatter, 'print').mockImplementation(() => {})
 	error = vi.spyOn(ctx.formatter, 'error').mockImplementation(() => {})
 	controls.dispatch.mockReset().mockResolvedValue({ status: 'idle', reason: 'empty' })
@@ -120,6 +121,18 @@ describe('explicit Pal message commands', () => {
 		expect(await runPalMessageCommand(ctx, 'inbox', [pal.id])).toBe(EXIT_OK)
 		expect(print).toHaveBeenCalledWith([])
 		expect(controls.dispatch).not.toHaveBeenCalled()
+	})
+	it('prints readable text, not data, on a text terminal', async () => {
+		const text: CommandContext = {
+			config: {},
+			formatter: createFormatter('text', { quiet: false }),
+		}
+		const textPrint = vi.spyOn(text.formatter, 'print').mockImplementation(() => {})
+		const pal = createPal({ name: 'Idle' })
+		expect(await runPalMessageCommand(text, 'inbox', [pal.id])).toBe(EXIT_OK)
+		expect(textPrint).toHaveBeenLastCalledWith('The Pal inbox is empty.')
+		expect(await runPalMessageCommand(text, 'dispatch', [pal.id])).toBe(EXIT_OK)
+		expect(textPrint).toHaveBeenLastCalledWith('Dispatch idle: empty.')
 	})
 	it('prints truthful source metadata for the shared inbox without exposing message bodies or grants', async () => {
 		const f = await addresses()
