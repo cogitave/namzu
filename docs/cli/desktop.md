@@ -2447,10 +2447,8 @@ model trigger shows its small icon before the model name.
 
 The popup keeps one width in all three views (effort, models, engine), so a step never changes its
 shape; a heading that does not fit beside its controls wraps them under it, so the engine mark never
-covers "Choose a model". Wherever the Desktop | CLI switch is shown, one line under the heading says
-what the side in force means ("Desktop: you chat with this engine in this window." or "CLI: sending
-opens this engine in a terminal tab."). The provider column's icons carry their name as a tooltip
-and as their accessible name.
+covers "Choose a model". The caption under the Desktop | CLI switch explains when the terminal opens or why CLI is unavailable.
+The provider column's icons carry their name as a tooltip and as their accessible name.
 
 The model list is compact: 30px rows, 12px group headings, and a height of at most 60% of the window, scrolling inside. Its heading carries the engine chip and, on a long list, a search button (or the `/` key); there is no refresh button, no Retry button and no "Use a model ID" row. Opening the list re-reads a catalogue that failed or has gone stale (older than two minutes) once in the background, showing the last good list meanwhile; if that read fails the list shows one muted line, "Couldn’t load the model list. It will try again next time you open this." The list ends with the models; it has no "Current model" section for a model outside the visible list. The provider column marks the provider in use with a small dot, whichever provider's tab is open. GPT names written "GPT-5.6-Sol" by an API provider's catalogue read "GPT-5.6 Sol"; ids are unchanged. A Zen list shows its free models under a "Free" heading and the models with a stated non-zero price under an "API key" heading (a model with no published price follows under "Other models"); each catalogue row carries an optional `group: 'free' | 'key'`, set for Zen only and stored with the row in `model-lists.json` (an older stored row without it still reads). The headings use the 12px group-heading style, are not rows (arrow keys skip them), are read out as part of each row's name, and appear only when the list holds both groups: a list with only free models shows none, and one with only key models keeps the per-row "(API key)" note. Search keeps a heading only while a row under it still matches.
 
@@ -4871,18 +4869,16 @@ a tab, or removing its project, ends the whole process tree.
 
 ### Desktop | CLI
 
-The composer's engine popup has a two-way switch beside the engine chip. **Desktop** is the
-conversation in this window, unchanged. **CLI** turns Send into **Open &lt;engine&gt; in a terminal**:
-it opens a terminal tab titled *engine · project* that runs that engine's own command line in the
-project folder with the composer's choices, and starts no conversation here. The switch is offered in
-a trusted project for an engine conversation that has not started (a started one keeps its engine);
-the choice is remembered per window.
+Open the composer's model picker and choose **More** to find **Open in**. In a new
+conversation, choosing **CLI** turns Send into **Open &lt;engine&gt; in a terminal**. Desktop
+remembers that choice for new conversations. Once a conversation has messages or a reply is
+running, choosing **CLI** opens a new terminal tab immediately. The conversation, its draft
+and any running reply stay in place.
 
-The popup's header never overlaps itself. The back link, the title (**Choose a model**), the engine
-chip (the NAMZU wordmark for Namzu), the switch and the search button keep their size; when they do not
-fit one line, the chip, switch and search drop to a line of their own under the title, and a title that
-is still too long is cut with an ellipsis. `e2e/model-header.test.mjs` measures every part's box in both
-themes at window widths 900 to 1440 and 100, 125 and 150% zoom and fails on any overlap.
+The terminal tab is titled *engine · project* and runs the selected engine's command line in
+the project folder with the composer's model and settings. The switch explains when CLI is
+unavailable, including in a Pal. A folder awaiting trust shows the terminal requirement on
+its access screen.
 
 Every composer popup (model, effort, engine, permission, attach, project chooser, and the model
 control inside a Pal's plus popup) stays inside the window. `PopoverPopup` gives every popover an

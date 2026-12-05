@@ -99,7 +99,10 @@ export function ModelMore({
 							reason={engine.surface.reason}
 						/>
 					</div>
-					<SurfaceCaption value={engine.surface.value} />
+					<SurfaceCaption
+						reason={engine.surface.reason}
+						opensImmediately={engine.surface.opensImmediately}
+					/>
 				</>
 			)}
 			{providers && providers.length > 1 && (

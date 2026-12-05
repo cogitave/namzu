@@ -222,7 +222,12 @@ export function ComposerEffortPanel({
 					</span>
 				)}
 			</div>
-			{!inline && engine?.surface && <SurfaceCaption value={engine.surface.value} />}
+			{!inline && engine?.surface && (
+				<SurfaceCaption
+					reason={engine.surface.reason}
+					opensImmediately={engine.surface.opensImmediately}
+				/>
+			)}
 			{loading ? (
 				<output className="composer-effort-status">
 					<LoaderCircleIcon className="composer-effort-spinner" aria-hidden="true" />

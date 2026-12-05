@@ -701,6 +701,9 @@ export function Composer({
 			startFailed={startFailed}
 			unconnected={noProvider}
 			disabled={running || sending || !modelSelectionReady || harnessBusy}
+			browseWhileDisabled={
+				running && modelSelectionReady && !harnessBusy && Boolean(surface && !surface.disabled)
+			}
 			settings={capabilities}
 			effort={settings.effort}
 			onEffortChange={(effort) => onSettingsChange({ ...settings, effort })}
@@ -713,13 +716,13 @@ export function Composer({
 					}
 				: {})}
 			engineControl={
-				compact
+				compact && !surface
 					? undefined
 					: {
 							view: harnessView,
 							selected: permissionEngine,
 							busy: harnessBusy,
-							disabled: !connected || running || sending,
+							disabled: compact || !connected || running || sending,
 							onSelect: onHarnessChange ?? (() => {}),
 							onRecheck: onRecheckEngines
 								? async () => {

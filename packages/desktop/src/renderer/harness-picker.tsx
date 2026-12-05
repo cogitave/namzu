@@ -306,6 +306,7 @@ export interface EngineSurfaceControl {
 	disabled: boolean
 	/** Why the switch is unavailable, when it is. */
 	reason?: string
+	opensImmediately?: boolean
 }
 
 /**
@@ -354,13 +355,16 @@ export function SurfaceSwitch({
 	)
 }
 
-/** What the switch means, in one short line that follows the side in force. */
-export function surfaceCaption(value: EngineSurface): string {
-	return value === 'cli'
-		? 'CLI: sending opens this engine in a terminal tab.'
-		: 'Desktop: you chat with this engine in this window.'
-}
-
-export function SurfaceCaption({ value }: { value: EngineSurface }) {
-	return <p className="surface-caption">{surfaceCaption(value)}</p>
+export function SurfaceCaption({
+	reason,
+	opensImmediately,
+}: Pick<EngineSurfaceControl, 'reason' | 'opensImmediately'>) {
+	return (
+		<p className="surface-caption">
+			{reason ??
+				(opensImmediately
+					? 'CLI opens this engine’s command line in a new terminal tab.'
+					: 'With CLI selected, sending opens this engine’s command line in a terminal tab.')}
+		</p>
+	)
 }
