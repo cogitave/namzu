@@ -10,6 +10,7 @@
 - **Update** [Tool boundary](cli/tool-boundary.md): the macOS seatbelt profile reads `/Library/Developer/CommandLineTools`, `/Applications/Xcode.app/Contents/Developer` and xcrun's cache file (read-only), so the Apple tool shims such as `/usr/bin/python3` start inside the sandbox. `.changeset/sandbox-macos-xcrun-shims.md`.
 - **Update** [Desktop](cli/desktop.md): narrow conversation headers move the pane toggles into View options so the window controls leave the menu reachable. `.changeset/desktop-narrow-view-options.md`.
 - **Update** [Desktop](cli/desktop.md) places the **Meet your Pal** title clear of the window navigation buttons with the sidebar expanded or collapsed.
+- **Update** [Scheduled tasks in Desktop](cli/desktop-scheduled.md) now appears in the title-bar navigation history. Back returns to the previous screen and Forward reopens Scheduled.
 
 ## 2026-12-04
 - **Update** [Model prices](sdk/model-prices.md) covers Haiku 5.5 offline availability and both prompt-length pricing tiers, including cache reads and writes.

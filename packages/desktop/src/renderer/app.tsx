@@ -767,29 +767,47 @@ export function App({
 	} | null>(null)
 	const conversationCollection =
 		conversationSelection?.sessionId === sessionId ? conversationSelection.collection : 'projects'
+	const [railSection, setRailSection] = useState<'spaces' | 'customize' | 'scheduled' | null>(null)
 	const [navigationHistory, setNavigationHistory] = useState<{
-		entries: { projectId: string; sessionId: string }[]
+		entries: (
+			| { view: 'conversation'; projectId: string; sessionId: string }
+			| { view: 'scheduled' }
+		)[]
 		index: number
 	}>({ entries: [], index: -1 })
 	const historyReplay = useRef<string | null>(null)
 	const historyBusy = useRef(false)
 	const [historyLoading, setHistoryLoading] = useState(false)
+	const scheduledVisible = railSection === 'scheduled'
+	const historyProjectId = scheduledVisible ? '' : projectId
+	const historySessionId = scheduledVisible ? '' : sessionId
 	useEffect(() => {
-		if (!projectId) return
-		const key = `${projectId}/${sessionId}`
+		if (!scheduledVisible && !historyProjectId) return
+		const key = scheduledVisible ? 'scheduled' : `${historyProjectId}/${historySessionId}`
 		const replay = historyReplay.current === key
 		historyReplay.current = null
 		setNavigationHistory((previous) => {
 			const current = previous.entries[previous.index]
-			if (replay || (current?.projectId === projectId && current.sessionId === sessionId))
+			if (replay) return previous
+			if (
+				scheduledVisible
+					? current?.view === 'scheduled'
+					: current?.view === 'conversation' &&
+						current.projectId === historyProjectId &&
+						current.sessionId === historySessionId
+			)
 				return previous
-			const entries = [
-				...previous.entries.slice(0, previous.index + 1),
-				{ projectId, sessionId },
-			].slice(-100)
+			const entry = scheduledVisible
+				? { view: 'scheduled' as const }
+				: {
+						view: 'conversation' as const,
+						projectId: historyProjectId,
+						sessionId: historySessionId,
+					}
+			const entries = [...previous.entries.slice(0, previous.index + 1), entry].slice(-100)
 			return { entries, index: entries.length - 1 }
 		})
-	}, [projectId, sessionId])
+	}, [scheduledVisible, historyProjectId, historySessionId])
 	const [threads, setThreads] = useState<Record<string, ThreadState>>({})
 	// Display provenance is separate from write admission. A closed tab may show
 	// its last loaded history while main refreshes it; it cannot reuse metadata.
@@ -964,7 +982,6 @@ export function App({
 		return () => window.removeEventListener('keydown', key)
 	}, [toggleSidebar, commandOpen])
 	const setAppearance = onAppearanceChange
-	const [railSection, setRailSection] = useState<'spaces' | 'customize' | 'scheduled' | null>(null)
 	/** The task the Scheduled page opens as soon as its list has it (the created card's link). */
 	const [scheduledFocus, setScheduledFocus] = useState<string>()
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>('general')
@@ -5583,11 +5600,17 @@ export function App({
 		if (!destination) return
 		historyBusy.current = true
 		setHistoryLoading(true)
-		const key = `${destination.projectId}/${destination.sessionId}`
+		const key =
+			destination.view === 'scheduled'
+				? 'scheduled'
+				: `${destination.projectId}/${destination.sessionId}`
 		historyReplay.current = key
 		const generation = navigation.current + 1
 		try {
-			if (destination.sessionId) {
+			if (destination.view === 'scheduled') {
+				setScheduledFocus(undefined)
+				openScheduled()
+			} else if (destination.sessionId) {
 				const view = conversations.find(
 					(item) => item.id === destination.sessionId && item.projectId === destination.projectId,
 				)

@@ -21,6 +21,9 @@ engine has answered the schedule reads, so an older engine or a Pal's window nev
 waits for you, a task is held, or a task paused itself after failures. It reads the list every 30 seconds and when
 the window comes back into focus, and every 5 seconds while the page is open.
 
+The title bar’s **Go back** arrow returns to the previous conversation or project screen. **Go forward**
+returns to **Scheduled tasks**.
+
 ## The list
 
 The page is a serif title, **Scheduled tasks**, then the tabs **Yours** and **Templates**, the search, filter
