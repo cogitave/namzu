@@ -307,20 +307,12 @@ every caller that goes through `query()`, or keep it for direct
 `@namzu/anthropic` callers that never pass through the SDK runtime at all
 (a real, if narrower, audience).
 
-## 8. Reader cleanup differs across fetch-based drivers
+## 8. Stopping a provider stream early
 
-On abort, `http` and `openrouter` release the stream reader without
-cancelling it; `zen` does both:
-
-- `packages/providers/http/src/client.ts:606` and `:775` — `finally { reader.releaseLock() }`, nothing else.
-- `packages/providers/openrouter/src/client.ts:299` — same: `finally { reader.releaseLock() }`.
-- `packages/providers/zen/src/client.ts:429-430` and, on the catalogue read, `:646-647` — `await reader.cancel().catch(() => {}); reader.releaseLock()`.
-
-A shared conformance contract over an injectable fake transport (per-provider
-fixture adapters where transports differ materially — LM Studio's SDK-mediated
-handle, Bedrock's AWS SDK client, Zen's `options.abortSignal`) would surface
-this as a failing assertion rather than a read-time observation, since
-nothing today asserts reader cleanup uniformly across drivers.
+Breaking out of a `for await` loop over `chatStream` cancels the response
+body in both `@namzu/http` dialects and in `@namzu/openrouter`. The driver
+waits for the cancellation attempt before releasing the reader lock, so
+the transport can close an unfinished response promptly.
 
 ## 9. This page is the first documentation of the model
 

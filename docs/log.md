@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Cancellation and timeouts](sdk/cancellation-and-timeouts.md#8-stopping-a-provider-stream-early) describes response body cleanup when a consumer stops reading early. `.changeset/provider-stream-early-exit.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

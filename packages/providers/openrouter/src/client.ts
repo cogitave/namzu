@@ -1244,6 +1244,7 @@ export class OpenRouterProvider implements LLMProvider {
 			if (isProviderRequestError(err)) throw err
 			throw providerVendorError({ providerId: 'openrouter', error: err })
 		} finally {
+			await reader.cancel().catch(() => {})
 			reader.releaseLock()
 		}
 	}

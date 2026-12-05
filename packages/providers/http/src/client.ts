@@ -848,6 +848,7 @@ export class HttpProvider implements LLMProvider {
 				}
 			}
 		} finally {
+			await reader.cancel().catch(() => {})
 			reader.releaseLock()
 		}
 	}
@@ -1026,6 +1027,7 @@ export class HttpProvider implements LLMProvider {
 				}
 			}
 		} finally {
+			await reader.cancel().catch(() => {})
 			reader.releaseLock()
 		}
 	}
