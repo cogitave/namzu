@@ -792,7 +792,7 @@ export class CodexProvider implements LLMProvider {
 						}
 					: {}),
 			})
-			return openAIEventStream(pending, this.id)
+			return openAIEventStream(pending, this.id, this.client.timeout)
 		}
 		let stream: AsyncIterable<ResponseStreamEvent>
 		try {

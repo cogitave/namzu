@@ -58,10 +58,12 @@ including when the response is idle. An explicit rate-limit frame becomes
 `throttle`, and other error frames and malformed JSON become `server`. These
 errors omit the response payload.
 
-For OpenAI and DeepSeek, `timeout` bounds the wait for response headers on each
-request attempt. Pass an abort signal to bound the full request when calling
-the driver directly. The kernel's `streamIdleTimeoutMs` bounds stream silence
-during a turn.
+For OpenAI and DeepSeek, `timeout` (ten minutes when unset) bounds the wait for
+response headers on each request attempt and, once the stream is open, the
+silence between two events: a stream that stays quiet that long is aborted and
+fails as a retryable `network` error. Pass an abort signal to bound the full
+request when calling the driver directly. The kernel's `streamIdleTimeoutMs`
+bounds stream silence during a turn.
 
 Two failures on the way to the provider are classified as `network` but are not
 retried, because the same request meets the same obstacle again: a proxy that

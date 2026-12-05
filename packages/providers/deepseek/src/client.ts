@@ -698,6 +698,49 @@ export function toDeepSeekTools(params: ChatCompletionParams): ChatCompletionToo
 	}))
 }
 
+/**
+ * Bound the silence between events. The vendor timeout clears once headers arrive, so a body
+ * that stalls after the first delta would otherwise wait on the turn watchdog alone.
+ */
+async function* withStreamIdleTimeout<T>(
+	source: AsyncIterable<T>,
+	idleMs: number | undefined,
+	abort: () => void,
+): AsyncGenerator<T> {
+	if (idleMs === undefined || !Number.isFinite(idleMs) || idleMs <= 0) {
+		yield* source
+		return
+	}
+	const iter = source[Symbol.asyncIterator]()
+	try {
+		for (;;) {
+			let timer: ReturnType<typeof setTimeout> | undefined
+			const idle = new Promise<never>((_, reject) => {
+				timer = setTimeout(() => {
+					abort()
+					reject(
+						new ProviderRequestError({
+							kind: 'network',
+							providerId: 'deepseek',
+							detail: `the stream was idle for ${Math.round(idleMs / 1000)}s, so the request was aborted`,
+						}),
+					)
+				}, idleMs)
+			})
+			let result: IteratorResult<T>
+			try {
+				result = await Promise.race([iter.next(), idle])
+			} finally {
+				clearTimeout(timer)
+			}
+			if (result.done) return
+			yield result.value
+		}
+	} finally {
+		void iter.return?.()?.catch?.(() => undefined)
+	}
+}
+
 export class DeepSeekProvider implements LLMProvider {
 	readonly id = 'deepseek'
 	readonly name = 'DeepSeek'
@@ -866,7 +909,14 @@ export class DeepSeekProvider implements LLMProvider {
 				const { data, response } = await pending.withResponse()
 				const checked = await eventStreamResponse(response, 'deepseek')
 				// Read raw SSE events because the vendor JSON parser can log the frame.
-				stream = decodeJsonEventStream(_iterSSEMessages(checked, data.controller), 'deepseek')
+				stream = withStreamIdleTimeout(
+					decodeJsonEventStream<OpenAI.Chat.Completions.ChatCompletionChunk>(
+						_iterSSEMessages(checked, data.controller),
+						'deepseek',
+					),
+					this.client.timeout,
+					() => data.controller.abort(),
+				)
 			} else {
 				stream = await pending
 			}

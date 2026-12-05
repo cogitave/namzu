@@ -24,9 +24,9 @@ function dollars(value: number): string {
 }
 
 /**
- * A conversation as a person can tell it apart: its folder's name and the END of its id.
- * The start of an id is its creation time, the same for conversations made in the same
- * minute; the end is the part that differs. The whole id is in the JSON.
+ * A conversation as a person can use it: its whole id, which `namzu exec -r` and `namzu archive
+ * add` take, then its folder's name. The id comes first so a narrow screen clips the folder
+ * and never the id.
  */
 function conversationLabel(
 	report: SpendReport,
@@ -34,7 +34,7 @@ function conversationLabel(
 ) {
 	const project = report.projects.find((row) => row.slug === conversation.slug)
 	const folder = (project?.path ?? conversation.slug).split(/[\\/]/).filter(Boolean).at(-1)
-	return `${folder ?? conversation.slug} ${conversation.id.slice(-8)}`
+	return `${conversation.id} ${folder ?? conversation.slug}`
 }
 
 /** Unknown prices stay unknown: never a zero, and a floor when part is known. */

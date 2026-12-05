@@ -26,6 +26,8 @@
 - **Update** [Kubernetes sandbox tests](sdk/kubernetes-sandbox.md#running-sandbox-tests-locally) document the scratch directory, DNS loopback targets and the owned-session quiesce test’s Linux requirement. `.changeset/sandbox-macos-test-fixtures.md`.
 - **Update** [Desktop engine updates](cli/desktop-engine-updates.md) explains how Updates and About display the running engine version. `.changeset/desktop-engine-version-label.md`.
 
+- **Update** [Provider retry](sdk/provider-retry.md) documents that the OpenAI and DeepSeek `timeout` also bounds silence between stream events. `.changeset/stalled-stream-idle-bound.md`.
+- **Update** [Cost](cli/cost.md) documents that the largest-conversations table shows the whole conversation id. `.changeset/cost-whole-conversation-id.md`.
 - **Update** [Managed Git worktrees](cli/worktrees.md#start-a-session-in-a-worktree) documents where headless worktree launches resolve relative option paths. `.changeset/cli-worktree-launch-paths.md`.
 - **Update** [Launch flags](cli/launch-flags.md#--tools) describes when the environment prompt and reminders include file, shell and scratch folder guidance.
 - **Update** [File tools](sdk/file-tool-limits.md#one-shape-per-call) describes insert recovery and [exec JSON](cli/exec-json.md) documents the final text for a failed turn.
