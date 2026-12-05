@@ -1014,6 +1014,7 @@ export {
 
 // ─── providers, sandbox, vault ───────────────────────────────────────────
 
+export { createStreamRequestTimeout } from './provider/stream-request-timeout.js'
 export {
 	classifyProviderError,
 	DEFAULT_PROVIDER_RETRY,

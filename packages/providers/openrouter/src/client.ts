@@ -14,6 +14,7 @@ import type {
 } from '@namzu/sdk'
 import {
 	ProviderRequestError,
+	createStreamRequestTimeout,
 	isCallerAbortError,
 	isModelContentOmission,
 	isProviderRequestError,
@@ -1024,20 +1025,18 @@ export class OpenRouterProvider implements LLMProvider {
 				: undefined
 		const body = this.buildRequestBody(params, true, supportedEfforts)
 
-		const timeout = AbortSignal.timeout(this.config.timeout ?? 120_000)
-		// Compose the caller abort with the request timeout so a Stop cancels the
-		// response body stream. When no caller signal is present this is the exact
-		// prior `AbortSignal.timeout(...)` expression (byte-identical).
-		const signal = params.signal ? AbortSignal.any([timeout, params.signal]) : timeout
+		const timeout = createStreamRequestTimeout(this.config.timeout ?? 120_000, params.signal)
 
 		const send = async (payload: Record<string, unknown>): Promise<Response> => {
 			try {
-				return await fetch(`${this.baseUrl}/chat/completions`, {
-					method: 'POST',
-					headers: this.getHeaders(),
-					body: JSON.stringify(payload),
-					signal,
-				})
+				return await timeout.run((signal) =>
+					fetch(`${this.baseUrl}/chat/completions`, {
+						method: 'POST',
+						headers: this.getHeaders(),
+						body: JSON.stringify(payload),
+						signal,
+					}),
+				)
 			} catch (err) {
 				if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
 				throw providerVendorError({ providerId: 'openrouter', error: err })
@@ -1052,7 +1051,7 @@ export class OpenRouterProvider implements LLMProvider {
 			// used to be interpolated straight into the message, which is how a
 			// credential the upstream echoed back reached every log that recorded
 			// the failure — proven with a planted fake token.
-			let errorBody = await response.text().catch(() => '')
+			let errorBody = await timeout.run(() => response.text()).catch(() => '')
 			const sentForced =
 				body.tool_choice !== undefined && isForcedToolChoice(body.tool_choice as ToolChoice)
 			if (
@@ -1068,7 +1067,7 @@ export class OpenRouterProvider implements LLMProvider {
 				})
 				const { tool_choice: _dropped, ...withoutChoice } = body
 				response = await send(withoutChoice)
-				if (!response.ok) errorBody = await response.text().catch(() => '')
+				if (!response.ok) errorBody = await timeout.run(() => response.text()).catch(() => '')
 			}
 			if (!response.ok) {
 				throw providerHttpError({
@@ -1112,8 +1111,7 @@ export class OpenRouterProvider implements LLMProvider {
 
 		try {
 			while (true) {
-				params.signal?.throwIfAborted()
-				const { done, value } = await reader.read()
+				const { done, value } = await timeout.run(() => reader.read())
 				if (done) {
 					if (!finished) throw cutShort()
 					break
@@ -1244,6 +1242,7 @@ export class OpenRouterProvider implements LLMProvider {
 			if (isProviderRequestError(err)) throw err
 			throw providerVendorError({ providerId: 'openrouter', error: err })
 		} finally {
+			void reader.cancel().catch(() => {})
 			reader.releaseLock()
 		}
 	}

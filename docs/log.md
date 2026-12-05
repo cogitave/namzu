@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Streaming transport timeouts](sdk/cancellation-and-timeouts.md#streaming-transport-timeouts) documents fresh per-read deadlines and the shared SDK helper for the HTTP, OpenRouter and Google drivers.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

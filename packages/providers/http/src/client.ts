@@ -15,6 +15,7 @@ import {
 	ProviderRequestError,
 	assertStrictSchema,
 	assertThinkingUnsupported,
+	createStreamRequestTimeout,
 	isCallerAbortError,
 	modelVersionAtLeast,
 	providerHttpError,
@@ -662,13 +663,6 @@ export class HttpProvider implements LLMProvider {
 			: joinUrl(this.config.baseURL, '/chat/completions')
 	}
 
-	private timeoutSignal(extra?: AbortSignal): AbortSignal {
-		const timeout = AbortSignal.timeout(this.config.timeout ?? DEFAULT_TIMEOUT_MS)
-		// Compose the caller abort with the request timeout so a Stop cancels the
-		// fetch. No caller signal ⇒ the exact prior timeout-only expression.
-		return extra ? AbortSignal.any([timeout, extra]) : timeout
-	}
-
 	async *chatStream(params: ChatCompletionParams): AsyncIterable<StreamChunk> {
 		assertThinkingUnsupported('HttpProvider', params)
 		const url = this.endpoint()
@@ -688,14 +682,20 @@ export class HttpProvider implements LLMProvider {
 						this.readsImages(params.model || this.config.model),
 					)
 
+		const timeout = createStreamRequestTimeout(
+			this.config.timeout ?? DEFAULT_TIMEOUT_MS,
+			params.signal,
+		)
 		let response: Response
 		try {
-			response = await fetch(url, {
-				method: 'POST',
-				headers: this.getHeaders(),
-				body: JSON.stringify(body),
-				signal: this.timeoutSignal(params.signal),
-			})
+			response = await timeout.run((signal) =>
+				fetch(url, {
+					method: 'POST',
+					headers: this.getHeaders(),
+					body: JSON.stringify(body),
+					signal,
+				}),
+			)
 		} catch (err) {
 			if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
 			throw providerVendorError({ providerId: 'http', error: err })
@@ -706,7 +706,7 @@ export class HttpProvider implements LLMProvider {
 			// the message together with the URL, so a credential the upstream echoed
 			// back — or one embedded in the URL — reached every log that recorded the
 			// failure. Proven with a planted fake token.
-			const errorBody = await response.text().catch(() => '')
+			const errorBody = await timeout.run(() => response.text()).catch(() => '')
 			throw providerHttpError({
 				providerId: 'http',
 				status: response.status,
@@ -726,15 +726,19 @@ export class HttpProvider implements LLMProvider {
 		}
 
 		if (this.dialect === 'anthropic') {
-			yield* this.streamAnthropic(response.body, url, response.status, params.signal)
+			yield* this.streamAnthropic(response.body, url, response.status, timeout, params.signal)
 		} else {
-			yield* this.streamOpenAI(response.body, url, response.status, params.signal)
+			yield* this.streamOpenAI(response.body, url, response.status, timeout, params.signal)
 		}
 	}
 
-	private async readStream(reader: ReadableStreamDefaultReader<Uint8Array>, signal?: AbortSignal) {
+	private async readStream(
+		reader: ReadableStreamDefaultReader<Uint8Array>,
+		timeout: ReturnType<typeof createStreamRequestTimeout>,
+		signal?: AbortSignal,
+	) {
 		try {
-			return await reader.read()
+			return await timeout.run(() => reader.read())
 		} catch (err) {
 			if (isCallerAbortError(err, signal)) throw signal?.reason ?? err
 			throw providerVendorError({ providerId: 'http', error: err })
@@ -745,6 +749,7 @@ export class HttpProvider implements LLMProvider {
 		body: ReadableStream<Uint8Array>,
 		url: string,
 		status: number,
+		timeout: ReturnType<typeof createStreamRequestTimeout>,
 		signal?: AbortSignal,
 	): AsyncIterable<StreamChunk> {
 		const reader = body.getReader()
@@ -757,8 +762,7 @@ export class HttpProvider implements LLMProvider {
 
 		try {
 			while (true) {
-				signal?.throwIfAborted()
-				const { done, value } = await this.readStream(reader, signal)
+				const { done, value } = await this.readStream(reader, timeout, signal)
 				if (done) {
 					if (!finished) throw streamCutShort()
 					break
@@ -848,6 +852,7 @@ export class HttpProvider implements LLMProvider {
 				}
 			}
 		} finally {
+			void reader.cancel().catch(() => {})
 			reader.releaseLock()
 		}
 	}
@@ -856,6 +861,7 @@ export class HttpProvider implements LLMProvider {
 		body: ReadableStream<Uint8Array>,
 		url: string,
 		status: number,
+		timeout: ReturnType<typeof createStreamRequestTimeout>,
 		signal?: AbortSignal,
 	): AsyncIterable<StreamChunk> {
 		const reader = body.getReader()
@@ -869,8 +875,7 @@ export class HttpProvider implements LLMProvider {
 
 		try {
 			while (true) {
-				signal?.throwIfAborted()
-				const { done, value } = await this.readStream(reader, signal)
+				const { done, value } = await this.readStream(reader, timeout, signal)
 				// The loop returns at `message_stop`; a close without it cut the response.
 				if (done) throw streamCutShort()
 
@@ -1026,6 +1031,7 @@ export class HttpProvider implements LLMProvider {
 				}
 			}
 		} finally {
+			void reader.cancel().catch(() => {})
 			reader.releaseLock()
 		}
 	}
