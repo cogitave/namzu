@@ -18,6 +18,7 @@
 - **Update** [Exec exit codes](cli/exec-exit-codes.md) documents equivalent output schemas and the path reported for a constraint that changes during conversion. `.changeset/cli-output-schema-equivalence.md`.
 - **Update** [Plugin install](cli/plugin-install.md#install) reports loader refusals for staged skills and module paths before asking for consent, then removes the staged copy. `.changeset/cli-refuse-unloadable-plugins.md`.
 - **Update** [Plan mode](cli/plan-mode.md#the-plan-file) uses the SDK’s [exact host file allowance](sdk/query.md#host-owned-files) to save and present a session plan with the sandbox enabled. `.changeset/sandbox-session-plan-file.md`.
+- **Update** [Composer prefixes](cli/composer-prefixes.md#path--attach-a-file) describes how resumed and restored conversations show file mentions and attachment counts. `.changeset/cli-replay-file-attachments.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

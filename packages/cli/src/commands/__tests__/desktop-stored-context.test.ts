@@ -1,9 +1,17 @@
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CompactionConfigSchema, DiskSessionLog, MockLLMProvider, drainQuery } from '@namzu/sdk'
+import {
+	CompactionConfigSchema,
+	DiskSessionLog,
+	MockLLMProvider,
+	createUserMessage,
+	drainQuery,
+} from '@namzu/sdk'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { recordTurn } from '../../__fixtures__/session-log.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { fileAttachmentSource } from '../../context/runtime-message.js'
 import {
 	closeSessions,
 	loadConversationSnapshot,
@@ -145,6 +153,24 @@ it('adds the stored figure, the last turn and the folder to the history read', a
 		expect(history.environment?.cwd).toBeTruthy()
 		expect(history.usage?.contextWindowTokens).toBeGreaterThan(0)
 		expect(history.usage?.contextTokens).toBeGreaterThan(0)
+	} finally {
+		await f.close()
+	}
+})
+
+it('shows the readable file mention in Desktop history without the inlined contents', async () => {
+	const f = await fixture()
+	try {
+		await recordTurn(f.state, f.sessionId, [
+			createUserMessage('@notes.txt What changed?'),
+			createUserMessage(
+				'<file path="notes.txt">\nPRIVATE CONTENT\n</file>',
+				undefined,
+				fileAttachmentSource(1),
+			),
+		])
+		const history = await f.host['namzu/conversations/history']({ sessionId: f.sessionId })
+		expect(history.messages).toMatchObject([{ role: 'user', text: '@notes.txt What changed?' }])
 	} finally {
 		await f.close()
 	}
