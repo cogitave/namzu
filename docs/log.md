@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [OpenAI reasoning effort](sdk/openai-reasoning.md#output-ceiling-sampling-and-the-responses-route) documents named tool choices and the error for stop sequences on API-key Responses requests. `.changeset/openai-responses-tool-choice.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

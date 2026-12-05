@@ -109,6 +109,10 @@ fields and Chat Completions whatever the model id says.
   `https://api.openai.com/v1` with a plain bearer and no account routing. It sends
   `max_output_tokens` for the caller's ceiling, no sampling fields, and `reasoning`
   with the effort. Effort levels are still checked before transport.
+  The driver sends named `toolChoice` values as `{ type: 'function', name }`
+  and passes string choices through. A nonempty `stop` list raises a
+  `bad_request` provider error before the Responses request is sent. Omit
+  `stop` for that route. The Chat Completions route forwards `stop`.
   The earlier up-front refusal of `gpt-5.6` with tools and an effort is gone.
 
 ## Compatible API catalogues and reasoning

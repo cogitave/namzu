@@ -405,6 +405,14 @@ function buildRequest(
 	downgrade: SubscriptionDowngrade = NO_DOWNGRADE,
 	apiKey = false,
 ): ResponseCreateParamsStreaming {
+	if (apiKey && params.stop?.length) {
+		throw new ProviderRequestError({
+			kind: 'bad_request',
+			providerId: 'openai',
+			providerCode: 'stop_unsupported',
+			detail: 'The Responses API does not support stop sequences. Omit `stop`.',
+		})
+	}
 	if (
 		params.effort !== undefined &&
 		supportedEffort !== undefined &&
@@ -441,6 +449,9 @@ function buildRequest(
 		.slice(0, openingRun)
 		.map((message) => message.content)
 		.join('\n\n')
+	const choice = params.toolChoice ?? 'auto'
+	const toolChoice: ResponseCreateParamsStreaming['tool_choice'] =
+		typeof choice === 'string' ? choice : { type: 'function', name: choice.function.name }
 	const request = {
 		model,
 		stream: true,
@@ -467,7 +478,7 @@ function buildRequest(
 		// their omission, which is why the generated client types all make them
 		// optional; the Codex wire does not have the same defaulting contract.
 		tools: toCodexTools(params, apiKey) ?? [],
-		tool_choice: (params.toolChoice ?? 'auto') as ResponseCreateParamsStreaming['tool_choice'],
+		tool_choice: toolChoice,
 		parallel_tool_calls: params.parallelToolCalls ?? true,
 		include: ['reasoning.encrypted_content'],
 		...(params.responseFormat
