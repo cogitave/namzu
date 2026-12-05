@@ -58,6 +58,7 @@ import {
 	type TasksFocus,
 	useTaskChoices,
 } from './background-tasks-pane.js'
+import { type LinkClick, decideBrowserLink, matchingPersonTab } from './browser-link-routing.js'
 import { createCatalogueWait } from './catalogue-wait.js'
 import { ChangesPanel } from './changes-panel.js'
 import { ChangesHeaderSlot } from './changes-review/header-store.js'
@@ -1403,11 +1404,6 @@ export function App({
 	const browserPane = useBrowserPane(api, sessionId)
 	const browserActRef = useRef(browserPane?.act)
 	browserActRef.current = browserPane?.act
-	const browserTabCountRef = useRef(browserPane?.state?.tabs.length)
-	// The person's own tabs are the ones the cap counts; the agent's have a cap of their own.
-	browserTabCountRef.current = browserPane?.state?.tabs.filter(
-		(tab) => tab.owner !== 'agent',
-	).length
 	// The first time Namzu opens a tab of its own in a conversation, the Browser pane shows (as the Files
 	// pane does for a page a turn wrote). It is only laid out: nothing takes focus from the composer.
 	const agentTabsSeen = useRef(new Map<string, Set<string>>())
@@ -1446,17 +1442,28 @@ export function App({
 	// A link in a reply opens in the Browser pane while the setting is on and the pane can take it.
 	const openLinksInBrowser = desktopSettings.settings?.openLinksInBrowser ?? true
 	const routeLink = useCallback(
-		(url: string): boolean => {
+		(url: string, click?: LinkClick): boolean => {
 			const act = browserActRef.current
-			if (!openLinksInBrowser || !act) return false
-			// A pane that is full refuses a new tab, so the link goes to the system browser instead.
-			if ((browserTabCountRef.current ?? 0) >= MAX_BROWSER_TABS) return false
-			act({ kind: 'new', address: url })
+			if (!act) return false
+			const tabs = browserStateRef.current?.tabs ?? []
+			const match = matchingPersonTab(tabs, url)
+			const atCap = tabs.filter((tab) => tab.owner === 'person').length >= MAX_BROWSER_TABS
+			const decision = decideBrowserLink(click, openLinksInBrowser, atCap, !!match)
+			if (decision === 'external') return false
+			if (decision === 'switchTab' && match) act({ kind: 'switch', tabId: match.id })
+			else act({ kind: 'new', address: url })
 			openPaneRef.current('browser')
 			return true
 		},
 		[openLinksInBrowser],
 	)
+	const openFileInBrowser = useCallback((path: string) => {
+		const act = browserActRef.current
+		if (!act) return
+		act({ kind: 'open', path })
+		openPaneRef.current('browser')
+	}, [])
+	const canOpenFileInBrowser = !!browserPane
 	const madeOutputs = useMemo(() => outputs.filter((file) => file.made), [outputs])
 	// A document a card or a link names opens in the Files pane, which reads Markdown as a page.
 	const openOutputBeside = useCallback(
@@ -1477,11 +1484,10 @@ export function App({
 	const openOutput = useCallback(
 		(file: OutputFile) => {
 			if (outputOpensInBrowser(file) && browserActRef.current) {
-				browserActRef.current({ kind: 'open', path: file.path })
-				openPaneRef.current('browser')
+				openFileInBrowser(file.path)
 			} else openOutputBeside(file.path)
 		},
-		[openOutputBeside],
+		[openFileInBrowser, openOutputBeside],
 	)
 	const outputCardsValue = useMemo<OutputCardsContextValue | undefined>(
 		() =>
@@ -1513,10 +1519,9 @@ export function App({
 		for (const file of outputs) seen.set(file.path, file.version)
 		if (!news) return
 		if (opensInBrowser(news.kind)) {
-			browserActRef.current?.({ kind: 'open', path: news.path })
-			openPaneRef.current('browser')
+			openFileInBrowser(news.path)
 		} else openChangedFileRef.current(news.path)
-	}, [sessionId, outputs, thread.running, historyPending])
+	}, [sessionId, outputs, thread.running, historyPending, openFileInBrowser])
 	/** Opens a pane (the panes are showing from here on) where the layout puts it. */
 	const openPane = useCallback(
 		(kind: GridKind) => {
@@ -1561,9 +1566,18 @@ export function App({
 				? {
 						resolve: (refs: readonly string[]) => linkCache.resolve(filesProjectId, refs),
 						open: openProjectFile,
+						openInBrowser: canOpenFileInBrowser ? openFileInBrowser : undefined,
 					}
 				: null,
-		[filesEnabled, filesProjectId, api, linkCache, openProjectFile],
+		[
+			filesEnabled,
+			filesProjectId,
+			api,
+			linkCache,
+			openProjectFile,
+			canOpenFileInBrowser,
+			openFileInBrowser,
+		],
 	)
 	// The working tree is read through the host, for a trusted, ready project the person opened.
 	const workingTree = useMemo(
@@ -7378,6 +7392,7 @@ export function App({
 							wide={false}
 							browsing={false}
 							onOpenPath={openProjectFile}
+							onOpenInBrowser={canOpenFileInBrowser ? openFileInBrowser : undefined}
 							onNotice={announce}
 							refreshToken={filesRefresh}
 							previewRefreshToken={previewRefresh}

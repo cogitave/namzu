@@ -1,4 +1,5 @@
 import { Globe } from 'lucide-react'
+import type { LinkClick } from './browser-link-routing.js'
 import type { LinkPreviewDetails } from './link-preview-parse.js'
 import { useLinkPreview } from './link-preview-store.js'
 import './link-preview.css'
@@ -61,7 +62,7 @@ export function LinkPreviewCard({
 	url,
 	text,
 	onOpen,
-}: { url: string; text: string; onOpen: (url: string) => void }) {
+}: { url: string; text: string; onOpen: (url: string, click: LinkClick) => void }) {
 	const { phase, result } = useLinkPreview(url)
 	const ready = result?.status === 'ready' ? result : undefined
 	const details = ready?.details
@@ -71,7 +72,12 @@ export function LinkPreviewCard({
 			className="block w-80 max-w-(--available-width) cursor-pointer overflow-hidden rounded-lg border-0 bg-popover p-0 text-left text-popover-foreground outline-none"
 			data-phase={phase}
 			data-slot="link-preview-card"
-			onClick={() => onOpen(url)}
+			onClick={(event) => onOpen(url, event)}
+			onAuxClick={(event) => {
+				if (event.button !== 1) return
+				event.preventDefault()
+				onOpen(url, event)
+			}}
 			type="button"
 		>
 			{phase === 'loading' && (

@@ -13,6 +13,7 @@ import Markdown, { type Components } from 'react-markdown'
 import remarkFrontmatter from 'remark-frontmatter'
 import remarkGfm from 'remark-gfm'
 import type { ChatMessage } from '../shared/protocol.js'
+import type { LinkClick } from './browser-link-routing.js'
 import { useHighlightedCode } from './chat-code.js'
 import { blockIsSettled, hasFence } from './code-highlight.js'
 import { CopyButton } from './copy-button.js'
@@ -88,15 +89,19 @@ function MessageLink({ children, href }: { children?: ReactNode; href?: string }
 				{children}
 			</span>
 		)
+	const open = (event: LinkClick & { preventDefault(): void }) => {
+		event.preventDefault()
+		if (route?.(url, event)) return
+		void window.namzu.openExternal?.(url).catch(() => setFailed(true))
+	}
 	const anchorProps = {
 		className: 'message-link',
 		href: url,
 		target: '_blank',
 		rel: 'noopener noreferrer',
-		onClick: (event: { preventDefault(): void }) => {
-			event.preventDefault()
-			if (route?.(url)) return
-			void window.namzu.openExternal?.(url).catch(() => setFailed(true))
+		onClick: open,
+		onAuxClick: (event: LinkClick & { preventDefault(): void }) => {
+			if (event.button === 1) open(event)
 		},
 	}
 	return (
@@ -315,9 +320,9 @@ function LinkPreviews({ handle }: { handle: LinkPreviewHandle }) {
 						<LinkPreviewCard
 							text={payload.text}
 							url={payload.url}
-							onOpen={(url) => {
+							onOpen={(url, click) => {
 								handle.close()
-								if (route?.(url)) return
+								if (route?.(url, click)) return
 								void window.namzu?.openExternal?.(url).catch(() => {})
 							}}
 						/>

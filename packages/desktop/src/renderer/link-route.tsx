@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, createContext } from 'react'
+import type { LinkClick } from './browser-link-routing.js'
 import { PaneToasts } from './toast.js'
 
 /**
@@ -7,7 +8,7 @@ import { PaneToasts } from './toast.js'
  * not taken there falls through to the system's browser. Without a provider every link is left to
  * the system, as before.
  */
-export type LinkRoute = (url: string) => boolean
+export type LinkRoute = (url: string, click?: LinkClick) => boolean
 
 export const LinkRouteContext = createContext<LinkRoute | null>(null)
 

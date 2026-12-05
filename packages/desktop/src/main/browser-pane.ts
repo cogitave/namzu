@@ -822,6 +822,10 @@ export class BrowserPaneHost {
 				}
 				break
 			}
+			case 'switch':
+				if (browser.tabs.some((tab) => tab.id === request.tabId && tab.owner === 'person'))
+					browser.active = request.tabId
+				break
 			case 'select':
 				if (browser.tabs.some((tab) => tab.id === request.tabId)) browser.active = request.tabId
 				break

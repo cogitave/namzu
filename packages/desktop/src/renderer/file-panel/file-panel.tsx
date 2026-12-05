@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DesktopApi } from '../../shared/protocol.js'
 import { FileTextIcon } from '../icons.js'
+import { isHtmlPage } from '../outputs-model.js'
 import { Button } from '../ui/button.js'
 import { FolderTreeIcon } from './file-icons.js'
 import { type FileMark, FileTree, type TreeReveal } from './file-tree.js'
@@ -22,6 +23,7 @@ export function FilePanelBody({
 	wide,
 	browsing,
 	onOpenPath,
+	onOpenInBrowser,
 	onNotice,
 	refreshToken,
 	previewRefreshToken,
@@ -44,6 +46,7 @@ export function FilePanelBody({
 	wide: boolean
 	browsing: boolean
 	onOpenPath: (path: string, line?: number) => void
+	onOpenInBrowser?: (path: string) => void
 	onNotice: (text: string) => void
 }) {
 	const path = browsing ? undefined : activePath
@@ -132,7 +135,15 @@ export function FilePanelBody({
 					>
 						<FolderTreeIcon className="size-4" />
 					</Button>
-					{path && <OpenInButton editors={editors} onOpen={openIn} />}
+					{path && (
+						<OpenInButton
+							editors={editors}
+							onOpen={openIn}
+							onOpenInBrowser={
+								onOpenInBrowser && isHtmlPage(path) ? () => onOpenInBrowser(path) : undefined
+							}
+						/>
+					)}
 				</div>
 			</div>
 			<div className="file-panel-body">
