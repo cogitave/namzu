@@ -107,3 +107,8 @@ describe('the pull request filter', () => {
 		])
 	})
 })
+
+it.each(['İKİNCİ', 'ikinci', 'SECOND'])('finds a conversation with %s', (query) => {
+	const conversation = row({ title: 'İkinci', firstPrompt: 'Second session' })
+	expect(filterConversations([conversation], query)[0]).toBe(conversation)
+})

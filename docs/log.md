@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Slash commands](cli/slash-commands.md#searching-commands-and-pickers) use the same case and accent folding in the palette and the help, model, skills and resume searches. `/SKİLLS` opens the skills screen.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

@@ -1,3 +1,4 @@
+import { foldForSearch } from './triggers/fold.js'
 /**
  * The `/skills` screen as data: the rows, the cursor, the search and the sort,
  * one pure step per key, and how a row is laid out in a given width.
@@ -97,9 +98,9 @@ export function openManager(
 
 /** Whether `row` matches the search: name, description or place, any case. */
 function matches(row: ManagerRow, query: string): boolean {
-	const needle = query.trim().toLowerCase()
+	const needle = foldForSearch(query.trim())
 	if (needle === '') return true
-	return [row.name, row.description, row.place].some((text) => text.toLowerCase().includes(needle))
+	return [row.name, row.description, row.place].some((text) => foldForSearch(text).includes(needle))
 }
 
 /** The rows on screen: filtered, then in the chosen order (largest first by tokens, ties as before). */

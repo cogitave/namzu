@@ -253,3 +253,12 @@ describe('a row in a narrow terminal', () => {
 		expect(metaParts({ ...base, locked: 'bad file' })[0]).toBe('locked')
 	})
 })
+
+it.each(['SKİLL', 'SKILL', 'skıll'])('finds skills with %s', (query) => {
+	const state = press(
+		open(info('review-skill'), info('notes')),
+		{ input: '/' },
+		...Array.from(query, (input) => ({ input })),
+	)
+	expect(visibleRows(state).map((row) => row.name)).toEqual(['review-skill'])
+})
