@@ -290,7 +290,8 @@ export class StdioTransport implements MCPTransport {
 
 	async send(message: MCPJsonRpcMessage, options?: MCPTransportSendOptions): Promise<void> {
 		options?.signal?.throwIfAborted()
-		if (!this.process?.stdin?.writable) {
+		// The response channel can retire before stdin stops accepting writes.
+		if (!this.connected || !this.process?.stdin?.writable) {
 			throw new Error('StdioTransport: not connected or stdin not writable')
 		}
 		// No await lies between the checks and write, so a standard AbortSignal
