@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'vitest'
+import { removeTempDirs } from '../../../__fixtures__/temp-dir.js'
 import type { ProjectId, TenantId, TopicId } from '../../../types/ids/index.js'
 import { generateMessageId, generateSessionId, generateTurnId } from '../../../utils/id.js'
 import { type LogMedium, SessionLogCore, type SessionLogWriteHealth } from '../core.js'
+import { DiskLogMedium } from '../disk.js'
 import type { SessionLease, SessionLog } from '../index.js'
 import { InMemorySessionLeaseStore } from '../lease.js'
 import { InMemoryLogMedium } from '../memory.js'
@@ -11,7 +16,9 @@ type Draft = Parameters<SessionLog['append']>[1]
 
 /** A medium whose volume can be filled and emptied, and which can leave half a record behind. */
 class FullableMedium implements LogMedium {
-	readonly inner = new InMemoryLogMedium()
+	constructor(readonly inner: LogMedium = new InMemoryLogMedium()) {}
+	/** Let this many writes succeed before refusing the next one. */
+	writesBeforeFailure = 0
 	code: string | undefined
 	/** Bytes of a refused record that still land, as a short write leaves them. */
 	partial = 0
@@ -20,32 +27,35 @@ class FullableMedium implements LogMedium {
 	stream = (offset: number) => this.inner.stream(offset)
 	truncate = (size: number, expected: number) => this.inner.truncate(size, expected)
 	async append(bytes: Uint8Array, expectedOffset: number, sync: boolean): Promise<void> {
-		if (this.code !== undefined) {
+		if (this.code !== undefined && this.writesBeforeFailure === 0) {
 			if (this.partial > 0) {
-				await this.inner.append(bytes.subarray(0, this.partial), expectedOffset)
+				await this.inner.append(bytes.subarray(0, this.partial), expectedOffset, sync)
 				this.partial = 0
 			}
 			throw Object.assign(new Error('write failed'), { code: this.code })
 		}
-		void sync
-		await this.inner.append(bytes, expectedOffset)
+		if (this.writesBeforeFailure > 0) this.writesBeforeFailure -= 1
+		await this.inner.append(bytes, expectedOffset, sync)
 	}
 }
 
-function open(options: { degradedBufferBytes?: number } = {}) {
-	const medium = new FullableMedium()
+const tempDirs: string[] = []
+afterAll(() => removeTempDirs(tempDirs))
+
+function open(options: { degradedBufferBytes?: number } = {}, medium = new FullableMedium()) {
 	const sessionId = generateSessionId()
+	const leases = new InMemorySessionLeaseStore()
 	const log = new SessionLogCore({
 		sessionId,
 		medium,
-		leases: new InMemorySessionLeaseStore(),
+		leases,
 		spills: new InMemorySpillStore(),
 		sync: 'none',
 		...options,
 	})
 	const changes: SessionLogWriteHealth[] = []
 	log.onWriteHealth((change) => changes.push(change))
-	return { log, medium, sessionId, changes }
+	return { log, medium, sessionId, changes, leases }
 }
 
 async function begin(log: SessionLogCore) {
@@ -148,22 +158,92 @@ describe('a full disk does not end the session', () => {
 		expect(log.degraded).toBe(true)
 	})
 
-	it('keeps the newest records within the byte bound and says once that it dropped', async () => {
-		const { log, medium, changes } = open({ degradedBufferBytes: 2000 })
-		const { lease, turnId } = await begin(log)
+	it.each([false, true])(
+		'recovers an overflow on disk (interrupted flush: %s)',
+		async (interrupted) => {
+			const dir = await mkdtemp(join(tmpdir(), 'namzu-gap-'))
+			tempDirs.push(dir)
+			const disk = new DiskLogMedium(join(dir, 'session.jsonl'))
+			const medium = new FullableMedium(disk)
+			const { log, sessionId, leases, changes } = open({ degradedBufferBytes: 2000 }, medium)
+			const { lease, turnId } = await begin(log)
+			medium.code = 'ENOSPC'
+			const body = 'x'.repeat(500)
+			for (let i = 0; i < 12; i++) await say(log, lease, turnId, `${i}:${body}`)
+			expect(changes.filter((c) => c.state === 'degraded' && c.dropping)).toHaveLength(1)
+
+			const gap = {
+				type: 'log_gap',
+				seq: 3,
+				droppedRecords: 11,
+				firstDroppedSeq: 3,
+				lastDroppedSeq: 13,
+			}
+			if (interrupted) {
+				medium.writesBeforeFailure = 1
+				medium.partial = 20
+				await say(log, lease, turnId, 'retry')
+				expect(log.degraded).toBe(true)
+				const prefix = await log.readAll()
+				expect(prefix.intact).toBe(true)
+				expect(prefix.tornBytes).toBe(20)
+				expect(prefix.entries.at(-1)?.record).toMatchObject(gap)
+			}
+			medium.code = undefined
+			const recovered = await say(log, lease, turnId, 'last')
+			await say(log, lease, turnId, 'after recovery')
+			expect(changes.at(-1)).toEqual({
+				state: 'recovered',
+				flushedRecords: interrupted ? 3 : 2,
+				droppedRecords: 11,
+			})
+			expect(await texts(log)).toEqual([
+				`11:${body}`,
+				...(interrupted ? ['retry'] : []),
+				'last',
+				'after recovery',
+			])
+
+			await log.release(lease)
+			const copy = new SessionLogCore({
+				sessionId,
+				medium: disk,
+				leases,
+				spills: new InMemorySpillStore(),
+			})
+			const reopened = await copy.claim({ holder: 'reopened', ttlMs: 60_000 })
+			expect(reopened?.fence).toBeGreaterThan(lease.fence)
+			if (reopened === null) throw new Error('claim failed')
+			const all = await copy.readAll()
+			expect(all.intact).toBe(true)
+			expect(all.tornBytes).toBe(0)
+			expect(all.entries[2]?.record).toMatchObject({ ...gap, prev: all.entries[1]?.pointer })
+			expect(all.entries.filter(({ record }) => String(record.type) === 'log_gap')).toHaveLength(1)
+			expect(all.entries.at(-2)).toEqual(recovered)
+			await copy.append(reopened, { type: 'session_updated', title: 'reopened' })
+		},
+	)
+
+	it('keeps the session start when the first write fails and the buffer overflows', async () => {
+		const { log, medium } = open({ degradedBufferBytes: 1 })
 		medium.code = 'ENOSPC'
-		const body = 'x'.repeat(500)
-		for (let i = 0; i < 12; i++) await say(log, lease, turnId, `${i}:${body}`)
-		const dropping = changes.filter((c) => c.state === 'degraded' && c.dropping)
-		expect(dropping).toHaveLength(1)
-		expect(changes.filter((c) => c.state === 'degraded')).toHaveLength(2)
+		const { lease, turnId } = await begin(log)
+		await say(log, lease, turnId, 'discarded')
 		medium.code = undefined
-		await say(log, lease, turnId, 'last')
-		const recovered = changes.at(-1)
-		expect(recovered).toMatchObject({ state: 'recovered' })
-		expect((recovered as { droppedRecords: number }).droppedRecords).toBeGreaterThan(0)
-		const all = await log.readAll({ mode: 'tolerant' })
-		expect(all.entries.length).toBeGreaterThan(0)
+		await say(log, lease, turnId, 'saved')
+
+		const all = await log.readAll()
+		expect(all.intact).toBe(true)
+		expect(all.entries.map(({ record }) => record.type)).toEqual([
+			'session_started',
+			'log_gap',
+			'message',
+		])
+		expect(all.entries[1]?.record).toMatchObject({
+			droppedRecords: 2,
+			firstDroppedSeq: 2,
+			lastDroppedSeq: 3,
+		})
 	})
 
 	it('does not swallow an error that is not a refused volume', async () => {
