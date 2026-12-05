@@ -36,7 +36,7 @@ import {
 	codexCredentialFromTokens,
 	readCodexCredentialFile,
 } from './harness-credentials.js'
-import { CredentialWithdrawnError } from './oauth.js'
+import { CredentialRefreshRejectedError, CredentialWithdrawnError } from './oauth.js'
 
 const MAX_AUTH_FILE_BYTES = 1024 * 1024
 
@@ -171,7 +171,12 @@ export function createCodexHomeReader(
 				{ attempts: options.lockAttempts ?? 300, wait: options.wait ?? sleep },
 			)
 		} catch (error) {
-			if (error instanceof CredentialWithdrawnError) throw withdrawn(error.message)
+			if (
+				error instanceof CredentialWithdrawnError ||
+				error instanceof CredentialRefreshRejectedError
+			) {
+				throw withdrawn(error.message)
+			}
 			throw error
 		}
 	}

@@ -165,24 +165,57 @@ export async function ensureFreshAnthropicToken(
 	oauth: OAuthMetadata,
 	signal?: AbortSignal,
 ): Promise<string> {
-	signal?.throwIfAborted()
-	const fresh = oauth.expiresAt === undefined || oauth.expiresAt - Date.now() > EXPIRY_SKEW_MS
-	if (fresh) return accessToken
-	if (!oauth.refreshToken) return accessToken
+	return (await ensureFreshAnthropicCredential(accessToken, oauth, signal)).accessToken
+}
 
-	const refreshed = await refreshAgentOAuthToken(oauth.refreshToken, signal, oauth.scopes)
-	if (!refreshed) return accessToken
-	// The response body was the final foreign await. Re-check immediately at
-	// the durable boundary so a stopped run cannot rotate a credential later.
+/** Return the access token and its matching refresh metadata from the same source. */
+export async function ensureFreshAnthropicCredential(
+	accessToken: string,
+	oauth: OAuthMetadata,
+	signal?: AbortSignal,
+	onRejected?: (credential: AgentOAuthCredential, error: CredentialRefreshRejectedError) => void,
+): Promise<AgentOAuthCredential> {
 	signal?.throwIfAborted()
-	const expected: AgentOAuthCredential = {
+	const origin = oauth.origin ?? 'keychain'
+	const sourcePath = oauth.sourcePath
+	if (origin === 'claude-file' && !sourcePath) throw new CredentialPublicationError()
+	const held = {
 		accessToken,
 		refreshToken: oauth.refreshToken,
 		expiresAt: oauth.expiresAt,
 		scopes: oauth.scopes,
 	}
-	return publishRefreshed(expected, refreshed, oauth.origin ?? 'keychain', oauth.sourcePath)
-		.accessToken
+	const read = () => readSubscriptionCredential(origin, sourcePath)
+	let current = read() ?? held
+	for (let attempt = 0; ; attempt++) {
+		if (!anthropicCredentialIsDue(current) || !current.refreshToken) return current
+
+		let refreshed: AgentOAuthCredential | null
+		try {
+			refreshed = await refreshAgentOAuthToken(current.refreshToken, signal, current.scopes)
+		} catch (error) {
+			if (!(error instanceof CredentialRefreshRejectedError)) throw error
+			signal?.throwIfAborted()
+			const latest = read()
+			if (!latest) throw error
+			if (sameOAuthCredential(latest, current)) {
+				onRejected?.(current, error)
+				throw error
+			}
+			if (!anthropicCredentialIsDue(latest)) return latest
+			if (attempt === 1 || !latest.refreshToken || latest.refreshToken === current.refreshToken) {
+				throw error
+			}
+			current = latest
+			continue
+		}
+		signal?.throwIfAborted()
+		return refreshed ? publishRefreshed(current, refreshed, origin, sourcePath) : current
+	}
+}
+
+function anthropicCredentialIsDue(credential: AgentOAuthCredential): boolean {
+	return credential.expiresAt !== undefined && credential.expiresAt - Date.now() <= EXPIRY_SKEW_MS
 }
 
 /**

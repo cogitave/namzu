@@ -7,7 +7,7 @@ import { emptySessionLog } from '../../__fixtures__/session-log.js'
 import { type LogRecord, ProviderRegistry } from '@namzu/sdk'
 
 import {
-	ensureFreshAnthropicToken,
+	ensureFreshAnthropicCredential,
 	readSubscriptionCredential,
 } from '../../integrations/providers/index.js'
 import { createSubagentRuntime } from '../../integrations/subagents/runtime.js'
@@ -27,7 +27,7 @@ vi.mock('../../integrations/providers/index.js', async (importOriginal) => {
 	return {
 		...actual,
 		readSubscriptionCredential: vi.fn(actual.readSubscriptionCredential),
-		ensureFreshAnthropicToken: vi.fn(actual.ensureFreshAnthropicToken),
+		ensureFreshAnthropicCredential: vi.fn(actual.ensureFreshAnthropicCredential),
 	}
 })
 
@@ -51,7 +51,7 @@ afterEach(async () => {
 	vi.restoreAllMocks()
 	vi.mocked(createSubagentRuntime).mockClear()
 	vi.mocked(readSubscriptionCredential).mockReset()
-	vi.mocked(ensureFreshAnthropicToken).mockReset()
+	vi.mocked(ensureFreshAnthropicCredential).mockReset()
 })
 
 function cwd(): string {
@@ -110,7 +110,7 @@ describe('agent.ts:713 — the token-refresh rebuild catch', () => {
 			refreshToken: 'r',
 			expiresAt: 0,
 		})
-		vi.mocked(ensureFreshAnthropicToken).mockResolvedValue('fresh-token')
+		vi.mocked(ensureFreshAnthropicCredential).mockResolvedValue({ accessToken: 'fresh-token' })
 
 		// First `ProviderRegistry.create` call is the session's initial
 		// construction (must succeed so the session builds at all); the
