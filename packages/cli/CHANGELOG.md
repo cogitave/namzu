@@ -1,5 +1,116 @@
 # @namzu/cli
 
+## 65.0.0
+
+### Major Changes
+
+- dd9b737: `namzu exec --skills <a,b>` now exits 64 before any model request when a named skill is unknown, disabled by `skills.disabled`, or unreadable; it used to skip it silently and exit 0. With `--json` the stream carries an `error` event per skill and then `done`. Scripts that listed skills that may not exist must drop those names (`namzu skills` lists what is available) or handle exit 64.
+- da9ac09: `namzu exec` and `namzu -p` now exit 64 on an unknown single-dash option (a dash followed by a letter, such as `-z`, `-x` or `-m`) instead of sending it to the model as prompt text; a misplaced `-f`, `-q`, `-v` or `-V` gets the "global option, accepted before the command" message. A prompt that starts with a dash and a letter, for example `namzu exec "-x marks the spot"`, used to run and is now refused: put `--` before it (`namzu exec -- "-x marks the spot"`). A bare `-` and negative numbers such as `-5 degrees` still work unchanged.
+- 053b8e0: Headless runs now refuse input they used to accept silently. A value-taking `exec` option with no value (`--model --json`) exits 64 instead of taking the next option as its value; give the option its value, or write `--model=<value>` for a value that starts with `--`. `--gate-retries` takes a non-negative integer and exits 64 on `abc`, `-1` or `1.5`; `--gate-retries 0` now means no retry after a rejected answer (it used to fall back to 3), so pass `3` to keep the old behaviour. `exec --json -` exits 64: pipe a text prompt with `--input-format text` and no prompt argument. `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--no-done-gate` and `--add-dir` before `exec` exit 64 with guidance instead of being ignored; put them after `exec`. `namzu history` at a terminal exits 1 with a message for an unknown id or a lookup failure; with stdout redirected it still prints `[]` and exits 0.
+
+  Also: a repeated `--settings` now merges every layer in order instead of keeping the last, and error messages no longer say `Error: Error`, `a interrupted` or show SDK wording for a bad `--resume` id.
+
+- be84688: Several operator commands now exit with different codes and refuse input they used to accept. A failed foreground `schedule run` script exits 1 and reports the script's own status in the output, so a caller that read the script's code from the exit status must read it from the output instead. `eval --out` onto a missing or unwritable destination exits 64 before any suite runs (it was 70 after all suites ran). `providers list` with an unreadable `preferences.json` names the problem and exits 1 (it exited 0). `schedule` refuses `--approval-ttl 0d` and intervals outside the supported date range; use a positive lifetime. Pal commands print readable text by default; use `--json` for the structured form.
+
+  Command definitions can require a declared action to use the standard usage diagnostics. One-time schedules accept an optional display time zone on the SDK schedule spec; existing specs work without it. Local computer startup describes an unreachable engine, and the Zen catalogue refresh falls back to the saved or bundled catalogue when upstream data cannot be read.
+
+### Minor Changes
+
+- 6de24f0: List the admitted tool and prompt names in `namzu mcp test`, including the new
+  `toolNames` field in structured output. Report project servers that are waiting
+  for approval and user servers hidden by the project's shared configuration.
+  Skip MCP tools with a bad name or input schema, and duplicate definitions, while keeping usable tools.
+
+  Refuse unknown or malformed extension IDs during removal. Warn about invalid
+  plugin hook matchers.
+
+  `namzu skills list --json --cwd <path>` now exits 64 with no output when the
+  directory does not exist; it used to print `[]` and exit 0. A host that polls it
+  should pass a directory that exists.
+
+- 1a21214: `namzu drain` reports resumed turns that pause again in the new `pausedAgain`
+  summary field, with the turn ID and reason. These turns exit 75 and are excluded
+  from the `resumed` count. Scripts can use exit 75 to retry a drain after the
+  pause condition clears.
+- ff92f23: Desktop offers **Try again** when a saved reply fails. The engine starts a new turn from the conversation’s saved message and attachments, so the message appears once in the transcript. The ACP server also exposes `runHostPrompt` for scoped host extensions that need the normal prompt admission, updates, and cancellation.
+
+### Patch Changes
+
+- 9c76d83: Fix the Bash completion setup command in CLI help so it works on Bash 3.2. If your startup file uses the previous command, replace it with `eval "$(namzu completion bash)"`.
+- 77ce764: Print the final JSON or YAML exec result with its session ID and subtype when a turn fails or pauses before producing any text.
+- 6ac0cde: Write a single complete report to stdout for `namzu --format json eval` and `namzu --format yaml eval`. The JSON report uses the same schema as `--out` and can be saved for `namzu eval compare`.
+- ec232a5: Exit cleanly when an `exec` pipe reader closes early. Streaming JSON cancels the active turn and releases the session lease so a follow-up with the same `--session` can start immediately.
+- bdadaea: Reject unknown options and positional arguments in `namzu history` with exit status 64 so a misspelled `--session` cannot print the latest conversation.
+- 54c101d: Keep messages from other terminals queued when declining a tool approval ends the turn. The messages are delivered when you send another instruction in that terminal. If you approve and the turn continues, it takes the messages at its next request boundary.
+- 766c184: Report missing flag values in `namzu history` and `namzu skills list --json` on stderr and exit with code 64. These usage errors no longer create crash logs.
+- 7ff9b96: Show built-in learning cycles in `namzu learning`, including the reason and events for cycles that did not activate guidance.
+- 77ef0bb: Print the reason when `NAMZU_HOME` is invalid and exit 78. Report the same reason as a failed home check in `namzu doctor`.
+- d7ec169: Preserve flag-shaped values such as `--bare` after an `exec` option that takes a value. Use `namzu config set attribution -- '-- Alice'` to save text that starts with `--`.
+- 0cb69a3: Save HTTP and HTTPS URLs passed directly to `namzu mcp add <name> <url>` as HTTP server addresses. Use `--` or `-t stdio` before a URL-shaped command to save it as a local command.
+- 1f9e1bc: Keep sessions running when MCP servers publish tool names with dots, spaces, or other unsupported characters. Startup and `namzu mcp test` report the safe aliases, and tool calls still use the names the server published.
+- 1127b00: Accept output schema files with a UTF-8 BOM, reordered required fields, annotations, or string enums without an explicit type. Report the first differing schema path when conversion changes or drops a constraint.
+- 6ac6c6d: Restore execute permissions for macOS PTY fallback helpers when loading the binding. The update start check now uses the interactive terminal binding and verifies that it can start a process.
+- 8ff1bcd: Plugin install and update now exit 65 and remove the staged copy when a declared skill cannot load or a required module file is missing or outside the plugin folder.
+- 42f602a: Show the file attachment count beside the original prompt when resuming or restoring a conversation. File bodies stay available to the model and are hidden from the transcript, Markdown exports, and Desktop history.
+- 071c0a0: Schedule commands report extra positional arguments as usage errors (exit 64) instead of ignoring them. Adding or editing an agent job with `--script`, `--script-file`, `--shell` or `--script-timeout` now reports that the option needs `--kind script` or `script+agent`. A note for a job named `list` or `remove` needs the explicit form `schedule note add <job> <text>`.
+- ceb5be4: Report invalid schedule durations and counts as argument errors. For example, `schedule prune --older-than -1d` names the invalid value and exits with code 64 without writing a crash log.
+- 04f142c: Allow peer sends through the Node entry point and explain refusals when a shell or runner receives unreadable command text. Return a failure status from failed interactive starts and explicit conversation launches without a terminal. Accept uppercase conversation UUIDs, report malformed or missing IDs in plain language, and give concise argument errors for cost, archive and unsupported uses of the worktree flag.
+- a1b4d15: `namzu skills list --audit --json` now prints the audit report with each skill's status and exits with code 1 when an enabled skill is invalid.
+- 53a29ec: Match Turkish dotted and dotless I in slash commands and in the help, model, skills and resume searches using the same folding as composer triggers.
+- f0a04e1: Run print mode in a generated worktree when `-w` or `--worktree` has no name. The flag also works after `exec`, alongside `--trust` and `--max-budget-usd`.
+- 325e66d: Reject unknown `--profile` names before commands run. Apply the selected profile to MCP, hook, skill, and config inspection. Commands that work on saved MCP entries and `plugin list` explain when to omit the flag, and config writes direct you to edit the profile in its declaring file.
+- 3577d44: Workflow agents can set a supported reasoning effort while inheriting the parent model.
+- 3582f4e: Start a conversation from the collapsed sidebar with the New conversation icon. Desktop shows proposed content for new files in conversations without a project, names delegated tasks in work summaries, and identifies its host as Namzu Desktop in the assistant prompt.
+- 6c8820c: The CLI now asks the model to re-read files that changed outside the conversation before relying on their remembered contents, including when reopening a session with `exec --resume`. The SDK adds `replayFileComparisonBodies` for hosts that want to compare earlier observations with the current workspace.
+- df3df00: Omit shell, file, delegation, hand-back, and skill instructions when their tools are excluded. The skill listing appears only when the model can load skills.
+- 7abb30f: Let hosts supply exact file paths through the SDK's `allowedFiles` query option. The CLI uses it so sandboxed plan mode can save the current session's plan and open the approval dialog without granting access to its folder.
+- 340f5f2: Preserve streamed Chat Completions refusal text and report a declined `exec` run with exit code 1. Text output prints the refusal, and JSON includes it in `text` with `subtype: "refused"`.
+- Updated dependencies [8092d49]
+- Updated dependencies [537ddbc]
+- Updated dependencies [7e9e5e6]
+- Updated dependencies [0a1a396]
+- Updated dependencies [6de24f0]
+- Updated dependencies [ff92f23]
+- Updated dependencies [fd5d5e7]
+- Updated dependencies [6ad4cc0]
+- Updated dependencies [84116ec]
+- Updated dependencies [6c8820c]
+- Updated dependencies [df3df00]
+- Updated dependencies [02b9fd6]
+- Updated dependencies [be84688]
+- Updated dependencies [e182943]
+- Updated dependencies [daf0a0a]
+- Updated dependencies [ce26c36]
+- Updated dependencies [8092d49]
+- Updated dependencies [92be086]
+- Updated dependencies [7abb30f]
+- Updated dependencies [018cdf8]
+- Updated dependencies [76833db]
+- Updated dependencies [958c932]
+- Updated dependencies [4bb1a0c]
+- Updated dependencies [d9685d9]
+- Updated dependencies [72d47cd]
+- Updated dependencies [cf2aeba]
+- Updated dependencies [d99996a]
+- Updated dependencies [06f714e]
+- Updated dependencies [3ed8cbc]
+- Updated dependencies [1d7d382]
+- Updated dependencies [340f5f2]
+- Updated dependencies [fc8ce98]
+- Updated dependencies [bb8a28b]
+  - @namzu/anthropic@7.3.1
+  - @namzu/browser@3.2.4
+  - @namzu/sdk@75.0.0
+  - @namzu/files@1.1.4
+  - @namzu/google@2.0.0
+  - @namzu/openai@5.0.0
+  - @namzu/sandbox@50.0.0
+  - @namzu/zen@5.2.2
+  - @namzu/openrouter@4.0.0
+  - @namzu/deepseek@2.5.3
+  - @namzu/computer-use@4.7.1
+  - @namzu/ollama@2.4.1
+
 ## 64.0.0
 
 ### Major Changes
