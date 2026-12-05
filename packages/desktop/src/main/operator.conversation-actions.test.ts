@@ -495,3 +495,87 @@ it('drops draft bytes when a conversation is permanently removed without an arch
 	expect(saved?.archivedDrafts ?? []).toEqual([])
 	expect(saved?.attachments).toEqual([])
 })
+
+it('opens an older search hit through its scoped history without consulting the capped list', async () => {
+	const { owner, project, requests, events } = await setup({
+		FIXTURE_DELETE: 'yes',
+		FIXTURE_SEARCH: JSON.stringify({
+			hits: [{ sessionId: 'older', excerpt: 'Older reply', archived: false }],
+		}),
+	})
+	await owner.searchConversations('older')
+	const answer = await owner.openConversation(project.id, 'older')
+	expect(answer.messages).toContainEqual(expect.objectContaining({ text: 'Older reply' }))
+	expect(events).toContainEqual(
+		expect.objectContaining({
+			kind: 'conversation-updated',
+			sessionId: 'older',
+			view: expect.objectContaining({ title: 'Older conversation' }),
+		}),
+	)
+	const calls = await requests()
+	expect(calls.find((call) => call.method === 'namzu/conversations/history')?.params).toEqual({
+		sessionId: 'older',
+		archived: false,
+	})
+	expect(calls.some((call) => call.method === 'namzu/conversations/list')).toBe(false)
+})
+
+it('opens an archived hit for display without admitting it as a live session', async () => {
+	const { owner, project, requests } = await setup({
+		FIXTURE_DELETE: 'yes',
+		FIXTURE_SEARCH: JSON.stringify({
+			hits: [{ sessionId: 'archived', excerpt: 'Archived reply', archived: true }],
+		}),
+	})
+	expect(await owner.searchConversations('archived')).toEqual([
+		{
+			conversationId: 'archived',
+			excerpt: 'Archived reply',
+			archived: true,
+			projectId: project.id,
+		},
+	])
+	const { thread } = await owner.openArchivedConversation('archived')
+	expect(thread.messages).toContainEqual(expect.objectContaining({ text: 'Archived reply' }))
+	expect(
+		(await requests()).filter((call) => call.method === 'namzu/conversations/history'),
+	).toEqual([
+		{ method: 'namzu/conversations/history', params: { sessionId: 'archived', archived: true } },
+	])
+	expect((await requests()).some((call) => call.method === 'session/load')).toBe(false)
+})
+
+it.each(['yes', 'refuse'])(
+	'forgets the archived draft and attachment only after deletion is confirmed (%s)',
+	async (confirmation) => {
+		const { owner, project, root, events, requests } = await setup({
+			FIXTURE_DELETE: confirmation,
+			FIXTURE_ARCHIVE: 'archived',
+		})
+		await owner.openConversation(project.id, 'saved')
+		owner.saveDraft('saved', 'unsent draft')
+		owner.addAttachments('saved', [{ name: 'draft.txt', bytes: new Uint8Array([65]) }])
+		await owner.removeConversation('saved')
+		const store = new DesktopConversationStore(root)
+		expect(store.read()?.archivedDrafts).toHaveLength(1)
+		const deleting = owner.deleteConversation('saved')
+		if (confirmation === 'yes') {
+			await deleting
+			expect(store.read()?.archivedDrafts ?? []).toEqual([])
+			expect(store.read()?.attachments ?? []).toEqual([])
+			expect(events.at(-1)).toMatchObject({
+				kind: 'conversation-removed',
+				sessionId: 'saved',
+				archived: false,
+			})
+		} else {
+			await expect(deleting).rejects.toThrow('not confirmed')
+			expect(store.read()?.archivedDrafts).toHaveLength(1)
+			expect(store.read()?.attachments).toHaveLength(1)
+		}
+		expect(
+			(await requests()).find((call) => call.method === 'namzu/conversations/delete')?.params,
+		).toEqual({ sessionId: 'saved', confirmed: true })
+	},
+)

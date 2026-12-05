@@ -1,3 +1,4 @@
+import { Dialog } from '@base-ui/react/dialog'
 import { ArrowDown, MessageSquare, Minus } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
@@ -617,6 +618,11 @@ export function App({
 		pending?: { name: string; path: string }
 	}>()
 	const [removingConversation, setRemovingConversation] = useState<ConversationView>()
+	const [deletingArchived, setDeletingArchived] = useState<ConversationView>()
+	const [archivedPreview, setArchivedPreview] = useState<{
+		view: ConversationView
+		thread: ThreadState
+	}>()
 	// A draft pane being closed while it holds words or attachments: the person is asked first.
 	const [discardingDraft, setDiscardingDraft] = useState<ConversationView>()
 	// Stop is a request; the reply goes on until the host reports it ended.
@@ -1132,6 +1138,7 @@ export function App({
 		[projects],
 	)
 	const archived = useArchivedConversations(api, archivedProjects, archiveView)
+	const removeArchiveRow = archived.remove
 	const renameTrigger = useRef<HTMLElement | null>(null)
 	const announce = useCallback((text: string) => void notify(text), [])
 	const [git, setGit] = useState<{ projectId: string; value: ProjectGitView | null }>()
@@ -2788,6 +2795,10 @@ export function App({
 			}
 			if (event.kind === 'conversation-removed') {
 				const id = event.sessionId
+				if (!event.archived) {
+					removeArchiveRow(id)
+					setArchivedPreview((current) => (current?.view.id === id ? undefined : current))
+				}
 				const ids = new Set([id])
 				removedConversations.current.add(id)
 				setRemovedCatalogue({
@@ -3027,6 +3038,7 @@ export function App({
 				)
 		})
 	}, [
+		removeArchiveRow,
 		updateProject,
 		upsertConversation,
 		attached.reload,
@@ -4423,6 +4435,8 @@ export function App({
 		if (result.sessionId !== value.id || result.removed !== true)
 			throw new Error('Conversation removal was not confirmed. Try again.')
 		archived.add(value)
+		// The row added here does not say whether this engine can delete it; the host's answer does.
+		if (api.deleteConversation) archived.refresh()
 		// Archiving again while the notice is up merges into it: one notice, one Undo for all.
 		showArchiveNotice(
 			addToArchiveBatch(archiveBatch.current, value.id, Date.now(), ARCHIVE_UNDO_MS),
@@ -4440,6 +4454,7 @@ export function App({
 				upsertConversation(restored)
 				archived.remove(restored.id)
 				withdrawFromArchiveNotice(restored.id)
+				setArchivedPreview((current) => (current?.view.id === restored.id ? undefined : current))
 			} finally {
 				setRestoringArchived('')
 			}
@@ -6792,6 +6807,45 @@ export function App({
 				.map((view) => [view.id, view] as const),
 		).values(),
 	].sort(compareConversationRecency)
+	const indexedSearchItems = (conversationSearch.matches?.hits ?? []).flatMap(
+		(hit): CommandPaletteItem[] => {
+			const owner = projects.find((item) => item.id === hit.projectId)
+			if (!owner || !owner.trusted || owner.status !== 'ready') return []
+			if (!hit.archived && paletteConversations.some((view) => view.id === hit.conversationId))
+				return []
+			const view =
+				archived.load.status === 'ready' && hit.archived
+					? archived.load.rows.find((row) => row.id === hit.conversationId)
+					: undefined
+			const target: ConversationView = view ?? {
+				id: hit.conversationId,
+				projectId: owner.id,
+				title: 'Conversation',
+				updatedAt: '',
+			}
+			return [
+				{
+					id: `${hit.archived ? 'archived' : 'conversation'}:${target.id}`,
+					label: view?.title ?? hit.excerpt,
+					meta: owner.name,
+					group: hit.archived ? 'Archived' : 'Conversations',
+					onAction: () =>
+						void act(async () => {
+							if (!hit.archived) {
+								await openConversation(target)
+								return
+							}
+							const preview = await api.openArchivedConversation?.(target.id)
+							if (preview)
+								setArchivedPreview({
+									view: { ...target, title: preview.title },
+									thread: preview.thread,
+								})
+						}),
+				},
+			]
+		},
+	)
 	const frontConversation = conversations.find((item) => item.id === sessionId)
 	const conversationChordReady =
 		Boolean(frontConversation) && !palConversation && !loading && !restoringTabs
@@ -6823,6 +6877,7 @@ export function App({
 				onAction: () => void act(() => openConversation(view)),
 			}
 		}),
+		...indexedSearchItems,
 		{
 			id: 'new-conversation',
 			label: 'New conversation',
@@ -7984,6 +8039,63 @@ export function App({
 							/>
 						)}
 
+						{deletingArchived && (
+							<ConfirmRemovalDialog
+								title="Permanently delete this conversation?"
+								description="This cannot be undone. Project files and worktrees are untouched."
+								actionLabel="Delete permanently"
+								pendingLabel="Deleting…"
+								onClose={() => setDeletingArchived(undefined)}
+								returnFocus={removalReturnFocus}
+								onConfirm={async () => {
+									const id = deletingArchived.id
+									if (!api.deleteConversation) throw new Error('Permanent deletion is unavailable.')
+									await api.deleteConversation(id)
+									withdrawFromArchiveNotice(id)
+								}}
+							/>
+						)}
+						{archivedPreview && (
+							<Dialog.Root
+								open
+								onOpenChange={(open) => {
+									if (!open) setArchivedPreview(undefined)
+								}}
+							>
+								<Dialog.Portal>
+									<Dialog.Backdrop className="dialog-scrim" />
+									<Dialog.Viewport className="dialog-viewport">
+										<Dialog.Popup className="dialog-popup max-w-2xl">
+											<Dialog.Title className="dialog-title">
+												{archivedPreview.view.title}
+											</Dialog.Title>
+											<Dialog.Description className="dialog-body">
+												Restore this conversation to reply.
+											</Dialog.Description>
+											<div className="max-h-[55vh] overflow-y-auto">
+												<Transcript thread={archivedPreview.thread} />
+											</div>
+											<textarea
+												className="w-full"
+												aria-label="Message"
+												placeholder="Archived conversation"
+												disabled
+											/>
+											<div className="dialog-actions">
+												<Dialog.Close render={<Button variant="ghost-muted" />}>Close</Dialog.Close>
+												<Button
+													disabled={Boolean(restoringArchived)}
+													onClick={() => restoreArchivedConversation(archivedPreview.view)}
+												>
+													Restore
+												</Button>
+											</div>
+										</Dialog.Popup>
+									</Dialog.Viewport>
+								</Dialog.Portal>
+							</Dialog.Root>
+						)}
+
 						{discardingDraft && (
 							<ConfirmRemovalDialog
 								key={`discard-draft:${discardingDraft.id}`}
@@ -8140,6 +8252,19 @@ export function App({
 											onRetry: archived.refresh,
 											restoringId: restoringArchived,
 											onRestore: restoreArchivedConversation,
+											onMore: archived.showMore
+												? () =>
+														void act(async () => {
+															await archived.showMore?.()
+														})
+												: undefined,
+											loadingMore: archived.loadingMore,
+											onDelete: api.deleteConversation
+												? (view, trigger) => {
+														removalTrigger.current = trigger
+														setDeletingArchived(view)
+													}
+												: undefined,
 										}
 									: undefined
 							}

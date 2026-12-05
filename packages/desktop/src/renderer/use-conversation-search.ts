@@ -12,6 +12,7 @@ export interface ConversationTextMatches {
 	query: string
 	/** Palette item id to the short excerpt that matched. */
 	excerpts: ReadonlyMap<string, string>
+	hits?: readonly ConversationSearchHit[]
 }
 
 /**
@@ -28,11 +29,9 @@ export class ConversationSearch {
 	) {}
 	change(raw: string): void {
 		this.stop()
+		this.publish(undefined)
 		const query = raw.trim()
-		if (query.length < CONVERSATION_SEARCH_MIN_CHARS) {
-			this.publish(undefined)
-			return
-		}
+		if (query.length < CONVERSATION_SEARCH_MIN_CHARS) return
 		const mine = this.latest
 		this.timer = setTimeout(() => {
 			this.search(query).then(
@@ -41,8 +40,12 @@ export class ConversationSearch {
 					this.publish({
 						query,
 						excerpts: new Map(
-							hits.map((hit) => [`conversation:${hit.conversationId}`, hit.excerpt]),
+							hits.map((hit) => [
+								`${hit.archived ? 'archived' : 'conversation'}:${hit.conversationId}`,
+								hit.excerpt,
+							]),
 						),
+						...(hits.some((hit) => hit.projectId) ? { hits } : {}),
 					})
 				},
 				() => {

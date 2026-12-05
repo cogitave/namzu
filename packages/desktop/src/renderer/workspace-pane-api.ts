@@ -84,6 +84,8 @@ export function createWorkspacePaneApi(
 		openProjectPath,
 		projectEditors,
 		archivedConversations,
+		openArchivedConversation,
+		deleteConversation,
 		restoreConversation,
 		sendCurrent,
 		localSpeechConfigure,
@@ -558,8 +560,15 @@ export function createWorkspacePaneApi(
 		...(projectEditors ? { projectEditors: () => invoke(() => projectEditors(), []) } : {}),
 		...(archivedConversations
 			? {
-					archivedConversations: (id) => invoke(() => archivedConversations(id), []),
+					archivedConversations: (id, offset) =>
+						invoke(() => archivedConversations(id, offset), []),
 				}
+			: {}),
+		...(openArchivedConversation
+			? { openArchivedConversation: (id) => invoke(() => openArchivedConversation(id), []) }
+			: {}),
+		...(deleteConversation
+			? { deleteConversation: (id) => invoke(() => deleteConversation(id), [], { global: true }) }
 			: {}),
 		...(restoreConversation
 			? {

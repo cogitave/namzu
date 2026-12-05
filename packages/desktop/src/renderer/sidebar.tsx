@@ -54,6 +54,9 @@ export interface SidebarArchive {
 	/** Id of the conversation being restored, or an empty string. */
 	restoringId: string
 	onRestore: (view: ConversationView) => void
+	onDelete?: (view: ConversationView, trigger: HTMLElement) => void
+	onMore?: () => void
+	loadingMore?: boolean
 	/** Archived conversations remembered from the last run, so the section is there on the first frame. */
 	rememberedCount?: number
 }
@@ -541,6 +544,9 @@ export function Sidebar({
 										restoringId={archive.restoringId}
 										emptyText={emptyText}
 										onRestore={archive.onRestore}
+										onDelete={archive.onDelete}
+										onMore={archive.onMore}
+										loadingMore={archive.loadingMore}
 										onRetry={archive.onRetry}
 										quietMotion={quietMotion}
 									/>
@@ -914,6 +920,9 @@ function ArchivedList({
 	emptyText,
 	onRestore,
 	onRetry,
+	onDelete,
+	onMore,
+	loadingMore,
 	quietMotion,
 }: {
 	load: ArchiveLoad
@@ -923,6 +932,9 @@ function ArchivedList({
 	emptyText: string
 	onRestore: (view: ConversationView) => void
 	onRetry: () => void
+	onDelete?: SidebarArchive['onDelete']
+	onMore?: () => void
+	loadingMore?: boolean
 	quietMotion?: () => boolean
 }) {
 	if (load.status === 'idle' || load.status === 'loading')
@@ -962,8 +974,14 @@ function ArchivedList({
 				projects={projects}
 				restoringId={restoringId}
 				onRestore={onRestore}
+				onDelete={onDelete}
 				quietMotion={quietMotion}
 			/>
+			{onMore && (
+				<Button variant="ghost-muted" disabled={loadingMore} onClick={onMore}>
+					{loadingMore ? 'Loading…' : 'Show more'}
+				</Button>
+			)}
 			{emptyText && <p className="sidebar-empty-note">{emptyText}</p>}
 			{load.unreadable > 0 && rows.length > 0 && (
 				<p className="sidebar-empty-note">
@@ -981,12 +999,14 @@ function ArchivedRows({
 	projects,
 	restoringId,
 	onRestore,
+	onDelete,
 	quietMotion,
 }: {
 	rows: ConversationView[]
 	projects: ReadonlyMap<string, ProjectView>
 	restoringId: string
 	onRestore: (view: ConversationView) => void
+	onDelete?: SidebarArchive['onDelete']
 	quietMotion?: () => boolean
 }) {
 	const list = useThreadListMotion(quietMotion)
@@ -1005,6 +1025,7 @@ function ArchivedRows({
 						project={project}
 						busy={restoringId !== ''}
 						onRestore={onRestore}
+						onDelete={item.canDeleteArchived ? onDelete : undefined}
 					/>
 				) : null
 			})}

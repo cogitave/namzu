@@ -1571,6 +1571,7 @@ function register(): void {
 		'newConversation',
 		'forkConversation',
 		'restoreConversation',
+		'deleteConversation',
 		'startPalInbox',
 	])
 	const registerHandler = (
@@ -2457,7 +2458,11 @@ function register(): void {
 			operator.openProjectPath(id, path, target, line),
 	)
 	handle('projectEditors', () => operator.projectEditors())
-	handle('archivedConversations', (id: string) => operator.archivedConversations(id))
+	handle('archivedConversations', (id: string, offset?: number) =>
+		operator.archivedConversations(id, offset),
+	)
+	handle('openArchivedConversation', (id: string) => operator.openArchivedConversation(id))
+	handle('deleteConversation', (id: string) => operator.deleteConversation(id))
 	handle('restoreConversation', (sessionId: string) => operator.restoreConversation(sessionId))
 	handle('openPal', (id: string) => operator.openPal(id))
 	handle('palComputer', async (id: string) => {
