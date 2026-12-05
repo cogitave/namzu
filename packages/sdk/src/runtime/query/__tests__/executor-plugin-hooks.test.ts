@@ -209,6 +209,38 @@ describe('ToolExecutor plugin hooks', () => {
 
 	it.each([
 		[
+			'a terminal view carrying a pane fallback',
+			{ kind: 'terminal', output: 'ok', paneFallback: { reason: 'no-window' } },
+			true,
+		],
+		['a plain terminal view', { kind: 'terminal', output: 'ok' }, false],
+	] as const)('carries %s live only when it names a pane fallback', async (_name, view, live) => {
+		const tools = makeToolRegistry(vi.fn(async () => ({ success: true, output: 'ok' })))
+		vi.mocked(tools.get).mockReturnValue({
+			presentResult: () => view,
+		} as unknown as ToolDefinition)
+		const executor = new ToolExecutor(
+			{
+				sessionId: SESSION_ID,
+				tools,
+				turnId: mockTurnId,
+				workingDirectory: '/tmp',
+				permissionMode: 'auto',
+				env: {},
+				abortSignal: new AbortController().signal,
+			},
+			activityStore,
+			emitEvent,
+			makeLogger(),
+		)
+		await executor.executeBatch(buildResponse('echo', {}))
+		const completed = emitted.find((event) => event.type === 'tool_completed')
+		if (completed?.type !== 'tool_completed') throw new Error('no completion')
+		expect(completed.presentation).toEqual(live ? view : undefined)
+	})
+
+	it.each([
+		[
 			'a cancellation',
 			{ kind: 'generic', label: 'Cancelled — nothing was saved', outcome: 'cancelled' },
 			true,
