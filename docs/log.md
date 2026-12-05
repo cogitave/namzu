@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Provider retry](sdk/provider-retry.md) documents how Google classifies connection failures, timeouts, invalid streaming JSON, and malformed function calls so recoverable turns can pause. .changeset/google-classify-stream-failures.md.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

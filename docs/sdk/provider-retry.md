@@ -27,6 +27,11 @@ terminal finish reason for Google, and a stop reason for LM Studio (a reply that
 ends with none, or because the model failed or was unloaded, is cut). A certificate that fails verification (expired, self-signed, wrong host)
 is a network failure that is not retried. An abort is never retried.
 
+The Google driver reports request timeouts and interrupted reads as network
+failures. Invalid streaming JSON and a `MALFORMED_FUNCTION_CALL` finish reason
+are retryable server failures. Both report a fixed description that excludes
+the response contents.
+
 Two failures on the way to the provider are classified as `network` but are not
 retried, because the same request meets the same obstacle again: a proxy that
 answered the tunnel request with a refusal (a 407 asks for credentials) and a
