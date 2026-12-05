@@ -209,6 +209,7 @@ export async function execJson(
 	flags: ExecFlags,
 	structuredOutput: StructuredOutputConfig | { readonly error: string } | undefined,
 	turnAbort: AbortController,
+	onTurnStart: () => void,
 ): Promise<number> {
 	let ctx = bootstrapCtx
 	const write = writeJsonLine
@@ -770,6 +771,7 @@ export async function execJson(
 			let retry = false
 			let failed: string | undefined
 			let done: Extract<AgentEvent, { kind: 'done' }> | undefined
+			onTurnStart()
 			for await (const event of session.send(turn, {
 				...turnOptions,
 				...(typedInput !== undefined ? { typedInput } : {}),

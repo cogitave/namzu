@@ -118,6 +118,7 @@ import {
 	monitorReportMessage,
 	watchMonitors,
 } from './exec-monitors.js'
+import { markExecTurnStarted } from './exec-turn.js'
 import { MAX_REPORT_TURNS, commandSpend, reportMessage, watchWorkflows } from './exec-workflows.js'
 import { duration, pauseWait } from './provider-wait.js'
 import { resolveResume } from './resume.js'
@@ -211,6 +212,7 @@ async function execPrint(
 	termination: TerminationHandling,
 	flags: ExecFlags,
 	structuredOutput: StructuredOutputConfig | { readonly error: string } | undefined,
+	onTurnStart: () => void,
 ): Promise<number> {
 	let ctx = bootstrapCtx
 	// The turn's leash: the config file's limits, with a flag overriding each.
@@ -936,6 +938,7 @@ async function execPrint(
 				typedInput: expansion.kind === 'expanded' ? prompt : finalPrompt,
 			}),
 		)
+	onTurnStart()
 	await startFirstTurn()
 	// The conversation's last turn was interrupted before its first checkpoint
 	// (a Ctrl+C in the first seconds, a crash): nothing can continue it and nobody
@@ -1451,9 +1454,10 @@ export const execCommand: CommandDef = {
 		// dropped again at the run's first await, which is the opposite of holding
 		// it for as long as the run lasts.
 		try {
+			const onTurnStart = () => markExecTurnStarted(args.ctx)
 			return flags.json
-				? await execJson(formatted, termination, flags, structuredOutput, turnAbort)
-				: await execPrint(formatted, termination, flags, structuredOutput)
+				? await execJson(formatted, termination, flags, structuredOutput, turnAbort, onTurnStart)
+				: await execPrint(formatted, termination, flags, structuredOutput, onTurnStart)
 		} finally {
 			if (heldCheckout) await heldCheckout().catch(() => undefined)
 		}

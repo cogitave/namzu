@@ -15,6 +15,7 @@
 - **Update** [Kernel facts](sdk/kernel-facts.md#capability-packages) documents how path downloads resolve storage keys with a directory prefix and handle ambiguous matches. `.changeset/files-prefixed-downloads.md`.
 - **Update** [Desktop Scheduled](cli/desktop-scheduled.md#the-list) and [Marketplaces](cli/plugin-marketplaces.md) describe search matching across case, accents and Turkish I variants.
 - **Update** [Computer use settings](cli/computer-use-settings.md#browser-windows) explains which card grants browser access and how to retry when the question goes unanswered.
+- **Update** [Managed Git worktrees](cli/worktrees.md#start-a-session-in-a-worktree) describes how refused headless launches discard their unused checkouts and branches. `.changeset/cli-discard-refused-worktree.md`.
 - **Update** [Computer actions](sdk/computer-actions.md) and [Local Pal computer](sdk/local-pal-computer.md) describe exact-name selection for `ui_do` and when Pal guidance calls for a fresh control tree or screenshot. `.changeset/cu-sdk-guidance.md`.
 - **Update** [Computer use host](sdk/computer-use-host.md#reusing-the-post-input-tree) documents how a batch can reuse its final input verification tree and still report new windows.
 - **Update** [Browser tools](sdk/browser-tools.md#page-dialogs), [Browser host](sdk/browser-host.md) and [Browser settings](cli/browser.md) describe immediate dialog results and how action effects report dispatch, navigation and settling. .changeset/browser-dialog-state.md.

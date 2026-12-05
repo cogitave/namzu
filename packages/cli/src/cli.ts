@@ -21,6 +21,7 @@ import { displayWidth } from './display-width.js'
 import { registerCompletion } from './commands/completion.js'
 import type { DoctorCommandContext } from './commands/doctor.js'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
+import { execTurnStarted } from './commands/exec-turn.js'
 import { EXEC_VALUE_OPTIONS } from './commands/exec-value-options.js'
 import {
 	acpCommand,
@@ -611,8 +612,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				}
 			}
 			// `-p` and `exec` with `--worktree [name]`: the worktree is made or reused as the
-			// interactive launch does, and the run happens in it. It is kept; where it stayed is
-			// said on stderr in `runCli`'s `finally`, so stdout stays the reply.
+			// interactive launch does, so paths and project settings resolve in the checkout.
 			if (
 				action.name() === 'exec' &&
 				command.opts().worktree !== undefined &&
@@ -1692,9 +1692,13 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 	} finally {
 		if (printCwdBefore !== undefined) process.chdir(printCwdBefore)
 		if (printWorktree !== undefined) {
-			worktreeNotice(
-				`worktree ${printWorktree.label} (${printWorktree.branch}) is kept at ${printWorktree.path}. Run in it again with: namzu -p --worktree=${printWorktree.label} "<prompt>"`,
-			)
+			const discarded =
+				(bootstrapCtx === null || !execTurnStarted(bootstrapCtx)) &&
+				(await printWorktree.discardIfUnused?.().catch(() => false))
+			if (!discarded)
+				worktreeNotice(
+					`worktree ${printWorktree.label} (${printWorktree.branch}) is kept at ${printWorktree.path}. Run in it again with: namzu -p --worktree=${printWorktree.label} "<prompt>"`,
+				)
 		}
 		if (setAsideHome !== undefined) process.env.NAMZU_HOME = setAsideHome.value
 		catalogueRefresh?.cancel()
