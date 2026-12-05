@@ -17,7 +17,10 @@ export class TextFormatter implements Formatter {
 	}
 
 	error(payload: { message: string; details?: unknown }): void {
-		process.stderr.write(`Error: ${payload.message}\n`)
+		const message = /^Error(?: \[[^\n]+?\])?: /.test(payload.message)
+			? payload.message
+			: `Error: ${payload.message}`
+		process.stderr.write(`${message}\n`)
 		if (payload.details !== undefined) {
 			process.stderr.write(`${renderText(payload.details)}\n`)
 		}

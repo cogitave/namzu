@@ -43,7 +43,9 @@ Project when you want its history there.
 
 `namzu history --session <id> --cwd <directory>` accepts a conversation UUID
 or a host session key and reads that directory's Project. Omitting `--session`
-selects the most recent conversation for the directory. The resume picker and
+selects the most recent conversation for the directory. Lookup failures print
+an error and exit 1 when stdout is a terminal. With redirected stdout, a
+lookup failure returns `[]` with exit 0 for host callers. The resume picker and
 `--continue` list sessions through the session index, scoped to the Project.
 
 Tool execution, project trust and configuration continue to use the selected

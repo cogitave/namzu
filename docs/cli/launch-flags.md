@@ -58,7 +58,7 @@ These options change what one launch starts with. All are session-only: nothing 
 | `--bare` | minimal start, see below |
 | `--teams` | lets the `Agent` tool start named teammates for this launch, see [Teammates](teams.md) |
 | `--debug-file <path>` | writes every log record to a file |
-| `--settings <file-or-json>` | adds one settings layer |
+| `--settings <file-or-json>` | adds a settings layer, repeatable |
 | `--mcp-config <file-or-json>`, `--strict-mcp-config` | adds tool servers, or uses only those |
 
 ### `--system-prompt`
@@ -107,7 +107,7 @@ Skills you name yourself (`/skills`, `--skills`) and the built-in skills still w
 
 ### `--settings`
 
-`--settings team.json` or `--settings '{"effort": "high"}'` adds one settings layer from a JSON file or an inline JSON object, with the keys of the [configuration](config-command.md). Its place in the order is above your user file, the project files, a profile and the environment, below the command-line flags that name the same thing (`--effort`, `--permission-mode`, ...) and below the organisation-managed file, which always wins. A key Namzu does not know, a value of the wrong kind, text that is not JSON, or a file that cannot be read is one sentence on stderr and exit status 64. The layer is not saved and counts as your own word: a repository cannot supply it.
+`--settings team.json` or `--settings '{"effort": "high"}'` adds one settings layer from a JSON file or an inline JSON object, with the keys of the [configuration](config-command.md). Its place in the order is above your user file, the project files, a profile and the environment, below the command-line flags that name the same thing (`--effort`, `--permission-mode`, ...) and below the organisation-managed file, which always wins. A key Namzu does not know, a value of the wrong kind, text that is not JSON, or a file that cannot be read is one sentence on stderr and exit status 64. Repeat the flag to add multiple layers in command-line order. Later layers take precedence for settings they define, and permission rules from every layer are combined. These layers are launch-only operator settings.
 
 ### `--mcp-config` and `--strict-mcp-config`
 

@@ -13,10 +13,12 @@ import {
 	resolveConversation,
 	startConversation,
 } from '../../integrations/sessions/store.js'
+import { createFormatter } from '../../output/index.js'
 import { historyCommand } from '../host-queries.js'
 import type { CommandContext } from '../types.js'
 
 const roots: string[] = []
+const ctx = { formatter: createFormatter('text', { quiet: true }) } as CommandContext
 afterEach(() => {
 	vi.restoreAllMocks()
 	vi.unstubAllEnvs()
@@ -28,7 +30,7 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 	roots.push(root)
 	const cwd = join(root, 'work')
 	const home = join(root, 'home')
-	mkdirSync(cwd)
+	mkdirSync(join(cwd, '.git'), { recursive: true })
 	mkdirSync(home)
 	vi.stubEnv('NAMZU_HOME', home)
 	const sessions = await openSessions(cwd)
@@ -37,9 +39,7 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 	const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
 	const invoke = async (args: string[]) => {
 		write.mockClear()
-		expect(
-			await historyCommand.handler({ rawArgs: ['--cwd', cwd, ...args], ctx: {} as CommandContext }),
-		).toBe(0)
+		expect(await historyCommand.handler({ rawArgs: ['--cwd', cwd, ...args], ctx })).toBe(0)
 		return JSON.parse(write.mock.calls.map(([text]) => String(text)).join(''))
 	}
 	expect(await invoke(['--session', id])).toEqual([{ role: 'user', content: 'UUID history' }])
@@ -49,12 +49,45 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 	expect(await invoke(['--session', 'desktop-window'])).toEqual([
 		{ role: 'user', content: 'host history' },
 	])
+	expect(await invoke(['--session', id.toUpperCase()])).toEqual([
+		{ role: 'user', content: 'UUID history' },
+	])
+	expect(await invoke(['--session', 'missing'])).toEqual([])
+	expect(await invoke(['--session', '00000000-0000-4000-8000-000000000000'])).toEqual([])
+
+	const stdoutTty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+	const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+	Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
+	try {
+		const empty = await startConversation(sessions)
+		expect(await invoke(['--session', empty])).toEqual([])
+		expect(stderr).not.toHaveBeenCalled()
+		for (const args of [
+			['--session', 'missing'],
+			['--session', '00000000-0000-4000-8000-000000000000'],
+			['--cwd', join(root, 'missing')],
+		]) {
+			write.mockClear()
+			stderr.mockClear()
+			expect(
+				await historyCommand.handler({
+					rawArgs: ['--cwd', cwd, ...args],
+					ctx,
+				}),
+			).toBe(1)
+			expect(write).not.toHaveBeenCalled()
+			expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Error: '))
+		}
+	} finally {
+		if (stdoutTty) Object.defineProperty(process.stdout, 'isTTY', stdoutTty)
+		else Reflect.deleteProperty(process.stdout, 'isTTY')
+	}
 	const other = join(root, 'other-workspace')
-	mkdirSync(other)
+	mkdirSync(join(other, '.git'), { recursive: true })
 	write.mockClear()
 	await historyCommand.handler({
 		rawArgs: ['--cwd', other, '--session', id],
-		ctx: {} as CommandContext,
+		ctx,
 	})
 	expect(JSON.parse(write.mock.calls.map(([text]) => String(text)).join(''))).toEqual([])
 })
@@ -93,7 +126,7 @@ it('shows an answer the runtime replaced, never the raw one', async () => {
 	expect(
 		await historyCommand.handler({
 			rawArgs: ['--cwd', cwd, '--session', id],
-			ctx: {} as CommandContext,
+			ctx,
 		}),
 	).toBe(0)
 

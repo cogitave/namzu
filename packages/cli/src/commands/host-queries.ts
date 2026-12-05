@@ -3,7 +3,7 @@
  * conversation's persisted messages (`history`), the skills a working
  * directory offers (`skills list --json`) and the providers with their models
  * (`providers list --json`). Each prints one JSON value on stdout and an empty
- * array on any failure.
+ * array on failure when stdout is redirected.
  */
 
 import { asSessionId, isEntityId, jsonLinesSink } from '@namzu/sdk'
@@ -17,6 +17,7 @@ import {
 	openSessions,
 } from '../integrations/sessions/store.js'
 import { contextLogging, installCliLogging } from '../logging.js'
+import { terminalDisplayText } from '../tui/terminal-display.js'
 import { parseExecFlags, resolveWorkingDirectory } from './exec-flags.js'
 import type { CommandContext, CommandDef } from './types.js'
 
@@ -30,37 +31,41 @@ export const historyCommand: CommandDef = {
 		"Print a session's persisted messages as JSON. With no session id the",
 		'most recent session for the working directory is used.',
 		'',
-		'An empty array means the session exists and has no messages yet — it',
-		'is not an error.',
+		'At a terminal, lookup failures are reported on stderr with a nonzero',
+		'exit status. With redirected stdout, lookup failures print [] and exit 0.',
 	].join('\n'),
-	handler: async ({ rawArgs }) => {
-		const flags = parseExecFlags(rawArgs)
-		const key = flags.session
-
-		try {
-			// `--cwd` is in this command's help too, and picks the central Project
-			// the session is read from. Reading the process's own directory
-			// instead means a host asking about a session in another checkout is
-			// told `[]` — indistinguishable from a session with no messages.
-			const resolved = resolveWorkingDirectory(flags.cwd)
-			if ('error' in resolved) {
-				process.stdout.write('[]\n')
-				return 0
+	handler: async ({ ctx, rawArgs }) => {
+		const fail = (message: string): number => {
+			if (process.stdout.isTTY) {
+				ctx.formatter.error({ message: terminalDisplayText(message) })
+				return 1
 			}
-			const cli = await openSessions(resolved.cwd)
-			// Host keys and CLI conversation UUIDs are distinct entry points. Both
-			// must pass the same workspace membership check before reading content.
+			process.stdout.write('[]\n')
+			return 0
+		}
+
+		let cli: Awaited<ReturnType<typeof openSessions>> | undefined
+		try {
+			const flags = parseExecFlags(rawArgs)
+			const key = flags.session
+			const resolved = resolveWorkingDirectory(flags.cwd)
+			if ('error' in resolved) return fail(resolved.error)
+			cli = await openSessions(resolved.cwd)
+			// Host keys are case sensitive. UUIDs also accept uppercase spelling.
 			const existing = key
 				? ((await findMappedConversation(cli, key)) ??
-					(isEntityId(key, 'session') ? asSessionId(key) : null))
+					(isEntityId(key, 'session') ? asSessionId(key.toLowerCase()) : null))
 				: (await listRecent(cli, 1))[0]?.id
 			if (!existing) {
-				process.stdout.write('[]\n')
-				return 0
+				return fail(
+					key
+						? `No conversation with id ${JSON.stringify(key)}`
+						: 'No conversation in this directory',
+				)
 			}
 			// The fold of the conversation's log: an answer the runtime replaced
 			// (a guardrail rewrite) reads as replaced, never as the raw text.
-			const messages = await loadConversation(cli, existing).finally(() => closeSessions(cli))
+			const messages = await loadConversation(cli, existing)
 			const out = messages
 				.filter(
 					(m) =>
@@ -69,9 +74,10 @@ export const historyCommand: CommandDef = {
 				.map((m) => ({ role: m.role, content: m.content }))
 			process.stdout.write(`${JSON.stringify(out)}\n`)
 			return 0
-		} catch {
-			process.stdout.write('[]\n')
-			return 0
+		} catch (error) {
+			return fail(error instanceof Error ? error.message : String(error))
+		} finally {
+			if (cli) closeSessions(cli)
 		}
 	},
 }

@@ -181,6 +181,26 @@ describe('headless reasoning effort', () => {
 })
 
 describe('namzu exec reads its options instead of reciting them', () => {
+	it.each([
+		'model',
+		'system-prompt',
+		'append-system-prompt',
+		'tools',
+		'name',
+		'skills',
+		'allowed-tools',
+	])('requires a value before the next option for --%s', (name) => {
+		expect(() => parseExecFlags([`--${name}`, '--json', 'hi'])).toThrow(`--${name} takes a value`)
+	})
+
+	it('accepts a flag-shaped value with equals and a single dash with a space', () => {
+		expect(parseExecFlags(['--model=--special', '--name', '-', 'hi'])).toMatchObject({
+			model: '--special',
+			name: '-',
+			rest: ['hi'],
+		})
+	})
+
 	it('works in --cwd and keeps it out of the prompt', async () => {
 		const elsewhere = mkdtempSync(join(tmpdir(), 'namzu-run-cwd-'))
 		try {

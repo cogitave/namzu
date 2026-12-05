@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Headless run flags](cli/run-flags.md), [Streaming output](cli/exec-json.md), and [Project state](cli/project-state.md) cover argument validation, ordered settings layers, terminal history errors, and clearer resume failures. `.changeset/cli-headless-arguments.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

@@ -75,6 +75,14 @@ describe('formatter factory', () => {
 		}
 	})
 
+	it.each(['Error: unavailable', 'Error [config]: unavailable'])(
+		'prints the existing heading once in %s',
+		(message) => {
+			createFormatter('text', { quiet: false }).error({ message })
+			expect(stderr).toBe(`${message}\n`)
+		},
+	)
+
 	it('json formatter does not crash on circular references', () => {
 		const f = createFormatter('json', { quiet: false })
 		const obj: Record<string, unknown> = { a: 1 }

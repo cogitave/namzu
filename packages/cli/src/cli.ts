@@ -78,19 +78,13 @@ import { PERMISSION_MODE_WORDS } from './permissions/mode-names.js'
 import { beginStartupRecord, startupSince, startupTime } from './startup-record.js'
 import { CLI_VERSION } from './version.js'
 
-/** The root options that only `exec` takes after the command name. */
-const PER_RUN_FLAG_KEYS: ReadonlySet<string> = new Set([
-	'appendSystemPrompt',
-	'systemPrompt',
-	'tools',
-	'name',
-	'mcpConfig',
-	'strictMcpConfig',
-	'allowedTools',
-	'disallowedTools',
-	'fallbackModel',
-	'maxBudgetUsd',
-	'maxOutputTokens',
+/** Launch options with no exec equivalent. */
+const INTERACTIVE_ONLY_FLAG_KEYS: ReadonlySet<string> = new Set([
+	'fast',
+	'fromPr',
+	'message',
+	'allowDangerouslySkipPermissions',
+	'doneGate',
 ])
 
 /** A repeatable option's accumulator: each use adds one value. */
@@ -196,7 +190,8 @@ function addLaunchOptions(command: Command): Command {
 		)
 		.option(
 			'--settings <file-or-json>',
-			'Add one settings layer for this launch, from a JSON file or an inline JSON object. It wins over your user and project settings and loses to flags.',
+			'Add a settings layer from a JSON file or inline JSON, above your user and project settings. Repeatable; later layers take precedence.',
+			collectFlagValue,
 		)
 		.option(
 			'--mcp-config <file-or-json>',
@@ -445,7 +440,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			const launchValues = command.opts<{
 				bare?: boolean
 				teams?: boolean
-				settings?: string
+				settings?: string[]
 				debugFile?: string
 			}>()
 			const layers = runtime().launchLayersFor(launchValues)
@@ -474,6 +469,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						'model',
 						'effort',
 						'fast',
+						'dangerouslySkipPermissions',
+						'allowDangerouslySkipPermissions',
+						'doneGate',
+						'addDir',
 						'permissionMode',
 						'message',
 						'continue',
@@ -494,25 +493,42 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					] as const
 				).filter(
 					// `exec` and `-p` run in the worktree `--worktree` makes, so for them it is not a refusal.
-					(key) =>
-						command.opts()[key] !== undefined && !(key === 'worktree' && action.name() === 'exec'),
+					(key) => {
+						if (key === 'doneGate') return command.opts().doneGate === false
+						if (key === 'addDir') return command.opts().addDir.length > 0
+						return (
+							command.opts()[key] !== undefined && !(key === 'worktree' && action.name() === 'exec')
+						)
+					},
 				)
 				if (launchOnly.length > 0 && !['namzu', 'resume'].includes(action.name())) {
-					const flags = launchOnly.map(
-						(key) => `--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`,
+					const options = launchOnly.map(
+						(key) => command.options.find((option) => option.attributeName() === key) as Option,
 					)
-					// `drain` takes the model and mode flags after it, not the per-run ones.
-					const perRun = launchOnly.some((key) => PER_RUN_FLAG_KEYS.has(key))
-					const onlyWorktree =
-						launchOnly.length === 1 && launchOnly[0] === 'worktree' && action.name() === 'drain'
-					command.error(
-						onlyWorktree
-							? '--worktree starts a session or a one-shot run in a worktree; it does not apply to this command. Run namzu worktree create <name> and use that folder.'
-							: action.name() === 'exec' || (action.name() === 'drain' && !perRun)
-								? `${flags.join(', ')} before the command apply to the interactive TUI; for ${action.name()}, pass them after it: namzu ${action.name()} ${flags[0]} <value> "<prompt>".`
-								: `${flags.join(', ')} apply to the interactive TUI, not this subcommand.`,
-						{ exitCode: EX_USAGE, code: 'commander.invalidArgument' },
+					const flags = options.map((option) => option.long)
+					const verb = flags.length === 1 ? 'applies' : 'apply'
+					const name = action.name()
+					const unsupported = options.filter((option) =>
+						INTERACTIVE_ONLY_FLAG_KEYS.has(option.attributeName()),
 					)
+					const lead = `${flags.join(', ')} before the command ${verb} to the interactive TUI`
+					const first = options[0]
+					const example = `${first.long}${first.required || first.optional ? ' <value>' : ''}`
+					let message = `${flags.join(', ')} ${verb} to the interactive TUI, not this subcommand.`
+					if (flags.length === 1 && flags[0] === '--worktree' && name === 'drain') {
+						message =
+							'--worktree starts a session or a one-shot run in a worktree; it does not apply to this command. Run namzu worktree create <name> and use that folder.'
+					} else if (name === 'exec' && unsupported.length > 0) {
+						message = `${lead}. exec does not take ${unsupported.map((option) => option.long).join(', ')}.`
+					} else if (name === 'exec') {
+						message = `${lead}. Pass ${flags.length === 1 ? 'it' : 'them'} after exec: namzu exec ${example} "<prompt>".`
+					} else if (
+						name === 'drain' &&
+						launchOnly.every((key) => key === 'provider' || key === 'model')
+					) {
+						message = `${lead}. Pass ${flags.length === 1 ? 'it' : 'them'} after drain.`
+					}
+					command.error(message, { exitCode: EX_USAGE, code: 'commander.invalidArgument' })
 				}
 				if (
 					action.name() === 'resume' &&

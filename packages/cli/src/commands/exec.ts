@@ -97,6 +97,7 @@ import { expandHeadlessCommand } from '../user-commands/store.js'
 import { CLI_VERSION } from '../version.js'
 import { headlessBrowser } from './exec-browser.js'
 import {
+	ExecFlagUsageError,
 	type ExecFlags,
 	applyLaunchFlags,
 	buildGate,
@@ -1132,7 +1133,8 @@ export const execCommand: CommandDef = {
 		'By default the reply is printed on stdout and status lines go to stderr.',
 		'Piped input is used too, not discarded: with no prompt argument it IS',
 		'the prompt, and alongside one it is appended as material the question',
-		'is about. `namzu exec -` reads the prompt from stdin explicitly.',
+		'is about. In text and final-result modes, `namzu exec -` reads the prompt',
+		'from stdin explicitly. For --json, use --input-format text without a prompt.',
 		'',
 		'Options:',
 		'  --json                Stream one JSON event per line instead of the reply',
@@ -1156,7 +1158,7 @@ export const execCommand: CommandDef = {
 		'                        else names such as "read edit bash"',
 		'  --bare                Minimal run: no hooks, plugins, project instruction files,',
 		'                        saved memory notes, learning, code index or update check',
-		'  --settings <f|json>   One more settings layer for this run, above your files',
+		'  --settings <f|json>   Add a settings layer above your files (repeatable)',
 		'  --debug-file <path>   Write every log record, debug level included, to this file',
 		'  --cwd <path>          Directory the agent works in (default: this one)',
 		'  --add-dir <path>      Another folder the file tools may reach this run; repeatable.',
@@ -1183,7 +1185,7 @@ export const execCommand: CommandDef = {
 		'  --session <id>        With --json: bind the turn to the host conversation',
 		'                        keyed by this id',
 		'  --gate <command>      Verify proposed answers with this command; repeatable',
-		'  --gate-retries <n>    Fix attempts a failing gate allows (default 3)',
+		'  --gate-retries <n>    Retries after a failed gate (default 3, 0 disables retries)',
 		'  --max-iterations <n>  Main-loop iteration limit (default 50; 0 unlimited)',
 		'  --token-budget <n>    Tree token limit (default unlimited; 0 removes a configured cap)',
 		'  --max-output-tokens <n> Per-call output allowance, including reasoning; overrides',
@@ -1286,6 +1288,7 @@ export const execCommand: CommandDef = {
 		'--session <id>`; one interrupted before its first checkpoint is closed for',
 		'you and the new turn starts), and the error event carries code "turn_in_progress"; 77',
 		'when the folder has not been trusted, which only a person can change.',
+		'Missing flag values, invalid --gate-retries and a lone - exit 64.',
 	].join('\n'),
 	handler: withTerminationHandling(async (args, termination) => {
 		let flags: ExecFlags
@@ -1305,9 +1308,18 @@ export const execCommand: CommandDef = {
 			) {
 				writeJsonLine({ kind: 'error', message })
 				writeJsonLine({ kind: 'done' })
-				return 0
+				return error instanceof ExecFlagUsageError ? EXIT_USAGE : 0
 			}
 			args.ctx.formatter.error({ message })
+			return EXIT_USAGE
+		}
+		if (flags.json && flags.rest.length === 1 && flags.rest[0] === '-') {
+			writeJsonLine({
+				kind: 'error',
+				message:
+					'exec --json does not take a lone -; use --input-format text without a prompt to read stdin.',
+			})
+			writeJsonLine({ kind: 'done' })
 			return EXIT_USAGE
 		}
 		const structuredOutput = loadExecOutputSchema(flags.outputSchema)
