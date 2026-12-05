@@ -3542,6 +3542,10 @@ under the writes, validates its arguments and the CLI's answer, and releases the
 
 ### Changes review view
 
+Select line numbers on one side of a diff and choose **Add to message** to quote
+those lines. The chip identifies the **old** or **new** side. Select the chip to
+return to that comparison and range.
+
 Edits saved outside Namzu refresh the visible project's change list and open diffs. The
 review keeps the selected file, open sections, scroll position and viewed marks as it
 refreshes. A changed diff can show that a file was viewed before its latest edit.
@@ -4099,6 +4103,10 @@ the separate Pal chat, without model requests or computer actions.
 
 ## Files beside a conversation
 
+In a text file's source view, click a line number or drag across line numbers, then
+choose **Add to message**. Select the chip in the composer to reopen that range
+in Files.
+
 The conversation's right panel is resizable (see [The side panels](#the-side-panels) for its widths) and holds one ordered list of tabs: Changes, Activity and one tab per open file. All of them are ordinary closable tabs drawn by the same component (an icon, a label that truncates, a close button that shows on the active tab and on hover or focus, a middle click that closes); the active tab sits in a bordered, raised box and the others are plain muted text. Activity carries a small count while background work is running, in the warning colour when something needs attention. Arrow keys, Home and End move between tabs; Delete or Ctrl+W (Cmd+W) closes the focused one. The list and the active tab persist per conversation; a conversation saved before tabs existed gains Changes and Activity in front of its files and keeps the tab it was showing.
 
 The "+" opens a menu: Changes and Activity (each only while closed) and, after a separator, "Open file…", which opens quick open with the filter ready. The result line, the top bar's changes button and the details popover's Changes add the Changes tab at the front if it was closed and show it with the requested scope; the popover's Background work does the same for Activity. Closing the last tab leaves an empty panel with three quiet buttons (Changes, Activity, Open a file); the panel stays open until it is hidden. At the right of the strip, "Expand panel" / "Restore panel" makes the panel fill the pane and hides the conversation (Escape does not undo it, and the state is kept per conversation with the rest of the view state), and "Hide panel" closes the panel as the old close button did.  A file opens as a Markdown document (its YAML front matter as a Metadata table, "View source" for the raw text), as highlighted source, as an image, or as a plain note with "Open in" when it is binary or larger than 2 MiB (images: 4 MiB). A filter box searches the project by fuzzy match; below it a lazy folder tree shows the project. When a turn settles, the open file and the tree read the disk again.
@@ -4111,6 +4119,18 @@ On Windows and macOS it watches the project recursively. Dependency directories 
 `node_modules` are skipped, and Git internals are skipped except for HEAD and index
 updates. If watching fails or is unavailable, returning focus to the window refreshes
 the visible project.
+
+Choose **Edit** in a text file tab and press **Ctrl+S** or **Cmd+S** to save.
+Closing the tab or choosing another file asks whether to **Save**, **Discard** or
+**Cancel**. Switching conversations keeps unsaved edits in the current window,
+where they can be resumed by opening the same path in the same project.
+
+If the disk file changes while you are editing, **Reload** takes the disk version,
+**Overwrite** saves against the disk revision that triggered the conflict, and **Keep
+mine** keeps your draft without writing it. A further disk change requires a new
+decision. Main checks the file's modification time, byte count and content hash
+before replacing it atomically. Editing is available for existing UTF-8 text files
+up to 2 MiB and follows the project's trust, path and ignore checks.
 
 Replies turn paths and `code` spans that name a real project file into links that open the file at its line. Nothing becomes a link in a chat without a project or in a Pal conversation, and a reference that does not resolve stays plain text.
 
@@ -4486,6 +4506,12 @@ A refusal or failure is a JSON-RPC error whose message is plain words and whose 
   rows are 37 px apart.
 
 ## The composer's menus
+
+Use **Add selected lines to message** from the command palette to attach the
+current Files or Changes selection. Line chips stay with the conversation's draft
+across switches and restarts. Remove a chip with its close button. Sending quotes
+each selection as `path:start-end` and a fenced excerpt. Excerpts show up to 20
+lines and mark longer selections as truncated.
 
 Three menus open from the message box. None of them takes the keyboard from it: the caret stays in the box and
 the box's own key handler moves the highlight.

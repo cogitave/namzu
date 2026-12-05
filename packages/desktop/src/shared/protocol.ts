@@ -1075,6 +1075,8 @@ export interface ProjectFileContent {
 	kind: 'text' | 'image' | 'binary' | 'too-large'
 	/** Text up to 2 MiB, strict UTF-8. */
 	text?: string
+	/** Revision of editable project text. */
+	revision?: string
 	/** Sniffed raster image up to 4 MiB as a data: URL. */
 	image?: string
 	/** Markdown only, parsed with yaml in main. */
@@ -1082,6 +1084,8 @@ export interface ProjectFileContent {
 	/** Markdown body without the frontmatter block. */
 	markdown?: string
 }
+export type ProjectFileWriteResult = { kind: 'saved' } | { kind: 'conflict'; revision: string }
+
 export interface ProjectLinkResolution {
 	ref: string
 	path?: string
@@ -1156,6 +1160,12 @@ export interface DesktopApi {
 	projectFileIndex?(projectId: string): Promise<{ paths: string[]; truncated: boolean }>
 	/** A project file as text, image or a size/binary verdict. */
 	readProjectFile?(projectId: string, path: string): Promise<ProjectFileContent>
+	writeProjectFile?(
+		projectId: string,
+		path: string,
+		contents: string,
+		expectedRevision: string,
+	): Promise<ProjectFileWriteResult>
 	/**
 	 * A file this conversation's turns wrote, or one inside its work folder, for the preview pane.
 	 * The host decides what may be read; any other path is refused in plain words.

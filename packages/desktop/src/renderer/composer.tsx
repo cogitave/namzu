@@ -96,6 +96,13 @@ import {
 	SearchIcon,
 	TerminalIcon,
 } from './icons.js'
+import {
+	type LineReference,
+	formatReferenceDraft,
+	readReferenceDraft,
+	referenceKey,
+	referenceLabel,
+} from './line-reference.js'
 import { effortLabel } from './model-choice.js'
 import { HYPERMODE_BLOCKED, type ModelChoice, ModelPicker } from './model-picker.js'
 import { isMaterialPaste } from './paste-ranges.js'
@@ -141,8 +148,9 @@ export function Composer({
 	blockedNotice,
 	inputRef,
 	variant = 'default',
-	draft,
-	onDraftChange,
+	draft: storedDraft,
+	onDraftChange: saveDraft,
+	onOpenReference,
 	onMaterialPaste,
 	providers,
 	connected,
@@ -246,6 +254,7 @@ export function Composer({
 	variant?: 'default' | 'pal'
 	draft: string
 	onDraftChange: (draft: string) => void
+	onOpenReference?: (reference: LineReference) => void
 	/** Text the person pasted that is long enough to be material, and where it went. */
 	onMaterialPaste?: (paste: { start: number; text: string }) => void
 	providers: ProviderView
@@ -375,9 +384,12 @@ export function Composer({
 	// Removal stays possible on engines that cannot take attachments, so a draft is never stranded.
 	const removeDisabled = sending || attachmentsBusy || draftDisabled || !connected
 	const attachmentsStranded = attachments.length > 0 && !attachmentsSupported
-	const hasDraft = draft.length > 0 || attachments.length > 0
+	const { text: draft, references } = useMemo(() => readReferenceDraft(storedDraft), [storedDraft])
+	const onDraftChange = (text: string) => saveDraft(formatReferenceDraft(text, references))
+	const hasPrompt = storedDraft.trim().length > 0
+	const hasDraft = storedDraft.length > 0 || attachments.length > 0
 	// Something to send: text or an attachment. Only then does the box show its send control.
-	const hasContent = draft.trim().length > 0 || attachments.length > 0
+	const hasContent = hasPrompt || attachments.length > 0
 	const [pasteNotice, setPasteNotice] = useState<string>()
 	// A notice written by a paste outlives the change event that paste causes, and nothing else.
 	const keepPasteNotice = useRef(false)
@@ -938,7 +950,7 @@ export function Composer({
 	}, [])
 	const startersShown = empty && !compact && !noProvider && providers.available.length > 0
 	// Once something is typed the starters step out of sight but keep their room, so the heading stays put.
-	const startersQuiet = draft.length > 0 || attachments.length > 0
+	const startersQuiet = storedDraft.length > 0 || attachments.length > 0
 	return (
 		<div
 			ref={overlay}
@@ -1121,6 +1133,33 @@ export function Composer({
 									data-approval={permissions.length > 0}
 									className="relative"
 								>
+									{references.length > 0 && onOpenReference && (
+										<div className="pb-3">
+											<AttachmentList
+												attachments={references.map((reference) => ({
+													id: referenceKey(reference),
+													name: referenceLabel(reference),
+													kind: 'text',
+													mediaType: 'text/plain',
+													size: 0,
+												}))}
+												disabled={sending || draftDisabled}
+												fallbackFocus={inputRef}
+												onOpen={(id) => {
+													const reference = references.find((item) => referenceKey(item) === id)
+													if (reference) onOpenReference(reference)
+												}}
+												onRemove={(id) =>
+													saveDraft(
+														formatReferenceDraft(
+															draft,
+															references.filter((reference) => referenceKey(reference) !== id),
+														),
+													)
+												}
+											/>
+										</div>
+									)}
 									{attachments.length > 0 && (
 										<div className="pb-3">
 											<AttachmentList
@@ -1280,7 +1319,7 @@ export function Composer({
 														running &&
 														liveInputSupported &&
 														Boolean(onQueue) &&
-														draft.trim().length > 0 &&
+														hasPrompt &&
 														attachments.length === 0 &&
 														!sending &&
 														!attachmentsStranded,
@@ -1399,7 +1438,7 @@ export function Composer({
 										{running &&
 											liveInputSupported &&
 											onQueue &&
-											!(waiting && !draft.trim() && attachments.length === 0) && (
+											!(waiting && !hasPrompt && attachments.length === 0) && (
 												<Tooltip>
 													<TooltipTrigger
 														render={
@@ -1411,7 +1450,7 @@ export function Composer({
 																	sending ||
 																	draftDisabled ||
 																	attachmentsStranded ||
-																	(!draft.trim() && attachments.length === 0)
+																	(!hasPrompt && attachments.length === 0)
 																}
 																onClick={onQueue}
 															/>
@@ -1457,7 +1496,7 @@ export function Composer({
 																waitingOnPerson,
 																liveInputSupported,
 																queueDisabled:
-																	(!draft.trim() && attachments.length === 0) ||
+																	(!hasPrompt && attachments.length === 0) ||
 																	sending ||
 																	draftDisabled ||
 																	attachmentsStranded,
@@ -1489,7 +1528,7 @@ export function Composer({
 															disabled={
 																cliMode
 																	? !choice.provider || sending || !connected
-																	: (!draft.trim() && attachments.length === 0) ||
+																	: (!hasPrompt && attachments.length === 0) ||
 																		!choice.provider ||
 																		sending ||
 																		attachmentsBusy ||

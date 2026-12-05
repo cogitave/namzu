@@ -2407,6 +2407,9 @@ function register(): void {
 	)
 	handle('projectFileIndex', (id: string) => operator.projectFileIndex(id))
 	handle('readProjectFile', (id: string, path: string) => operator.readProjectFile(id, path))
+	handle('writeProjectFile', (id: string, path: string, contents: string, revision: string) =>
+		operator.writeProjectFile(id, path, contents, revision),
+	)
 	handle('readSessionOutput', (id: string, path: string) => operator.readSessionOutput(id, path))
 	handleWindow('browserPane', ({ id }, sessionId: string, request: BrowserPaneRequest) => {
 		const host = browserPanes.get(id)
