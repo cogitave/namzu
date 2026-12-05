@@ -138,6 +138,22 @@ describe('layoutTable', () => {
 		for (const line of layout.lines) expect(cells(line)).toBeLessThanOrEqual(width)
 	})
 
+	it.each([32, 100])('aligns Unicode column borders at %i cells', (width) => {
+		const layout = layoutTable(
+			table('| Dosya | Sonuç |\n|---|---|\n| Çağrı 🎉 | 漢字 |\n| Ölçüm | tamam |'),
+			width,
+		)
+		expect(layout.mode).toBe('grid')
+		const rows = layout.lines.filter((line) => text(line).startsWith('│'))
+		expect(rows).toHaveLength(3)
+		const borders = rows.map((line) => {
+			const [, firstCell, secondCell] = text(line).split('│')
+			return [stringWidth(firstCell ?? ''), stringWidth(secondCell ?? '')]
+		})
+		expect(borders).toEqual([borders[0], borders[0], borders[0]])
+		for (const row of rows) expect(cells(row)).toBe(cells(layout.lines[0] ?? []))
+	})
+
 	it('never lets a grid row grow past the limit', () => {
 		for (const width of [36, 76, 116, 156]) {
 			const layout = layoutTable(table(), width)
