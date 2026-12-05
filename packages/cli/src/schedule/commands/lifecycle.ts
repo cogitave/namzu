@@ -52,7 +52,15 @@ import type {
 	ScheduleJobState,
 	ScheduleRunResult,
 } from '../types.js'
-import { flag, has, interactive, parseArgs, parseMs, pathsFor } from './args.js'
+import {
+	flag,
+	has,
+	interactive,
+	parseArgs,
+	parseMs,
+	pathsFor,
+	rejectExtraArguments,
+} from './args.js'
 import { askYesNo } from './confirm-prompt.js'
 
 /** What a lifecycle step answers: a line for the person, and whether the step was done. */
@@ -124,6 +132,7 @@ export async function pauseCommand(
 	resume = false,
 ): Promise<number> {
 	const args = parseArgs(argv, ['home'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({ message: `usage: namzu schedule ${resume ? 'resume' : 'pause'} <job>` })
 		return EXIT_USAGE
@@ -139,6 +148,7 @@ export async function pauseCommand(
 
 export async function removeCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ['home', 'yes!', 'force!'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({ message: 'usage: namzu schedule remove <job> [--yes] [--force]' })
 		return EXIT_USAGE
@@ -369,6 +379,7 @@ export async function runNowCommand(
 	fireDeps: Omit<FireDependencies, 'keepLogging'> = {},
 ): Promise<number> {
 	const args = parseArgs(argv, ['home'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({ message: 'usage: namzu schedule run <job>' })
 		return EXIT_USAGE
@@ -572,6 +583,7 @@ export async function runNowCommand(
  */
 export async function pruneCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ['home', 'job', 'older-than', 'delete!', 'yes!'])
+	if (rejectExtraArguments(ctx, args, 0)) return EXIT_USAGE
 	if (args.unknown.length > 0) {
 		ctx.formatter.error({ message: `unknown option: ${args.unknown.join(', ')}` })
 		return EXIT_USAGE
