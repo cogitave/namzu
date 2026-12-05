@@ -5,6 +5,7 @@
 - **Update** [Schedules](sdk/schedules.md) explains how explicit weekday steps can reach Sunday at `7`.
 - **Update** [Computer use host](sdk/computer-use-host.md#the-macos-helper-windows-the-controls-tree-and-scroll) documents the signing test stand-ins and the stubbed compiler probe in the desktop guard test.
 - **Update** [Desktop Browser pane](cli/desktop.md#the-agents-browser-in-the-pane) and [Browser host](sdk/browser-host.md) describe retrying pane opens, creating additional agent tabs and reporting a switch to the engine’s own browser. `.changeset/browser-pane-tabs.md`.
+- **Update** [Turn undo](cli/turn-undo.md), [File checkpoints](cli/file-checkpoints.md) and [Desktop](cli/desktop.md#undoing-a-reply) describe undo for covered command and child edits, its workspace limits and the preview of files that cannot be restored.
 - **Update** [Model prices](sdk/model-prices.md), [Spend by day and model](cli/cost.md) and [Token budgets](sdk/token-budgets.md) describe cache-inclusive token counts, length and cache-lifetime pricing, subscription usage and conversation-tree spend.
 - **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Update** [Skills](cli/skills.md) explains why `exec --skills` exits 64 before the turn when a requested skill is unavailable. `.changeset/cli-exec-required-skills.md`.

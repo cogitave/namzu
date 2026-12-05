@@ -9,24 +9,32 @@ import type {
 
 /** What a reply's card offers, read from the CLI's status and never from component state. */
 export type UndoCardView =
-	| { kind: 'enabled' }
+	| { kind: 'enabled'; files?: number }
 	| { kind: 'disabled'; reason: string }
 	| { kind: 'undone'; at?: number }
-	| { kind: 'partial'; kept?: number }
+	| { kind: 'partial'; kept?: number; files?: number }
 
 /** `undefined` hides the button: nothing undoable, still streaming, or the CLI cannot undo. */
 export function undoCardView(
 	row: DesktopTurnUndo | undefined,
 	options: { busy: boolean; kept?: number },
 ): UndoCardView | undefined {
-	if (!row || row.status === 'none') return undefined
+	if (!row || (row.status === 'none' && !row.uncoveredShell && !row.skipped.length))
+		return undefined
 	if (row.status === 'expired') return { kind: 'disabled', reason: 'Undo expired' }
 	if (row.status === 'undone')
 		return { kind: 'undone', ...(row.undoneAt ? { at: row.undoneAt } : {}) }
 	if (options.busy) return { kind: 'disabled', reason: 'Wait for the current reply' }
+	// Files a command or delegated work changed carry no edit receipt, so the row's count is
+	// what lets the reply's result line (and its Undo) appear for them.
+	const files = row.files > 0 ? { files: row.files } : {}
 	if (row.status === 'partially_undone')
-		return { kind: 'partial', ...(options.kept === undefined ? {} : { kept: options.kept }) }
-	return { kind: 'enabled' }
+		return {
+			kind: 'partial',
+			...(options.kept === undefined ? {} : { kept: options.kept }),
+			...files,
+		}
+	return { kind: 'enabled', ...files }
 }
 
 export function partialLabel(kept?: number): string {
@@ -127,4 +135,4 @@ export function queuedWarning(queued: number): string | undefined {
 	return `${queued} waiting ${queued === 1 ? 'message was' : 'messages were'} written for the files as they are now. ${queued === 1 ? 'It runs' : 'They run'} after the undo.`
 }
 
-export const SHELL_WARNING = 'This reply also ran commands. Undo can’t reverse what they changed.'
+export const SHELL_WARNING = 'Undo could not track all changes made by commands or delegated work.'

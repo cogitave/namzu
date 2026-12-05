@@ -270,7 +270,7 @@ import {
 	CHECKPOINTED_TOOLS,
 	SHELL_TOOLS,
 	withCheckpoints,
-	withShellNote,
+	withWorkspaceCheckpoints,
 } from '../checkpoints/wrap.js'
 import { createAgentSettingsTools } from '../config/agent-settings-tools.js'
 import type { HooksSwitch } from '../config/hook-layers.js'
@@ -2871,8 +2871,8 @@ export function browserWindowRouting(setting: 'look' | 'ask' | 'act'): string {
  *
  * `builtin` never carries the checkpoint wrap: the session composes its own
  * checkpointed view over it with `mapTools` (see the caller), and a
- * sub-agent's roster takes `builtin` itself, unwrapped, unchanged from
- * before — sub-agent writes are still never checkpointed.
+ * sub-agent's roster takes `builtin` itself. The parent can record
+ * a blocking child's workspace changes around its delegation call.
  */
 interface BaseToolsets {
 	readonly builtin: Toolset
@@ -2927,19 +2927,16 @@ function builtinTools(backgroundJobs: boolean): ToolDefinition[] {
 	})
 }
 
-/**
- * Wrap the file-editing tools named in {@link CHECKPOINTED_TOOLS} with
- * {@link withCheckpoints}, leaving every other tool untouched — a pure
- * `mapTools` over the `builtin` toolset (plan.md v3 §8), replacing the old
- * unregister-then-re-register pair. Only the top-level session's own
- * toolsets array gets this wrap; a sub-agent's roster takes `builtin`
- * itself, so its writes are still never checkpointed.
- */
-function withCheckpointsWrap(builtin: Toolset, checkpoints: FileCheckpointStore): Toolset {
+/** Record parent tool writes. Child rosters keep their original tools. */
+function withCheckpointsWrap(
+	builtin: Toolset,
+	checkpoints: FileCheckpointStore,
+	hasActiveChild: () => boolean,
+): Toolset {
 	return mapTools(builtin, (tool) => {
 		if (CHECKPOINTED_TOOLS.includes(tool.name)) return withCheckpoints(tool, checkpoints)
-		// A shell call changes files the history cannot see; the turn says so.
-		if (SHELL_TOOLS.includes(tool.name)) return withShellNote(tool, checkpoints)
+		if (SHELL_TOOLS.includes(tool.name))
+			return withWorkspaceCheckpoints(tool, checkpoints, 'shell', hasActiveChild)
 		return tool
 	})
 }
@@ -4328,7 +4325,14 @@ export async function createAgentSession(
 	void Promise.resolve()
 		.then(() => checkpoints.open())
 		.catch(() => undefined)
-	const toolsets: Toolset[] = [withCheckpointsWrap(builtin, checkpoints), memory]
+	let subagentRuntime: SubagentRuntime | undefined
+	const hasActiveChild = () =>
+		subagentRuntime?.activity
+			.getSnapshot()
+			.some(
+				(child) => !child.replayed && ['starting', 'queued', 'working'].includes(child.status),
+			) === true
+	const toolsets: Toolset[] = [withCheckpointsWrap(builtin, checkpoints, hasActiveChild), memory]
 	// A trusted checkout whose `.namzu` still holds state an earlier Namzu kept
 	// there: git is told to leave it out of this clone, and the person hears
 	// it once, when that is first written. Git runs only when such a name is
@@ -5160,7 +5164,6 @@ export async function createAgentSession(
 		readPluginFileSources({ config: options.plugins, cwd }),
 	)
 	for (const problem of pluginFiles.problems) cliLogger().warn(problem)
-	let subagentRuntime: SubagentRuntime | undefined
 	// Teammates: a session with a person at it, or a headless host that decides their asks by the
 	// run's permission set (`unattended`).
 	const teamsHost =
@@ -5547,7 +5550,12 @@ export async function createAgentSession(
 		// `exec --json`, `drain` — has no rail for a line
 		// to appear above, so a tool whose entire result is "the operator saw
 		// this" would be answering with something that did not happen.
-		const agentToolsets: Toolset[] = [toolset('agents', [sub.agentTool, sub.waitForTaskTool])]
+		const agentToolsets: Toolset[] = [
+			toolset('agents', [
+				withWorkspaceCheckpoints(sub.agentTool, checkpoints, 'child', hasActiveChild),
+				sub.waitForTaskTool,
+			]),
+		]
 		if (sub.modelCatalogueTool)
 			agentToolsets.push(toolset('agents:model-catalogue', [sub.modelCatalogueTool]))
 		if (sub.agentTaskListTool)
