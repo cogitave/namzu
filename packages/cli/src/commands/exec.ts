@@ -1069,12 +1069,13 @@ async function execPrint(
 	}
 
 	if (failed) {
-		// A provider can pause or fail after producing useful text. The TUI
-		// keeps that partial answer and a shell caller deserves the same bytes;
-		// the non-zero verdict is what prevents it being mistaken for complete.
+		// Keep any partial answer. Structured callers also need the session ID
+		// and subtype when the turn produced no text.
 		const partial = text.trim()
-		if (partial) {
-			ctx.formatter.print(ctx.formatter.name === 'text' ? partial : jsonResult(partial))
+		if (ctx.formatter.name !== 'text') {
+			ctx.formatter.print(jsonResult(partial))
+		} else if (partial) {
+			ctx.formatter.print(partial)
 		}
 		ctx.formatter.error({
 			message: `${failed}${partial ? ' — the output above is partial' : ''}`,
