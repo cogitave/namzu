@@ -1033,6 +1033,11 @@ export function Composer({
 									conversationAllowance={
 										(permissionEngine ?? harnessView?.selected ?? 'namzu') === 'namzu'
 									}
+									ruleSaving={
+										!compact &&
+										!approvalDisabled &&
+										(permissionEngine ?? harnessView?.selected ?? 'namzu') === 'namzu'
+									}
 									onRespond={(permission, response) =>
 										approvalDisabled ? false : onApproval(permission, response)
 									}

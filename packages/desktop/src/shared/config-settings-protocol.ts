@@ -160,6 +160,7 @@ export interface ConfigSettingsView {
 export interface ConfigSettingChange {
 	path: string
 	value?: unknown
+	addPermissionRule?: { tool: string; pattern: string }
 }
 
 export type ConfigSettingResult =
@@ -478,6 +479,25 @@ export function readConfigSettingChange(value: unknown): ConfigSettingChange {
 	const c = record(value)
 	if (!c || typeof c.path !== 'string' || c.path.length === 0 || c.path.length > 200)
 		throw new Error('Choose a setting.')
+	if (
+		c.path === 'permissions' &&
+		Object.keys(c).length === 2 &&
+		Object.hasOwn(c, 'addPermissionRule')
+	) {
+		const rule = record(c.addPermissionRule)
+		if (
+			!rule ||
+			Object.keys(rule).length !== 2 ||
+			typeof rule.tool !== 'string' ||
+			typeof rule.pattern !== 'string' ||
+			!['bash', 'write', 'web_fetch'].includes(rule.tool) ||
+			rule.pattern.trim() === '' ||
+			rule.pattern !== rule.pattern.trim() ||
+			/[*?{}\[\]\r\n]/u.test(rule.pattern)
+		)
+			throw new Error('Choose a tool and a literal input pattern.')
+		return { path: c.path, addPermissionRule: { tool: rule.tool, pattern: rule.pattern } }
+	}
 	if (Object.keys(c).some((key) => key !== 'path' && key !== 'value'))
 		throw new Error('A setting change names only the setting and its value.')
 	return { path: c.path, ...(c.value !== undefined && c.value !== null ? { value: c.value } : {}) }
