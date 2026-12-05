@@ -13,6 +13,7 @@ import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { cp, mkdir, rename, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
+import { NoLinuxPackageManagerError } from '../npm-invocation.js'
 import { compareVersions } from '../updates.js'
 import { DownloadError, downloadVerifiedTarball } from './download.js'
 import type { InstallKind } from './install-kind.js'
@@ -608,7 +609,11 @@ async function installBySwap(
 			logFile,
 			onSpawn: noteInstaller,
 		})
-	} catch {
+	} catch (error) {
+		if (error instanceof NoLinuxPackageManagerError) {
+			clearInProgress(shared, scope)
+			return { status: 'failed', code: 'install_failed', detail: error.message, restored: true }
+		}
 		code = 1
 		output = 'spawn failed'
 	}
@@ -762,7 +767,11 @@ async function installFromTarball(
 						onSpawn: noteInstaller,
 					},
 		)
-	} catch {
+	} catch (error) {
+		if (error instanceof NoLinuxPackageManagerError) {
+			clearInProgress(shared, scope)
+			return { status: 'failed', code: 'install_failed', detail: error.message, restored: true }
+		}
 		code = 1
 		output = 'spawn failed'
 	}

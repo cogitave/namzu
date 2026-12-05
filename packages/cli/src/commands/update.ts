@@ -43,6 +43,7 @@ import {
 	removeOwnPowerShellShim,
 	runNpmUpdate,
 } from '../integrations/npm-global.js'
+import { NoLinuxPackageManagerError } from '../integrations/npm-invocation.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import {
 	type NamzuRelease,
@@ -611,6 +612,12 @@ async function installVerified({
 					: request,
 			)
 		} catch (error) {
+			if (error instanceof NoLinuxPackageManagerError) {
+				progress?.stop()
+				if (marking) clearInProgress(shared, scope)
+				ctx.formatter.error({ message: error.message })
+				return EXIT_FAIL
+			}
 			return await failWith(
 				`Could not start ${pnpmDir ? 'pnpm' : 'npm'}: ${error instanceof Error ? error.message : String(error)}`,
 			)

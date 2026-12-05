@@ -195,6 +195,14 @@ checkout, Desktop copy or `npx` run it refuses.
 In CI the terminal still looks, but it does not install unless you ask for it
 (see below).
 
+## Package managers on WSL
+
+Migration, foreground updates and background updates prefer the package manager
+beside the running Node installation, then look for a Linux copy on `PATH`.
+They skip Windows drive mounts and Windows command shims. If the required
+`npm` or `pnpm` is unavailable, the update stops before installing anything
+and the current copy stays in place.
+
 ## How an update stays safe
 
 1. One update at a time per install: a lock kept inside the install itself
