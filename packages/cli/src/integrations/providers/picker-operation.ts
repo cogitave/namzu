@@ -1,8 +1,15 @@
 const PICKER_PROVIDER_DEADLINE_MS = 3_000
 
+/**
+ * How long the model picker waits for a provider's live list. A subscription route can take
+ * several seconds, so this is far longer than a side-call's deadline; the picker shows the saved
+ * or built-in list meanwhile, so nothing waits on it.
+ */
+export const PICKER_LISTING_DEADLINE_MS = 30_000
+
 export class PickerProviderTimeoutError extends Error {
-	constructor() {
-		super(`The provider did not answer within ${PICKER_PROVIDER_DEADLINE_MS}ms.`)
+	constructor(deadlineMs: number = PICKER_PROVIDER_DEADLINE_MS) {
+		super(`The provider did not answer within ${deadlineMs}ms.`)
 		this.name = 'PickerProviderTimeoutError'
 	}
 }
@@ -11,10 +18,11 @@ export class PickerProviderTimeoutError extends Error {
 export async function runPickerProviderOperation<T>(
 	signal: AbortSignal | undefined,
 	operation: (operationSignal: AbortSignal) => Promise<T>,
+	deadlineMs: number = PICKER_PROVIDER_DEADLINE_MS,
 ): Promise<T> {
 	signal?.throwIfAborted()
 	const controller = new AbortController()
-	const timeoutCause = new PickerProviderTimeoutError()
+	const timeoutCause = new PickerProviderTimeoutError(deadlineMs)
 	let rejectBoundary: (cause: unknown) => void = () => {}
 	const boundary = new Promise<never>((_resolve, reject) => {
 		rejectBoundary = reject
@@ -27,7 +35,7 @@ export async function runPickerProviderOperation<T>(
 	const timer = setTimeout(() => {
 		controller.abort(timeoutCause)
 		rejectBoundary(timeoutCause)
-	}, PICKER_PROVIDER_DEADLINE_MS)
+	}, deadlineMs)
 
 	try {
 		return await Promise.race([operation(controller.signal), boundary])

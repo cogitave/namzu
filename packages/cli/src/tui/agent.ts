@@ -461,6 +461,12 @@ import {
 	retirementNotice,
 } from '../integrations/providers/key-migration.js'
 import {
+	type CachedModelListing,
+	type ModelListingCache,
+	defaultModelListingCache,
+	modelListingCacheKey,
+} from '../integrations/providers/model-listing-cache.js'
+import {
 	PickerProviderTimeoutError,
 	runPickerProviderOperation,
 } from '../integrations/providers/picker-operation.js'
@@ -630,7 +636,6 @@ import {
 	type ProgressNudgeSettings,
 	QuietStretch,
 	createCliReminderSource,
-	hypermodeExitOwed,
 } from '../reminders/index.js'
 import { goalJudgeWiring } from '../rounds/goal-judge.js'
 import { createSessionSkillCatalog } from '../skills/catalog.js'
@@ -8617,13 +8622,6 @@ export async function createAgentSession(
 						}
 						claimTurn(turnId)
 						const turnTaskStore = selectTaskStore(turnScope)
-						// The standing hypermode is told to the model through the same
-						// channel, so what was said is read back from the conversation.
-						// A host without the other reminders still gets this one while the
-						// mode is on.
-						// A conversation that was told "on" is still owed the exit text
-						// when the mode is off now, whatever the host feeds otherwise.
-						const turnHypermode = opts?.hypermode === true || hypermodeExitOwed(messages)
 						// Plan mode's instructions are the plan-mode reminder, sent
 						// whenever this turn has a plan file, so the cached system prompt
 						// does not change when the mode is toggled.
@@ -9530,16 +9528,47 @@ export async function describeProviderReasoning(
 
 const readCatalogueCredential = createCurrentCredentialReader()
 
+/** Seams of `describeProviderModels`: how long it waits, where the last good list is kept, the clock. */
+export interface DescribeModelsOptions {
+	/** How long the live request may take; the side-call deadline when absent. */
+	readonly deadlineMs?: number
+	/** Where a good list is kept; the application home's file when absent, `null` for nowhere. */
+	readonly cache?: ModelListingCache | null | undefined
+	/** Let a one-shot caller finish saving before it exits. */
+	readonly awaitCacheWrite?: boolean
+	readonly now?: () => number
+}
+
+/** The last good list of a provider and account, if one was kept. Never throws. */
+export async function readCachedModelListing(
+	id: ProviderId,
+	det: DetectedProvider,
+	cache: ModelListingCache | undefined = defaultModelListingCache(),
+): Promise<CachedModelListing | undefined> {
+	try {
+		const found = await cache?.read(modelListingCacheKey(id, det))
+		if (!found) return undefined
+		return {
+			at: found.at,
+			models: found.models.filter((m) => isOfferableModel(id, m.id)),
+		}
+	} catch {
+		return undefined
+	}
+}
+
 /**
  * Ask a detected provider what models it has.
  *
- * Instantiates the provider and calls its optional `listModels()`, inside a 3s
- * race so a wedged local server or a slow catalog cannot stall the UI.
+ * Instantiates the provider and calls its optional `listModels()`, inside a bounded
+ * race (3s unless `deadlineMs` says otherwise) so a wedged local server cannot stall the UI.
+ * A good answer is kept in the application home for the next slow one.
  */
 export async function describeProviderModels(
 	id: ProviderId,
 	det: DetectedProvider,
 	signal?: AbortSignal,
+	options: DescribeModelsOptions = {},
 ): Promise<ModelListing> {
 	try {
 		signal?.throwIfAborted()
@@ -9549,20 +9578,24 @@ export async function describeProviderModels(
 		// listing path must do the same or every provider returns nothing.
 		await ensureRegistered(id)
 		signal?.throwIfAborted()
-		const models = await runPickerProviderOperation(signal, async (operationSignal) => {
-			// Renewal belongs to the same bounded operation as its catalogue.
-			const current = await readCatalogueCredential(det, operationSignal)
-			const provider = constructProvider(id, current, det.entry.defaultModel) as LLMProvider & {
-				listModelsStrict?(signal?: AbortSignal): Promise<ModelInfo[]>
-			}
-			if (typeof provider.listModelsStrict === 'function')
-				return provider.listModelsStrict(operationSignal)
-			if (typeof provider.listModels === 'function') return provider.listModels(operationSignal)
-			return undefined
-		})
+		const models = await runPickerProviderOperation(
+			signal,
+			async (operationSignal) => {
+				// Renewal belongs to the same bounded operation as its catalogue.
+				const current = await readCatalogueCredential(det, operationSignal)
+				const provider = constructProvider(id, current, det.entry.defaultModel) as LLMProvider & {
+					listModelsStrict?(signal?: AbortSignal): Promise<ModelInfo[]>
+				}
+				if (typeof provider.listModelsStrict === 'function')
+					return provider.listModelsStrict(operationSignal)
+				if (typeof provider.listModels === 'function') return provider.listModels(operationSignal)
+				return undefined
+			},
+			options.deadlineMs,
+		)
 		if (models === undefined) return { kind: 'unsupported' }
 
-		return {
+		const listing: ModelListing = {
 			kind: 'ok',
 			// A Zen id served with no known wire is listed by the driver for hosts
 			// that can name a protocol. This one cannot, so it is not offered.
@@ -9596,6 +9629,15 @@ export async function describeProviderModels(
 					),
 			),
 		}
+		// The picker can show the live list while it is being saved.
+		if (listing.models.length > 0) {
+			const cache = options.cache === undefined ? defaultModelListingCache() : options.cache
+			const saved = cache
+				?.write(modelListingCacheKey(id, det), listing.models, (options.now ?? Date.now)())
+				.catch(() => undefined)
+			if (options.awaitCacheWrite) await saved
+		}
+		return listing
 	} catch (err) {
 		if (signal?.aborted) throw signal.reason
 		if (err instanceof PickerProviderTimeoutError) return { kind: 'timeout' }

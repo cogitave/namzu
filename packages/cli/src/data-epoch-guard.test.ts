@@ -31,6 +31,9 @@ const CONSTANTS: Record<string, { version: number; onDisk: boolean }> = {
 	// `namzu/hooks/list`): printed or sent, never stored.
 	'config/hooks-report.ts#HOOKS_REPORT_VERSION': { version: 1, onDisk: false },
 	'integrations/harness/model-cache.ts#VERSION': { version: 1, onDisk: true },
+	// <home>/model-listings.json: the last good model list of each provider and account. New with the
+	// slow-listing fix; an older command line never reads it, and a version it does not know is ignored.
+	'integrations/providers/model-listing-cache.ts#VERSION': { version: 1, onDisk: true },
 	'integrations/mcp/project-approval.ts#FILE_VERSION': { version: 1, onDisk: true },
 	// <home>/plugins/.install-manifests/<id>.json: new with plugin installs. An older command line
 	// does not know the file and never reads it; a version it does not know stops only that plugin.
