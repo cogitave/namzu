@@ -189,8 +189,10 @@ The file router can serve those relative keys through `downloadByPath`.
 For example, within an authorized thread, the default download roots let
 `/mnt/user-data/outputs/report.txt` resolve to a registered
 `outputs/report.txt` or `report.txt` key. An exact absolute key takes
-precedence. The request path must still be absolute and pass the root and
-traversal checks.
+precedence. If all exact key lookups miss, the router can resolve a unique
+prefixed key such as `tenant-1/outputs/report.txt` by matching at a slash
+boundary. Multiple suffix matches return `404 not_found`. The request path
+must still be absolute and pass the root and traversal checks.
 
 #### Inside a project folder
 

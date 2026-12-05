@@ -56,6 +56,12 @@ path, then the relative path alone. For example,
 `/mnt/user-data/outputs/report.txt` can serve a blob stored as
 `outputs/report.txt` or `report.txt`.
 
+If those lookups miss, the router accepts a storage key ending in a slash
+followed by one of the relative forms. Both `/outputs/report.txt` and
+`/mnt/user-data/outputs/report.txt` can resolve to
+`tenant-1/outputs/report.txt`. If multiple eligible records match by
+suffix, the router returns `404 not_found`.
+
 ## Documentation
 
 - [Namzu docs](https://github.com/bahadirarda/namzu/tree/main/docs)
