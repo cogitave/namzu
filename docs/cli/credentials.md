@@ -251,6 +251,13 @@ the exact file it selected. Subsequent reads and a rotating Claude refresh use
 that same file, preserving its other fields.
 Namzu does not copy borrowed sessions into its own credential store.
 
+Before renewing a subscription, Namzu checks its credential source for a
+rotation. If the server rejects a grant, Namzu checks again and uses any fresh
+credential it finds. If the newer credential also needs renewal, Namzu tries its
+replacement grant once. A refusal for an older credential does not affect a
+later sign-in. Borrowed read-only credentials are renewed by their owner and
+picked up from the same source on the next operation.
+
 ## A sign-in made in Namzu Desktop on Windows
 
 Namzu Desktop on Windows and a terminal inside WSL are two Namzu homes on one

@@ -5,9 +5,14 @@ import {
 	type StoredCodexCredential,
 	readStoredCodexCredential,
 	replaceStoredCodexCredential,
+	sameCodexCredential,
 } from './credential-store.js'
 import { type CodexOAuthCredential, codexCredentialFromTokens } from './harness-credentials.js'
-import { CredentialPublicationError, CredentialWithdrawnError } from './oauth.js'
+import {
+	CredentialPublicationError,
+	CredentialRefreshRejectedError,
+	CredentialWithdrawnError,
+} from './oauth.js'
 
 const REFRESH_WINDOW_MS = 5 * 60_000
 
@@ -84,16 +89,24 @@ export async function requestCodexRefresh(
 			),
 			requestSignal,
 		)
-	} catch (error) {
-		if (signal?.aborted) throw signal.reason
-		throw new CredentialPublicationError({ cause: error })
+	} catch {
+		signal?.throwIfAborted()
+		throw new CredentialPublicationError()
 	}
+	signal?.throwIfAborted()
 	if (!response.ok) {
+		if (response.status === 400 || response.status === 401) {
+			const failure = await refreshResponseBody(response, requestSignal, signal)
+			const code = asRecord(failure?.error)?.code ?? failure?.error
+			if (code === 'invalid_grant' || code === 'refresh_token_reused') {
+				throw new CredentialRefreshRejectedError()
+			}
+		}
 		throw new CredentialWithdrawnError(
 			`The Codex subscription could not be refreshed (HTTP ${response.status}). Sign in again.`,
 		)
 	}
-	const body = asRecord(await withSignal(response.json(), requestSignal))
+	const body = await refreshResponseBody(response, requestSignal, signal)
 	if (!body) {
 		throw new CredentialWithdrawnError(
 			'The Codex refresh service returned an invalid credential. Sign in again.',
@@ -117,29 +130,51 @@ export async function requestCodexRefresh(
 	return refreshed
 }
 
+async function refreshResponseBody(
+	response: Response,
+	requestSignal: AbortSignal,
+	signal?: AbortSignal,
+): Promise<Record<string, unknown> | null> {
+	try {
+		const body = await withSignal(response.json(), requestSignal)
+		signal?.throwIfAborted()
+		return asRecord(body)
+	} catch {
+		signal?.throwIfAborted()
+		return null
+	}
+}
+
 export async function ensureFreshStoredCodexCredential(
 	signal?: AbortSignal,
 	options: StoredCodexRefreshOptions = {},
 ): Promise<StoredCodexCredential> {
 	signal?.throwIfAborted()
-	const current = readStoredCodexCredential(options.home)
+	let current = readStoredCodexCredential(options.home)
 	if (!current) {
 		throw new CredentialWithdrawnError(
 			'The Codex subscription Namzu stored was removed. Sign in again or choose another provider.',
 		)
 	}
-	if (
-		current.expiresAt === undefined ||
-		current.expiresAt - (options.now ?? Date.now()) > REFRESH_WINDOW_MS
-	) {
-		return current
+	let refreshed: CodexOAuthCredential
+	for (let attempt = 0; ; attempt++) {
+		if (!codexCredentialIsDue(current, options.now)) return current
+		try {
+			refreshed = await requestCodexRefresh(current, signal, options)
+		} catch (error) {
+			if (!(error instanceof CredentialRefreshRejectedError)) throw error
+			signal?.throwIfAborted()
+			const latest = readStoredCodexCredential(options.home)
+			if (!latest || sameCodexCredential(latest, current)) throw error
+			if (!codexCredentialIsDue(latest, options.now)) return latest
+			if (attempt === 1 || !latest.refreshToken || latest.refreshToken === current.refreshToken) {
+				throw error
+			}
+			current = latest
+			continue
+		}
+		break
 	}
-	if (!current.refreshToken) {
-		throw new CredentialWithdrawnError(
-			'The Codex subscription expired without a refresh grant. Sign in again.',
-		)
-	}
-	const refreshed = await requestCodexRefresh(current, signal, options)
 	signal?.throwIfAborted()
 	let result: ReturnType<typeof replaceStoredCodexCredential>
 	try {
