@@ -8943,7 +8943,11 @@ export class Operator {
 					typeof input === 'object' && input !== null && !Array.isArray(input)
 						? (input as Record<string, unknown>).app
 						: undefined
-				if (typeof app === 'string' && this.grantsFor(session.view.id).browserAllowed(app)) {
+				if (
+					typeof app === 'string' &&
+					!(typeof input === 'object' && input !== null && 'windowId' in input) &&
+					this.grantsFor(session.view.id).browserAllowed(app)
+				) {
 					project.client.answer(frame.id, { outcome: 'approve' })
 					return
 				}

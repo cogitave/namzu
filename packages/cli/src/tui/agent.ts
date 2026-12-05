@@ -2853,16 +2853,23 @@ export function deferExceptToolset(ts: Toolset, eager: readonly string[]): reado
 	]
 }
 
-const NAMZU_BROWSER_DESKTOP_ROUTING_HEAD =
-	'When the user means a desktop browser window that is already open (their own, not the Namzu-managed profile), look at it with computer_use list_windows and screenshot {window_id}. The browser tool controls a separate Namzu-managed browser profile, where the person has not signed in yet. Do not claim to have verified the current Browser windows setting.'
-
 /** What the model is told about a browser window the person already has open, by the setting. */
-export function browserWindowRouting(setting: 'look' | 'ask' | 'act'): string {
-	if (setting === 'look')
-		return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} Look at it only. Act on pages through the browser tool. If the task needs acting in their own window, say you can only look at it and offer three ways forward in plain words: they can change Browser windows in Settings so Namzu may click and type there; continue in the Namzu browser profile, where they sign in once; or they click while you guide them from screenshots.`
-	if (setting === 'act')
-		return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} You can work in the open window directly when computer_use permits it. Ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
-	return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} Clicking and typing in their own window needs their yes: the first action that needs this access asks whether Namzu may click and type in that browser for this conversation. Tell them to select Allow for this conversation on the browser-window approval card. A message in chat does not grant access. If approval is missing or refused, offer three ways forward in plain words: use the browser-window approval card when it is available; continue in the Namzu browser profile, where they sign in once; or they click while you guide them from screenshots. Even once allowed, ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
+export function browserWindowRouting(
+	setting: 'look' | 'ask' | 'act',
+	browserConnectionAvailable = false,
+): string {
+	const target =
+		'Keep the desktop browser window that is already open as the target. Identify it with computer_use list_windows, then take a window screenshot or read its controls. Keep that window ID and its screenshot or control refs if you load browser tools.'
+	const connection = browserConnectionAvailable
+		? 'Check the configured browser connection for that exact window. Prefer the browser tool when the connection is confirmed for that window. A tab list alone does not establish a match.'
+		: 'This session has no browser-tool connection configured for external desktop windows. The managed profile and the Desktop Browser pane are separate targets.'
+	const access =
+		setting === 'look'
+			? 'Computer use can observe the window under the current permission.'
+			: setting === 'act'
+				? 'With no confirmed connection, work in the open window directly when computer_use permits it.'
+				: 'With no confirmed connection, attempt the requested action in the same window using computer_use. Its first action asks once for window access. Ask the person to select Allow for this conversation if the approval card needs their attention. A message in chat does not grant access. Continue in the same window after approval.'
+	return `${target} ${connection} ${access} Say which route you use. Report the permission or connection you actually checked. Ask before sign-in, payment, submitting personal data, sending or posting, deletion, accepting terms, or changing organisation-wide admin settings. The person types passwords themselves.`
 }
 
 /**
@@ -4594,6 +4601,9 @@ export async function createAgentSession(
 					// and a run with nobody to ask (`elicitationHost.ask` unset) stays look-only.
 					// Without anyone to ask at the start (no question channel) there is nothing to
 					// grant it, so the tool is told `look` and says so honestly.
+					...(options.browser?.browserAttachedToWindow
+						? { browserAttachedToWindow: options.browser.browserAttachedToWindow }
+						: {}),
 					browserWindows: () =>
 						elicitationHost.ask === undefined
 							? 'look'
@@ -6497,6 +6507,7 @@ export async function createAgentSession(
 					elicitationHost.ask === undefined
 						? 'look'
 						: (options.readBrowserWindows?.() ?? options.browserWindows ?? 'ask'),
+					options.browser?.browserAttachedToWindow !== undefined,
 				)
 			: undefined
 	// How to go about a web task, said only where the browser tools are
@@ -8314,16 +8325,11 @@ export async function createAgentSession(
 			const apps = await computerUseTool.appsOf(input)
 			const app = apps[0]
 			const consequence = computerUseTool.consequence(input)
-			// Browsers this call acts in that the engine will put its own question about: a host that
-			// draws an application card asks once, in the browser's words, instead of twice.
-			// Only a call that acts is asked about: looking is free (the tool decides).
-			const browserAsk = computerUseTool.browserAsk(input, apps)
 			return app || consequence
 				? {
 						...(app ? { app } : {}),
 						...(apps.length > 1 ? { apps } : {}),
 						...(consequence ? { consequence } : {}),
-						...(browserAsk.length > 0 ? { browserAsk } : {}),
 					}
 				: undefined
 		},

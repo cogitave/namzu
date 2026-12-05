@@ -441,6 +441,19 @@ it('builds the screen question from the engine call and never offers a standing 
 	expect(screenMomentNote('Editor')).toContain('for the rest of this conversation')
 })
 
+it('names the window in the browser window question when the engine sends one', () => {
+	const asked = request([
+		call('browser_window', { app: 'Brave', windowId: '0x32b09ae' }, { alwaysAsk: true }),
+	])
+	const model = buildApprovalCard(asked)
+	expect(model.title).toBe(
+		'Let Namzu click and type in Brave window 0x32b09ae in this conversation?',
+	)
+	expect(model.screenMoment).toEqual({ app: 'Brave', browser: true })
+	expect(browserWindowNote('Brave')).toContain('that window')
+	expect(browserWindowNote('Brave')).not.toContain('every Brave window')
+})
+
 it('builds the browser window question and never offers a standing yes for it', () => {
 	const asked = request([call('browser_window', { app: 'Brave' }, { alwaysAsk: true })])
 	const model = buildApprovalCard(asked)

@@ -399,6 +399,33 @@ it('draws the engine’s browser question once, and a yes to it also allows the 
 	owner.respondPermission(session.id, card.id, { outcome: 'reject' })
 })
 
+it('asks again for a named window of a browser the person already allowed', async () => {
+	const { owner, permission, wait } = harness({
+		FIXTURE_COMPUTER_CALLS: JSON.stringify([
+			{
+				name: 'browser_window',
+				input: { app: 'brave-browser', windowId: '0x32b09ae' },
+				alwaysAsk: true,
+			},
+		]),
+	})
+	const project = await owner.openProject(process.cwd())
+	const session = await owner.newConversation(project.id)
+	const first = permission()
+	owner.send(session.id, 'Open the issue')
+	const card = await first
+	const ended = wait((event) => event.kind === 'state' && !event.running)
+	owner.respondPermission(session.id, card.id, { outcome: 'approve' })
+	await ended
+	expect(owner.computerApps(session.id).granted).toEqual(['Brave'])
+	// A yes to one window is not the engine's answer for the next window: it is drawn again.
+	const second = permission()
+	owner.send(session.id, 'And the next one')
+	const again = await second
+	expect(again.calls[0]?.name).toBe('browser_window')
+	owner.respondPermission(session.id, again.id, { outcome: 'reject' })
+})
+
 it('forgets the open browser and application cards of a turn that was stopped', async () => {
 	const { owner, permission, wait } = harness({
 		FIXTURE_COMPUTER_CALLS: JSON.stringify([braveCall()]),

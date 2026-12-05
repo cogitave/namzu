@@ -105,15 +105,17 @@ export function browserWindowApprover(
 		if (!ask) return 'unavailable'
 		const answer = await ask(
 			{
-				questionId: `${BROWSER_WINDOW_QUESTION_PREFIX}${subject.app}`,
-				question: browserWindowQuestionText(subject.name),
+				questionId: `${BROWSER_WINDOW_QUESTION_PREFIX}${subject.app}${subject.windowId ? `-${subject.windowId}` : ''}`,
+				question: browserWindowQuestionText(
+					subject.windowId ? `${subject.name} window ${subject.windowId}` : subject.name,
+				),
 				header: 'Browser window',
 				options: [
 					{
 						id: 'allow',
 						label: 'Allow for this conversation',
 						description:
-							'Namzu clicks and types in every window of this browser, like in any other app. It is told to ask before it sends, deletes, pays or changes admin settings, and it does not type into a password field.',
+							'Namzu can click, type and scroll in this window for this conversation. It is told to ask before it sends, deletes, pays or changes admin settings, and it does not type into a password field.',
 					},
 					{ id: 'deny', label: 'Not now' },
 				],

@@ -63,6 +63,7 @@ export const ASK_USER_QUESTION_GUIDANCE =
  */
 export const BROWSER_WEB_TASK_GUIDANCE = [
 	'Working on a website with the browser tools:',
+	'- For a desktop browser window the person named, follow the open-window guidance and confirm the target before switching tools. Loading tools keeps the same window as the target.',
 	"- Go straight to the address the task names, or use the site's own search box, before clicking through menus.",
 	'- A navigation already returns the page; take a snapshot only when you need a fresh look. Do one action and read what came back (its Effect line) before the next one. Confirm each step on the page, not by the action having run.',
 	'- Say a page is open only when the browser result for this step confirms the requested page loaded. Check the URL and page content or Effect line, and check where it appeared before naming the Browser pane or another window. A tab, launcher, or shell command alone cannot confirm this. If the call failed or the page is unconfirmed, report that, give the error if available, and do not ask the person to sign in.',

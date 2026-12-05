@@ -29,7 +29,8 @@ export function questionsOverPermission(
 	return async (question, signal): Promise<QuestionAnswer> => {
 		const screen = screenQuestionApp(question)
 		const browser = screen === undefined ? browserWindowQuestionApp(question) : undefined
-		const app = screen ?? browser
+		const window = browser?.match(/^(.+) window (\S+)$/)
+		const app = screen ?? window?.[1] ?? browser
 		if (app === undefined) return { kind: 'skip' }
 		if (turnSignal.aborted) return { kind: 'abort' }
 		counter += 1
@@ -39,7 +40,7 @@ export function questionsOverPermission(
 				{
 					id: `${browser === undefined ? 'screen-moment' : 'browser-window'}-${counter}`,
 					name: browser === undefined ? SCREEN_MOMENT_TOOL : BROWSER_WINDOW_TOOL,
-					input: { app },
+					input: { app, ...(window?.[2] ? { windowId: window[2] } : {}) },
 					isDestructive: false,
 					alwaysAsk: true,
 				},

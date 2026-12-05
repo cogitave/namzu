@@ -162,8 +162,8 @@ flow(
 		// "Allow Namzu to use Brave" card is not drawn as well.
 		assert.deepEqual(
 			braveCards(w),
-			["Let Namzu click and type in Brave in this conversation?|browser"],
-			"one card for Brave, and it is the browser card",
+			["Let Namzu click and type in Brave window 0x4a00007 in this conversation?|browser"],
+			"one card for the Brave window, and it is the browser card",
 		);
 		await expect(questionCard(w).getByRole("heading")).toContainText(
 			"click and type in Brave",

@@ -28,6 +28,7 @@
 
 - **Update** [Provider retry](sdk/provider-retry.md) documents that the OpenAI and DeepSeek `timeout` also bounds silence between stream events. `.changeset/stalled-stream-idle-bound.md`.
 - **Update** [Cost](cli/cost.md) documents that the largest-conversations table shows the whole conversation id. `.changeset/cost-whole-conversation-id.md`.
+- **Update** [Computer use settings](cli/computer-use-settings.md#which-route-acts-in-your-window) documents the per-window browser grant and which route acts in an allowed window. `.changeset/browser-window-routing.md`.
 - **Update** [Managed Git worktrees](cli/worktrees.md#start-a-session-in-a-worktree) documents where headless worktree launches resolve relative option paths. `.changeset/cli-worktree-launch-paths.md`.
 - **Update** [Launch flags](cli/launch-flags.md#--tools) describes when the environment prompt and reminders include file, shell and scratch folder guidance.
 - **Update** [File tools](sdk/file-tool-limits.md#one-shape-per-call) describes insert recovery and [exec JSON](cli/exec-json.md) documents the final text for a failed turn.

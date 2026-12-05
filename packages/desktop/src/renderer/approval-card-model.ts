@@ -71,7 +71,7 @@ export function screenMomentNote(app: string): string {
 
 /** What saying yes to a browser window lets happen, and for how long. */
 export function browserWindowNote(app: string): string {
-	return `Namzu clicks and types in ${app} like in any other app, so it can act where you are signed in. Namzu is told to ask before it sends, deletes, pays, accepts terms or changes admin settings, and it does not type into a password field. A yes covers every ${app} window, including private ones, for the rest of this conversation; another browser is asked again.`
+	return `Namzu clicks and types in ${app} like in any other app, so it can act where you are signed in. Namzu is told to ask before it sends, deletes, pays, accepts terms or changes admin settings, and it does not type into a password field. A yes to a named window covers that window for the rest of this conversation.`
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -352,9 +352,11 @@ export function buildApprovalCard(
 
 	if (name === BROWSER_WINDOW_TOOL) {
 		const app = screenApp(first)
+		const windowId = record(first.input) ? first.input.windowId : undefined
+		const target = typeof windowId === 'string' ? `${app} window ${windowId}` : app
 		return {
 			kind: 'other',
-			title: `Let Namzu click and type in ${app} in this conversation?`,
+			title: `Let Namzu click and type in ${target} in this conversation?`,
 			screenMoment: { app, browser: true },
 			previewMissing: false,
 			entries: [],
