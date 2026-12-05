@@ -110,15 +110,19 @@ scope nobody asked for.
 
 ## Output and exit codes
 
-The pass prints one summary: turns listed, resumed, awaiting a decision,
-with no checkpoint, closed as abandoned, held by others, already handled, failed, and leases not
-released. Each failure and each unreleased lease is also named on stderr.
+The pass prints one summary: turns listed, resumed to completion, paused again,
+awaiting a decision, with no checkpoint, closed as abandoned, held by others,
+already handled, failed, and leases not released. The `pausedAgain` field
+contains entries with a `turnId` and `reason` for turns that remained
+unsettled after resuming. The turn remains available for a later pass.
+Each new pause, failure, and unreleased lease is also named on stderr.
 
 | Code | Meaning |
 |---|---|
-| 0 | Every turn it took was continued or closed. |
-| 1 | A turn failed or was cancelled after resuming, or the pass could not run: no provider, or state under `--store` that could not be read (an unreadable directory, an index that would not open). Entering the resumed loop alone does not count as success. |
+| 0 | Every turn it took completed or was closed. |
+| 1 | A turn failed or was cancelled after resuming, or the pass could not run: no provider, or state under `--store` that could not be read (an unreadable directory, an index that would not open). |
 | 64 | An argument was wrong, including a scope the store does not hold: a `--store` with no `projects/` directory, a session the index does not know, a session under another project or tenant, or a child session. |
+| 75 | A resumed turn paused again or otherwise returned without settling. Retry once the condition that paused the turn clears. |
 | 77 | The folder has not been trusted. |
 
 ## Before upgrading from an older CLI
