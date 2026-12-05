@@ -1385,7 +1385,16 @@ export class ExtensionHost {
 		return this.view(id)
 	}
 
+	/** Check before prompting, and again before mutating the install. */
+	checkRemoval(id: string): void {
+		const dir = this.store.dir(id)
+		// The saved state can be broken, or a previous removal can have kept the data.
+		if (!['state.json', 'versions', 'data'].some((name) => existsSync(join(dir, name))))
+			throw new ExtensionError('not-installed', 'state', `No extension ${id} is added.`)
+	}
+
 	async remove(id: string, deleteData: boolean, opts: AdminOption = {}): Promise<void> {
+		this.checkRemoval(id)
 		this.guard(id, opts.admin, 'remove')
 		// A removal never needs a verified install: a tampered, key-rotated or dev-key one must go too.
 		let retainDays = 3650

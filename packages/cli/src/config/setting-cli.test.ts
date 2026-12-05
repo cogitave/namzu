@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import stringWidth from 'string-width'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { readSettings } from './desktop-settings.js'
@@ -61,6 +62,28 @@ describe('one source for the terminal and Desktop', () => {
 		expect(text).toContain('In force: 4096')
 		expect(text).toContain('Set by an environment variable (NAMZU_MAX_OUTPUT_TOKENS)')
 		expect(rowData(row)).toMatchObject({ layer: 'env', effective: 4096 })
+	})
+
+	it.each([40, 120])('aligns profile values and details at %i columns', (columns) => {
+		const row = readSettingRow('language', opts())
+		const rows = [
+			{ ...row, key: 'dil', label: 'Dil', effectiveText: 'Türkçe' },
+			{ ...row, key: '語', label: '語 🙂', effectiveText: '日本 🙂' },
+		]
+		const text = renderSettingList(rows, 'config.yaml', { columns, effective: true })
+		const turkish = text.split('\n').find((line) => line.includes('Türkçe')) ?? ''
+		const wide = text.split('\n').find((line) => line.includes('日本 🙂')) ?? ''
+		expect(turkish).toContain('default')
+		expect(wide).toContain('default')
+		expect(stringWidth(turkish.split('Türkçe')[0] ?? '')).toBe(
+			stringWidth(wide.split('日本 🙂')[0] ?? ''),
+		)
+		expect(stringWidth(turkish.split('default')[0] ?? '')).toBe(
+			stringWidth(wide.split('default')[0] ?? ''),
+		)
+		expect(Math.max(...text.split('\n').map((line) => stringWidth(line)))).toBeLessThanOrEqual(
+			columns,
+		)
 	})
 
 	it('says so when a valid section has no rows', () => {

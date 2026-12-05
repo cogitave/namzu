@@ -1,8 +1,9 @@
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { commandConfigOptions } from '../config/command-config-options.js'
 
 import { customisationLockNote, customisationLocked } from '../config/customisation-lock.js'
-import { loadConfig, pendingProjectMcpServers } from '../config/load.js'
+import { loadConfig, loadConfigWithProvenance, pendingProjectMcpServers } from '../config/load.js'
 import { userConfigPath } from '../config/user-config.js'
 import {
 	EXIT_BAD_CONFIG,
@@ -71,7 +72,7 @@ const HELP = [
 	"                       (your own, the project's .mcp.json, and installed plugins' remote servers)",
 	'  namzu mcp get <name>',
 	"  namzu mcp add <name> --url <http-url> [-H 'NAME: Bearer \u0024{ENV_VAR}']",
-	"  namzu mcp add -t http <name> <http-url> [-H 'NAME: Bearer \u0024{ENV_VAR}']",
+	"  namzu mcp add <name> <http-url> [-H 'NAME: Bearer \u0024{ENV_VAR}']",
 	'  namzu mcp add <name> [-e NAME=value]... -- <command> [arguments...]',
 	'  namzu mcp add json <name> <json>    Add from one JSON object, the shape of one .mcp.json entry',
 	'  namzu mcp add json <name> -         Read that one JSON object from standard input',
@@ -79,7 +80,7 @@ const HELP = [
 	'      -s, --scope <scope>        user (default), local (private to this folder), or',
 	'                                 project (shared in .mcp.json and needs your approval)',
 	'  namzu mcp add -s local files -- npx -y some-files-server',
-	'      -t, --transport stdio|http  what kind of server (default stdio)',
+	'      -t, --transport stdio|http  select the transport explicitly',
 	'      -e, --env NAME=value       environment for a command server; repeat. Use NAME=\u0024{OTHER} to',
 	'                                 read the value from your environment when the server starts',
 	'      -H, --header "NAME: value" header for an HTTP server; repeat. The value must be',
@@ -225,7 +226,10 @@ export async function approveProjectServers(
 		const { declared, pending } = pendingProjectMcpServers({ cwd })
 		// A plugin's remote server of the same name as one of the project's is the project's.
 		const plugin = (
-			await readFolderRemoteServers({ cwd, plugins: loadConfig({ cwd }).plugins })
+			await readFolderRemoteServers({
+				cwd,
+				plugins: loadConfig({ ...commandConfigOptions(ctx), cwd }).plugins,
+			})
 		).servers.filter((server) => !Object.hasOwn(declared, server.runtimeName))
 		const startable = plugin.filter((server) => server.entry !== undefined)
 		const pluginPending = startable.filter((server) => !pluginServerApproved(home, server))
@@ -346,10 +350,12 @@ const STATE_WORDS: Readonly<Record<string, string>> = {
 async function listAllServers(ctx: CommandContext): Promise<number> {
 	try {
 		const cwd = process.cwd()
+		const configOptions = { ...commandConfigOptions(ctx), cwd }
 		const listing = await listAllMcpServers({
+			configOptions,
 			cwd,
 			live: { connected: [], failed: [] },
-			plugins: loadConfig({ profile: ctx.selectedProfile, cwd }).plugins,
+			plugins: loadConfig(configOptions).plugins,
 		})
 		if (listing.error) {
 			ctx.formatter.error({ message: oneLine(listing.error) })
@@ -398,6 +404,16 @@ export const mcpCommand: CommandDef = {
 	actions: MCP_ACTIONS,
 	handler: async ({ ctx, rawArgs }) => {
 		const parsed = parseMcpAction(rawArgs)
+		if (
+			ctx.selectedProfile !== undefined &&
+			['list', 'get', 'add', 'add-json', 'remove', 'approve'].includes(parsed.kind)
+		) {
+			ctx.formatter.error({
+				message:
+					'This MCP command works on saved entries or approvals. Omit --profile, or use mcp servers to view the effective servers.',
+			})
+			return EXIT_USAGE
+		}
 		const action =
 			parsed.kind === 'add-json' ? await addJsonFromStdin(parsed.name, parsed.scope) : parsed
 		if (action.kind === 'error') {
@@ -431,14 +447,14 @@ export const mcpCommand: CommandDef = {
 				// `mcp` uses a recovery context so list/add/remove can repair a
 				// broken config. Login and logout need the effective server entry,
 				// including a project/profile override, so load it only here.
-				const configured = loadConfig({ profile: ctx.selectedProfile }).mcpServers?.[action.name]
+				const configured = loadConfig(commandConfigOptions(ctx)).mcpServers?.[action.name]
 				// A plugin's remote server signs in through the same store, under the name `namzu mcp servers` shows.
 				const fromPlugin =
 					configured === undefined
 						? (
 								await readFolderRemoteServers({
 									cwd: process.cwd(),
-									plugins: loadConfig({ profile: ctx.selectedProfile }).plugins,
+									plugins: loadConfig(commandConfigOptions(ctx)).plugins,
 								})
 							).servers.find((server) => server.runtimeName === action.name)
 						: undefined
@@ -639,22 +655,24 @@ async function testMcpServer(
 	const report = (
 		status: 'connected' | 'unavailable',
 		transport: 'stdio' | 'http' | 'invalid',
-		toolCount: number,
+		toolNames: readonly string[],
 		reason?: string,
 		warning?: string,
 		resourceHelperCount = 0,
 	): void => {
+		const toolCount = toolNames.length
 		ctx.formatter.print({
 			name: displayName,
 			status,
 			transport,
 			toolCount,
+			...(status === 'connected' ? { toolNames } : {}),
 			...(resourceHelperCount > 0 ? { resourceHelperCount } : {}),
 			...(reason ? { reason } : {}),
 			...(warning ? { warning } : {}),
 			text:
 				status === 'connected'
-					? `${displayName}: connected; ${toolCount} server ${toolCount === 1 ? 'tool or prompt' : 'tools or prompts'}.${resourceHelperCount > 0 ? ` ${resourceHelperCount} resource helpers available.` : ''}${warning ? ` ${warning}` : ''}`
+					? `${displayName}: connected; ${toolCount} server ${toolCount === 1 ? 'tool or prompt' : 'tools or prompts'}.${resourceHelperCount > 0 ? ` ${resourceHelperCount} resource helpers available.` : ''}${warning ? ` ${warning}` : ''}${toolNames.map((tool) => `\n  ${tool}`).join('')}`
 					: `${displayName}: unavailable; ${reason ?? 'the server did not become ready'}.`,
 		})
 	}
@@ -664,18 +682,22 @@ async function testMcpServer(
 		report(
 			'unavailable',
 			'invalid',
-			0,
+			[],
 			'project is not trusted; open namzu here or pass --trust for this test',
 		)
 		return EXIT_UNTRUSTED
 	}
 	let selected: unknown
 	let waiting: string | undefined
+	let hidden = false
 	try {
 		// `mcp list/get` intentionally read the user file for repair. A test
 		// instead checks what a new session would run, including project,
 		// selected-profile and managed overrides.
-		const config = loadConfig({ profile: ctx.selectedProfile, cwd: trust.cwd })
+		const { config, provenance } = loadConfigWithProvenance({
+			...commandConfigOptions(ctx),
+			cwd: trust.cwd,
+		})
 		selected = Object.hasOwn(config.mcpServers ?? {}, name) ? config.mcpServers?.[name] : undefined
 		if (selected === undefined) {
 			if (
@@ -684,32 +706,43 @@ async function testMcpServer(
 			) {
 				waiting = 'this project’s .mcp.json'
 			} else {
-				const { servers } = await readFolderRemoteServers({
-					cwd: trust.cwd,
-					plugins: config.plugins,
-				})
-				const server = servers.find((entry) => entry.runtimeName === name && entry.entry)
-				if (server && !pluginServerApproved(resolveNamzuHome(), server))
-					waiting = `plugin ${oneLine(server.pluginId)}`
+				const source = provenance.mcpServers
+				if (
+					source?.kind === 'project-file' &&
+					basename(source.path) === '.mcp.json' &&
+					readUserMcpServers().some((server) => server.name === name)
+				) {
+					hidden = true
+				} else {
+					const { servers } = await readFolderRemoteServers({
+						cwd: trust.cwd,
+						plugins: config.plugins,
+					})
+					const server = servers.find((entry) => entry.runtimeName === name && entry.entry)
+					if (server && !pluginServerApproved(resolveNamzuHome(), server))
+						waiting = `plugin ${oneLine(server.pluginId)}`
+				}
 			}
 		}
 	} catch {
-		report('unavailable', 'invalid', 0, 'effective MCP configuration could not be loaded')
+		report('unavailable', 'invalid', [], 'effective MCP configuration could not be loaded')
 		return EXIT_BAD_CONFIG
 	}
 	if (selected === undefined) {
 		report(
 			'unavailable',
 			'invalid',
-			0,
+			[],
 			waiting
 				? `defined in ${waiting} and waiting for your approval. In your own terminal, run \`namzu mcp approve ${shellWord(oneLine(name))}\``
-				: 'no server with this name in effective MCP configuration',
+				: hidden
+					? "user server is hidden by the project's .mcp.json"
+					: 'no server with this name in effective MCP configuration',
 		)
 		return EXIT_USAGE
 	}
 	if (typeof selected !== 'object' || selected === null || Array.isArray(selected)) {
-		report('unavailable', 'invalid', 0, 'server specification must be a mapping')
+		report('unavailable', 'invalid', [], 'server specification must be a mapping')
 		return EXIT_BAD_CONFIG
 	}
 	const spec = selected as McpServerSpec
@@ -717,7 +750,7 @@ async function testMcpServer(
 	const hasUrl = typeof spec.url === 'string' && spec.url.trim().length > 0
 	const transport =
 		hasCommand && hasUrl ? 'invalid' : hasCommand ? 'stdio' : hasUrl ? 'http' : 'invalid'
-	let toolCount = 0
+	let toolNames: string[] = []
 	let resourceHelperCount = 0
 	let reason: string | undefined
 	let warning: string | undefined
@@ -734,10 +767,16 @@ async function testMcpServer(
 			// its second entry contains deferred resource helpers. Counting both
 			// as server tools can turn an empty tools/list and resources/list into
 			// a misleading "2 usable tools" diagnosis.
-			toolCount = connected ? (connection.toolsets[0]?.tools().length ?? 0) : 0
+			toolNames = connected
+				? (connection.toolsets[0]?.tools().map((tool) => oneLine(tool.name)) ?? [])
+				: []
 			resourceHelperCount = connected ? (connection.toolsets[1]?.tools().length ?? 0) : 0
 			if (!connected) reason = 'server did not reach a connected state'
-			else if (toolCount === 0) warning = 'No server tools or prompts were exposed.'
+			else {
+				const warnings = [...(connected.nameWarnings ?? [])]
+				if (toolNames.length === 0) warnings.push('No server tools or prompts were exposed.')
+				warning = warnings.join(' ') || undefined
+			}
 		}
 	} catch {
 		reason = 'MCP connection or tool discovery failed; inspect the server logs'
@@ -751,7 +790,7 @@ async function testMcpServer(
 	report(
 		reason ? 'unavailable' : 'connected',
 		transport,
-		toolCount,
+		toolNames,
 		reason,
 		warning,
 		resourceHelperCount,
@@ -1115,10 +1154,12 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 			name = arg
 			continue
 		}
-		// With `-t http` before it, the word after the name is the address and flags may follow it.
-		if (transport === 'http' && url === undefined) {
-			url = arg
-			continue
+		if (url === undefined && transport !== 'stdio') {
+			const protocol = parseAddUrl(arg)?.protocol
+			if (transport === 'http' || protocol === 'http:' || protocol === 'https:') {
+				url = arg
+				continue
+			}
 		}
 		// Otherwise it starts the command, and everything after it belongs to the command.
 		tail = args.slice(index)
@@ -1128,7 +1169,7 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 		return {
 			kind: 'error',
 			message:
-				'Usage: namzu mcp add <name> (--url <http-url> | -- <command> [arguments...]); new server names must start with a letter and use only letters, digits, _ or -.',
+				'Usage: namzu mcp add <name> ([--url] <http-url> | -- <command> [arguments...]); new server names must start with a letter and use only letters, digits, _ or -.',
 		}
 	}
 	if (url && tail) return { kind: 'error', message: 'Choose --url or a command, not both.' }
@@ -1139,12 +1180,8 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 		if (Object.keys(env).length > 0) {
 			return { kind: 'error', message: '--env applies only to a command server.' }
 		}
-		let parsed: URL
-		try {
-			parsed = new URL(url)
-		} catch {
-			return { kind: 'error', message: '--url requires an HTTP URL.' }
-		}
+		const parsed = parseAddUrl(url)
+		if (!parsed) return { kind: 'error', message: '--url requires an HTTP URL.' }
 		if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
 			return { kind: 'error', message: '--url requires an HTTP URL without embedded credentials.' }
 		}
@@ -1171,7 +1208,9 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 	if (transport === 'http') {
 		return { kind: 'error', message: 'An http server needs an address: add <name> <http-url>.' }
 	}
-	if (!tail?.[0]) return { kind: 'error', message: 'Provide --url or -- <command> [arguments...].' }
+	if (!tail?.[0]) {
+		return { kind: 'error', message: 'Provide an HTTP URL or -- <command> [arguments...].' }
+	}
 	return {
 		kind: 'add',
 		name,
@@ -1181,6 +1220,14 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 			...(tail.length > 1 ? { args: tail.slice(1) } : {}),
 			...(Object.keys(env).length > 0 ? { env } : {}),
 		},
+	}
+}
+
+function parseAddUrl(value: string): URL | undefined {
+	try {
+		return new URL(value)
+	} catch {
+		return undefined
 	}
 }
 

@@ -60,6 +60,7 @@ import {
 } from './commands/manifest.js'
 import { registerCommandOrLazy } from './commands/registry.js'
 import type { CommandContext } from './commands/types.js'
+import { bindCommandConfigOptions } from './config/command-config-options.js'
 import type { ConfigDebugSnapshot } from './config/debug.js'
 import { type ConfigFilePolicy, configFilePolicy } from './config/file-policy.js'
 import { hookSwitch } from './config/hook-layers.js'
@@ -414,7 +415,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// Required by Commander 14 so subcommands (doctor) can opt into
 		// passThroughOptions for unparsed argument forwarding.
 		.hook('preAction', async (command, action) => {
-			if (action === completionCommand) return
+			if (action === completionCommand && command.opts().profile === undefined) return
 			rt ??= await startupTime('cli_setup.runtime_import', () => import('./cli-runtime.js'))
 			// A command that prints text only does not take `--format json|yaml`
 			// quietly: it is refused here, before it runs.
@@ -638,6 +639,26 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					process.chdir(printWorktree.path)
 				}
 			}
+			const profile = command.opts<{ profile?: string }>().profile
+			if (profile !== undefined && !asksForHelp(helpArgv)) {
+				if (profile === '') {
+					throw new (runtime().ConfigLoadError)(
+						'',
+						'No profile named "". Give --profile a name declared in a config file.',
+						{ complete: true },
+					)
+				}
+				const cwd = await profileWorkingDirectory(action)
+				runtime().loadConfigWithProvenance(selectedConfigOpts(cwd))
+				if (action === completionCommand)
+					command.error(
+						'Shell completion does not use --profile. Run namzu completion without it.',
+						{
+							exitCode: EX_USAGE,
+							code: 'commander.invalidArgument',
+						},
+					)
+			}
 			if (opensSessions(action.name()) && !asksForHelp(helpArgv)) {
 				beginCatalogueRefresh(getBootstrapContext().config)
 			}
@@ -723,13 +744,17 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				? 'json'
 				: runtime().resolveLogFormat({ logFormat: globalOpts.logFormat }),
 		}
-		return {
-			formatter: createFormatter(format, { quiet }),
-			config: { ...fileConfig, format, quiet },
-			configDebug,
-			logging,
-			...(globalOpts.bare === true ? { bare: true } : {}),
-		}
+		return bindCommandConfigOptions(
+			{
+				formatter: createFormatter(format, { quiet }),
+				config: { ...fileConfig, format, quiet },
+				configDebug,
+				logging,
+				...(globalOpts.bare === true ? { bare: true } : {}),
+				...(globalOpts.profile !== undefined ? { selectedProfile: globalOpts.profile } : {}),
+			},
+			selectedConfigOpts(),
+		)
 	}
 
 	/** The settings layers `--bare` and `--settings` add; read once the command line is parsed. */
@@ -834,12 +859,15 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// damaged object being inspected. It therefore derives presentation only
 		// from already-parsed global flags and never enters either config cascade.
 		runtime().installCliLogging(runtime().createStderrSink(logging.format), logging.level)
-		recoveryCtx = {
-			formatter: createFormatter(format, { quiet }),
-			config: { format, quiet },
-			logging,
-			...(globalOpts.profile ? { selectedProfile: globalOpts.profile } : {}),
-		}
+		recoveryCtx = bindCommandConfigOptions(
+			{
+				formatter: createFormatter(format, { quiet }),
+				config: { format, quiet },
+				logging,
+				...(globalOpts.profile !== undefined ? { selectedProfile: globalOpts.profile } : {}),
+			},
+			selectedConfigOpts(),
+		)
 		return recoveryCtx
 	}
 
@@ -1913,6 +1941,40 @@ function helpTarget(program: Command, argv: readonly string[]): string | undefin
 function firstRootOperand(program: Command, args: readonly string[]): string | undefined {
 	const at = firstRootOperandIndex(program, args)
 	return at === undefined ? undefined : args[at]
+}
+
+/** Use the same target folder as the command when it accepts a folder argument. */
+async function profileWorkingDirectory(action: Command): Promise<string | undefined> {
+	const { parseExecFlags, resolveWorkingDirectory } = await import('./commands/exec-flags.js')
+	let cwd: string | null
+	try {
+		switch (action.name()) {
+			case 'hooks':
+				cwd = (await import('./commands/hooks.js')).parseHooksFlags(action.args).cwd
+				break
+			case 'skills': {
+				if (action.args[0] !== 'list') return undefined
+				const args = action.args.slice(1)
+				cwd = args.includes('--json')
+					? parseExecFlags(args.filter((arg) => arg !== '--json')).cwd
+					: (await import('./commands/skills.js')).parseSkillsFlags(args).cwd
+				break
+			}
+			case 'exec':
+				cwd = parseExecFlags(action.args).cwd
+				break
+			case 'drain':
+				cwd = (await import('./commands/drain.js')).parseDrainFlags(action.args).cwd
+				break
+			default:
+				return undefined
+		}
+	} catch {
+		// The action owns argument errors.
+		return undefined
+	}
+	const resolved = resolveWorkingDirectory(cwd)
+	return 'cwd' in resolved ? resolved.cwd : undefined
 }
 
 /** Whether the command line asks for help, which never needs the Namzu home. */

@@ -6,7 +6,7 @@ import type { ActionHelp } from './action-help.js'
 export interface CommandContext {
 	readonly formatter: Formatter
 	readonly config: NamzuCliConfig
-	/** Parsed global profile for commands that intentionally use a recovery context. */
+	/** Explicit global profile, when supplied. */
 	readonly selectedProfile?: string
 	/**
 	 * `--verbose`/`--quiet`/`NAMZU_LOG_LEVEL` and `--log-format`/

@@ -93,10 +93,7 @@ export const skillsCommand: CommandDef = {
 		}
 		const rawArgs = allArgs.slice(1)
 		const json = rawArgs.includes('--json')
-		const args = rawArgs.filter((arg) => arg !== '--json')
-		if (json && !args.includes('--audit')) return printSkillsJson(bootstrapCtx, args)
-
-		const flags = parseSkillsFlags(args)
+		const flags = parseSkillsFlags(rawArgs.filter((arg) => arg !== '--json'))
 		if (flags.error) {
 			bootstrapCtx.formatter.error({ message: flags.error })
 			return EXIT_USAGE
@@ -107,6 +104,8 @@ export const skillsCommand: CommandDef = {
 			bootstrapCtx.formatter.error({ message: resolved.error })
 			return EXIT_USAGE
 		}
+
+		if (json && !flags.audit) return printSkillsJson(bootstrapCtx, resolved.cwd, flags.trust)
 
 		// Project skills are project files. Pin the same canonical directory the
 		// trust decision admitted before reading either its config or SKILL.md.
@@ -179,7 +178,7 @@ function runManage(
 	})
 }
 
-function parseSkillsFlags(rawArgs: readonly string[]): SkillsFlags {
+export function parseSkillsFlags(rawArgs: readonly string[]): SkillsFlags {
 	let cwd: string | null = null
 	let trust = false
 	let audit = false

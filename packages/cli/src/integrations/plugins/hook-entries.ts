@@ -24,6 +24,7 @@ import {
 	discoverAllPluginDirs,
 	isHookEntriesPath,
 	loadPluginManifest,
+	shellHookMatcherProblem,
 } from '@namzu/sdk'
 
 import { hookIdentity } from '../../config/hook-layers.js'
@@ -176,6 +177,19 @@ function readEvents(value: unknown, file: string, path: string, collector: Colle
 					message: `${event}: ${message}`,
 				}),
 			)
+			for (const [event, entries] of Object.entries(read)) {
+				const matchers = new Set(entries.map((entry: HookEntry) => entry.matcher))
+				for (const matcher of matchers) {
+					const problem = shellHookMatcherProblem(matcher)
+					if (problem !== undefined)
+						found.push({
+							severity: 'note',
+							code: 'hook-entries-note',
+							file,
+							message: `${event}: ${problem}.`,
+						})
+				}
+			}
 			collector.problems.push(...found)
 			add(collector, read)
 			return true

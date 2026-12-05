@@ -83,7 +83,7 @@ wrong, `66` a file is missing.
 | `enable <id>` | Check the licence, show the notice and ask once if nothing covers it, then enable. There is no `--yes`. |
 | `unlock <id>` | Take the administrator lock off. Needs the administrator password. |
 | `disable <id>` | Turn it off. Data and your record stay; enabling again asks nothing. |
-| `remove <id> [--delete-data]` | Remove it. Your record is kept for the time the notice states, so adding it back with the same scope asks nothing; after that it asks once. |
+| `remove <id> [--delete-data]` | Remove it. An unknown ID exits with status 1 and a malformed ID exits with status 64. Your record is kept for the time the notice states, so adding it back with the same scope asks nothing; after that it asks once. |
 | `grant` / `revoke <id> <permission>` | An optional permission. |
 | `key <id> <provider> [--stdin\|--remove]` | The model API key row, stored apart from your own keys and used by nothing in this version. |
 | `background <id> on\|off\|status` | The Start when I sign in switch. Each flip is an audit line. |

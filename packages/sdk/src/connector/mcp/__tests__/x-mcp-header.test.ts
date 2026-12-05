@@ -585,7 +585,11 @@ describe('a -32020 is recovered from exactly once', () => {
 
 describe('a transport that does not mirror headers ignores the annotation entirely', () => {
 	it('excludes nothing on stdio and sends no Mcp-Param header', async () => {
-		const tools = [EXECUTE_SQL, annotatedTool('number'), annotatedTool('string', 'Bad Header')]
+		const tools = [
+			EXECUTE_SQL,
+			annotatedTool('number'),
+			{ ...annotatedTool('string', 'Bad Header'), name: 'mirror_two' },
+		]
 		const server = scriptedStdioServer((message) => {
 			if (message.method === 'server/discover') {
 				return {

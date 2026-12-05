@@ -15,7 +15,12 @@ import { permissionCheckProblem } from '../permissions/checks.js'
 import { foldRuleLists } from '../permissions/rule-strings.js'
 import { compilePermissions } from '../permissions/rules.js'
 import { parsePrefix } from '../workspaces/prefix.js'
-import { BROWSER_PROFILE_NAME, ConfigValueError, readConfigKey } from './load.js'
+import {
+	BROWSER_PROFILE_NAME,
+	ConfigValueError,
+	type loadConfigWithProvenance,
+	readConfigKey,
+} from './load.js'
 import { layerReader } from './setting-layers.js'
 import {
 	PERMISSION_MODE_KEYS,
@@ -84,6 +89,8 @@ export interface ReadSettingsOptions extends UserConfigWriteOptions {
 	readonly cwd?: string
 	/** Overridable for tests; defaults to the machine-wide managed file. */
 	readonly managedPath?: string
+	/** Effective settings for an explicit CLI profile. */
+	readonly resolvedProfile?: ReturnType<typeof loadConfigWithProvenance>
 }
 
 export interface SettingsSnapshot {
@@ -117,7 +124,7 @@ function readUserDocument(opts: UserConfigWriteOptions): Record<string, unknown>
 	return parsed as Record<string, unknown>
 }
 
-function lookup(doc: Record<string, unknown>, path: readonly string[]): unknown {
+function lookup(doc: unknown, path: readonly string[]): unknown {
 	let at: unknown = doc
 	for (const segment of path) {
 		if (at === null || typeof at !== 'object' || Array.isArray(at)) return undefined
@@ -200,7 +207,19 @@ export function readSettings(opts: ReadSettingsOptions = {}): SettingsSnapshot {
 			const rules = ruleTableOf(value)
 			value = Object.keys(rules).length === 0 ? undefined : rules
 		}
-		const answer = NOT_LAYERED.includes(entry.control.kind) ? undefined : layerOf(entry.path)
+		const segments = entry.path.split('.')
+		const resolved = opts.resolvedProfile
+		const source = resolved?.provenance[segments[0] as keyof typeof resolved.provenance]
+		const profileValue =
+			resolved && source?.kind === 'profile' && entry.control.kind !== 'file-only'
+				? lookup(resolved.config, segments)
+				: undefined
+		const answer =
+			profileValue !== undefined
+				? { layer: 'profile' as const, effective: profileValue, env: undefined }
+				: NOT_LAYERED.includes(entry.control.kind)
+					? undefined
+					: layerOf(entry.path)
 		const forbidden =
 			entry.path === ALLOW_BYPASS ? bypassForbiddenBy(doc, layerOf(FORBID_BYPASS)) : undefined
 		const decided = answer
