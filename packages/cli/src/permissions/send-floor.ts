@@ -130,6 +130,23 @@ const UNREAD_RUNNERS =
 const RECIPE_RUNNERS =
 	/^(?:make|gmake|bmake|pmake|just|rake|ninja|samu|cmake|invoke|doit|scons|bazel|bazelisk|gradle|gradlew|mvn|mvnw|ant|cargo|npm|pnpm|yarn|corepack)$/
 
+/** Filters that read text and print text; none of them runs a file or a word it is handed. */
+const PURE_FILTERS = new Set([
+	'sort',
+	'uniq',
+	'cut',
+	'tac',
+	'rev',
+	'nl',
+	'comm',
+	'column',
+	'fold',
+	'expand',
+	'unexpand',
+	'paste',
+	'jq',
+])
+
 /** Programs that only print, write or move text and files, never run what they are handed. */
 const BENIGN_HEADS = new Set([
 	...TEXT_ONLY_HEADS,
@@ -518,7 +535,11 @@ const TEXT_HEADS_THAT_RUN = new Set(['git', 'man', 'rg', 'ag'])
 /** Debuggers run the program they are given with arguments set in any order (`gdb -ex 'run send a b' namzu`). */
 const DEBUGGERS = new Set(['gdb', 'cgdb', 'lldb', 'rr', 'ddd', 'gdbserver'])
 /** Options whose next word is prose (a message), not a command. */
-const PROSE_OPTION = /^-[a-z]*m$|^--(?:message|grep|author|body|title|notes?)$/i
+const PROSE_OPTION = /^-[a-z]*m$|^-[SG]$|^--(?:message|grep|author|body|title|notes?|comment)$/i
+/** The same options with their text glued on (`--grep=namzu send`, `-Snamzu send`). */
+const PROSE_GLUED = /^--(?:message|grep|author|body|title|notes?|comment)=|^-[SG]./i
+/** Options of `rg` and `ag` that run a program; every other word of theirs is a pattern or a path. */
+const SEARCH_RUNS = /^--(?:pre|hostname-bin|pager)(?:=|$)/i
 
 /**
  * Whether a command that is not itself the CLI hands a program words that spell a run of it: the CLI's
@@ -537,7 +558,7 @@ function argumentsRunOperation(
 		const previous = words[index - 1]?.value
 		// Only `git` and `man` have messages among their words; for any other program every word counts.
 		if (prose && previous !== undefined && PROSE_OPTION.test(previous)) continue
-		if (prose && /^-m./.test(word.value)) continue
+		if (prose && (/^-m./.test(word.value) || PROSE_GLUED.test(word.value))) continue
 		for (const part of lower(word.value).split(/[\s;&|()<>`"'$!={}:,#]+/)) {
 			if (part === '') continue
 			// `corepack pnpm dlx @namzu/cli send`: the package named instead of the binary.
@@ -560,6 +581,37 @@ function argumentsRunOperation(
 	return null
 }
 
+/**
+ * The words of a search or a forge command that can name a program. `rg` and `ag` run one only through
+ * `--pre` and its kin; every other word is a pattern or a path (`rg -n "namzu send" docs`).
+ */
+function handedWords(head: string, words: readonly ShellWord[]): readonly ShellWord[] {
+	if (head !== 'rg' && head !== 'ag') return words
+	return words.filter(
+		(word, index) =>
+			SEARCH_RUNS.test(word.value) || SEARCH_RUNS.test(words[index - 1]?.value ?? ''),
+	)
+}
+
+/**
+ * A wrapper whose program is a plain text tool (`xargs grep -l "namzu send"`, `timeout 5 grep …`): its
+ * words are that tool's pattern and paths. Any program the reader cannot place keeps the line unread.
+ */
+function handsOnlyText(command: ShellCommand, dialect: 'sh' | 'bash'): boolean {
+	const positions = programPositions(command, dialect)
+	return (
+		positions.length > 0 &&
+		positions.every(
+			({ word, unknown }) =>
+				unknown === undefined &&
+				word !== undefined &&
+				!word.expands &&
+				TEXT_ONLY_HEADS.has(commandName(word.value)) &&
+				!TEXT_HEADS_THAT_RUN.has(commandName(word.value)),
+		)
+	)
+}
+
 /** Whether a command runs text the reader did not read as commands. */
 function runsUnreadText(
 	command: ShellCommand,
@@ -572,7 +624,10 @@ function runsUnreadText(
 	// program by what they are handed, and git runs hooks from the places a line can write to.
 	if (written.size > 0 && words[0] && !words[0].expands && !namesCliItself(words[0])) {
 		const name = commandName(words[0].value)
-		if (!BENIGN_HEADS.has(name)) return true
+		const filter =
+			PURE_FILTERS.has(name) &&
+			!words.some((word) => /^--(?:compress-program|files0-from|pre)/.test(word.value))
+		if (!BENIGN_HEADS.has(name) && !filter) return true
 		if (TEXT_HEADS_THAT_RUN.has(name)) {
 			const handed = command.words.some((word) =>
 				lower(word.value)
@@ -651,7 +706,10 @@ function obscuredText(
 		if (/^[gmn]?awk$/.test(head) && own.slice(1).some((word) => /[>|]|system\(/.test(word.value)))
 			return why
 		if (written.size === 0 && !feedsShell) continue
-		if (TRANSFORM_HEADS.has(head)) return why
+		if (TRANSFORM_HEADS.has(head)) {
+			if (runsAProgramItWasGiven(command, commands, written)) continue
+			return why
+		}
 		if (head === 'echo' || head === 'printf' || head === 'cat') {
 			const args = own.slice(1)
 			if (args.some((word) => word.expands || /\\(?:x|u|[0-7])|[$`]|\{[^{}]*,/i.test(word.value)))
@@ -660,6 +718,34 @@ function obscuredText(
 		}
 	}
 	return null
+}
+
+/** Interpreters that run a program they are handed; their own output is not text they build. */
+const INTERPRETER_HEADS =
+	/^(?:python[0-9.]*|pypy[0-9.]*|node|nodejs|perl[0-9.]*|ruby|php[0-9.]*|lua[0-9.]*)$/
+
+/**
+ * An interpreter that runs a script the line wrote (`echo 'print(1)' > a.py && python a.py`) or reads its
+ * program from standard input (`python3 - <<EOF`), writes nothing and feeds no other shell. The words
+ * the line holds are read as text; the interpreter is the program, not a filter that builds text.
+ */
+function runsAProgramItWasGiven(
+	command: ShellCommand,
+	commands: readonly ShellCommand[],
+	written: ReadonlySet<string>,
+): boolean {
+	const own = command.words.slice(command.assignments)
+	const head = own[0]
+	if (!head || head.expands || !INTERPRETER_HEADS.test(commandName(head.value))) return false
+	if (command.redirections.some((r) => /^(?:&?>>?|>\||<>)$/.test(r.operator))) return false
+	if (commands.some((other) => other !== command && readsProgramFromStdin(other))) return false
+	const rest = own.slice(1).map((word) => word.value)
+	if (rest.some((value) => /^-[a-z]*[ceEpr]/.test(value) && !value.startsWith('--'))) return false
+	const operands = rest.filter((value) => !value.startsWith('-') || value === '-')
+	return (
+		readsProgramFromStdin(command) ||
+		(operands.length > 0 && operands.every((value) => written.has(commandName(value))))
+	)
 }
 
 /** Whether a word names the CLI itself: its name, a path to it, or a substitution that looks it up (`$(command -v namzu)`). */
@@ -768,6 +854,8 @@ function readsProgramFromStdin(command: ShellCommand): boolean {
 		return false
 	const rest = own.slice(1).map((word) => word.value)
 	if (rest.some((value) => /^-[a-z]*[ceE]/.test(value) && !value.startsWith('--'))) return false
+	// `node --version`, `python -V`, `bash --help` print and exit; they read nothing.
+	if (rest.some((value) => /^(?:--version|--help|-[vVh]|-version)$/.test(value))) return false
 	const operands = rest.filter((value) => !value.startsWith('-') || value === '-')
 	return (
 		operands.length === 0 ||
@@ -887,11 +975,12 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 			if (
 				own.length > 1 &&
 				!runsCliItself &&
-				(!TEXT_ONLY_HEADS.has(headName) || TEXT_HEADS_THAT_RUN.has(headName))
+				(!TEXT_ONLY_HEADS.has(headName) || TEXT_HEADS_THAT_RUN.has(headName)) &&
+				!handsOnlyText(command, shell)
 			) {
 				const handed = argumentsRunOperation(
-					own.slice(1),
-					TEXT_HEADS_THAT_RUN.has(headName),
+					handedWords(headName, own.slice(1)),
+					TEXT_HEADS_THAT_RUN.has(headName) || headName === 'gh',
 					DEBUGGERS.has(headName),
 				)
 				if (handed !== null) return handed
