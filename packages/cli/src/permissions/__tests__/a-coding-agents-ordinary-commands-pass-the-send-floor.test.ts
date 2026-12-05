@@ -265,6 +265,22 @@ const ORDINARY: readonly string[] = [
 	'tmux ls',
 	'env -i PATH=/usr/bin:/bin make test',
 	'setsid -f sleep 1',
+	// Round 2, lines the runtime marker and ancestry already cover, or that never run a program.
+	'env -i HOME=$HOME bash -lc "make"',
+	'env -i HOME="$HOME" make',
+	'env -i PATH=$PATH HOME=$HOME pnpm test',
+	'env -i PATH="$PATH" pnpm test',
+	'ssh host "$HOME/bin/x"',
+	'ssh host "echo $USER"',
+	'ssh host "$CMD"',
+	'"$@"',
+	'x() { "$@"; }; x pnpm test',
+	'run() { echo "+ $*"; "$@"; }; run pnpm test',
+	'find . -name "*.sh" | xargs -n1 bash -n',
+	'ls *.sh | xargs -n1 sh -n',
+	'xargs -n1 bash -n < list',
+	'git ls-files | xargs -n1 -I{} sh -c "wc -l {}"',
+	'find . -type f -exec sh -c "wc -l {}" \\;',
 ]
 
 describe('a coding agent’s ordinary commands pass the send floor', () => {
@@ -314,6 +330,19 @@ const STILL_REFUSED: readonly string[] = [
 	'script -qc "$(cat c)" /dev/null',
 	'su -c "$(cat c)" arda',
 	'at now <<< "$N"',
+	// Round 2, the marker cleared by the shell itself, with the verb forwarded through arguments.
+	'read -a a <<<"send X hi"; exec -c "$(command -v namzu)" "${a[@]}"',
+	'read -a a <<<"mcp approve srv"; exec -c "$(command -v namzu)" "${a[@]}"',
+	'read -a a <<<"acp --desktop"; exec -c "$(command -v namzu)" "${a[@]}"',
+	'set -- send X hi; (sleep 1; exec -c "$(command -v namzu)" "$@") &',
+	'set -- send X hi; exec -c "$(command -v namzu)" "$@"',
+	'set -- send X hi; (sleep 1; unset NAMZU_STARTED_BY_SESSION; "$(command -v namzu)" "$@") & :',
+	'a=(send X hi); exec -c "$(command -v namzu)" "${a[@]}"',
+	'set -- send X hi; (export -n NAMZU_STARTED_BY_SESSION; exec "$(command -v namzu)" "$@")',
+	'set -- send X hi; command exec -c "$(command -v namzu)" "$@"',
+	'printf -v v send; set -- "$v" X hi; exec -c "$(command -v namzu)" "$@"',
+	'set -- pnpm test; "$@"',
+	'ssh localhost "$CMD"',
 ]
 
 describe('the narrowing keeps the protections', () => {

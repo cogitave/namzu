@@ -368,6 +368,24 @@ function dynamicProgram(words: readonly ShellWord[], at: number): string | null 
 	return subcommand?.expands ? DYNAMIC_COMMAND : null
 }
 
+/**
+ * A shell builtin that clears the session marker in the shell itself: `exec -c` starts the program with an
+ * empty environment, `unset NAMZU_STARTED_BY_SESSION` and `export -n` drop it. Past one the process carries no
+ * marker, and once the tool shell exits it has no marked ancestor either, so the runtime check cannot see it.
+ */
+function clearsMarker(words: readonly ShellWord[]): boolean {
+	return words.some((word, index) => {
+		if (word.expands) return false
+		const name = commandName(word.value)
+		const after = words.slice(index + 1)
+		if (name === 'exec')
+			return after.some((arg) => !arg.expands && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(arg.value))
+		if (name === 'unset' || (name === 'export' && after.some((arg) => arg.value === '-n')))
+			return after.some((arg) => /^NAMZU_/i.test(arg.value))
+		return false
+	})
+}
+
 /** Whether the command clears the environment (`env -i`, `env -u`) or leaves the session's process tree (`setsid`). */
 function escapesSession(words: readonly ShellWord[]): boolean {
 	return words.some((word, index) => {
@@ -406,7 +424,13 @@ function launchesUnseenCommand(
 	if (headName === 'ssh') {
 		// `ssh "$HOST" ls` names a host; a remote command that expands is chosen at runtime.
 		const host = words.findIndex((word, index) => index > 0 && !word.value.startsWith('-'))
-		return host >= 0 && words.slice(host + 1).some((word) => word.expands)
+		if (host < 0) return false
+		// A command run on another machine is another process tree; only a loopback or runtime-chosen host
+		// puts it back on this one (`ssh localhost "$CMD"`).
+		const target = words[host] as ShellWord
+		const here =
+			target.expands || /^(?:[^@]*@)?(?:localhost|127\.|0\.0\.0\.0|\[?::1\]?$)/i.test(target.value)
+		return here && words.slice(host + 1).some((word) => word.expands)
 	}
 	return false
 }
@@ -524,11 +548,69 @@ function replacementIn(words: readonly ShellWord[]): string | undefined {
 	return undefined
 }
 
+const SHELLS = /^(?:sh|bash|dash|zsh|ksh|ash)$/
+
+/**
+ * `xargs -n1 bash -n`, `find . -exec sh -c "wc -l {}" \;`: a shell fed by `xargs` or `find` that either only
+ * checks syntax (`-n`) or runs literal text that names no person-only command and does not begin with the
+ * placeholder. Nothing on the line expands, so no verb arrives from a variable.
+ */
+function runsOnlyLiteralShellText(words: readonly ShellWord[]): boolean {
+	if (words.some((word) => word.expands || namesCli(word.value))) return false
+	const fed = words.some((word) => /^(?:xargs|find)$/.test(commandName(word.value)))
+	const at = words.findIndex((word, index) => index > 0 && SHELLS.test(commandName(word.value)))
+	if (!fed || at < 0) return false
+	const rest = words.slice(at + 1)
+	if (
+		rest.some((word) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(word.value)) &&
+		!rest.some((word) => /^-[a-zA-Z]*c/.test(word.value))
+	)
+		return !rest.some((word) => handsGuardedVerb([word]))
+	const c = rest.findIndex((word) => word.value === '-c')
+	const text = rest[c + 1]?.value
+	if (c < 0 || text === undefined) return false
+	const placeholder = replacementIn(words) ?? '{}'
+	if (text.trimStart().startsWith(placeholder)) return false
+	return !/namzu|bin\.[cm]?[jt]s|\bsend\b|\bapprove\b|\bacp\b|\beval\b|\bsh\b|\bbash\b/i.test(text)
+}
+
 /** Why the parsed program and its arguments can run a person-only command. */
-function runsSend(command: ShellCommand, dialect: 'sh' | 'bash', depth = 0): string | null {
+function runsSend(
+	command: ShellCommand,
+	dialect: 'sh' | 'bash',
+	depth = 0,
+	lineSetsArguments = true,
+): string | null {
 	const words = command.words.slice(command.assignments)
 	const head = words[0]
 	if (!head) return null
+	// `exec -c "$(command -v namzu)" ...`: the marker is gone before the program starts, so the text is all
+	// there is. A literal verb is refused further down; a program left to runtime is refused here.
+	if (
+		words.some(
+			(word, index) => commandName(word.value) === 'unset' || commandName(word.value) === 'export',
+		) &&
+		clearsMarker(words)
+	)
+		return 'it clears the session marker'
+	if (clearsMarker(words)) {
+		const program = words.find(
+			(word, index) => index > 0 && !word.value.startsWith('-') && !/^NAMZU_/i.test(word.value),
+		)
+		if (words.some((word) => word.expands) || (program && namesCli(program.value)))
+			return 'it clears the session marker before it runs a program'
+	}
+	if (runsOnlyLiteralShellText(words)) return null
+	// `"$@"` forwarding what a function was called with (`run() { "$@"; }; run pnpm test`): the marker and the
+	// ancestry still stand, so the runtime check is the boundary, unless the line sets the arguments itself.
+	if (
+		head.expands &&
+		FORWARDED.test(head.value) &&
+		!lineSetsArguments &&
+		!handsGuardedVerb(words.slice(1)) &&
+		!words.slice(1).some((word) => word.expands)
+	)
+		return null
 	if (head.expands) {
 		const dynamic = dynamicProgram(words, 0)
 		if (dynamic) return dynamic
@@ -553,6 +635,8 @@ function runsSend(command: ShellCommand, dialect: 'sh' | 'bash', depth = 0): str
 	}
 	for (const { word } of positions) {
 		if (!word?.expands) continue
+		// `env -i HOME=$HOME make`: an assignment's value is text, not the program.
+		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word.value)) continue
 		// Past `env -i` or `setsid` the session marker and the process ancestry are gone, and under
 		// `xargs` the verb arrives on stdin: a program that expands cannot be left to the runtime check.
 		if (escapes || feeds) return DYNAMIC_COMMAND
@@ -1080,6 +1164,25 @@ function inlineCodeBuildsCommand(commands: readonly ShellCommand[]): string | nu
 	return null
 }
 
+/** A command that fills the positional parameters or an array the line then forwards (`set -- send x`, `read -a a`, `a=(…)`). */
+function setsPositionalArguments(command: ShellCommand): boolean {
+	const words = command.words
+	const own = words.slice(command.assignments)
+	if (
+		words
+			.slice(0, command.assignments)
+			.some((word) => /^[A-Za-z_][A-Za-z0-9_]*\+?=\(/.test(word.value))
+	)
+		return true
+	const name = own[0] ? commandName(own[0].value) : ''
+	if (name === 'set')
+		return own.slice(1).some((word) => word.value === '--' || !word.value.startsWith('-'))
+	if (['mapfile', 'readarray'].includes(name)) return true
+	if (name === 'read') return own.slice(1).some((word) => /^-[a-zA-Z]*a/.test(word.value))
+	if (name === 'printf') return own.slice(1).some((word) => word.value === '-v')
+	return own.some((word) => /^[A-Za-z_][A-Za-z0-9_]*\+?=\(/.test(word.value))
+}
+
 /** Why the line runs `namzu send`, or null. */
 export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): string | null {
 	if (dialect === 'cmd') {
@@ -1126,8 +1229,9 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 			if (runsOther)
 				return 'it links or copies the CLI under another name and runs something on the same line'
 		}
+		const setsArguments = reading.commands.some(setsPositionalArguments)
 		for (const command of reading.commands) {
-			const found = runsSend(command, shell)
+			const found = runsSend(command, shell, 0, setsArguments)
 			if (found !== null) return found
 			const own = command.words.slice(command.assignments)
 			const headName = own[0] ? commandName(own[0].value) : ''
