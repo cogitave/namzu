@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** `namzu mcp add <name> <url>` saves an HTTP server when given an HTTP or HTTPS address. [MCP servers](cli/mcp-servers.md).
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

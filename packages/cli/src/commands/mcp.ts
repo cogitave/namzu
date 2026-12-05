@@ -70,14 +70,14 @@ const HELP = [
 	"                       (your own, the project's .mcp.json, and installed plugins' remote servers)",
 	'  namzu mcp get <name>',
 	"  namzu mcp add <name> --url <http-url> [-H 'NAME: Bearer \u0024{ENV_VAR}']",
-	"  namzu mcp add -t http <name> <http-url> [-H 'NAME: Bearer \u0024{ENV_VAR}']",
+	"  namzu mcp add <name> <http-url> [-H 'NAME: Bearer \u0024{ENV_VAR}']",
 	'  namzu mcp add <name> [-e NAME=value]... -- <command> [arguments...]',
 	'  namzu mcp add json <name> <json>    Add from one JSON object, the shape of one .mcp.json entry',
 	'  namzu mcp add json <name> -         Read that one JSON object from standard input',
 	'  namzu mcp remove <name> [-s user|project]',
 	'      -s, --scope user|project   where to write (default user); a project server waits for',
 	'                                 namzu mcp approve before it starts',
-	'      -t, --transport stdio|http  what kind of server (default stdio)',
+	'      -t, --transport stdio|http  select the transport explicitly',
 	'      -e, --env NAME=value       environment for a command server; repeat. Use NAME=\u0024{OTHER} to',
 	'                                 read the value from your environment when the server starts',
 	'      -H, --header "NAME: value" header for an HTTP server; repeat. The value must be',
@@ -1085,10 +1085,12 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 			name = arg
 			continue
 		}
-		// With `-t http` before it, the word after the name is the address and flags may follow it.
-		if (transport === 'http' && url === undefined) {
-			url = arg
-			continue
+		if (url === undefined && transport !== 'stdio') {
+			const protocol = parseAddUrl(arg)?.protocol
+			if (transport === 'http' || protocol === 'http:' || protocol === 'https:') {
+				url = arg
+				continue
+			}
 		}
 		// Otherwise it starts the command, and everything after it belongs to the command.
 		tail = args.slice(index)
@@ -1098,7 +1100,7 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 		return {
 			kind: 'error',
 			message:
-				'Usage: namzu mcp add <name> (--url <http-url> | -- <command> [arguments...]); new server names must start with a letter and use only letters, digits, _ or -.',
+				'Usage: namzu mcp add <name> ([--url] <http-url> | -- <command> [arguments...]); new server names must start with a letter and use only letters, digits, _ or -.',
 		}
 	}
 	if (url && tail) return { kind: 'error', message: 'Choose --url or a command, not both.' }
@@ -1109,12 +1111,8 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 		if (Object.keys(env).length > 0) {
 			return { kind: 'error', message: '--env applies only to a command server.' }
 		}
-		let parsed: URL
-		try {
-			parsed = new URL(url)
-		} catch {
-			return { kind: 'error', message: '--url requires an HTTP URL.' }
-		}
+		const parsed = parseAddUrl(url)
+		if (!parsed) return { kind: 'error', message: '--url requires an HTTP URL.' }
 		if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
 			return { kind: 'error', message: '--url requires an HTTP URL without embedded credentials.' }
 		}
@@ -1141,7 +1139,9 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 	if (transport === 'http') {
 		return { kind: 'error', message: 'An http server needs an address: add <name> <http-url>.' }
 	}
-	if (!tail?.[0]) return { kind: 'error', message: 'Provide --url or -- <command> [arguments...].' }
+	if (!tail?.[0]) {
+		return { kind: 'error', message: 'Provide an HTTP URL or -- <command> [arguments...].' }
+	}
 	return {
 		kind: 'add',
 		name,
@@ -1151,6 +1151,14 @@ function parseMcpAdd(args: readonly string[]): McpAction {
 			...(tail.length > 1 ? { args: tail.slice(1) } : {}),
 			...(Object.keys(env).length > 0 ? { env } : {}),
 		},
+	}
+}
+
+function parseAddUrl(value: string): URL | undefined {
+	try {
+		return new URL(value)
+	} catch {
+		return undefined
 	}
 }
 
