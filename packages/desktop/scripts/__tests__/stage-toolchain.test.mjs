@@ -44,11 +44,18 @@ test('MinGit is for Windows only, by architecture', () => {
 
 test('the Windows shims run the app executable as Node, and the npm ones run the pinned npm', () => {
 	const files = shimFiles('win32')
-	assert.deepEqual(Object.keys(files).sort(), ['node.cmd', 'npm.cmd', 'npx.cmd'])
+	assert.deepEqual(Object.keys(files).sort(), ['namzu.cmd', 'node.cmd', 'npm.cmd', 'npx.cmd'])
 	assert.match(files['node.cmd'], /set "ELECTRON_RUN_AS_NODE=1"\r\n"%~dp0\.\.\\\.\.\\\.\.\\Namzu\.exe" %\*/)
 	assert.match(files['npm.cmd'], /Namzu\.exe" "%~dp0\.\.\\npm\\bin\\npm-cli\.js" %\*/)
 	assert.match(files['npx.cmd'], /npx-cli\.js" %\*/)
 	assert.match(files['node.cmd'], /setlocal/, 'the variable does not leak into the caller shell')
+})
+
+test('the Windows toolchain exposes the bundled CLI for schedule commands', () => {
+	const shim = shimFiles('win32')['namzu.cmd']
+	assert.match(shim, /ELECTRON_RUN_AS_NODE=1/)
+	assert.match(shim, /Namzu\.exe" "%~dp0\.\.\\\.\.\\cli\\dist\\bin\.js" %\*/)
+	assert.ok(toolchainFiles('win32').includes('bin/namzu.cmd'))
 })
 
 test('the POSIX shims are shell scripts that exec the app executable', () => {

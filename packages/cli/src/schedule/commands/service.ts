@@ -14,6 +14,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import stringWidth from 'string-width'
 import type { CommandContext } from '../../commands/types.js'
 import { loadBootstrapConfigWithProvenance } from '../../config/load.js'
 import { EXIT_NO_CONFIG, EXIT_OK, EXIT_UNAVAILABLE, EXIT_USAGE } from '../../exit-codes.js'
@@ -74,7 +75,7 @@ import {
 } from '../service/registry.js'
 import { runCommand } from '../service/runner.js'
 import { systemdUnit, systemdUserAvailable } from '../service/systemd.js'
-import { taskXml } from '../service/windows-task.js'
+import { taskXml, windowsTaskAction } from '../service/windows-task.js'
 import { wslTaskDefinition } from '../service/wsl.js'
 import { listJobs } from '../store/jobs.js'
 import { readState } from '../store/state.js'
@@ -165,17 +166,11 @@ export async function installCommand(
 				text = taskXml({
 					userId: 'DOMAIN\\user',
 					description: 'namzu scheduler',
-					command: 'C:\\Windows\\System32\\conhost.exe',
-					args: [
-						'--headless',
-						prog.node,
-						prog.bin,
-						'schedule',
-						'service',
-						'daemon',
-						'--home',
-						prog.namzuHome,
-					],
+					...windowsTaskAction(
+						process.env.SystemRoot ?? 'C:\\Windows',
+						prog,
+						process.env.ELECTRON_RUN_AS_NODE === '1',
+					),
 				})
 				break
 			case 'wsl-windows-task':
@@ -513,10 +508,16 @@ export async function listCommand(ctx: CommandContext, argv: readonly string[]):
 	} else if (rows.length === 0) {
 		ctx.formatter.print('No scheduler service is installed; namzu schedule service install')
 	} else {
-		const width = Math.max(...rows.map((r) => r.name.length))
+		const nameWidth = Math.max(...rows.map((row) => stringWidth(row.name)))
+		const platformWidth = Math.max(...rows.map((row) => stringWidth(row.platform)))
+		const pad = (value: string, width: number) => value + ' '.repeat(width - stringWidth(value))
 		ctx.formatter.print(
 			rows
-				.map((r) => `${r.name.padEnd(width)}  ${r.state.padEnd(13)}  ${r.platform}  ${r.home}`)
+				.map((r) =>
+					[pad(r.name, nameWidth), pad(r.state, 13), pad(r.platform, platformWidth), r.home].join(
+						'  ',
+					),
+				)
 				.join('\n'),
 		)
 	}

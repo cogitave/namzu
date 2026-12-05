@@ -13,6 +13,10 @@ generated: { by: human:bahadirarda, at: 2026-11-30T00:00:00Z }
 Desktop shows the tasks that `namzu schedule` keeps and lets you pause, resume, run and delete them. It starts no
 scheduler: tasks run from the schedule service or an open terminal, as before.
 
+The Windows installer includes the scheduler in its bundled command line. Run `namzu schedule` commands
+from Desktop's terminal even on a machine without a separate Namzu or Node installation. Running
+`namzu schedule service install` from that terminal registers the bundled runtime with Windows Task Scheduler.
+
 ## The entry
 
 A row named **Scheduled** (a clock) stands in the sidebar's top navigation group, right under **New conversation**

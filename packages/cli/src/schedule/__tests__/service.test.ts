@@ -26,6 +26,7 @@ import {
 	parseTaskQuery,
 	taskXml,
 	taskXmlBytes,
+	windowsTaskAction,
 } from '../service/windows-task.js'
 import { isEphemeralBin, windowsTools, wslTaskDefinition } from '../service/wsl.js'
 import { type Sandbox, sandbox } from './fixtures.js'
@@ -41,6 +42,40 @@ const program = {
 	bin: '/usr/lib/node_modules/@namzu/cli/dist/bin.js',
 	namzuHome: '/home/a/100%/.namzu',
 }
+
+it('passes the bundled runtime mode and Windows paths to the scheduled process', () => {
+	const desktop = {
+		node: "C:\\Users\\Işıl'ın “görev” dosyaları\\Namzu.exe",
+		bin: 'C:\\Program Files\\Namzu\\resources\\cli\\dist\\bin.js',
+		namzuHome: 'C:\\Users\\Işıl\\Görev listesi',
+	}
+	const root = 'C:\\Windows'
+	expect(windowsTaskAction(root, desktop, false)).toEqual({
+		command: `${root}\\System32\\conhost.exe`,
+		args: [
+			'--headless',
+			desktop.node,
+			desktop.bin,
+			'schedule',
+			'service',
+			'daemon',
+			'--home',
+			desktop.namzuHome,
+		],
+	})
+	const action = windowsTaskAction(root, desktop, true)
+	expect(action.command).toContain('WindowsPowerShell')
+	expect(action.args.at(-2)).toBe('-EncodedCommand')
+	const script = Buffer.from(action.args.at(-1) ?? '', 'base64').toString('utf16le')
+	expect(script).toContain("EnvironmentVariables['ELECTRON_RUN_AS_NODE'] = '1'")
+	const paths = [...script.matchAll(/FromBase64String\('([^']+)'\)/g)].map((entry) =>
+		Buffer.from(entry[1] ?? '', 'base64').toString('utf16le'),
+	)
+	expect(paths).toEqual([
+		desktop.node,
+		`"${desktop.bin}" schedule service daemon --home "${desktop.namzuHome}"`,
+	])
+})
 
 describe('systemd', () => {
 	it('quotes spaces and doubles % and $', () => {

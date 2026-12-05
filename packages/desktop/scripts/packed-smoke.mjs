@@ -349,6 +349,16 @@ export async function runPackedSmoke({
 			report.killedAfterInitialize = Boolean(init.killed)
 		}
 
+		// Exercise a lazy command from the installed runtime with an isolated schedule home.
+		const schedule = await runToEnd(ctx, [bin, 'schedule', 'list', '--json'], limits.probeMs)
+		let jobs
+		try {
+			jobs = JSON.parse(schedule.stdout).jobs
+		} catch {}
+		if (schedule.code !== 0 || !Array.isArray(jobs) || jobs.length !== 0) {
+			failures.push(`the packed engine could not list scheduled tasks: exit ${schedule.code}, ${tail(schedule.stderr || schedule.stdout)}`)
+		}
+
 		// (3) the native packages load and do one trivial thing.
 		if (natives.length > 0) {
 			const probe = await runToEnd(ctx, ['--input-type=module', '-e', probeScript(natives)], limits.probeMs)
