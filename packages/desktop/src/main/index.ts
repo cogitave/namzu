@@ -3546,6 +3546,9 @@ void app
 		updates.start()
 		engineUpdates.start()
 		engineDelivery?.start()
+		void operator.startSchedulerHost().catch((error: unknown) => {
+			diagnostics.record('ipc_failed', { operation: 'startSchedulerHost', error })
+		})
 		const layoutTabs = (): string[] =>
 			workspace
 				.snapshot()

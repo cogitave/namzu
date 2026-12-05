@@ -173,15 +173,21 @@ describe('lines', () => {
 		).toBe('Last run skipped just now, gate was silent')
 	})
 
-	it('says what the schedule service is doing and never offers to start one', () => {
+	it('explains tray scheduling and when the service is useful', () => {
 		expect(serviceLine(undefined)).toBeUndefined()
 		expect(serviceLine({ v: 1, status: 'running', installed: true })).toMatchObject({
 			tone: 'good',
+			text: expect.stringContaining('with Namzu open or closed'),
 		})
-		expect(serviceLine({ v: 1, status: 'installed', installed: true })?.tone).toBe('warn')
-		expect(serviceLine({ v: 1, status: 'not-installed', installed: false })?.command).toBe(
-			'namzu schedule service install',
-		)
+		expect(serviceLine({ v: 1, status: 'installed', installed: true })).toMatchObject({
+			tone: 'warn',
+			text: expect.stringContaining('including in the tray'),
+		})
+		expect(serviceLine({ v: 1, status: 'not-installed', installed: false })).toEqual({
+			tone: 'plain',
+			text: 'Tasks run while Namzu is open, including in the tray. To also run tasks when Namzu is closed, you can set up the optional schedule service.',
+			command: 'namzu schedule service install',
+		})
 	})
 })
 

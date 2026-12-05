@@ -121,6 +121,7 @@
 	border-radius: 50%;
 	background: var(--warning);
 }
+.schedule-service[data-tone="plain"] .schedule-dot,
 .schedule-service[data-tone="good"] .schedule-dot {
 	background: var(--update);
 }

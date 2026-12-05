@@ -13,6 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HOSTS } from '../../config/session-options.js'
+import * as providerDiscovery from '../../integrations/providers/discover.js'
 import { type Sandbox, sandbox } from '../../schedule/__tests__/fixtures.js'
 import {
 	SCHEDULE_CARD_CAPABILITY,
@@ -52,9 +53,21 @@ const input = {
 	permissions: { preset: 'read-only', unmatched: 'deny' },
 }
 
+function deferred<T>() {
+	let resolve!: (value: T) => void
+	const promise = new Promise<T>((done) => {
+		resolve = done
+	})
+	return { promise, resolve }
+}
+
 function setup(sessionId = 'session-a', bound = false) {
 	const notices: { method: string; params: Record<string, unknown> }[] = []
-	const relay = createQuestionRelay((method, params) => notices.push({ method, params }))
+	const review = deferred<void>()
+	const relay = createQuestionRelay((method, params) => {
+		notices.push({ method, params })
+		if (method === QUESTION_NOTIFICATION) review.resolve()
+	})
 	const [tool] = buildDesktopScheduleTools({
 		relay,
 		sessionId,
@@ -96,10 +109,32 @@ function setup(sessionId = 'session-a', bound = false) {
 		// The card is said once the host has built the preview; wait for it as the person would.
 		await vi.waitFor(() => expect(card()).toBeDefined())
 	}
-	return { notices, relay, run, card, questions, reply, settled }
+	return { notices, relay, run, card, questions, reply, settled, review: review.promise }
 }
 
 describe('the schedule confirmation card', () => {
+	it('can review and save using the session model without waiting for provider rediscovery', async () => {
+		const started = deferred<'discovery'>()
+		const blocked = deferred<readonly providerDiscovery.DetectedProvider[]>()
+		const discovery = vi.spyOn(providerDiscovery, 'discoverProviders').mockImplementation(() => {
+			started.resolve('discovery')
+			return blocked.promise
+		})
+		const { run, reply, review } = setup()
+		const done = run({ ...input, name: 'is-raporlari', when: '0 9 * * *', tz: 'Europe/Istanbul' })
+		try {
+			const first = await Promise.race([started.promise, review.then(() => 'review')])
+			expect(first).toBe('review')
+			expect(reply(['create'])).toBe(true)
+			await expect(done).resolves.toMatchObject({ success: true })
+			expect(listJobs(sb.paths).jobs).toHaveLength(1)
+			expect(discovery).not.toHaveBeenCalled()
+		} finally {
+			blocked.resolve([])
+			discovery.mockRestore()
+		}
+	})
+
 	it('carries the whole job from the host, offers Cancel and Confirm, and saves nothing while it waits', async () => {
 		const { run, card, reply, settled } = setup('session-a', true)
 		const done = run()

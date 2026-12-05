@@ -91,7 +91,7 @@ import {
 } from '../types.js'
 import { pruneWatchEvents } from '../watch/event.js'
 import { type WatchConnector, type WatchEventInput, WatchHub } from '../watch/hub.js'
-import { type EndpointServer, startEndpoint } from './endpoint.js'
+import { type EndpointServer, callEndpoint, readEndpoint, startEndpoint } from './endpoint.js'
 import { EXIT_STOP_REQUESTED } from './exit.js'
 import { pruneDaemonLogs } from './log.js'
 import { type NoticeKind, failureSignature, noticeText, scriptSummaryOf } from './notify.js'
@@ -145,6 +145,8 @@ export interface DaemonOptions {
 	readonly epoch: string
 	readonly maxConcurrentRuns: number
 	readonly notifications: boolean
+	/** The app owns this loop independently of operating-system service controls. */
+	readonly desktop?: boolean
 	/** Start a fire child. */
 	readonly spawnFire: (request: FireSpawnRequest) => SpawnedRun
 	/** Show a desktop notification. Never throws. */
@@ -326,11 +328,19 @@ export class ScheduleDaemon {
 		for (;;) {
 			if (this.#stopRequested()) this.#stopping = true
 			if (this.#stopping) return 'stopped'
-			const lease = await this.#leaseStore.claim({
-				holder: this.#o.epoch,
-				ttlMs: this.#o.leaseTtlMs ?? LEASE_TTL_MS,
-				now: this.#now(),
-			})
+			const answering = this.#o.desktop ? readEndpoint(this.#o.paths.endpoint) : undefined
+			const lease =
+				answering && (await callEndpoint(answering, 'status'))
+					? null
+					: await this.#leaseStore.claim({
+							holder: this.#o.epoch,
+							ttlMs: this.#o.leaseTtlMs ?? LEASE_TTL_MS,
+							now: this.#now(),
+						})
+			if (this.#stopping) {
+				if (lease) await this.#leaseStore.release(lease)
+				return 'stopped'
+			}
 			if (lease) {
 				this.#lease = lease
 				this.#leaseRenewedAt = this.#now()
@@ -357,13 +367,22 @@ export class ScheduleDaemon {
 	}
 
 	async #own(): Promise<'standby' | 'stopped'> {
-		this.#endpoint = await startEndpoint(this.#o.paths.endpoint, this.#o.epoch, {
-			status: () => this.status(),
-			reload: () => this.wake(),
-			runNow: (jobId) => this.requestRunNow(jobId),
-			stop: () => this.stop(),
-			drainAndRestart: () => this.drainAndRestart(),
-		})
+		this.#endpoint = await startEndpoint(
+			this.#o.paths.endpoint,
+			this.#o.epoch,
+			{
+				status: () => this.status(),
+				reload: () => this.wake(),
+				runNow: (jobId) => this.requestRunNow(jobId),
+				stop: () => {
+					if (!this.#o.desktop) this.stop()
+				},
+				drainAndRestart: () => {
+					if (!this.#o.desktop) this.drainAndRestart()
+				},
+			},
+			this.#o.desktop,
+		)
 		if (this.#o.watchJobs !== false) {
 			try {
 				ensureDir(this.#o.paths.jobs)
@@ -384,6 +403,7 @@ export class ScheduleDaemon {
 					return 'standby'
 				}
 				await this.tick()
+				if (this.#stopping) return 'stopped'
 				if (this.#draining && this.#ownRuns() === 0) {
 					this.#o.log.info('scheduler drained for a restart', {
 						'namzu.schedule.epoch': this.#o.epoch,
@@ -417,7 +437,7 @@ export class ScheduleDaemon {
 	 * {@link EXIT_STOP_REQUESTED}.
 	 */
 	#stopRequested(): boolean {
-		if (!existsSync(stopRequestPath(this.#o.paths))) return false
+		if (this.#o.desktop || !existsSync(stopRequestPath(this.#o.paths))) return false
 		this.#stopRequestedByFile = true
 		this.#o.log.info('scheduler stop requested', { 'namzu.schedule.epoch': this.#o.epoch })
 		return true
@@ -575,6 +595,7 @@ export class ScheduleDaemon {
 			writeJsonAtomic(this.#o.paths.heartbeat, {
 				v: 1,
 				kind: 'schedule-heartbeat',
+				...(this.#o.desktop ? { desktop: true } : {}),
 				at: new Date(this.#now()).toISOString(),
 				pid: process.pid,
 				epoch: this.#o.epoch,
@@ -1770,6 +1791,8 @@ export function spawnFireProcess(options: {
 	readonly bin: string
 	readonly paths: SchedulePaths
 	readonly env: NodeJS.ProcessEnv
+	readonly electron?: boolean
+	readonly nodeArgs?: readonly string[]
 }): (request: FireSpawnRequest) => SpawnedRun {
 	return (request) => {
 		const logPath = options.paths.runLog(request.job.id, request.runId)
@@ -1781,6 +1804,7 @@ export function spawnFireProcess(options: {
 			child = spawn(
 				options.node,
 				[
+					...(options.nodeArgs ?? []),
 					options.bin,
 					'schedule',
 					'__fire',
@@ -1802,7 +1826,10 @@ export function spawnFireProcess(options: {
 				],
 				{
 					cwd: request.job.folder.canonical,
-					env: childEnvironment(options.env, options.paths.home),
+					env: {
+						...childEnvironment(options.env, options.paths.home),
+						...(options.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+					},
 					stdio: ['ignore', fd, fd],
 					detached: process.platform !== 'win32',
 					windowsHide: true,

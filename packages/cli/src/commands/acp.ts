@@ -3204,6 +3204,16 @@ export async function runAcpCommand(
 	// otherwise written only on a graceful exit: write it once the first
 	// requests have been answered so the next start is warm either way.
 	flushCompileCacheWhenIdle()
+	const scheduler =
+		desktop && env.NAMZU_DESKTOP_SCHEDULER === '1' && env.NAMZU_DESKTOP_SAFE_START !== '1'
+			? import('./desktop-scheduler.js')
+					.then(({ startDesktopScheduler }) => startDesktopScheduler(ctx.config))
+					.catch((error: unknown) => {
+						cliLogger().warn('could not start Desktop scheduler', {
+							'exception.message': String(error),
+						})
+					})
+			: undefined
 	try {
 		// Held open until stdin ends. The client owns the lifetime — it spawned
 		// this process — so there is no idle timeout to get wrong.
@@ -3222,6 +3232,7 @@ export async function runAcpCommand(
 		paneLink?.close('The app closed its connection to this engine.')
 		usageFeed?.close()
 		try {
+			await (await scheduler)?.()
 			if (startExtensions) await stopDesktopExtensions()
 			await terminals?.close()
 			await palInboxStart?.close()

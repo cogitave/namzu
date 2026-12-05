@@ -2901,11 +2901,9 @@ Quitting from the tray uses the same confirmation as quitting from the menu or w
   shares and which `NAMZU_HOME` sets for both; there is no artifacts store. Moving it from Desktop alone
   would split the app from the command line's conversations, trust list and schedules. The place is shown
   and can be opened and copied under About, Data folders.
-- *Only on this computer* (`SET-243`): Desktop starts no scheduler. The scheduler is the command line's
-  (`schedule service install` makes an operating system service that runs without any window), so a switch
-  here would describe nothing the app does. No row, no read-only line. The app reads scheduled jobs and pauses,
-  resumes, runs and deletes them through the command line's own rules (see [Scheduled jobs, read only](#scheduled-jobs-read-only)
-  and [Scheduled jobs, four actions](#scheduled-jobs-four-actions)); its screen is [Scheduled tasks in Desktop](desktop-scheduled.md).
+- *Only on this computer* (`SET-243`): [Scheduled tasks](desktop-scheduled.md) run in the Desktop
+  engine while the app is open, including in the tray. The optional operating-system service runs them
+  while Desktop is closed. Both use the same files, lease and command line rules.
 
 **Data folders** (About, `SET-170`). Open and Copy path were already there; what was wrong were the notes.
 The Namzu home note now names `trust.json` (the engine's trust list) and scheduled tasks, and the app data
@@ -5794,7 +5792,7 @@ lists fewer than all four turns the whole group off (the app's bridge answers `n
 | `namzu/schedule/jobs` | nothing | every job: id, name, state (`pending-confirmation`, `active`, `held` when its file changed outside Namzu, `paused` with who paused it, `completed`, `expired`), the schedule in words and its time zone, the folder, kind (`script`, `script+agent`), whether it has a gate, the next run, the last run and a run that is going or waiting for a person; a file that cannot be read is listed as a problem, not dropped (500 jobs and 20 problems at most) |
 | `namzu/schedule/job` | `{ id }` | one job with its prompt (8,000 characters at most), script and gate, permissions in counts and the sites a browser may reach, budget, model, who is told, the pause-after-failures limit, when it was confirmed and its counters. The confirmation digest, the folder trust record and the project config pin are not sent |
 | `namzu/schedule/history` | `{ id, limit? }` | the job's runs and changes, newest first, a run folded to its last record (`limit` is a whole number from 1 to 200, 50 by default; `more` counts what was left out) |
-| `namzu/schedule/service` | nothing | `running` (the daemon wrote its heartbeat within 90 seconds), `installed` (a service was installed and no heartbeat is fresh) or `not-installed`, with the platform and name |
+| `namzu/schedule/service` | nothing | `running` (the service daemon wrote its heartbeat within 90 seconds), `installed` (a service was installed and no heartbeat is fresh) or `not-installed`, with the platform and name |
 
 The reads are `commands/desktop-host-schedule.ts` over the scheduler's own store readers (`listJobs`,
 `readJob`, `readState`, `readHistory`, `readManifest`). They write nothing, take no lease, do not call the
