@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Project state](cli/project-state.md) and [Skills](cli/skills.md) document exit code 64 for missing flag values in history and JSON skill queries. `.changeset/cli-host-query-usage-errors.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

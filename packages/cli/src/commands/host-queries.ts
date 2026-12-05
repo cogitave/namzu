@@ -2,13 +2,14 @@
  * Read-only queries a host UI polls alongside `namzu exec --json`: a
  * conversation's persisted messages (`history`), the skills a working
  * directory offers (`skills list --json`) and the providers with their models
- * (`providers list --json`). Each prints one JSON value on stdout and an empty
- * array on any failure.
+ * (`providers list --json`). Query results are JSON, with an empty array
+ * as the fallback when a lookup fails.
  */
 
 import { asSessionId, isEntityId, jsonLinesSink } from '@namzu/sdk'
 
 import { isModelOnlyContext } from '../context/runtime-message.js'
+import { EXIT_USAGE } from '../exit-codes.js'
 import {
 	closeSessions,
 	findMappedConversation,
@@ -19,6 +20,16 @@ import {
 import { contextLogging, installCliLogging } from '../logging.js'
 import { parseExecFlags, resolveWorkingDirectory } from './exec-flags.js'
 import type { CommandContext, CommandDef } from './types.js'
+
+function parseHostQueryFlags(ctx: CommandContext, rawArgs: readonly string[]) {
+	try {
+		return parseExecFlags(rawArgs)
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		ctx.formatter.error({ message })
+		return null
+	}
+}
 
 export const historyCommand: CommandDef = {
 	name: 'history',
@@ -33,8 +44,9 @@ export const historyCommand: CommandDef = {
 		'An empty array means the session exists and has no messages yet — it',
 		'is not an error.',
 	].join('\n'),
-	handler: async ({ rawArgs }) => {
-		const flags = parseExecFlags(rawArgs)
+	handler: async ({ ctx, rawArgs }) => {
+		const flags = parseHostQueryFlags(ctx, rawArgs)
+		if (flags === null) return EXIT_USAGE
 		const key = flags.session
 
 		try {
@@ -78,7 +90,7 @@ export const historyCommand: CommandDef = {
 
 // `skills list --json` — read-only skill discovery for a host UI (the Namzu
 // tab's skill chips). Prints the cwd-resolved skills as a JSON array of
-// {name, description, source}. Empty array on any failure.
+// {name, description, source}. Empty array if discovery fails.
 export async function printSkillsJson(
 	ctx: CommandContext,
 	rawArgs: readonly string[],
@@ -88,7 +100,9 @@ export async function printSkillsJson(
 	// the wrong project's chips — and then `exec --json --cwd <that
 	// checkout> --skills <name>` could not find the skill it had just
 	// offered. Same flag, same directory, both ends.
-	const resolved = resolveWorkingDirectory(parseExecFlags(rawArgs).cwd)
+	const flags = parseHostQueryFlags(ctx, rawArgs)
+	if (flags === null) return EXIT_USAGE
+	const resolved = resolveWorkingDirectory(flags.cwd)
 	if ('error' in resolved) {
 		process.stdout.write('[]\n')
 		return 0
