@@ -8439,6 +8439,12 @@ export class Operator {
 		for (const item of this.conversations.values()) if (item.running || item.admitting) count++
 		return count
 	}
+	shutdownActivity(): { replies: number; backgroundJobs: number } {
+		let backgroundJobs = 0
+		for (const status of Object.values(this.backgroundWork.snapshot()))
+			if (status.state === 'known' && status.runningCount > 0) backgroundJobs += status.runningCount
+		return { replies: this.runningReplies(), backgroundJobs }
+	}
 	async close(): Promise<void> {
 		this.closing = true
 		this.stopPaneEvents?.()

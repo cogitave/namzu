@@ -2937,17 +2937,15 @@ async function createWindow(
 		if (stopped || quitting || allowNativeClose.delete(windowId)) return
 		event.preventDefault()
 		// The last window ends the app on Windows and Linux unless the tray keeps it running; ask first
-		// when a reply would be cut off.
-		if (
-			!staysRunningWithoutWindows() &&
-			windows.entries().length <= 1 &&
-			!replyGuard.approved &&
-			operator.runningReplies() > 0
-		) {
-			void replyGuard.confirm().then((quit) => {
-				if (quit && !window.isDestroyed()) window.close()
-			})
-			return
+		// when work would be cut off.
+		if (!staysRunningWithoutWindows() && windows.entries().length <= 1) {
+			const confirmation = confirmStoppingWork()
+			if (confirmation) {
+				void confirmation.then((quit) => {
+					if (quit && !window.isDestroyed()) window.close()
+				})
+				return
+			}
 		}
 		saveBounds()
 		viewState.flush()
@@ -3179,7 +3177,11 @@ const engineUpdates = new EngineUpdates({
 })
 let quitting = false
 let stopped = false
-const replyGuard = new RunningReplyGuard(dialog, () => operator.runningReplies())
+const replyGuard = new RunningReplyGuard(dialog)
+function confirmStoppingWork() {
+	const { replies, backgroundJobs } = operator.shutdownActivity()
+	return replyGuard.confirm({ replies, jobs: backgroundJobs })
+}
 const recordingGuard = new RecordingQuitGuard(dialog, () => recording.holdsRecording)
 let shutdownRun: Promise<void> | undefined
 /** Our graceful stop, shared by every way out: a normal quit and an app update. */
@@ -3238,8 +3240,9 @@ function shutdown(): Promise<void> {
 app.on('before-quit', (event) => {
 	if (stopped) return
 	event.preventDefault()
-	if (!replyGuard.approved && operator.runningReplies() > 0) {
-		void replyGuard.confirm().then((quit) => {
+	const confirmation = confirmStoppingWork()
+	if (confirmation) {
+		void confirmation.then((quit) => {
 			if (quit) app.quit()
 		})
 		return
