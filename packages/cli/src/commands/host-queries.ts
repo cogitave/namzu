@@ -124,37 +124,32 @@ export interface ProviderRow {
 // Provider+model discovery for a host UI (the Namzu tab's provider/model
 // pickers) and for `providers list`. Every PROVIDER_REGISTRY entry with
 // detection state + a best-effort live model list. Empty models[] → the host
-// falls back to a free-text model field seeded with `default`. Never throws;
-// returns [] on failure.
+// falls back to a free-text model field seeded with `default`.
 export async function collectProviders(ctx: CommandContext): Promise<ProviderRow[]> {
-	try {
-		// Always NDJSON on stderr — the same reasoning as `exec --json`'s own
-		// sink: this command answers a host UI polling for a picker list,
-		// not a person reading a terminal.
-		const logging = contextLogging(ctx)
-		installCliLogging(jsonLinesSink(process.stderr), logging.level)
-		const { PROVIDER_REGISTRY, ALL_PROVIDER_IDS, findDetected } = await import(
-			'../integrations/providers/index.js'
-		)
-		const { probeAgentSession, listProviderModels } = await import('../tui/agent.js')
-		const probe = await probeAgentSession()
-		const out: ProviderRow[] = []
-		for (const id of ALL_PROVIDER_IDS) {
-			const entry = PROVIDER_REGISTRY[id]
-			const det = findDetected(probe.detected, id) ?? null
-			const models = det ? await listProviderModels(id, det).catch(() => []) : []
-			out.push({
-				provider: id,
-				label: entry.label,
-				detected: Boolean(det),
-				default: entry.defaultModel,
-				models,
-			})
-		}
-		// Detected providers first, so the picker defaults to a usable one.
-		out.sort((a, b) => Number(b.detected) - Number(a.detected))
-		return out
-	} catch {
-		return []
+	// Always NDJSON on stderr — the same reasoning as `exec --json`'s own
+	// sink: this command answers a host UI polling for a picker list,
+	// not a person reading a terminal.
+	const logging = contextLogging(ctx)
+	installCliLogging(jsonLinesSink(process.stderr), logging.level)
+	const { PROVIDER_REGISTRY, ALL_PROVIDER_IDS, findDetected } = await import(
+		'../integrations/providers/index.js'
+	)
+	const { probeAgentSession, listProviderModels } = await import('../tui/agent.js')
+	const probe = await probeAgentSession()
+	const out: ProviderRow[] = []
+	for (const id of ALL_PROVIDER_IDS) {
+		const entry = PROVIDER_REGISTRY[id]
+		const det = findDetected(probe.detected, id) ?? null
+		const models = det ? await listProviderModels(id, det).catch(() => []) : []
+		out.push({
+			provider: id,
+			label: entry.label,
+			detected: Boolean(det),
+			default: entry.defaultModel,
+			models,
+		})
 	}
+	// Detected providers first, so the picker defaults to a usable one.
+	out.sort((a, b) => Number(b.detected) - Number(a.detected))
+	return out
 }

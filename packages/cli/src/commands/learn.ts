@@ -40,7 +40,7 @@ export const learnCommand: CommandDef = {
 		'  --cwd <path>    Work in another folder',
 		'  --agent <name>  The learning target this changes (default: default)',
 		'',
-		'Exit: 0 done, 64 invalid arguments, 77 untrusted execution.',
+		'Exit: 0 done, 1 failed, 2 rejected or inconclusive, 64 invalid arguments, 77 untrusted execution, 130 cancelled.',
 	].join('\n'),
 	handler: ({ ctx, rawArgs }) => runLearningCommand({ ctx, rawArgs: ['learn', ...rawArgs] }),
 }

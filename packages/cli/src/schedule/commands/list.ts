@@ -8,6 +8,8 @@ import type { CommandContext } from '../../commands/types.js'
 import { readPermissionLayers } from '../../config/load.js'
 import { EXIT_OK, EXIT_USAGE } from '../../exit-codes.js'
 import { sanitizeLine } from '../../integrations/notifications/desktop/sanitize.js'
+import { JobRequestError } from '../build.js'
+import { callEndpoint, readEndpoint } from '../daemon/endpoint.js'
 import { callsCount, callsLine } from '../fire/calls.js'
 import { gateLines } from '../gate.js'
 import type { SchedulePaths } from '../paths.js'
@@ -21,12 +23,13 @@ import { readNotes } from '../store/notes.js'
 import { readPendingEdit } from '../store/pending-edit.js'
 import { isOpen, readProposals } from '../store/proposals.js'
 import { nextFireOf, readState } from '../store/state.js'
+import { storedScheduleTimeZone } from '../time-zone.js'
 import type { ScheduleHistoryRecord, ScheduleJob, ScheduleJobState } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
 import { flag, has, parseArgs, parseCount, pathsFor } from './args.js'
 
 function tzOf(job: ScheduleJob): string {
-	return job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone()
+	return storedScheduleTimeZone(job.schedule) ?? hostTimeZone()
 }
 
 function when(iso: string | undefined, tz: string): string {
@@ -232,24 +235,37 @@ export async function listCommand(ctx: CommandContext, argv: readonly string[]):
 				errors.length > 0
 				? `${errors.length} job file${errors.length === 1 ? '' : 's'} could not be read; see above.`
 				: 'No scheduled jobs. Create one with `namzu schedule add`, or /schedule in the TUI.'
-			: rowLines(rows)
+			: await listText(paths, rows)
 	if (services.length === 0) {
 		ctx.formatter.print(visibleScheduleMessage(currentText))
 		return EXIT_OK
 	}
 	const sections = [
 		`This home (${paths.home})\n${indent(currentText)}`,
-		...services.map((s) => {
-			const heading = `Service ${s.at.service} (${s.at.home})`
-			if ('unreadable' in s) return `${heading}\n  cannot read: ${s.unreadable}`
-			const note = s.problems
-				? `\n  ${s.problems} job file${s.problems === 1 ? '' : 's'} could not be read.`
-				: ''
-			return `${heading}\n${indent(s.rows.length === 0 ? 'No scheduled jobs.' : rowLines(s.rows))}${note}`
-		}),
+		...(await Promise.all(
+			services.map(async (s) => {
+				const heading = `Service ${s.at.service} (${s.at.home})`
+				if ('unreadable' in s) return `${heading}\n  cannot read: ${s.unreadable}`
+				const note = s.problems
+					? `\n  ${s.problems} job file${s.problems === 1 ? '' : 's'} could not be read.`
+					: ''
+				return `${heading}\n${indent(s.rows.length === 0 ? 'No scheduled jobs.' : await listText(s.at.paths, s.rows))}${note}`
+			}),
+		)),
 	]
 	ctx.formatter.print(visibleScheduleMessage(sections.join('\n\n')))
 	return EXIT_OK
+}
+
+async function listText(paths: SchedulePaths, rows: readonly JobListing[]): Promise<string> {
+	if (rows.some((row) => row.state === 'active')) {
+		const endpoint = readEndpoint(paths.endpoint)
+		const status = endpoint ? await callEndpoint(endpoint, 'status') : undefined
+		if (!status?.ok) {
+			return `${rowLines(rows)}\nThe scheduler is not running. Start it for this home with \`namzu schedule service daemon\`.`
+		}
+	}
+	return rowLines(rows)
 }
 
 function indent(text: string): string {
@@ -380,7 +396,7 @@ export async function showCommand(ctx: CommandContext, argv: readonly string[]):
 									: []),
 							]
 						: [
-								`Budget      ${job.budget.tokenBudget} tokens, ${job.budget.maxIterations} iterations, ${Math.round(job.budget.timeoutMs / 60_000)} min`,
+								`Budget      ${job.budget.tokenBudget === 0 ? 'no token limit' : `${job.budget.tokenBudget} tokens`}, ${job.budget.maxIterations} iterations, ${Math.round(job.budget.timeoutMs / 60_000)} min`,
 								...(job.budget.saveGraceMs !== undefined
 									? [
 											`Save grace  ${job.budget.saveGraceMs / 1000} s for helpers to save before they are stopped`,
@@ -449,8 +465,8 @@ export async function historyCommand(
 	}
 	const paths = pathsFor(args)
 	try {
-		const job = findJob(paths, args.positionals[0])
 		const limit = parseCount('--limit', flag(args, 'limit')) ?? 20
+		const job = findJob(paths, args.positionals[0])
 		const records = foldHistory(readHistory(paths, job.id)).slice(0, limit)
 		if (has(args, 'json') || ctx.formatter.name !== 'text') {
 			const payload = { v: 1, job: { id: job.id, name: job.name }, records }
@@ -472,6 +488,6 @@ export async function historyCommand(
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
-		return 1
+		return error instanceof JobRequestError ? EXIT_USAGE : 1
 	}
 }

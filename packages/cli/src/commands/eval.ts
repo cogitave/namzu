@@ -14,12 +14,13 @@
  */
 
 import { execFile } from 'node:child_process'
-import type { Dirent } from 'node:fs'
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { constants, type Dirent } from 'node:fs'
+import { access, lstat, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { hostGitEnv } from '@namzu/sdk'
+import { EXIT_USAGE } from '../exit-codes.js'
 
 import { Command, CommanderError } from 'commander'
 
@@ -260,7 +261,55 @@ function sharedSeed(reports: ReadonlyArray<{ report: ExperimentReport }>): numbe
 	return seeds.size === 1 && typeof only === 'number' ? only : undefined
 }
 
+/** Check the destination without creating or truncating a report. */
+async function validateOutputPath(out: string): Promise<void> {
+	if (out.trim() === '' || out.endsWith('/') || out.endsWith(sep))
+		throw new Error('Give a report file name.')
+	const path = resolve(out)
+
+	const entry = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== 'ENOENT') throw error
+		return undefined
+	})
+	const existing = entry?.isSymbolicLink() ? await stat(path) : entry
+	if (existing && !existing.isFile()) throw new Error('The destination must be a regular file.')
+	if (existing) {
+		await access(path, constants.W_OK)
+		return
+	}
+	// Report writing can create directories. Find the existing directory it
+	// would need to write into without creating anything during preflight.
+	let parent = dirname(path)
+	for (;;) {
+		const entry = await lstat(parent).catch((error: NodeJS.ErrnoException) => {
+			if (error.code !== 'ENOENT' || parent === dirname(parent)) throw error
+			return undefined
+		})
+		if (entry) {
+			const dir = entry.isSymbolicLink() ? await stat(parent) : entry
+			if (!dir.isDirectory()) throw new Error('The parent must be a directory.')
+			await access(parent, constants.W_OK | constants.X_OK)
+			return
+		}
+		parent = dirname(parent)
+	}
+}
+
+function outputFailure(ctx: CommandContext, out: string, error: unknown): number {
+	ctx.formatter.error({
+		message: `Cannot write report to --out "${out}": ${error instanceof Error ? error.message : String(error)}`,
+	})
+	return EXIT_USAGE
+}
+
 async function runEval(ctx: CommandContext, options: EvalOptions): Promise<number> {
+	if (options.out !== undefined) {
+		try {
+			await validateOutputPath(options.out)
+		} catch (error) {
+			return outputFailure(ctx, options.out, error)
+		}
+	}
 	// What the run is given: the settings in the file, or none. The person's own
 	// config files are not read, so a report does not depend on whose machine
 	// made it.
@@ -418,7 +467,11 @@ async function runEval(ctx: CommandContext, options: EvalOptions): Promise<numbe
 	ctx.formatter.print({ run: summary, text: formatRunSummary(summary) })
 
 	if (options.out !== undefined) {
-		await writeArtifact(options.out, reports, summary)
+		try {
+			await writeArtifact(options.out, reports, summary)
+		} catch (error) {
+			return outputFailure(ctx, options.out, error)
+		}
 		ctx.formatter.info(`Wrote ${options.out}`)
 	}
 
@@ -439,8 +492,8 @@ async function writeArtifact(
 	reports: Array<{ suite: string; report: ExperimentReport }>,
 	summary: ReturnType<typeof summarizeRun>,
 ): Promise<void> {
-	const path = isAbsolute(out) ? out : resolve(process.cwd(), out)
-	await mkdir(join(path, '..'), { recursive: true })
+	const path = resolve(out)
+	await mkdir(dirname(path), { recursive: true })
 	// The whole report, not a summary: two commits' artifacts are meant to
 	// be diffable, and a summary cannot say which scorer moved.
 	await writeFile(
@@ -456,7 +509,7 @@ function evalProgram(): Command {
 		.description('Run eval suites and set an exit code')
 		.option('-d, --dir <path>', 'Directory to discover *.eval.js suites in', 'packages/evals')
 		.option('-t, --tag <tag>', 'Only run suites declaring this tag')
-		.option('-o, --out <file>', 'Write the full JSON report to this path')
+		.option('-o, --out <file>', 'Write the full JSON report to this path (invalid paths exit 64)')
 		.option(
 			'--timeout-ms <ms>',
 			'How long one suite may run before it is called inconclusive',
@@ -525,17 +578,6 @@ export const evalCommand: CommandDef = {
 		}
 		if (raw.seed !== undefined && (seed === undefined || seed > 4294967295)) {
 			ctx.formatter.error({ message: '--seed takes a whole number from 0 to 4294967295.' })
-			return EVAL_EXIT.usage
-		}
-		// An empty `--out` is refused here rather than downstream: resolving an
-		// empty string lands on the working directory itself, so the run either
-		// writes nothing (the flag reads as unset) or dies in `writeFile` with a
-		// bare filesystem error that names neither the flag nor the mistake.
-		if (raw.out !== undefined && raw.out.trim().length === 0) {
-			ctx.formatter.error({
-				message:
-					'--out takes a file path, and the one given is empty. Give it a file name, or leave the flag off to print the report without writing it.',
-			})
 			return EVAL_EXIT.usage
 		}
 		const { repeat: _repeat, seed: _seed, ...rest } = program.opts<EvalOptions>()

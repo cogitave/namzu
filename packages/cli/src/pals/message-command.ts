@@ -1,7 +1,8 @@
 import type { CommandContext } from '../commands/types.js'
 import { EXIT_OK, EXIT_UNAVAILABLE, EXIT_USAGE } from '../exit-codes.js'
 import { closeSessions, openSessions } from '../integrations/sessions/store.js'
-import { createFormatter } from '../output/index.js'
+import { scriptText } from '../tui/terminal-display.js'
+import { palOutput } from './command-output.js'
 import { cliPalCommunicationPolicy, cliPalCommunicationStore } from './communication.js'
 import { dispatchCliPalMessages } from './dispatch.js'
 import { getPal } from './store.js'
@@ -50,7 +51,7 @@ export async function runPalMessageCommand(
 		if (wake && verb !== 'grant') throw new Error('--wake belongs to pal grant.')
 		if (revision !== undefined && verb !== 'grant' && verb !== 'revoke')
 			throw new Error('--revision belongs to pal grant/revoke.')
-		const output = json ? createFormatter('json', { quiet: false }) : ctx.formatter
+		const output = palOutput(ctx.formatter, json)
 		const first = await address(positional[0] as string)
 		if (verb === 'grant' || verb === 'revoke') {
 			const second = await address(positional[1] as string)
@@ -64,6 +65,8 @@ export async function runPalMessageCommand(
 					enabled: verb === 'grant',
 					allowWake: verb === 'grant' && wake,
 				}),
+				(permission) =>
+					`Pal messaging ${permission.enabled ? 'granted' : 'revoked'} from ${first.palId} to ${second.palId} · revision ${permission.revision}${permission.allowWake ? ' · may wake recipient' : ''}`,
 			)
 		} else if (verb === 'inbox') {
 			const state = await cliPalCommunicationStore().readIngress(first)
@@ -92,6 +95,13 @@ export async function runPalMessageCommand(
 					status: message.phase,
 					conversationId: state?.routes.find((route) => route.id === message.routeId)?.sessionId,
 				})),
+				(messages) =>
+					messages
+						.map(
+							(message) =>
+								`${message.id} · ${message.status}${message.conversationId ? ` · conversation ${message.conversationId}` : ''}`,
+						)
+						.join('\n') || 'The Pal inbox is empty.',
 			)
 		} else if (verb === 'dispatch') {
 			const controller = new AbortController()
@@ -103,6 +113,10 @@ export async function runPalMessageCommand(
 				// consent that also lets a message from their conversation wake it.
 				output.print(
 					await dispatchCliPalMessages(ctx, first.palId, controller.signal, { operatorWake: true }),
+					(outcome) =>
+						outcome.status === 'ran'
+							? `Dispatched to conversation ${outcome.binding.sessionId}.`
+							: `Dispatch ${outcome.status}: ${scriptText(outcome.reason)}.`,
 				)
 			} catch (error) {
 				output.error({ message: error instanceof Error ? error.message : String(error) })

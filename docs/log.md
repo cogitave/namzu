@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** Learning, scheduling, eval, Pal, provider, state, and startup commands now give clearer outcomes and usage errors. Catalogue refresh warnings identify the fallback in use. See `.changeset/operations-command-diagnostics.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

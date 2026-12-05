@@ -119,7 +119,7 @@ export function describeSchedule(
 	spec: ScheduleSpec,
 	options: DescribeScheduleOptions = {},
 ): string {
-	const tz = options.tz ?? 'UTC'
+	const tz = options.tz ?? (spec.kind === 'at' ? spec.tz : undefined) ?? 'UTC'
 	switch (spec.kind) {
 		case 'at':
 			return `once at ${formatWall(Date.parse(spec.at), tz)} (${tz})`

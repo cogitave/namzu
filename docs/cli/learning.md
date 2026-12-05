@@ -36,6 +36,19 @@ passed. `namzu learning` lists experiments, shows one, or lists observations.
 `--observations` lists a learning target's; `--sessions` lists what
 conversations in the folder kept (below). It only reads.
 
+`namzu learn` exits with these codes.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done, including when there is nothing to learn or an update activates successfully |
+| 1 | Learning failed |
+| 2 | The cycle ended rejected or inconclusive. Both are normal outcomes |
+| 64 | Invalid arguments or an undo that could not be applied |
+| 77 | The execution directory was untrusted |
+| 130 | Learning was cancelled |
+
+`namzu learning` returns 64 for invalid arguments, including a zero limit.
+
 A module run without `--sessions` learns into a named **learning target**
 (`--agent <name>`, default `default`): its own experiment journal and its own
 revisioned guidance under `projects/<project>/learning/targets/<name>/`

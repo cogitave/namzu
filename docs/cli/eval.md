@@ -38,6 +38,10 @@ A value outside those ranges is a usage error (exit 3). The SDK options behind t
 
 Unchanged by repeats and intervals. `0` every run passed; `1` at least one run failed (with repeats, a failed repeat counts); `2` at least one run could not be judged, which is checked first because a harness that cannot judge says nothing about the rest; `3` no suite found, a suite that would not load, or a usage error. `namzu eval compare` exits `0` when it printed a comparison whatever the answer is, and `3` for a file it cannot read or a file that is not a report.
 
+`--out` requires a writable report file path. Namzu can create missing parent
+directories. An invalid report destination exits 64 before any suite is loaded
+or run.
+
 ## How to read a report
 
 Each suite prints a header line, then the numbers that say how far to trust it:

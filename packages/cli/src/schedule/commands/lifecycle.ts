@@ -78,7 +78,7 @@ export function pauseJob(
 			if (!confirmationHolds(job)) {
 				return {
 					ok: false,
-					message: `${job.name} changed since it was confirmed; confirm it with \`namzu schedule confirm ${job.name}\``,
+					message: `${job.name} ${job.confirmation ? 'changed since it was confirmed' : 'has never been confirmed'}; confirm it with \`namzu schedule confirm ${job.name}\``,
 				}
 			}
 		} else if (job.state !== 'active' && job.state !== 'pending-confirmation') {
@@ -554,7 +554,7 @@ export async function runNowCommand(
 			text: `${job.name}: ${result?.status ?? 'interrupted'}${result?.reason ? ` — ${result.reason}` : ''}${result && callsLine(result) ? `\n${callsLine(result)}` : ''}${result?.sessionId ? `\nsession ${result.sessionId}` : ''}${result?.status === 'awaiting-approval' && result.sessionId ? `\nanswer it: ${resumeCommand(job, result.sessionId)}` : ''}`,
 			status: result?.status,
 		})
-		return code
+		return code === 0 ? EXIT_OK : 1
 	} catch (error) {
 		ctx.formatter.error({ message: error instanceof Error ? error.message : String(error) })
 		return 1

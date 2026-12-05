@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Command } from 'commander'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from './__fixtures__/temp-dir.js'
 import { printModeArgs, runCli } from './cli.js'
@@ -42,6 +42,30 @@ describe('runCli', () => {
 	})
 
 	const invoke = (args: string[]) => runCli({ argv: ['node', 'namzu', ...args] })
+
+	it('prints the serve explanation in quiet mode', async () => {
+		expect(await invoke(['-q', 'serve'])).toBe(0)
+		expect(stdout).toContain('namzu needs no central server')
+	})
+
+	it.each([{ flags: [] }, { flags: ['--json'] }])(
+		'reports corrupt provider preferences with flags $flags',
+		async ({ flags }) => {
+			const home = mkdtempSync(join(tmpdir(), 'namzu-cli-providers-'))
+			tempRoots.push(home)
+			const path = join(home, 'preferences.json')
+			writeFileSync(path, '{bad')
+			vi.stubEnv('NAMZU_HOME', home)
+			try {
+				expect(await invoke(['providers', 'list', ...flags])).toBe(1)
+				expect(stderr).toContain(path)
+				expect(stderr).toContain('not valid JSON')
+				if (flags.includes('--json')) expect(JSON.parse(stdout)).toEqual([])
+			} finally {
+				vi.unstubAllEnvs()
+			}
+		},
+	)
 
 	it('does not silently ignore the interactive output schema on a subcommand', async () => {
 		const code = await invoke([

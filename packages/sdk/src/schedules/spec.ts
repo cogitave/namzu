@@ -71,6 +71,9 @@ function formatInterval(ms: number): string {
 
 function everySpec(text: string, now: Date): ScheduleSpec {
 	const ms = parseDuration(text)
+	if (!Number.isSafeInteger(ms)) {
+		throw new ScheduleValidationError(`every ${text} is outside the supported date range`, text)
+	}
 	if (ms < MINUTE) {
 		throw new ScheduleValidationError(
 			`every ${text} is shorter than the minimum interval; the nearest allowed is every 1m`,
@@ -181,7 +184,10 @@ export function parseScheduleSpec(input: string, options: ParseScheduleOptions =
 				text.slice(3).trim(),
 			)
 		}
-		spec = { kind: 'at', at: new Date(now.getTime() + ms).toISOString() }
+		const at = new Date(now.getTime() + ms)
+		if (!Number.isFinite(at.getTime()))
+			throw new ScheduleValidationError(`${text} is outside the supported date range`, text)
+		spec = { kind: 'at', at: at.toISOString() }
 	} else if (lower.startsWith('at ')) {
 		spec = atSpec(text.slice(3), now, tz)
 	} else if (/^\d{4}-\d{2}-\d{2}T/i.test(text)) {

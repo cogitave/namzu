@@ -65,6 +65,8 @@ describe('runDoctorCommand', () => {
 
 		await runDoctorCommand(['--category', 'providers'])
 
+		expect(captured).toContain('This check does not contact model providers.')
+		expect(captured).not.toContain('registerDoctorCheck')
 		const memberLines = captured.split('\n').filter((l) => /^\s*\d+\. (primary|fallback)/.test(l))
 		expect(memberLines).toHaveLength(2)
 		for (const line of memberLines) {
