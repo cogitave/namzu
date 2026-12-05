@@ -60,7 +60,8 @@ export function mcpJsonSchemaToZod(schema: MCPJsonSchema): z.ZodType<Record<stri
 	// schema whose main argument is a `$ref` was rendered to the model as
 	// "anything" — and, because the result is inherently optional in Zod,
 	// stopped being required as well.
-	const inlined = inlineSchemaRefs(schema as unknown as Record<string, unknown>)
+	// A server may omit `inputSchema`; read that as a tool taking no declared arguments.
+	const inlined = inlineSchemaRefs((schema ?? {}) as unknown as Record<string, unknown>)
 	// biome-ignore lint/suspicious/noExplicitAny: see the signature.
 	return objectToZod(inlined, 0) as z.ZodType<Record<string, any>>
 }
@@ -520,8 +521,8 @@ type JsonRecord = Record<string, unknown>
  * member's properties, requiring only what every member requires. The union
  * itself stays the validator. Returns undefined when the root is no union.
  */
-export function flattenRootUnion(schema: MCPJsonSchema): JsonRecord | undefined {
-	const inlined = inlineSchemaRefs(schema as unknown as Record<string, unknown>)
+export function flattenRootUnion(schema: MCPJsonSchema | undefined): JsonRecord | undefined {
+	const inlined = inlineSchemaRefs((schema ?? {}) as unknown as Record<string, unknown>)
 	const own = inlined.properties as JsonRecord | undefined
 	if (own !== undefined && Object.keys(own).length > 0) return undefined
 	const members = (inlined.anyOf ?? inlined.oneOf) as unknown[] | undefined

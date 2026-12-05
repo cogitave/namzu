@@ -318,7 +318,7 @@ it('keeps usable tools when the server publishes a duplicate or a tool without a
 	)
 	const result = await testServer('mixed')
 	expect(result.code).toBe(0)
-	expect(result.output).toMatchObject({ toolCount: 2 })
+	expect(result.output).toMatchObject({ toolCount: 3 })
 })
 
 it('distinguishes pending and hidden project server entries', async () => {
