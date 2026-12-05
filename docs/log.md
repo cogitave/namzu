@@ -83,6 +83,7 @@
 - **Update** [Provider retry](sdk/provider-retry.md) describes SSE framing in the generic HTTP and routing drivers. Both accept optional spaces after data field names and handle multiline events across chunk boundaries. `.changeset/provider-sse-framing.md`.
 - **Update** [Streaming transport timeouts](sdk/cancellation-and-timeouts.md#streaming-transport-timeouts) documents fresh per-read deadlines and the shared SDK helper for the HTTP, OpenRouter and Google drivers.
 - **Update** [Provider retry](sdk/provider-retry.md) documents how Google classifies connection failures, timeouts, invalid streaming JSON, and malformed function calls so recoverable turns can pause. .changeset/google-classify-stream-failures.md.
+- **Update** [Zen streaming errors](sdk/zen.md) documents the server error for malformed JSON and the omission of frame contents.
 - **Update** [Provider retry](sdk/provider-retry.md), [Provider capabilities](sdk/native-provider-capabilities.md#google-thinking-levels), [Model lists](sdk/model-lists.md) and [Zen setup](sdk/zen.md) describe stream diagnostics and cancellation, model-specific effort, local listing failures, and the installation correction.
 - **Update** [Prompt cache lifetime](sdk/prompt-cache-lifetime.md) describes how paused turns sum cache writes by lifetime, and [Sandbox egress profiles](sdk/sandbox-egress-profiles.md) describes how Unicode hostnames are validated and matched.
 - **Creation** [SDK and CLI test scratch directories](test-scratch-directories.md) documents the short temporary roots used for Unix socket fixtures.
