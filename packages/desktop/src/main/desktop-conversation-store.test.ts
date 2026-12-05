@@ -188,6 +188,16 @@ describe('durable desktop conversation schema', () => {
 		expect(parsed?.conversations[0]?.draftSettings?.choice?.model).toBe('model')
 		expect(parsed?.attachments[0]?.view.name).toBe('notes.txt')
 	})
+	it('loads older drafts and round-trips a pending model and speed', () => {
+		const original = snapshot()
+		expect(parseDesktopConversationSnapshot(original)).toEqual(original)
+		const draft = original.conversations[0]!.draftSettings!
+		draft.modelPending = true
+		draft.options = { ...draft.options, speed: 'ultrafast' }
+		expect(parseDesktopConversationSnapshot(original)).toEqual(original)
+		draft.options.speed = 'invalid' as never
+		expect(parseDesktopConversationSnapshot(original)).toBeNull()
+	})
 	it('keeps the default-model preset and refuses any other value', () => {
 		const original = snapshot()
 		original.conversations[0]!.draftSettings!.choice = {

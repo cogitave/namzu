@@ -159,6 +159,8 @@ export function Composer({
 	onChoiceChange,
 	auto,
 	choiceUnchosen,
+	allowRunningModelPick,
+	deferredModel,
 	running,
 	stopping = false,
 	history = [],
@@ -269,6 +271,8 @@ export function Composer({
 	choice: ModelChoice
 	/** Nothing was ever chosen for this pane; the picker settles on the recommended model. */
 	choiceUnchosen?: boolean
+	allowRunningModelPick?: boolean
+	deferredModel?: boolean
 	onChoiceChange: (choice: ModelChoice, source?: 'person') => void
 	/** Auto (the model side decides per task) is offered for this conversation. */
 	auto?: { active: boolean; onSelect: () => void }
@@ -424,7 +428,13 @@ export function Composer({
 		if (!commandsEnabled) return {}
 		const own: SlashHandlers = { ...slashHandlers }
 		const settingsReady = !sending && connected && toolsAvailable
-		if (modelSelectionReady && !running && !sending && !harnessBusy && !noProvider)
+		if (
+			modelSelectionReady &&
+			(!running || allowRunningModelPick) &&
+			!sending &&
+			!harnessBusy &&
+			!noProvider
+		)
 			own.model = () => setModelRequest((count) => count + 1)
 		const levels = capabilities?.effortLevels
 		if (hypermodeOffered && !running && !sending && connected) {
@@ -510,6 +520,7 @@ export function Composer({
 		running,
 		harnessBusy,
 		noProvider,
+		allowRunningModelPick,
 		capabilities?.effortLevels,
 		capabilities?.workflowsOff,
 		hypermodeOffered,
@@ -704,7 +715,16 @@ export function Composer({
 			startingEngine={startingEngine}
 			startFailed={startFailed}
 			unconnected={noProvider}
-			disabled={running || sending || !modelSelectionReady || harnessBusy}
+			disabled={
+				(running && !allowRunningModelPick) || sending || !modelSelectionReady || harnessBusy
+			}
+			running={running}
+			speed={settings.speed}
+			onSpeedChange={
+				!compact && !auto?.active && permissionEngine === 'namzu'
+					? (speed) => onSettingsChange({ ...settings, speed })
+					: undefined
+			}
 			settings={capabilities}
 			effort={settings.effort}
 			onEffortChange={(effort) => onSettingsChange({ ...settings, effort })}
@@ -1059,6 +1079,9 @@ export function Composer({
 					)}
 					{!permissions[0] && topSlot}
 					{/* A note about the conversation itself sits above the box, never inside what you type in. */}
+					{deferredModel && (
+						<output className="text-xs text-muted-foreground">Applies to your next message</output>
+					)}
 					{notice && (
 						<output data-composer-note className="block px-3 pb-1.5 text-xs text-muted-foreground">
 							{notice}

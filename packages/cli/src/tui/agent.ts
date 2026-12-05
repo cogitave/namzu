@@ -9508,7 +9508,7 @@ function constructBareProvider(
  * `publishedPrices` below is where value becomes presence.
  */
 export type ListedModel = Pick<ModelInfo, 'id' | 'name' | 'inputModalities'> &
-	Partial<Pick<ModelInfo, 'inputPrice' | 'outputPrice'>> & {
+	Partial<Pick<ModelInfo, 'inputPrice' | 'outputPrice' | 'speedTiers'>> & {
 		/** `false` when the driver carries the model with placeholder limits (Zen, until models.dev publishes them). */
 		readonly limitsVerified?: false
 		/** Zen only: the catalogue states a non-zero price, so the model needs an API key. */
@@ -9753,6 +9753,7 @@ export async function describeProviderModels(
 							// entitled to print that as a fact. Collapsing the two at this
 							// projection would put the lie back one layer up.
 							...publishedPrices(m),
+							...(m.speedTiers !== undefined ? { speedTiers: m.speedTiers } : {}),
 							// A model carried with placeholder limits publishes no window.
 							...((m as { limitsVerified?: unknown }).limitsVerified !== false &&
 							Number.isFinite(m.contextWindow) &&

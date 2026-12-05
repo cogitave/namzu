@@ -5392,6 +5392,16 @@ the undated id) and its major version is not behind the newest major of its make
 or fewer, or one with no parseable version, is all current in source order. The checked row is
 the saved choice. The row the engine flags `default` wears "Recommended" while it is current;
 a provider default that the catalogue merely echoes is never shown as a recommendation.
+In an ordinary conversation, you can pick a model while a reply runs. The composer says
+**Applies to your next message** and keeps the pick across restarts. Let the reply finish before
+sending with the new model. If the engine refuses the pick, Desktop shows why and keeps both the
+pick and your draft so you can try again or choose a different model.
+
+The model menu shows **Speed** when the engine confirms a faster tier for the selected model.
+It shows the cost before you choose a tier. Your choice applies from the next message in that
+conversation. Start at **Standard speed**, return to it any time, or pick a different model to
+reset speed. Auto chooses its own route and uses standard speed.
+
 A choice saved under the retired `preset: 'default'` is resolved once to the row the engine flags
 and is an ordinary choice from the next save.
 With an empty search, **Favourites** and **Recent** sit above the provider list. Star a model

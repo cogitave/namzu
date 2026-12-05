@@ -1,5 +1,5 @@
 import { type Message, asSessionId } from '@namzu/sdk'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fixtureUuid } from '../../../../sdk/src/test-support/ids.js'
 import type { PluginInventoryView } from '../../integrations/plugins/inventory.js'
 import type { CliPluginInfo } from '../../integrations/plugins/runtime.js'
@@ -22,15 +22,19 @@ function fixture(
 		readonly permissionSettings?: PermissionSettings
 		readonly autoMode?: { readonly available: boolean; readonly reason?: string }
 		readonly refreshed?: { readonly config: Record<string, unknown> }
+		readonly subscriptionTiers?: readonly ('fast' | 'ultrafast')[]
+		readonly primary?: Preferences['providers'][number]
 	} = {},
 ) {
 	const sessionId = asSessionId(fixtureUuid('desktop-settings-owner'))
 	const preferences: Preferences = {
 		version: 3,
-		providers: [
-			{ id: 'zen', model: 'selected' },
-			{ id: 'openai', model: 'fallback' },
-		],
+		providers: extras.primary
+			? [extras.primary]
+			: [
+					{ id: 'zen', model: 'selected' },
+					{ id: 'openai', model: 'fallback' },
+				],
 		allowCapabilityMismatch: true,
 		subagents: { active: ['worker'] },
 	}
@@ -141,11 +145,19 @@ function fixture(
 				preferences,
 				detected: [
 					{ entry: { id: 'zen', label: 'Zen', defaultModel: 'selected' }, apiKey: 'synthetic' },
+					...['anthropic', 'openai', 'codex'].map((id) => ({
+						entry: { id, label: id, defaultModel: 'gpt-6.2-sol' },
+						apiKey: 'synthetic',
+					})),
 				],
 				needsRepickReason: null,
 			}),
 			createSession,
 			describeReasoning,
+			describeModels: async () => ({
+				kind: 'ok',
+				models: [{ id: 'gpt-6.2-sol', speedTiers: extras.subscriptionTiers }],
+			}),
 			readPlugins,
 			decideTrust,
 			resolveProjectContext,
@@ -154,7 +166,7 @@ function fixture(
 		} as unknown as AcpRuntimeDependencies,
 	)
 	const prompt = (
-		options?: Pick<SendOptions, 'effort' | 'permissionMode'>,
+		options?: Pick<SendOptions, 'effort' | 'permissionMode' | 'speed'>,
 		ask?: Parameters<typeof runtime.gateway.prompt>[0]['ask'],
 	) =>
 		runtime.gateway.prompt({
@@ -206,6 +218,66 @@ describe('a new conversation takes the saved settings', () => {
 	})
 })
 
+describe('ACP speed capabilities', () => {
+	afterEach(() => vi.unstubAllEnvs())
+
+	it.each([
+		['openai', 'gpt-5.5', [{ tier: 'fast', cost: 'Billed at 2.5 times the standard rate.' }]],
+		['openai', 'unpublished', []],
+		[
+			'anthropic',
+			'claude-opus-5-5',
+			[{ tier: 'fast', cost: 'Billed at twice the standard rate.' }],
+		],
+		['anthropic', 'claude-sonnet-5-5', []],
+		['zen', 'selected', []],
+		[
+			'codex',
+			'gpt-6.2-sol',
+			[
+				{ tier: 'fast', cost: 'Using your plan allowance 2x as fast.' },
+				{ tier: 'ultrafast', cost: 'Using your plan allowance 6x as fast.' },
+			],
+		],
+	] as const)('reports tiers for %s and %s', async (provider, model, speedTiers) => {
+		vi.stubEnv('OPENAI_BASE_URL', undefined)
+		vi.stubEnv('ANTHROPIC_BASE_URL', undefined)
+		const f = fixture(false, { subscriptionTiers: ['fast', 'ultrafast'] })
+		try {
+			expect(await f.runtime.modelSettings(provider, model)).toMatchObject({ speedTiers })
+			expect(f.createSession).not.toHaveBeenCalled()
+		} finally {
+			await f.runtime.close()
+		}
+	})
+
+	it('hides tiers without account evidence or on an unsupported endpoint', async () => {
+		vi.stubEnv('OPENAI_BASE_URL', 'https://fixture.invalid')
+		const f = fixture()
+		try {
+			expect(await f.runtime.modelSettings('codex', 'gpt-6.2-sol')).toMatchObject({
+				speedTiers: [],
+			})
+			expect(await f.runtime.modelSettings('openai', 'gpt-5.5')).toMatchObject({ speedTiers: [] })
+		} finally {
+			await f.runtime.close()
+		}
+	})
+
+	it('forwards an offered tier and refuses an unsupported tier before sending', async () => {
+		vi.stubEnv('OPENAI_BASE_URL', undefined)
+		const f = fixture(false, { primary: { id: 'openai', model: 'gpt-5.5' } })
+		try {
+			await f.prompt({ speed: 'fast' })
+			expect(f.send.mock.calls[0]?.[1]).toMatchObject({ speed: 'fast' })
+			await expect(f.prompt({ speed: 'ultrafast' })).rejects.toThrow('This speed is unavailable')
+			expect(f.send).toHaveBeenCalledOnce()
+		} finally {
+			await f.runtime.close()
+		}
+	})
+})
+
 describe('ACP composer settings use the exact owned session', () => {
 	it('reads a model menu without creating a session and preserves the selected fallback chain', async () => {
 		const f = fixture()
@@ -213,6 +285,7 @@ describe('ACP composer settings use the exact owned session', () => {
 			expect(await f.runtime.modelSettings('zen', 'unseen', f.sessionId)).toEqual({
 				effortLevels: ['medium', 'ultra'],
 				effortDefault: 'medium',
+				speedTiers: [],
 			})
 			expect(f.createSession).not.toHaveBeenCalled()
 			expect(f.describeReasoning.mock.calls[0]?.[0]).toEqual({
@@ -226,6 +299,7 @@ describe('ACP composer settings use the exact owned session', () => {
 			expect(await f.runtime.modelSettings('zen', 'selected', f.sessionId)).toEqual({
 				effortLevels: ['low', 'high'],
 				effortDefault: 'low',
+				speedTiers: [],
 			})
 			expect(f.describeReasoning).toHaveBeenCalledOnce()
 		} finally {

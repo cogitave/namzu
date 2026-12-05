@@ -141,6 +141,7 @@ import {
 	verifyCredential,
 } from '../tui/agent.js'
 import { displayPath } from '../tui/display-path.js'
+import { describeSpeedTiers, fastModeOptionsFor, fastModeVerdict } from '../tui/fast-mode.js'
 import { handoffContinuationNote } from '../tui/turn-interruption.js'
 import {
 	type AcpPaneLink,
@@ -357,6 +358,8 @@ type AcpLiveSession = Pick<
 	| 'sideModel'
 	| 'clearStaleResultsAfterIdle'
 > & {
+	readonly speedTiersFor?: AgentSession['speedTiersFor']
+	readonly reasoningSettled?: AgentSession['reasoningSettled']
 	/** Records a mode change on the turn running now (the log and the model's one-time notice). */
 	readonly setPermissionMode?: AgentSession['setPermissionMode']
 	readonly resumePaused?: AgentSession['resumePaused']
@@ -1769,6 +1772,25 @@ export function createCliAcpRuntime(
 					record.session,
 					record.ownedPal ? 'auto' : 'prompt',
 				)
+				if (settings.speed) {
+					const speed = await fastModeVerdict(
+						record.provider,
+						record.model,
+						await fastModeOptionsFor(
+							{
+								providerId: record.provider,
+								modelSummary: record.model,
+								speedTiersFor: record.session.speedTiersFor,
+								reasoningSettled: record.session.reasoningSettled,
+							},
+							settings.speed,
+						),
+					)
+					if (!speed.ok)
+						throw new Error(
+							'This speed is unavailable for the selected model. Choose Standard speed.',
+						)
+				}
 				assertModeAllowed(record, settings.permissionMode)
 				// A classifier that stops being trusted drops the rest of this turn to
 				// asking, which the person sees as the approval prompts they now get.
@@ -2450,11 +2472,26 @@ export function createCliAcpRuntime(
 				: bootstrapCtx.config.hypermode === true
 					? { hypermodeDefault: true as const }
 					: {}
+			const live = record?.provider === provider && record.model === model ? record : undefined
+			let advertised = live?.session.speedTiersFor?.(model)
+			// Subscription tiers are confirmed by the account's model listing.
+			if (provider === 'codex' && advertised === undefined) {
+				const listing = await (deps.describeModels ?? describeProviderModels)(
+					detected.entry.id,
+					detected,
+					catalogueController.signal,
+				)
+				if (listing.kind === 'ok')
+					advertised = listing.models.find(({ id }) => id === model)?.speedTiers
+			}
+			const speedTiers = await describeSpeedTiers(provider, model, advertised)
+			if (closed) throw new Error('The connection is closed.')
 			// The running session answers only for the model it runs on, which can lag its Pal's.
-			if (record && record.provider === provider && record.model === model) {
+			if (live) {
 				return {
-					effortLevels: record.session.reasoningEffortLevels,
-					effortDefault: record.session.reasoningEffortDefault,
+					effortLevels: live.session.reasoningEffortLevels,
+					effortDefault: live.session.reasoningEffortDefault,
+					speedTiers,
 					...workflowsOff,
 				}
 			}
@@ -2477,6 +2514,7 @@ export function createCliAcpRuntime(
 			return {
 				effortLevels: result.effortLevels,
 				effortDefault: result.effortDefault,
+				speedTiers,
 				...workflowsOff,
 				...(result.notice
 					? {

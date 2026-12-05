@@ -1979,6 +1979,37 @@ describe('per-message prompt settings', () => {
 		)
 		await fixture.server.stop()
 	})
+	it('forwards recognized speed tiers and refuses an unknown tier', async () => {
+		const seen: unknown[] = []
+		const fixture = build({
+			supportsPromptOptions: true,
+			gateway: {
+				prompt: async (request) => {
+					seen.push(request.options)
+					return { stopReason: 'end_turn' }
+				},
+			},
+		})
+		await handshake(fixture)
+		for (const [index, speed] of ['fast', 'ultrafast', 'unknown'].entries()) {
+			fixture.deliver({
+				jsonrpc: '2.0',
+				id: 3 + index,
+				method: 'session/prompt',
+				params: {
+					sessionId: '7532c215-cbb2-46ec-9aaf-02bc9c60d6af',
+					prompt: 'Go',
+					options: { speed },
+				},
+			})
+			await settle()
+		}
+		expect(seen).toEqual([{ speed: 'fast' }, { speed: 'ultrafast' }])
+		expect(fixture.sent.find((frame) => frame.id === 5)?.error?.code).toBe(
+			ACP_ERROR_CODES.INVALID_PARAMS,
+		)
+		await fixture.server.stop()
+	})
 	it('rejects invalid or unsupported settings before the gateway and leaves the session usable', async () => {
 		let calls = 0
 		for (const supports of [false, true]) {

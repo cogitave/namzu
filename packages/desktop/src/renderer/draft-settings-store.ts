@@ -182,6 +182,22 @@ export class DraftSettingsStore {
 		state.write = pending
 		return pending
 	}
+	/** Keep the pending route durable until the guarded model selection succeeds. */
+	async applyModel(owner: string, apply: () => Promise<void>): Promise<void> {
+		const before = this.get(owner)
+		await apply()
+		const current = this.get(owner)
+		if (
+			before.modelPending &&
+			current.modelPending &&
+			before.choice?.provider === current.choice?.provider &&
+			before.choice?.model === current.choice?.model &&
+			before.autoRouting === current.autoRouting
+		) {
+			const { modelPending: _applied, ...settings } = current
+			await this.save(owner, settings)
+		}
+	}
 	retry(owner: string): Promise<void> {
 		const state = this.state(owner)
 		// Retry a failed write with the user's actual choice, without replacing it

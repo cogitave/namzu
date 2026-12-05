@@ -205,6 +205,7 @@ export interface DesktopSendOptions {
 	 */
 	pasted?: { start: number; end: number }[]
 	effort?: ReasoningEffort
+	speed?: 'fast' | 'ultrafast'
 	permissionMode?: ReviewMode
 	/**
 	 * Hypermode for this conversation, from the effort panel: `true`/`false` is the person's choice,
@@ -223,6 +224,8 @@ export interface DraftSaveResult {
 export type DraftSaveAnswer = DraftSaveResult | void
 
 export interface DraftSettings {
+	/** The selected route still needs to be applied at the next idle send. */
+	modelPending?: true
 	/** `preset: 'default'` follows the engine's own default model as its catalogue changes. */
 	choice?: {
 		provider: string
@@ -241,6 +244,7 @@ export interface DraftSettings {
 	autoRouting?: boolean
 }
 export interface ComposerModelSettings {
+	speedTiers?: readonly { tier: 'fast' | 'ultrafast'; cost: string }[]
 	effortLevels?: readonly ReasoningEffort[]
 	effortDefault?: ReasoningEffort
 	/** Dynamic workflows are off in Settings, so the effort panel cannot turn hypermode on. */
