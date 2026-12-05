@@ -304,6 +304,7 @@ export function ComposerApproval({
 			if (guard.current === started) guard.current = undefined
 		}
 	}, [permission.id])
+	const surface = useRef<HTMLElement>(null)
 	const acceptButton = useRef<HTMLButtonElement>(null)
 	const rejectButton = useRef<HTMLButtonElement>(null)
 	const noteField = useRef<HTMLInputElement>(null)
@@ -351,12 +352,25 @@ export function ComposerApproval({
 	}
 	// A new card takes the keyboard, so Enter answers it and a person is not left typing into the
 	// composer behind it. Someone in the middle of a message keeps their place and their words.
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const active = document.activeElement
 		const typing =
 			(active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) &&
 			active.value.trim().length > 0
-		if (!typing) (risky ? rejectButton : acceptButton).current?.focus()
+		if (typing) return
+		const card = surface.current
+		const button = (risky ? rejectButton : acceptButton).current
+		button?.focus()
+		return () => {
+			// Layout cleanup runs while the card is still attached and can own focus.
+			if (
+				card?.contains(document.activeElement) &&
+				active instanceof HTMLElement &&
+				active.isConnected
+			) {
+				active.focus({ preventScroll: true })
+			}
+		}
 	}, [risky])
 	useEffect(() => {
 		if (editing) noteField.current?.focus()
@@ -544,6 +558,7 @@ export function ComposerApproval({
 	return (
 		// One card: its own ring and fill, directly above the box, with nothing drawn behind both.
 		<section
+			ref={surface}
 			className="approval-surface"
 			aria-label={
 				appAccess
