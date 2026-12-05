@@ -260,6 +260,8 @@ async function main() {
 	let temporaryRoot;
 	let ownedRoot;
 	let ownedRootIdentity;
+	let runnerEntries;
+	let leftoverEntries = [];
 	let outcome;
 	let childFailure;
 	try {
@@ -284,6 +286,7 @@ async function main() {
 		// platform's limit.
 		const temporaryFiles = join(ownedRoot, "t");
 		await mkdir(temporaryFiles, { mode: 0o700 });
+		runnerEntries = new Set(await readdir(ownedRoot));
 
 		if (!requestedSignal) {
 			// macOS commonly exposes the temporary directory as `/var/...` while
@@ -340,7 +343,17 @@ async function main() {
 	let cleanupFailure;
 	try {
 		if (ownedRoot && temporaryRoot && ownedRootIdentity) {
-			await removeOwnedRoot(ownedRoot, temporaryRoot, ownedRootIdentity);
+			// The parent of the workers' tmpdir is private to this run. A fixture
+			// escaping its temporary tree into this parent must not go unnoticed.
+			try {
+				if (runnerEntries) {
+					leftoverEntries = (await readdir(ownedRoot)).filter(
+						(name) => !runnerEntries.has(name),
+					);
+				}
+			} finally {
+				await removeOwnedRoot(ownedRoot, temporaryRoot, ownedRootIdentity);
+			}
 		} else if (ownedRoot) {
 			throw new Error(
 				`SDK test root identity could not be established: ${ownedRoot}`,
@@ -371,7 +384,12 @@ async function main() {
 	if (!outcome)
 		throw new Error("SDK test process ended without an exit outcome.");
 
-	process.exitCode = cleanupFailure ? 1 : (outcome.code ?? 1);
+	if (leftoverEntries.length) {
+		process.stderr.write(
+			`[namzu:sdk-test-root] entries outside the test temporary directory: ${JSON.stringify(leftoverEntries.sort())}\n`,
+		);
+	}
+	process.exitCode = cleanupFailure || leftoverEntries.length ? 1 : (outcome.code ?? 1);
 }
 
 main().catch((error) => {

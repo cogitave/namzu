@@ -71,6 +71,8 @@ async function ownerRepository(): Promise<{ parent: string; repo: string }> {
 	dirs.push(parent)
 	const repo = join(parent, 'namzu')
 	await put(repo, '.git/HEAD', 'ref: refs/heads/main')
+	await put(repo, '.git/objects/.fixture', '')
+	await put(repo, '.git/refs/.fixture', '')
 	await put(repo, '.gitignore', 'node_modules/\ndist/\ncoverage/\n.claude/worktrees/\n')
 	for (let index = 0; index < 20; index += 1) {
 		await put(repo, `src/mod${index}.ts`, index < 3 ? "import 'query/iteration'\n" : 'export {}\n')
@@ -172,7 +174,9 @@ describe('a limit is a normal result', () => {
 	it('says an empty result skipped ignored directories', async () => {
 		const parent = await realpath(await mkdtemp(join(tmpdir(), 'namzu-search-empty-')))
 		dirs.push(parent)
-		await put(parent, '.git/HEAD', '')
+		await put(parent, '.git/HEAD', 'ref: refs/heads/main')
+		await put(parent, '.git/objects/.fixture', '')
+		await put(parent, '.git/refs/.fixture', '')
 		await put(parent, '.gitignore', 'dist/\n')
 		await put(parent, 'dist/a.js', 'query/iteration')
 		const result = await GrepTool.execute(grepArgs(), hostContext(parent))

@@ -8,6 +8,7 @@ import {
 	createProjectInstructionMessage,
 } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { git } from '../../__fixtures__/git-repo.js'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { visibleProjectInstructionPath } from '../project-path.js'
@@ -19,7 +20,8 @@ let repo: string
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), 'namzu-live-project-'))
 	repo = join(root, 'repo')
-	mkdirSync(join(repo, '.git'), { recursive: true })
+	mkdirSync(repo, { recursive: true })
+	git(repo, 'init', '-q')
 })
 
 afterEach(() => removeTempDir(root))

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -24,7 +25,17 @@ afterEach(async () => {
 	dirs.length = 0
 })
 
-async function tree(files: Record<string, string>): Promise<string> {
+function git(...args: string[]): void {
+	execFileSync('git', args, {
+		env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
+		stdio: ['ignore', 'pipe', 'pipe'],
+	})
+}
+
+async function tree(
+	files: Record<string, string>,
+	repository: string | false = '',
+): Promise<string> {
 	const root = await realpath(await mkdtemp(join(tmpdir(), 'namzu-walk-ignore-')))
 	dirs.push(root)
 	for (const [name, text] of Object.entries(files)) {
@@ -32,6 +43,7 @@ async function tree(files: Record<string, string>): Promise<string> {
 		await mkdir(dirname(target), { recursive: true })
 		await writeFile(target, text)
 	}
+	if (repository !== false) git('init', '-q', join(root, repository))
 	return root
 }
 
@@ -54,7 +66,6 @@ async function walk(root: string, options: Partial<SandboxWalkFilesOptions> = {}
 describe('walking with ignore rules', () => {
 	it('skips what .gitignore excludes inside a repository, and never enters version-control directories', async () => {
 		const root = await tree({
-			'.git/HEAD': 'ref',
 			'.gitignore': 'dist/\n*.log\n',
 			'src/a.ts': '',
 			'dist/a.js': '',
@@ -66,13 +77,15 @@ describe('walking with ignore rules', () => {
 	})
 
 	it('ignores a .gitignore outside a repository but still honours .ignore', async () => {
-		const root = await tree({ '.gitignore': 'a.ts\n', '.ignore': 'b.ts\n', 'a.ts': '', 'b.ts': '' })
+		const root = await tree(
+			{ '.gitignore': 'a.ts\n', '.ignore': 'b.ts\n', 'a.ts': '', 'b.ts': '' },
+			false,
+		)
 		expect((await walk(root)).found).toEqual(['.gitignore', '.ignore', 'a.ts'])
 	})
 
 	it('lets a deeper file beat a shallower one, with negation', async () => {
 		const root = await tree({
-			'.git/HEAD': '',
 			'.gitignore': '*.gen.ts\n',
 			'pkg/.gitignore': '!keep.gen.ts\n',
 			'a.gen.ts': '',
@@ -86,7 +99,6 @@ describe('walking with ignore rules', () => {
 
 	it('lets .ignore beat .gitignore in the same directory', async () => {
 		const root = await tree({
-			'.git/HEAD': '',
 			'.gitignore': 'a.ts\n',
 			'.ignore': '!a.ts\nb.ts\n',
 			'a.ts': '',
@@ -96,12 +108,13 @@ describe('walking with ignore rules', () => {
 	})
 
 	it('reads .git/info/exclude', async () => {
-		const root = await tree({ '.git/info/exclude': 'secret.ts\n', 'secret.ts': '', 'open.ts': '' })
+		const root = await tree({ 'secret.ts': '', 'open.ts': '' })
+		await writeFile(join(root, '.git/info/exclude'), 'secret.ts\n')
 		expect((await walk(root)).found).toEqual(['open.ts'])
 	})
 
 	it('reads the global exclude file on the host', async () => {
-		const root = await tree({ '.git/HEAD': '', 'scratch.ts': '', 'open.ts': '' })
+		const root = await tree({ 'scratch.ts': '', 'open.ts': '' })
 		await mkdir(join(scratchHome, '.config', 'git'), { recursive: true })
 		await writeFile(join(scratchHome, '.config', 'git', 'ignore'), 'scratch.ts\n')
 		expect((await walk(root)).found).toEqual(['open.ts'])
@@ -109,7 +122,6 @@ describe('walking with ignore rules', () => {
 
 	it('applies the rules of every ancestor up to the repository root', async () => {
 		const root = await tree({
-			'.git/HEAD': '',
 			'.gitignore': 'dist/\n',
 			'packages/a/dist/x.js': '',
 			'packages/a/src/y.ts': '',
@@ -119,7 +131,6 @@ describe('walking with ignore rules', () => {
 
 	it('never ignores the root it was asked to search', async () => {
 		const root = await tree({
-			'.git/HEAD': '',
 			'.gitignore': 'dist/\n',
 			'dist/x.js': '',
 			'dist/deep/y.js': '',
@@ -129,7 +140,6 @@ describe('walking with ignore rules', () => {
 
 	it('starts a pattern inside an ignored directory when the pattern names it', async () => {
 		const root = await tree({
-			'.git/HEAD': '',
 			'.gitignore': 'dist/\n',
 			'dist/x.js': '',
 			'src/y.js': '',
@@ -140,7 +150,6 @@ describe('walking with ignore rules', () => {
 
 	it('walks ignored trees when respectIgnore is false', async () => {
 		const root = await tree({
-			'.git/HEAD': '',
 			'.gitignore': 'dist/\n',
 			'dist/x.js': '',
 			'src/y.js': '',
@@ -150,13 +159,15 @@ describe('walking with ignore rules', () => {
 	})
 
 	it('lets a nested repository apply its own .gitignore when the root is above every repository', async () => {
-		const parent = await tree({
-			'project/.git/HEAD': '',
-			'project/.gitignore': 'build/\n',
-			'project/build/a.js': '',
-			'project/src/b.js': '',
-			'notes/c.md': '',
-		})
+		const parent = await tree(
+			{
+				'project/.gitignore': 'build/\n',
+				'project/build/a.js': '',
+				'project/src/b.js': '',
+				'notes/c.md': '',
+			},
+			'project',
+		)
 		expect((await walk(parent)).found).toEqual([
 			'notes/c.md',
 			'project/.gitignore',
@@ -164,22 +175,45 @@ describe('walking with ignore rules', () => {
 		])
 	})
 
-	it('treats a nested checkout marked by a .git file as a boundary of its own', async () => {
-		const root = await tree({
-			'.git/HEAD': '',
-			'.gitignore': 'logs/\n',
-			'work/.git': 'gitdir: elsewhere',
-			'work/.gitignore': 'tmp/\n',
-			'work/tmp/a.ts': '',
-			'work/logs/b.ts': '',
-			'work/src/c.ts': '',
-		})
-		expect((await walk(root)).found).toEqual(['.gitignore', 'work/.gitignore', 'work/src/c.ts'])
+	it.each(['empty directory', 'garbage file', 'dangling pointer'])(
+		'ignores an invalid marker (%s) at the root and above it',
+		async (kind) => {
+			const root = await tree({ '.gitignore': '*.ts\n', 'src/open.ts': '' }, false)
+			const marker = join(root, '.git')
+			if (kind === 'empty directory') await mkdir(marker)
+			else await writeFile(marker, kind === 'garbage file' ? 'garbage' : 'gitdir: missing\n')
+			expect((await walk(root)).found).toEqual(['.gitignore', 'src/open.ts'])
+			expect((await walk(join(root, 'src'))).found).toEqual(['open.ts'])
+		},
+	)
+
+	it('honours a linked worktree marker at the root and above it', async () => {
+		const parent = await tree({ 'repo/tracked': '' }, 'repo')
+		const repo = join(parent, 'repo')
+		git('-C', repo, 'add', 'tracked')
+		git(
+			'-C',
+			repo,
+			'-c',
+			'user.name=Test',
+			'-c',
+			'user.email=test@example.invalid',
+			'commit',
+			'-qm',
+			'initial',
+		)
+		const work = join(parent, 'work')
+		git('-C', repo, 'worktree', 'add', '-q', '-b', 'linked', work)
+		await writeFile(join(work, '.gitignore'), '*.tmp\n')
+		await mkdir(join(work, 'src'))
+		await writeFile(join(work, 'src', 'hidden.tmp'), '')
+		await writeFile(join(work, 'src', 'open.ts'), '')
+		expect((await walk(work)).found).toEqual(['.gitignore', 'src/open.ts', 'tracked'])
+		expect((await walk(join(work, 'src'))).found).toEqual(['open.ts'])
 	})
 
 	it('prunes a nested checkout the parent rules exclude', async () => {
 		const root = await tree({
-			'.git/HEAD': '',
 			'.gitignore': '.claude/worktrees/\n',
 			'.claude/worktrees/w1/.git': 'gitdir: x',
 			'.claude/worktrees/w1/src/a.ts': '',
@@ -195,6 +229,7 @@ describe('the examined-entry bound', () => {
 	it('ends the walk with the entries found so far and says so', async () => {
 		const root = await tree(
 			Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`f${i}.ts`, ''])),
+			false,
 		)
 		const { found, summary } = await walk(root, { maxVisitedEntries: 10 })
 		expect(found).toHaveLength(10)
@@ -202,13 +237,14 @@ describe('the examined-entry bound', () => {
 	})
 
 	it('reports a complete walk without a stop reason', async () => {
-		const root = await tree({ 'a.ts': '' })
+		const root = await tree({ 'a.ts': '' }, false)
 		expect((await walk(root)).summary?.stopped).toBeUndefined()
 	})
 
 	it('still throws when the caller asks for the old behaviour', async () => {
 		const root = await tree(
 			Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`f${i}.ts`, ''])),
+			false,
 		)
 		await expect(walk(root, { maxVisitedEntries: 10, failOnLimit: true })).rejects.toMatchObject({
 			code: 'ERR_FILE_WALK_LIMIT',
