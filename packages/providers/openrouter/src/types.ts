@@ -13,6 +13,7 @@ export interface OpenRouterConfig {
 	baseUrl?: string
 	siteUrl?: string
 	siteName?: string
+	/** Streaming timeout in ms for setup or a pending body read. Default: 120000. */
 	timeout?: number
 	/** Receives the driver's debug lines. Absent, they are discarded. */
 	logger?: import('@namzu/sdk').Logger

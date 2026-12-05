@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { ProviderRequestError, attributionHeaders, providerHttpError } from '@namzu/sdk'
+import {
+	ProviderRequestError,
+	attributionHeaders,
+	createStreamRequestTimeout,
+	providerHttpError,
+} from '@namzu/sdk'
 import type {
 	ChatCompletionParams,
 	LLMProvider,
@@ -222,22 +227,24 @@ export class GoogleProvider implements LLMProvider {
 	async *chatStream(p: ChatCompletionParams): AsyncIterable<StreamChunk> {
 		const scope = this.config.getAccessToken ? 'code-assist' : 'api-key'
 		const body = buildRequest(p, scope)
-		const signal = this.signal(p.signal)
+		const timeout = createStreamRequestTimeout(this.config.timeoutMs ?? 120_000, p.signal)
 		const id = randomUUID()
-		const oauth = Boolean(this.config.getAccessToken)
-		const accessToken = await this.config.getAccessToken?.(signal)
-		const url = oauth
-			? `${ASSIST}:streamGenerateContent?alt=sse`
-			: `${API}/models/${encodeURIComponent(p.model)}:streamGenerateContent?alt=sse`
-		const payload = oauth
-			? {
-					model: p.model,
-					project: await this.project(signal, false, accessToken),
-					user_prompt_id: id,
-					request: body,
-				}
-			: body
-		const res = await this.request(url, signal, payload, accessToken)
+		const res = await timeout.run(async (signal) => {
+			const oauth = Boolean(this.config.getAccessToken)
+			const accessToken = await this.config.getAccessToken?.(signal)
+			const url = oauth
+				? `${ASSIST}:streamGenerateContent?alt=sse`
+				: `${API}/models/${encodeURIComponent(p.model)}:streamGenerateContent?alt=sse`
+			const payload = oauth
+				? {
+						model: p.model,
+						project: await this.project(signal, false, accessToken),
+						user_prompt_id: id,
+						request: body,
+					}
+				: body
+			return this.request(url, signal, payload, accessToken)
+		})
 		if (!res.body) throw new Error('Gemini returned an empty streaming body.')
 		const reader = res.body.getReader()
 		const decoder = new TextDecoder()
@@ -263,8 +270,7 @@ export class GoogleProvider implements LLMProvider {
 		}
 		try {
 			while (true) {
-				signal.throwIfAborted()
-				const next = await reader.read()
+				const next = await timeout.run(() => reader.read())
 				buffer += decoder.decode(next.value, { stream: !next.done })
 				buffer = buffer.replace(/\r\n/g, '\n')
 				if (buffer.length > 16 * 1024 * 1024) throw new Error('Gemini SSE event exceeds 16 MiB.')
