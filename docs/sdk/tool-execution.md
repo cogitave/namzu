@@ -53,6 +53,13 @@ that the field may be left out, a missing field says how to send it, a wrong typ
 field is named with the fix to remove it. An issue of another kind keeps its own message. A tool's own refinement may
 write its message to name the next call to send (`edit` does, for a call with both shapes).
 
+The fourth identical schema validation failure for a tool ends the turn after
+the current batch settles. The limit counts matching errors even when the
+arguments change or other calls occur between failures. Namzu reports the
+tool and the validation error in the turn failure. Each new turn starts with
+a fresh count. Structured output
+uses its own correction allowance.
+
 ## Observing background output
 
 `BackgroundJobRegistry.waitForOutput(id, options)` observes a literal condition
