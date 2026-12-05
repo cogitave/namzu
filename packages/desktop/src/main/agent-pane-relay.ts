@@ -124,6 +124,8 @@ interface Driven {
 	dbg: DebuggerLike
 	/** Child sessions (frames in other processes, workers) the page announced, by id. */
 	children: Set<string>
+	/** Child attachments the driver can initialize once the person hands back the tab. */
+	deferredChildren: Map<string, { params: object; sessionId?: string }>
 	/** Interception settings to suspend during take-over, by debugger session. */
 	fetch: Map<string | undefined, object>
 	/** Sessions in which the driver disabled native page input. */
@@ -133,7 +135,7 @@ interface Driven {
 	/** Rejects each call now waiting on the page, so a take-over can end them. */
 	pending: Set<(error: RelayError) => void>
 	/** Scripts the agent set to run in every new document, so a take-over can remove them. */
-	scripts: Set<string>
+	scripts: Map<string | undefined, Set<string>>
 	onMessage: (...args: unknown[]) => void
 	onDetach: (...args: unknown[]) => void
 }
@@ -477,8 +479,21 @@ function scrubHeaders(params: unknown): unknown {
 	return copy
 }
 
-/** The few events still passed on while the person holds the tab: where the page is, nothing it holds. */
-const PERSON_EVENTS = new Set(['Page.frameNavigated', 'Page.loadEventFired'])
+// Keep the driver's document and execution world state current during a person's navigation.
+const PERSON_EVENTS = new Set([
+	'Page.domContentEventFired',
+	'Page.frameAttached',
+	'Page.frameDetached',
+	'Page.frameNavigated',
+	'Page.frameStartedLoading',
+	'Page.frameStoppedLoading',
+	'Page.lifecycleEvent',
+	'Page.loadEventFired',
+	'Page.navigatedWithinDocument',
+	'Runtime.executionContextCreated',
+	'Runtime.executionContextDestroyed',
+	'Runtime.executionContextsCleared',
+])
 
 /** Whether an event from the page is passed on. */
 export function eventAllowed(method: string): boolean {
@@ -674,12 +689,13 @@ export class AgentPaneRelay {
 			tab,
 			dbg,
 			children: new Set(),
+			deferredChildren: new Map(),
 			fetch: new Map(),
 			ignoredInput: new Set(),
 			attached: true,
 			inFlight: 0,
 			pending: new Set(),
-			scripts: new Set(),
+			scripts: new Map(),
 			onMessage: (...args) => this.message(record, args),
 			onDetach: (...args) => {
 				const reason = typeof args[1] === 'string' ? args[1] : 'detached'
@@ -797,9 +813,15 @@ export class AgentPaneRelay {
 		const result = picture
 			? await this.capture(record, picture, timeout)
 			: await this.send(record, method, screened.params, sessionId, timeout)
-		if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+		// An empty source creates the driver's isolated world on each new document without
+		// running agent code. Keep it installed so the driver can read after hand-back.
+		if (method === 'Page.addScriptToEvaluateOnNewDocument' && screened.params?.source !== '') {
 			const identifier = asObject(result)?.identifier
-			if (typeof identifier === 'string') record.scripts.add(identifier)
+			if (typeof identifier === 'string') {
+				const scripts = record.scripts.get(sessionId) ?? new Set<string>()
+				scripts.add(identifier)
+				record.scripts.set(sessionId, scripts)
+			}
 		}
 		return this.fit(method, screened.params, result)
 	}
@@ -978,26 +1000,39 @@ export class AgentPaneRelay {
 		const params = args[2]
 		const sessionId = typeof args[3] === 'string' && args[3] ? args[3] : undefined
 		if (typeof method !== 'string') return
+		const person = record.host.control(record.conversationId, record.tab.id) === 'person'
 		if (method === 'Target.attachedToTarget') {
-			const id = asObject(params)?.sessionId
-			if (typeof id === 'string') record.children.add(id)
+			const attachment = asObject(params)
+			const id = attachment?.sessionId
+			if (attachment && typeof id === 'string') {
+				record.children.add(id)
+				if (person) {
+					// A new frame must run for the person now. Announce it once the driver can
+					// enable its domains and discover the execution contexts of its current document.
+					if (attachment.waitingForDebugger === true)
+						this.quietly(record, 'Runtime.runIfWaitingForDebugger', {}, id)
+					if (sizeOf(attachment) <= MAX_RESULT_BYTES)
+						record.deferredChildren.set(id, {
+							params: { ...attachment, waitingForDebugger: false },
+							sessionId,
+						})
+					return
+				}
+			}
 		} else if (method === 'Target.detachedFromTarget') {
 			const id = asObject(params)?.sessionId
 			if (typeof id === 'string') {
 				record.children.delete(id)
 				record.fetch.delete(id)
 				record.ignoredInput.delete(id)
+				record.scripts.delete(id)
+				if (record.deferredChildren.delete(id)) return
 			}
 		}
 		if (!eventAllowed(method)) return
-		// While the person holds the tab (a sign-in, say) the agent hears where the page is and
-		// nothing else: not a keystroke's echo, not a form's body, not a frame of the screen.
-		if (
-			!method.startsWith('Target.') &&
-			!PERSON_EVENTS.has(method) &&
-			record.host.control(record.conversationId, record.tab.id) === 'person'
-		)
-			return
+		// Keep document state flowing while withholding console, traffic, input and screen events.
+		if (person && !method.startsWith('Target.') && !PERSON_EVENTS.has(method)) return
+		if (sessionId && record.deferredChildren.has(sessionId)) return
 		if (sizeOf(params) > MAX_RESULT_BYTES) {
 			this.deps.note?.('event-dropped', { method })
 			return
@@ -1031,14 +1066,22 @@ export class AgentPaneRelay {
 				this.emit({ kind: 'tab-closed', conversationId: event.sessionId, tabId: event.tabId })
 				return
 			}
-			case 'control':
-				this.changeControl(this.find(event.sessionId, event.tabId), event.control)
+			case 'control': {
+				const record = this.find(event.sessionId, event.tabId)
+				this.changeControl(record, event.control)
 				this.emit({
 					kind: 'state',
 					conversationId: event.sessionId,
 					tabId: event.tabId,
 					state: event.control,
 				})
+				if (record && event.control === 'agent') {
+					const pending = [...record.deferredChildren.values()]
+					record.deferredChildren.clear()
+					for (const { params, sessionId } of pending)
+						this.message(record, [undefined, 'Target.attachedToTarget', params, sessionId])
+				}
+			}
 		}
 	}
 
@@ -1103,8 +1146,9 @@ export class AgentPaneRelay {
 		for (const reject of [...record.pending]) reject(refusal)
 		record.pending.clear()
 		if (record.inFlight > 0) this.quietly(record, 'Runtime.terminateExecution', {})
-		for (const identifier of record.scripts)
-			this.quietly(record, 'Page.removeScriptToEvaluateOnNewDocument', { identifier })
+		for (const [sessionId, scripts] of record.scripts)
+			for (const identifier of scripts)
+				this.quietly(record, 'Page.removeScriptToEvaluateOnNewDocument', { identifier }, sessionId)
 		record.scripts.clear()
 	}
 
