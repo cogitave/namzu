@@ -5742,6 +5742,11 @@ silently replayed.
 
 ### Trying a failed reply again
 
+A failed reply keeps its error and time with the original message when you reopen the conversation,
+restart Desktop, reconnect to the engine, or send another message. When the saved turn has no error
+text, it says “This reply could not finish.” An older failed reply can still show **Try again**,
+disabled with an explanation because the engine can only repeat the latest failed turn.
+
 When a reply ends with a general error, **Try again** starts a fresh turn in the same
 conversation using the saved message and attachments. The original user message stays
 in the transcript once, and any draft you are editing stays in the message box.
