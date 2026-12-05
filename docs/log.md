@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Launch flags](cli/launch-flags.md), [session storage](cli/session-storage.md), [permission layers](cli/permission-layers.md) and [cost](cli/cost.md) document conversation ID validation, interactive failure exits, peer sends launched through Node and concise argument errors. `.changeset/cli-session-polish.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

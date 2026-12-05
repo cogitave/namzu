@@ -45,6 +45,8 @@ import {
 	loadResumableConversation,
 } from '../integrations/sessions/store.js'
 
+import { parseConversationId } from './conversation-id.js'
+
 export interface ResumeRequest {
 	/** `--continue`: the most recent conversation in this directory. */
 	readonly continueLast: boolean
@@ -194,11 +196,15 @@ export async function resolveTuiResume(
 	}
 	if (resume === true) return { kind: 'picker' }
 	if (continueLast || (resume !== null && CONVERSATION_ID.test(resume.trim()))) {
-		const outcome = await resolveResume(
-			sessions,
-			{ continueLast, sessionId: continueLast ? null : (resume as string).trim() },
-			cwd,
-		)
+		let sessionId: string | null = null
+		if (typeof resume === 'string') {
+			try {
+				sessionId = parseConversationId(resume.trim())
+			} catch (error) {
+				return { kind: 'error', message: (error as Error).message }
+			}
+		}
+		const outcome = await resolveResume(sessions, { continueLast, sessionId }, cwd)
 		if (outcome.kind === 'resumed') return { kind: 'open', sessionId: outcome.sessionId }
 		if (outcome.kind === 'error') return outcome
 		return { kind: 'fresh' }

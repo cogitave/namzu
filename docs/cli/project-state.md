@@ -42,7 +42,10 @@ Project. `namzu worktree fork` copies a settled conversation into the new
 Project when you want its history there.
 
 `namzu history --session <id> --cwd <directory>` accepts a conversation UUID
-or a host session key and reads that directory's Project. Omitting `--session`
+or a host session key and reads that directory's Project. UUIDs can use
+uppercase letters. An argument that matches neither a valid UUID nor a host
+key in that Project returns an empty JSON array, a diagnostic on stderr and
+exit status 64. Omitting `--session`
 selects the most recent conversation for the directory. The resume picker and
 `--continue` list sessions through the session index, scoped to the Project.
 

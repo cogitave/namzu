@@ -69,7 +69,7 @@ import {
 	resolveTrustedProjectContext,
 } from './config/trusted-project-context.js'
 import { debugRequested } from './debug-requested.js'
-import { EXIT_BAD_CONFIG, EXIT_INTERNAL_ERROR } from './exit-codes.js'
+import { EXIT_BAD_CONFIG, EXIT_FAIL, EXIT_INTERNAL_ERROR } from './exit-codes.js'
 import type { PullRequestFilter } from './integrations/github/pull-request.js'
 import type { ZenCatalogueRefresh } from './integrations/providers/zen-catalogue.js'
 import type { ResolvedLogging } from './logging.js'
@@ -503,11 +503,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					)
 					// `drain` takes the model and mode flags after it, not the per-run ones.
 					const perRun = launchOnly.some((key) => PER_RUN_FLAG_KEYS.has(key))
-					const onlyWorktree =
-						launchOnly.length === 1 && launchOnly[0] === 'worktree' && action.name() === 'drain'
+					const onlyWorktree = launchOnly.length === 1 && launchOnly[0] === 'worktree'
 					command.error(
 						onlyWorktree
-							? '--worktree starts a session or a one-shot run in a worktree; it does not apply to this command. Run namzu worktree create <name> and use that folder.'
+							? 'The --worktree flag works with the interactive session, -p and exec, not this command.'
 							: action.name() === 'exec' || (action.name() === 'drain' && !perRun)
 								? `${flags.join(', ')} before the command apply to the interactive TUI; for ${action.name()}, pass them after it: namzu ${action.name()} ${flags[0]} <value> "<prompt>".`
 								: `${flags.join(', ')} apply to the interactive TUI, not this subcommand.`,
@@ -797,6 +796,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		try {
 			process.chdir(target.worktree.path)
 			await launchInteractiveTui(target.conversationId)
+			return exitCode
 		} finally {
 			process.chdir(previous)
 		}
@@ -946,7 +946,16 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		/** `namzu resume` with no id: open the picker of this folder's conversations. */
 		pickConversation = false,
 	): Promise<void> => {
-		if (process.stdout.isTTY) {
+		const chosen = program.opts<{ continue?: boolean; resume?: unknown; fromPr?: unknown }>()
+		const requestedConversation =
+			initialConversationId !== undefined ||
+			chosen.continue ||
+			chosen.resume !== undefined ||
+			chosen.fromPr !== undefined
+		if (
+			process.stdout.isTTY &&
+			(!requestedConversation || process.platform === 'win32' || process.stdin.isTTY)
+		) {
 			beginStartupRecord('tui', CLI_VERSION)
 			const launchOpts = program.opts<{
 				dangerouslySkipPermissions?: boolean
@@ -1395,12 +1404,13 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 						resolve(process.cwd(), launchOpts.outputSchema),
 					] as [string, ...string[]])
 				: opts.resumeCommand
-			if (resumeCommand) await launchTui(tuiCtx, { resumeCommand })
-			else await launchTui(tuiCtx)
-			const code = await Promise.resolve(0)
-			setExitCode(code)
+			const code = resumeCommand
+				? await launchTui(tuiCtx, { resumeCommand })
+				: await launchTui(tuiCtx)
+			setExitCode(code ?? 0)
 			return
 		}
+		if (requestedConversation) setExitCode(EXIT_FAIL)
 		process.stdout.write(
 			'namzu — interactive TUI requires a terminal. For utility subcommands run `namzu --help`.\n',
 		)
@@ -1417,9 +1427,18 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				'[conversation-id]',
 				'Conversation id printed when the TUI exited; leave out to pick one',
 			),
-	).action(async (conversationId: string | undefined) => {
-		if (conversationId === undefined) {
+	).action(async (requestedId: string | undefined) => {
+		if (requestedId === undefined) {
 			await launchInteractiveTui(undefined, true)
+			return
+		}
+		const { parseConversationId } = await import('./commands/conversation-id.js')
+		let conversationId: string
+		try {
+			conversationId = parseConversationId(requestedId)
+		} catch (error) {
+			getBootstrapContext().formatter.error({ message: (error as Error).message })
+			setExitCode(EX_USAGE)
 			return
 		}
 		// Conversations are stored per folder. A scheduled run's id resumed

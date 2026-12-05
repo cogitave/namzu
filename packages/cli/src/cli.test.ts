@@ -61,6 +61,32 @@ describe('runCli', () => {
 		expect(stdout).toContain('interactive TUI requires a terminal')
 	})
 
+	it.each([['-c'], ['resume', '6c43cf3e-5512-4678-9b77-179a4d4daed6']])(
+		'fails an explicit conversation launch without a terminal (%s)',
+		async (...args) => {
+			expect(await invoke(args)).toBe(1)
+			expect(stdout).toContain('interactive TUI requires a terminal')
+		},
+	)
+
+	it.each([
+		['exec', '--trust', '-r', 'nope', 'x'],
+		['archive', 'restore', 'nope'],
+		['history', '--session', 'nope'],
+		['worktree', 'fork', 'nope', 'x'],
+		['resume', 'nope'],
+	])('explains a malformed conversation id (%s)', async (...args) => {
+		expect(await invoke(args)).toBe(64)
+		expect(stderr).toContain('"nope" is not a conversation ID')
+	})
+
+	it('reports the nil UUID as missing', async () => {
+		expect(
+			await invoke(['exec', '--trust', '-r', '00000000-0000-0000-0000-000000000000', 'x']),
+		).toBe(64)
+		expect(stderr).toContain('Conversation not found')
+	})
+
 	it('refuses the launch flags on a subcommand instead of ignoring them', async () => {
 		expect(await invoke(['--model', 'm', '--effort', 'high', 'providers', 'list', '--json'])).toBe(
 			64,
@@ -93,12 +119,16 @@ describe('runCli', () => {
 
 	it('refuses --worktree on a subcommand instead of ignoring it', async () => {
 		expect(await invoke(['-w', 'one', 'providers', 'list', '--json'])).toBe(64)
-		expect(stderr).toContain('--worktree apply to the interactive TUI, not this subcommand')
+		expect(flat(stderr)).toContain(
+			'The --worktree flag works with the interactive session, -p and exec, not this command.',
+		)
 	})
 
 	it('refuses --worktree on drain', async () => {
 		expect(await invoke(['-w', 'x', 'drain'])).toBe(64)
-		expect(flat(stderr)).toContain('does not apply to this command')
+		expect(flat(stderr)).toContain(
+			'The --worktree flag works with the interactive session, -p and exec, not this command.',
+		)
 	})
 
 	it('reads --worktree before exec as a root option in print mode', () => {

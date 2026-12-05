@@ -28,7 +28,7 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 	roots.push(root)
 	const cwd = join(root, 'work')
 	const home = join(root, 'home')
-	mkdirSync(cwd)
+	mkdirSync(join(cwd, '.git'), { recursive: true })
 	mkdirSync(home)
 	vi.stubEnv('NAMZU_HOME', home)
 	const sessions = await openSessions(cwd)
@@ -42,7 +42,9 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 		).toBe(0)
 		return JSON.parse(write.mock.calls.map(([text]) => String(text)).join(''))
 	}
-	expect(await invoke(['--session', id])).toEqual([{ role: 'user', content: 'UUID history' }])
+	expect(await invoke(['--session', id.toUpperCase()])).toEqual([
+		{ role: 'user', content: 'UUID history' },
+	])
 	expect(await invoke([])).toEqual([{ role: 'user', content: 'UUID history' }])
 	const mapped = await resolveConversation(sessions, 'desktop-window')
 	await recordTurn(sessions, mapped, [createUserMessage('host history')])
@@ -50,7 +52,7 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 		{ role: 'user', content: 'host history' },
 	])
 	const other = join(root, 'other-workspace')
-	mkdirSync(other)
+	mkdirSync(join(other, '.git'), { recursive: true })
 	write.mockClear()
 	await historyCommand.handler({
 		rawArgs: ['--cwd', other, '--session', id],

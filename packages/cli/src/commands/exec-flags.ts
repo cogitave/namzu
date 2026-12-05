@@ -19,6 +19,7 @@
 
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { parseConversationId } from './conversation-id.js'
 
 import { DEFAULT_GATE_MAX_RETRIES, createCommandGate } from '@namzu/sdk'
 import type { AccountRegistry, ReasoningEffort, ReviewAnswer } from '@namzu/sdk'
@@ -507,17 +508,18 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			)
 		)
 			continue
-		if (a === '-r' && idx.v + 1 < rawArgs.length) {
-			out.resume = rawArgs[++idx.v].trim() || null
+		if (a === '-r') {
+			if (idx.v + 1 >= rawArgs.length) throw new Error('-r takes a conversation ID')
+			out.resume = rawArgs[++idx.v].trim()
 			continue
 		}
 		if (
 			take(
 				a,
 				'resume',
-				trimmed((v) => {
-					out.resume = v
-				}),
+				(value) => {
+					out.resume = value.trim()
+				},
 				idx,
 			)
 		)
@@ -628,6 +630,7 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 	if (out.inputFormat === 'stream-json' && !out.json) {
 		throw new Error('--input-format stream-json requires --json or --output-format stream-json')
 	}
+	if (out.resume !== null && !out.json) out.resume = parseConversationId(out.resume)
 	return out
 }
 

@@ -45,8 +45,14 @@ export interface CostArgs {
 	readonly json: boolean
 }
 
-/** `undefined` for arguments the command does not take. */
+const USAGE = 'namzu cost [--days <n>] [--json]'
+
 export function parseCostArgs(args: readonly string[]): CostArgs | undefined {
+	const parsed = readCostArgs(args)
+	return typeof parsed === 'string' ? undefined : parsed
+}
+
+function readCostArgs(args: readonly string[]): CostArgs | string {
 	let days = DEFAULT_SPEND_DAYS
 	let json = false
 	for (let i = 0; i < args.length; i += 1) {
@@ -61,11 +67,12 @@ export function parseCostArgs(args: readonly string[]): CostArgs | undefined {
 			} else {
 				value = arg.slice('--days='.length)
 			}
-			if (value === undefined || !/^[1-9]\d{0,3}$/.test(value)) return undefined
+			if (value === undefined) return '--days takes a day count.'
 			days = Number(value)
-			if (days > MAX_SPEND_DAYS) return undefined
+			if (!/^[1-9]\d{0,3}$/.test(value) || days > MAX_SPEND_DAYS)
+				return `Invalid day count ${JSON.stringify(value)}. Use an integer from 1 to ${MAX_SPEND_DAYS}.`
 		} else {
-			return undefined
+			return `Unexpected argument ${JSON.stringify(arg)}.`
 		}
 	}
 	return { days, json }
@@ -87,9 +94,9 @@ export const costCommand: CommandDef = {
 	passThrough: true,
 	help: HELP,
 	handler: async ({ ctx, rawArgs }) => {
-		const parsed = parseCostArgs(rawArgs)
-		if (parsed === undefined) {
-			ctx.formatter.error({ message: HELP })
+		const parsed = readCostArgs(rawArgs)
+		if (typeof parsed === 'string') {
+			ctx.formatter.error({ message: `${parsed} Usage: ${USAGE}` })
 			return EXIT_USAGE
 		}
 		try {
@@ -100,7 +107,7 @@ export const costCommand: CommandDef = {
 			if (parsed.json) {
 				createFormatter('json', { quiet: false }).print(report)
 			} else if (ctx.formatter.name === 'text') {
-				ctx.formatter.print({ text: renderSpend(report) })
+				ctx.formatter.print({ text: renderSpend(report, process.stdout.columns) })
 			} else {
 				ctx.formatter.print(report)
 			}

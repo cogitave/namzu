@@ -6,9 +6,10 @@
  * array on any failure.
  */
 
-import { asSessionId, isEntityId, jsonLinesSink } from '@namzu/sdk'
+import { jsonLinesSink } from '@namzu/sdk'
 
 import { isModelOnlyContext } from '../context/runtime-message.js'
+import { EXIT_USAGE } from '../exit-codes.js'
 import {
 	closeSessions,
 	findMappedConversation,
@@ -17,6 +18,7 @@ import {
 	openSessions,
 } from '../integrations/sessions/store.js'
 import { contextLogging, installCliLogging } from '../logging.js'
+import { parseConversationId } from './conversation-id.js'
 import { parseExecFlags, resolveWorkingDirectory } from './exec-flags.js'
 import type { CommandContext, CommandDef } from './types.js'
 
@@ -30,13 +32,13 @@ export const historyCommand: CommandDef = {
 		"Print a session's persisted messages as JSON. With no session id the",
 		'most recent session for the working directory is used.',
 		'',
-		'An empty array means the session exists and has no messages yet — it',
-		'is not an error.',
+		'--session accepts a conversation UUID or a host session key.',
+		'The output is an empty array when there are no messages to show.',
 	].join('\n'),
-	handler: async ({ rawArgs }) => {
+	handler: async ({ ctx, rawArgs }) => {
 		const flags = parseExecFlags(rawArgs)
 		const key = flags.session
-
+		let cli: Awaited<ReturnType<typeof openSessions>> | undefined
 		try {
 			// `--cwd` is in this command's help too, and picks the central Project
 			// the session is read from. Reading the process's own directory
@@ -47,20 +49,28 @@ export const historyCommand: CommandDef = {
 				process.stdout.write('[]\n')
 				return 0
 			}
-			const cli = await openSessions(resolved.cwd)
+			cli = await openSessions(resolved.cwd)
 			// Host keys and CLI conversation UUIDs are distinct entry points. Both
 			// must pass the same workspace membership check before reading content.
-			const existing = key
-				? ((await findMappedConversation(cli, key)) ??
-					(isEntityId(key, 'session') ? asSessionId(key) : null))
+			let existing = key
+				? await findMappedConversation(cli, key)
 				: (await listRecent(cli, 1))[0]?.id
+			let code = 0
+			if (key && !existing) {
+				try {
+					existing = parseConversationId(key)
+				} catch (error) {
+					ctx.formatter.error({ message: (error as Error).message })
+					code = EXIT_USAGE
+				}
+			}
 			if (!existing) {
 				process.stdout.write('[]\n')
-				return 0
+				return code
 			}
 			// The fold of the conversation's log: an answer the runtime replaced
 			// (a guardrail rewrite) reads as replaced, never as the raw text.
-			const messages = await loadConversation(cli, existing).finally(() => closeSessions(cli))
+			const messages = await loadConversation(cli, existing)
 			const out = messages
 				.filter(
 					(m) =>
@@ -72,6 +82,8 @@ export const historyCommand: CommandDef = {
 		} catch {
 			process.stdout.write('[]\n')
 			return 0
+		} finally {
+			if (cli) closeSessions(cli)
 		}
 	},
 }
