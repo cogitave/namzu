@@ -1,10 +1,9 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it } from 'vitest'
 import type { DesktopEvent } from '../shared/protocol.js'
 import { Operator } from './operator.js'
+import { tmpRoot } from './test-temp-root.js'
 import type { FolderTrustGuard } from './trusted-folders.js'
 
 const owners: Operator[] = []
@@ -15,8 +14,8 @@ afterEach(async () => {
 })
 
 async function setup(guard: FolderTrustGuard, events: DesktopEvent[] = []) {
-	const root = await mkdtemp(join(tmpdir(), 'namzu-config-change-'))
-	const path = await mkdtemp(join(tmpdir(), 'namzu-config-change-folder-'))
+	const root = tmpRoot('namzu-config-change-')
+	const path = tmpRoot('namzu-config-change-folder-')
 	directories.push(root, path)
 	const owner = new Operator(
 		{

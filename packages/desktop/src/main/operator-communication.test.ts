@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { DesktopDiagnosticContext, DesktopDiagnosticEvent } from './diagnostics.js'
 import { Operator } from './operator.js'
 import { RuntimeClient } from './rpc-client.js'
+import { tmpRoot } from './test-temp-root.js'
 
 const owners: Operator[] = []
 const dirs: string[] = []
@@ -26,7 +26,7 @@ function deferred<T>() {
 	return { promise, resolve, reject }
 }
 async function fixture(unsupported = false, extraEnv: Record<string, string> = {}) {
-	const root = await mkdtemp(join(tmpdir(), 'namzu-pal-communication-'))
+	const root = tmpRoot('namzu-pal-communication-')
 	dirs.push(root)
 	const workspace = join(root, 'pal')
 	await mkdir(workspace)

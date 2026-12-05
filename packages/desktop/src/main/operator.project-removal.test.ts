@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it } from 'vitest'
 import type { DesktopEvent } from '../shared/protocol.js'
 import { DesktopConversationStore } from './desktop-conversation-store.js'
 import { Operator } from './operator.js'
+import { tmpRoot } from './test-temp-root.js'
 import type { FolderTrustGuard } from './trusted-folders.js'
 
 const owners: Operator[] = []
@@ -16,16 +16,16 @@ afterEach(async () => {
 	await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
-const folder = async () => {
-	const path = await mkdtemp(join(tmpdir(), 'namzu-removal-folder-'))
+const folder = () => {
+	const path = tmpRoot('namzu-removal-folder-')
 	directories.push(path)
 	return path
 }
 
 async function setup(env: NodeJS.ProcessEnv = {}, extraSaved = true, guard?: FolderTrustGuard) {
-	const root = await mkdtemp(join(tmpdir(), 'namzu-project-removal-'))
+	const root = tmpRoot('namzu-project-removal-')
 	directories.push(root)
-	const path = await folder()
+	const path = folder()
 	const log = join(root, 'requests.ndjson')
 	const events: DesktopEvent[] = []
 	const bus = new EventEmitter()
@@ -171,7 +171,7 @@ it('refuses while a reply is running, says so, and removes once it stops', async
 })
 
 it('refuses the chat workspace and invalid ids', async () => {
-	const root = await mkdtemp(join(tmpdir(), 'namzu-project-removal-chat-'))
+	const root = tmpRoot('namzu-project-removal-chat-')
 	directories.push(root)
 	const owner = new Operator(
 		{
@@ -190,7 +190,7 @@ it('refuses the chat workspace and invalid ids', async () => {
 })
 
 it('reports a parent folder that keeps the project trusted instead of claiming it was untrusted', async () => {
-	const parent = await folder()
+	const parent = folder()
 	const { owner, project } = await setup({ FIXTURE_STILL_TRUSTED_BY: parent })
 	const result = await owner.removeProject(project.id)
 	expect(result.trust).toEqual({ state: 'still-trusted', by: parent })
@@ -213,7 +213,7 @@ it('removes nothing when the trust list cannot be updated, so it can be tried ag
 
 it('keeps the other projects intact', async () => {
 	const { owner, project, root } = await setup({}, false)
-	const other = await owner.openProject(await folder())
+	const other = await owner.openProject(folder())
 	const kept = await owner.newConversation(other.id)
 	await owner.removeProject(project.id)
 	expect(owner.listProjects().map((item) => item.id)).toEqual([other.id])

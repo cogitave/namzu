@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop speech setup](cli/desktop.md#local-turkish-speech) resolves paths when checking cleanup after a failed installation, so a linked parent directory no longer blocks removal of the partial runtime. .changeset/desktop-linked-temp-paths.md.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
