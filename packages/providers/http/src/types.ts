@@ -39,7 +39,7 @@ export interface HttpConfig {
 	 * images. Works on both dialects.
 	 */
 	vision?: boolean | readonly string[]
-	/** Request timeout in ms. Default: 60000. */
+	/** Timeout in ms for response headers or a pending stream read. Default: 60000. */
 	timeout?: number
 }
 

@@ -17,7 +17,7 @@ export interface OpenAIConfig {
 	organization?: string
 	/** Project ID. */
 	project?: string
-	/** Request timeout in ms. */
+	/** Response-start timeout in ms. Use a signal to cancel an open stream. */
 	timeout?: number
 	/** Custom headers appended to every request. */
 	defaultHeaders?: Record<string, string>
@@ -53,7 +53,7 @@ export interface CodexConfig {
 	model?: string
 	/** Defaults to the ChatGPT Codex backend. */
 	baseURL?: string
-	/** Request timeout in milliseconds. */
+	/** Response-start timeout in milliseconds. Use a signal to cancel an open stream. */
 	timeout?: number
 	defaultHeaders?: Record<string, string>
 	/**

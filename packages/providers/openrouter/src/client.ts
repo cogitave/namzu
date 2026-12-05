@@ -14,6 +14,7 @@ import type {
 } from '@namzu/sdk'
 import {
 	ProviderRequestError,
+	createStreamRequestTimeout,
 	isCallerAbortError,
 	isModelContentOmission,
 	isProviderRequestError,
@@ -24,6 +25,7 @@ import {
 import { attributionHeaders } from '@namzu/sdk'
 import type { Logger } from '@namzu/sdk'
 import { NOOP_LOGGER } from '@namzu/sdk'
+import { createParser } from 'eventsource-parser'
 import { parseKeyLimits } from './limits.js'
 import type { OpenRouterConfig } from './types.js'
 
@@ -1024,20 +1026,18 @@ export class OpenRouterProvider implements LLMProvider {
 				: undefined
 		const body = this.buildRequestBody(params, true, supportedEfforts)
 
-		const timeout = AbortSignal.timeout(this.config.timeout ?? 120_000)
-		// Compose the caller abort with the request timeout so a Stop cancels the
-		// response body stream. When no caller signal is present this is the exact
-		// prior `AbortSignal.timeout(...)` expression (byte-identical).
-		const signal = params.signal ? AbortSignal.any([timeout, params.signal]) : timeout
+		const timeout = createStreamRequestTimeout(this.config.timeout ?? 120_000, params.signal)
 
 		const send = async (payload: Record<string, unknown>): Promise<Response> => {
 			try {
-				return await fetch(`${this.baseUrl}/chat/completions`, {
-					method: 'POST',
-					headers: this.getHeaders(),
-					body: JSON.stringify(payload),
-					signal,
-				})
+				return await timeout.run((signal) =>
+					fetch(`${this.baseUrl}/chat/completions`, {
+						method: 'POST',
+						headers: this.getHeaders(),
+						body: JSON.stringify(payload),
+						signal,
+					}),
+				)
 			} catch (err) {
 				if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
 				throw providerVendorError({ providerId: 'openrouter', error: err })
@@ -1052,7 +1052,7 @@ export class OpenRouterProvider implements LLMProvider {
 			// used to be interpolated straight into the message, which is how a
 			// credential the upstream echoed back reached every log that recorded
 			// the failure — proven with a planted fake token.
-			let errorBody = await response.text().catch(() => '')
+			let errorBody = await timeout.run(() => response.text()).catch(() => '')
 			const sentForced =
 				body.tool_choice !== undefined && isForcedToolChoice(body.tool_choice as ToolChoice)
 			if (
@@ -1068,7 +1068,7 @@ export class OpenRouterProvider implements LLMProvider {
 				})
 				const { tool_choice: _dropped, ...withoutChoice } = body
 				response = await send(withoutChoice)
-				if (!response.ok) errorBody = await response.text().catch(() => '')
+				if (!response.ok) errorBody = await timeout.run(() => response.text()).catch(() => '')
 			}
 			if (!response.ok) {
 				throw providerHttpError({
@@ -1081,6 +1081,16 @@ export class OpenRouterProvider implements LLMProvider {
 			}
 		}
 
+		const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+		if (mediaType !== 'text/event-stream') {
+			void response.body?.cancel().catch(() => undefined)
+			throw new ProviderRequestError({
+				kind: 'bad_request',
+				providerId: 'openrouter',
+				shouldRetry: false,
+				detail: 'the endpoint did not return an event stream. Check the base URL or gateway',
+			})
+		}
 		if (!response.body) {
 			throw new ProviderRequestError({
 				kind: 'server',
@@ -1092,7 +1102,9 @@ export class OpenRouterProvider implements LLMProvider {
 
 		const reader = response.body.getReader()
 		const decoder = new TextDecoder()
-		let buffer = ''
+		const events: string[] = []
+		const parser = createParser({ onEvent: ({ data }) => events.push(data) })
+		let skipLeadingLF = false
 		// Reasoning blocks this stream has opened and not yet closed, in the
 		// order the wire reported them.
 		const openReasoning = new Set<number>()
@@ -1112,22 +1124,21 @@ export class OpenRouterProvider implements LLMProvider {
 
 		try {
 			while (true) {
-				params.signal?.throwIfAborted()
-				const { done, value } = await reader.read()
+				const { done, value } = await timeout.run(() => reader.read())
 				if (done) {
 					if (!finished) throw cutShort()
 					break
 				}
 
-				buffer += decoder.decode(value, { stream: true })
-				const lines = buffer.split('\n')
-				buffer = lines.pop() ?? ''
+				let text = decoder.decode(value, { stream: true })
+				if (text === '') continue
+				// Complete a bare CR immediately and consume any LF paired with it.
+				if (skipLeadingLF && text.startsWith('\n')) text = text.slice(1)
+				skipLeadingLF = text.endsWith('\r')
+				parser.feed(skipLeadingLF ? `${text}\n` : text)
 
-				for (const line of lines) {
-					const trimmed = line.trim()
-					if (!trimmed || !trimmed.startsWith('data: ')) continue
-					const data = trimmed.slice(6)
-					if (data === '[DONE]') {
+				for (const data of events.splice(0)) {
+					if (data.trim() === '[DONE]') {
 						if (!finished) throw cutShort()
 						return
 					}

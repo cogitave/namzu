@@ -15,6 +15,7 @@ import {
 	ProviderRequestError,
 	assertStrictSchema,
 	assertThinkingUnsupported,
+	createStreamRequestTimeout,
 	isCallerAbortError,
 	modelVersionAtLeast,
 	providerHttpError,
@@ -23,6 +24,7 @@ import {
 	toolResultToText,
 } from '@namzu/sdk'
 import { attributionHeaders } from '@namzu/sdk'
+import { createParser } from 'eventsource-parser'
 import { DialectMismatchError, type HttpConfig, type HttpDialect } from './types.js'
 
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -663,13 +665,6 @@ export class HttpProvider implements LLMProvider {
 			: joinUrl(this.config.baseURL, '/chat/completions')
 	}
 
-	private timeoutSignal(extra?: AbortSignal): AbortSignal {
-		const timeout = AbortSignal.timeout(this.config.timeout ?? DEFAULT_TIMEOUT_MS)
-		// Compose the caller abort with the request timeout so a Stop cancels the
-		// fetch. No caller signal ⇒ the exact prior timeout-only expression.
-		return extra ? AbortSignal.any([timeout, extra]) : timeout
-	}
-
 	async *chatStream(params: ChatCompletionParams): AsyncIterable<StreamChunk> {
 		assertThinkingUnsupported('HttpProvider', params)
 		const url = this.endpoint()
@@ -689,14 +684,20 @@ export class HttpProvider implements LLMProvider {
 						this.readsImages(params.model || this.config.model),
 					)
 
+		const timeout = createStreamRequestTimeout(
+			this.config.timeout ?? DEFAULT_TIMEOUT_MS,
+			params.signal,
+		)
 		let response: Response
 		try {
-			response = await fetch(url, {
-				method: 'POST',
-				headers: this.getHeaders(),
-				body: JSON.stringify(body),
-				signal: this.timeoutSignal(params.signal),
-			})
+			response = await timeout.run((signal) =>
+				fetch(url, {
+					method: 'POST',
+					headers: this.getHeaders(),
+					body: JSON.stringify(body),
+					signal,
+				}),
+			)
 		} catch (err) {
 			if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
 			throw providerVendorError({ providerId: 'http', error: err })
@@ -707,7 +708,7 @@ export class HttpProvider implements LLMProvider {
 			// the message together with the URL, so a credential the upstream echoed
 			// back — or one embedded in the URL — reached every log that recorded the
 			// failure. Proven with a planted fake token.
-			const errorBody = await response.text().catch(() => '')
+			const errorBody = await timeout.run(() => response.text()).catch(() => '')
 			throw providerHttpError({
 				providerId: 'http',
 				status: response.status,
@@ -717,6 +718,16 @@ export class HttpProvider implements LLMProvider {
 			})
 		}
 
+		const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+		if (mediaType !== 'text/event-stream') {
+			void response.body?.cancel().catch(() => undefined)
+			throw new ProviderRequestError({
+				kind: 'bad_request',
+				providerId: 'http',
+				shouldRetry: false,
+				detail: 'the endpoint did not return an event stream. Check the base URL or gateway',
+			})
+		}
 		if (!response.body) {
 			throw new ProviderRequestError({
 				kind: 'server',
@@ -727,15 +738,19 @@ export class HttpProvider implements LLMProvider {
 		}
 
 		if (this.dialect === 'anthropic') {
-			yield* this.streamAnthropic(response.body, url, response.status, params.signal)
+			yield* this.streamAnthropic(response.body, url, response.status, timeout, params.signal)
 		} else {
-			yield* this.streamOpenAI(response.body, url, response.status, params.signal)
+			yield* this.streamOpenAI(response.body, url, response.status, timeout, params.signal)
 		}
 	}
 
-	private async readStream(reader: ReadableStreamDefaultReader<Uint8Array>, signal?: AbortSignal) {
+	private async readStream(
+		reader: ReadableStreamDefaultReader<Uint8Array>,
+		timeout: ReturnType<typeof createStreamRequestTimeout>,
+		signal?: AbortSignal,
+	) {
 		try {
-			return await reader.read()
+			return await timeout.run(() => reader.read())
 		} catch (err) {
 			if (isCallerAbortError(err, signal)) throw signal?.reason ?? err
 			throw providerVendorError({ providerId: 'http', error: err })
@@ -746,11 +761,14 @@ export class HttpProvider implements LLMProvider {
 		body: ReadableStream<Uint8Array>,
 		url: string,
 		status: number,
+		timeout: ReturnType<typeof createStreamRequestTimeout>,
 		signal?: AbortSignal,
 	): AsyncIterable<StreamChunk> {
 		const reader = body.getReader()
 		const decoder = new TextDecoder()
-		let buffer = ''
+		const events: string[] = []
+		const parser = createParser({ onEvent: ({ data }) => events.push(data) })
+		let skipLeadingLF = false
 		let firstFrame = true
 		// A choice reported why it stopped. Without one, `[DONE]` or a plain close
 		// means the connection cut the response.
@@ -758,22 +776,21 @@ export class HttpProvider implements LLMProvider {
 
 		try {
 			while (true) {
-				signal?.throwIfAborted()
-				const { done, value } = await this.readStream(reader, signal)
+				const { done, value } = await this.readStream(reader, timeout, signal)
 				if (done) {
 					if (!finished) throw streamCutShort()
 					break
 				}
 
-				buffer += decoder.decode(value, { stream: true })
-				const lines = buffer.split('\n')
-				buffer = lines.pop() ?? ''
+				let text = decoder.decode(value, { stream: true })
+				if (text === '') continue
+				// Complete a bare CR immediately and consume any LF paired with it.
+				if (skipLeadingLF && text.startsWith('\n')) text = text.slice(1)
+				skipLeadingLF = text.endsWith('\r')
+				parser.feed(skipLeadingLF ? `${text}\n` : text)
 
-				for (const line of lines) {
-					const trimmed = line.trim()
-					if (!trimmed || !trimmed.startsWith('data: ')) continue
-					const data = trimmed.slice(6)
-					if (data === '[DONE]') {
+				for (const data of events.splice(0)) {
+					if (data.trim() === '[DONE]') {
 						if (!finished) throw streamCutShort()
 						return
 					}
@@ -862,11 +879,14 @@ export class HttpProvider implements LLMProvider {
 		body: ReadableStream<Uint8Array>,
 		url: string,
 		status: number,
+		timeout: ReturnType<typeof createStreamRequestTimeout>,
 		signal?: AbortSignal,
 	): AsyncIterable<StreamChunk> {
 		const reader = body.getReader()
 		const decoder = new TextDecoder()
-		let buffer = ''
+		const events: string[] = []
+		const parser = createParser({ onEvent: ({ data }) => events.push(data) })
+		let skipLeadingLF = false
 		let messageId = ''
 		let firstFrame = true
 
@@ -875,25 +895,18 @@ export class HttpProvider implements LLMProvider {
 
 		try {
 			while (true) {
-				signal?.throwIfAborted()
-				const { done, value } = await this.readStream(reader, signal)
+				const { done, value } = await this.readStream(reader, timeout, signal)
 				// The loop returns at `message_stop`; a close without it cut the response.
 				if (done) throw streamCutShort()
 
-				buffer += decoder.decode(value, { stream: true })
-				// Anthropic SSE frames are separated by blank lines.
-				const frames = buffer.split('\n\n')
-				buffer = frames.pop() ?? ''
+				let text = decoder.decode(value, { stream: true })
+				if (text === '') continue
+				// Complete a bare CR immediately and consume any LF paired with it.
+				if (skipLeadingLF && text.startsWith('\n')) text = text.slice(1)
+				skipLeadingLF = text.endsWith('\r')
+				parser.feed(skipLeadingLF ? `${text}\n` : text)
 
-				for (const frame of frames) {
-					// Each frame has `event: <name>\ndata: <json>`. Extract the data line.
-					const dataLine = frame
-						.split('\n')
-						.map((l) => l.trim())
-						.find((l) => l.startsWith('data: '))
-					if (!dataLine) continue
-					const data = dataLine.slice(6)
-
+				for (const data of events.splice(0)) {
 					let parsed: unknown
 					try {
 						parsed = JSON.parse(data)

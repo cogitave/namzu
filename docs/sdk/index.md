@@ -144,7 +144,7 @@ The kernel.
 * [Assistant text phases](assistant-text.md) - Preserve public progress items while selecting settled answers and native replay.
 
 
-* [Cancellation and timeouts](cancellation-and-timeouts.md) - Findings and open composition options for provider-request cancellation, the whole-turn timeout gap, and the two idle-timeout mechanisms.
+* [Cancellation and timeouts](cancellation-and-timeouts.md) - Findings and open composition options for provider-request cancellation, the whole-turn timeout gap, and idle timeouts.
 
 * [Provider retry](provider-retry.md) - How a failed model call is retried, the options that shape the wait, and the policy the terminal chooses.
 

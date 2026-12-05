@@ -12,12 +12,7 @@ import type {
 } from '@namzu/sdk'
 import { assertThinkingUnsupported } from '@namzu/sdk'
 import { acceptsStrictSchema, toolResultToText } from '@namzu/sdk'
-import {
-	ProviderRequestError,
-	isCallerAbortError,
-	isProviderRequestError,
-	providerVendorError,
-} from '@namzu/sdk'
+import { ProviderRequestError, isProviderRequestError, providerVendorError } from '@namzu/sdk'
 import { attributionHeaders } from '@namzu/sdk'
 import OpenAI from 'openai'
 import type {
@@ -28,6 +23,7 @@ import type {
 	ChatCompletionToolChoiceOption,
 } from 'openai/resources/chat/completions'
 import { CodexProvider } from './codex.js'
+import { openAIEventStream, providerStreamError } from './event-stream.js'
 import { assertFastModeAccepted, isFirstPartyOpenAIEndpoint, servedSpeed } from './fast-mode.js'
 import { chatModelsOnly } from './listed-chat-models.js'
 import { declaredContextWindow, firstCount } from './model-limits.js'
@@ -687,6 +683,7 @@ export class OpenAIProvider implements LLMProvider {
 	}
 
 	async *chatStream(params: ChatCompletionParams): AsyncIterable<StreamChunk> {
+		params.signal?.throwIfAborted()
 		const model = this.resolveModel(params)
 		assertThinkingSupported(params)
 		assertOpenAIReasoningEffort(model, params.effort)
@@ -730,9 +727,9 @@ export class OpenAIProvider implements LLMProvider {
 		}
 		const requestedSpeed = params.speed === 'fast' ? ('fast' as const) : undefined
 
-		let stream: Awaited<ReturnType<typeof this.client.chat.completions.create>>
+		let stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>
 		try {
-			stream = await this.client.chat.completions.create(
+			const pending = this.client.chat.completions.create(
 				withReasoningEffort(
 					{
 						model,
@@ -763,13 +760,14 @@ export class OpenAIProvider implements LLMProvider {
 				// Per-request abort: a Stop tears the in-flight SSE request down.
 				{ signal: params.signal },
 			)
+			stream = await openAIEventStream(pending, 'openai')
 		} catch (err) {
 			// The vendor SDK builds its error message FROM the response body, so a
 			// credential the upstream echoed back is already inside `err.message`
 			// before this code runs (proven with a planted fake token). Classify from
 			// the status and drop the vendor error entirely — no re-throw, no
 			// `cause`, because a `cause` is exactly what a structured logger walks.
-			if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
+			params.signal?.throwIfAborted()
 			if (isProviderRequestError(err)) throw err
 			// The model answered before any output that its tools cannot go with
 			// reasoning on this endpoint: remember that for the process and send the
@@ -790,13 +788,15 @@ export class OpenAIProvider implements LLMProvider {
 		let servedTier: unknown
 		try {
 			for await (const chunk of stream) {
-				const echoed = (chunk as { service_tier?: unknown }).service_tier
+				const echoed = chunk?.service_tier
 				if (typeof echoed === 'string' && echoed.length > 0) servedTier = echoed
 				// Stop pulling promptly on abort; `for await` calls the stream's
 				// `.return()` on this throw, releasing the connection.
 				params.signal?.throwIfAborted()
+				if (!Array.isArray(chunk?.choices) && !chunk?.usage)
+					throw providerStreamError('openai', chunk)
 				try {
-					const choice = chunk.choices[0]
+					const choice = chunk.choices?.[0]
 					const delta = choice?.delta
 					if (typeof delta?.refusal === 'string') refusalText += delta.refusal
 					// Compatible endpoints can expose public reasoning under either
@@ -870,6 +870,7 @@ export class OpenAIProvider implements LLMProvider {
 					})
 				}
 			}
+			params.signal?.throwIfAborted()
 			if (!finished) {
 				throw new ProviderRequestError({
 					kind: 'network',
@@ -878,7 +879,7 @@ export class OpenAIProvider implements LLMProvider {
 				})
 			}
 		} catch (err) {
-			if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
+			params.signal?.throwIfAborted()
 			if (isProviderRequestError(err)) throw err
 			throw providerVendorError({ providerId: 'openai', error: err })
 		}
