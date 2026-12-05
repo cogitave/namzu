@@ -305,6 +305,7 @@ async function runEval(ctx: CommandContext, options: EvalOptions): Promise<numbe
 	}
 
 	const reports: Array<{ suite: string; report: ExperimentReport }> = []
+	const textOutput = ctx.formatter.name === 'text'
 	let skipped = 0
 	let emptied = 0
 	const commit = await commitOf(root)
@@ -387,7 +388,7 @@ async function runEval(ctx: CommandContext, options: EvalOptions): Promise<numbe
 			)
 		}
 		reports.push({ suite: suite.id, report })
-		ctx.formatter.print({ suite: suite.id, report, text: formatReport(report) })
+		if (textOutput) ctx.formatter.print({ suite: suite.id, report, text: formatReport(report) })
 	}
 
 	// Named, not silently dropped: a filter that matched nothing looks
@@ -415,10 +416,17 @@ async function runEval(ctx: CommandContext, options: EvalOptions): Promise<numbe
 		settings,
 		split,
 	})
-	ctx.formatter.print({ run: summary, text: formatRunSummary(summary) })
+	const artifact = { schemaVersion: 2, run: summary, suites: reports }
+	if (textOutput) {
+		ctx.formatter.print({ run: summary, text: formatRunSummary(summary) })
+	} else {
+		ctx.formatter.print(artifact)
+	}
 
 	if (options.out !== undefined) {
-		await writeArtifact(options.out, reports, summary)
+		const path = resolve(options.out)
+		await mkdir(dirname(path), { recursive: true })
+		await writeFile(path, `${JSON.stringify(artifact, null, 2)}\n`, 'utf-8')
 		ctx.formatter.info(`Wrote ${options.out}`)
 	}
 
@@ -432,22 +440,6 @@ async function runEval(ctx: CommandContext, options: EvalOptions): Promise<numbe
 	if (inconclusive > 0) return EVAL_EXIT.inconclusive
 	if (failed > 0) return EVAL_EXIT.failed
 	return EVAL_EXIT.ok
-}
-
-async function writeArtifact(
-	out: string,
-	reports: Array<{ suite: string; report: ExperimentReport }>,
-	summary: ReturnType<typeof summarizeRun>,
-): Promise<void> {
-	const path = isAbsolute(out) ? out : resolve(process.cwd(), out)
-	await mkdir(join(path, '..'), { recursive: true })
-	// The whole report, not a summary: two commits' artifacts are meant to
-	// be diffable, and a summary cannot say which scorer moved.
-	await writeFile(
-		path,
-		`${JSON.stringify({ schemaVersion: 2, run: summary, suites: reports }, null, 2)}\n`,
-		'utf-8',
-	)
 }
 
 function evalProgram(): Command {

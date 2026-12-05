@@ -84,6 +84,13 @@ describe('formatter factory', () => {
 		expect(stdout).toContain('[Circular]')
 	})
 
+	it('serializes shared objects in both branches of a JSON document', () => {
+		const values = { limits: { maxIterations: 2 } }
+		const report = { run: { values }, suites: [{ values }, { values }] }
+		createFormatter('json', { quiet: false }).print(report)
+		expect(JSON.parse(stdout)).toEqual(report)
+	})
+
 	it('text formatter does not blow the stack on circular references', () => {
 		const f = createFormatter('text', { quiet: false })
 		const obj: Record<string, unknown> = { a: 1 }
