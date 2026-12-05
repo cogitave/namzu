@@ -18,7 +18,19 @@ Add this line to your Bash startup file, or run it to enable completion in
 the current session.
 
 ```bash
-source <(namzu completion bash)
+eval "$(namzu completion bash)"
+```
+
+This also works with Bash 3.2. For faster startup, generate the script once
+and source it from your Bash startup file. Refresh the saved script after
+updating Namzu.
+
+```bash
+namzu completion bash > ~/.namzu-completion.bash
+```
+
+```bash
+source ~/.namzu-completion.bash
 ```
 
 ## Zsh

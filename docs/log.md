@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Shell completion](cli/completion.md) uses a Bash 3.2-compatible setup command and documents sourcing a saved script for faster startup. `.changeset/cli-bash-completion-setup.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
