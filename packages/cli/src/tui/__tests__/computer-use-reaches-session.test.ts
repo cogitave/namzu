@@ -283,7 +283,7 @@ describe('computer use session reachability', () => {
 		expect(querySystemPrompt).toContain('desktop browser window that is already open')
 		expect(querySystemPrompt).toContain('separate Namzu-managed browser profile')
 		expect(querySystemPrompt).toContain('needs their yes')
-		expect(querySystemPrompt).toContain('allow it for this conversation')
+		expect(querySystemPrompt).toContain('select Allow for this conversation on the browser-window approval card')
 		expect(querySystemPrompt).toContain('continue in the Namzu browser profile')
 		expect(querySystemPrompt).toContain('they click while you guide them from screenshots')
 		expect(querySystemPrompt).not.toMatch(/reload/i)
