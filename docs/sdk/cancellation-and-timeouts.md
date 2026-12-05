@@ -299,13 +299,10 @@ for this symptom.
   independently from the request timeout."
   (`packages/providers/anthropic/src/types.ts:24-29`, field at `types.ts:29`).
 
-Setting `TurnConfig.streamIdleTimeoutMs` does not touch the Anthropic
-driver's own knob, and vice versa; nothing in `docs/` names either config
-surface today (see point 9). Open question this page does not resolve:
-retire the driver-local watchdog now that the kernel-level one exists for
-every caller that goes through `query()`, or keep it for direct
-`@namzu/anthropic` callers that never pass through the SDK runtime at all
-(a real, if narrower, audience).
+Configure the Anthropic driver's `streamIdleTimeoutMs` independently of
+`TurnConfig.streamIdleTimeoutMs`. When the driver's watchdog fires, it aborts
+the active streaming request and reports a network error to the consumer
+immediately, even if an event read is still pending.
 
 ## 8. Stopping a provider stream early
 
