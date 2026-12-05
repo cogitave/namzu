@@ -250,7 +250,12 @@ describe('an MCP task inside a tool call runs as a background job', () => {
 			// carry rather than shipping bytes as prose.
 			expect(read.chunk).toContain('an image (image/png')
 			expect(read.chunk).toContain('cannot deliver')
-			expect(read.chunk).toContain('tasks inline')
+			expect(read.chunk).toContain('tasks: "inline"')
+			// The model must not read this as "call it again to get the image":
+			// a later call is still backgrounded, so a repeat runs the work
+			// again instead of returning the finished task's receipt.
+			expect(read.chunk).toContain('later calls on this server are still handed to the background')
+			expect(read.chunk).toContain('Calling the tool again does not return it')
 			expect(read.chunk).not.toContain(PNG_1X1)
 		} finally {
 			vi.useRealTimers()
@@ -290,6 +295,49 @@ describe('an MCP task inside a tool call runs as a background job', () => {
 			expect(read.chunk).toContain(
 				'MCP resource link: report.pdf (https://example.test/report.pdf)',
 			)
+		} finally {
+			vi.useRealTimers()
+		}
+	})
+
+	it('writes text plus a link once each', async () => {
+		vi.useFakeTimers()
+		try {
+			const { client } = await connected({
+				answers: {
+					'tasks/get': () => ({
+						taskId: 'T-1',
+						status: 'completed',
+						result: {
+							content: [
+								{ type: 'text', text: 'the answer' },
+								{
+									type: 'resource_link',
+									name: 'report.pdf',
+									uri: 'https://example.test/report.pdf',
+								},
+							],
+						},
+					}),
+				},
+			})
+			const registry = new BackgroundJobRegistry()
+			const jobs = bindOwner(registry, 'turn-1')
+
+			await toolFor(client).execute({}, { backgroundJobs: jobs } as unknown as ToolContext)
+			const job = jobs.list()[0]
+			if (!job) throw new Error('no job was registered')
+			await vi.advanceTimersByTimeAsync(150)
+
+			const read = registry.read(job.id)
+			expect(registry.get(job.id)).toMatchObject({ status: 'exited', exitCode: 0 })
+			// The aggregate output already carries the answer, and the link is
+			// in `content` only: each is written once, not twice.
+			expect(read.chunk.split('the answer').length - 1).toBe(1)
+			expect(
+				read.chunk.split('MCP resource link: report.pdf (https://example.test/report.pdf)').length -
+					1,
+			).toBe(1)
 		} finally {
 			vi.useRealTimers()
 		}

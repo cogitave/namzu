@@ -443,8 +443,11 @@ declares nothing, so a server never returns a task to that client.
   block the text output cannot carry — an image or a document — is named with
   its media type and size, and the job says it was not delivered, because
   base64 in a text tail is not something the model can see and the retained
-  tail is capped. A second call with `tasks: "inline"` returns it inside the
-  call.
+  tail is capped. Repeating the call does not return that finished result:
+  without `tasks: "inline"` a later call to the same adapter instance is
+  still handed to the background, so a repeat starts the work again. Inline
+  handling is the setting under which future calls wait inside the call and
+  return such a result there.
 - **Against an older server.** Nothing is declared and no task is awaited.
 
 Not built: `tasks/update` (answering a task's input requests),

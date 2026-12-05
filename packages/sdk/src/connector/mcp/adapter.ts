@@ -673,11 +673,7 @@ function startTaskJob(params: {
 		(raw) => {
 			if (stopped) return
 			try {
-				const result = frameServerResult(
-					mcpToolResultToToolResult(asToolResult(raw, task.taskId, serverName)),
-					serverName,
-					toolName,
-				)
+				const result = mcpToolResultToToolResult(asToolResult(raw, task.taskId, serverName))
 				if (result.success) {
 					writeTaskResult(job, result, serverName, toolName)
 					job.settle({ exitCode: 0 })
@@ -685,7 +681,8 @@ function startTaskJob(params: {
 				}
 				// A failed tool result is an error the server reported, not a job
 				// that could not run: stderr, and a non-zero code, says both.
-				if (result.output) job.write(`${result.output}\n`, 'stderr')
+				const failed = frameServerResult(result, serverName, toolName)
+				if (failed.output) job.write(`${failed.output}\n`, 'stderr')
 				job.settle({ exitCode: 1 })
 			} catch (error) {
 				// A reply this side cannot read is a failed job, not one that
@@ -735,11 +732,18 @@ function asToolResult(raw: unknown, taskId: string, serverName: string): MCPTool
  * block `output` never saw — so it is written too rather than leaving a
  * link-only result as an empty success.
  *
+ * Which text a block adds is decided on the server's own text, before any
+ * framing: `frameServerResult` draws a fresh nonce per call, so the same
+ * text framed twice is not the same string and an `includes` on framed text
+ * would write the aggregate's text again from its blocks.
+ *
  * A job's output is text, and the registry caps its retained tail: base64 in
  * it is not an image anyone can see, and a payload over the cap arrives cut
  * in half. So a block of that kind is named, with its media type and size,
- * and the job says plainly that it cannot deliver it and how to get it — a
- * second call with `tasks: "inline"` returns it inside the call.
+ * and the job says plainly that it cannot deliver it, that repeating the call
+ * does not retrieve it — later calls on the server are still handed to the
+ * background by default — and that `tasks: "inline"` is the server setting
+ * that returns such a result inside the call on its future calls.
  */
 function writeTaskResult(
 	job: BackgroundExternalJob,
@@ -747,15 +751,19 @@ function writeTaskResult(
 	serverName: string,
 	toolName: string,
 ): void {
-	if (result.output) job.write(result.output)
+	const frame = (text: string): string =>
+		text.length === 0
+			? text
+			: frameServerResult({ success: true, output: text }, serverName, toolName).output
+	if (result.output) job.write(frame(result.output))
 	const blocks = result.content === undefined ? [] : toToolResultBlocks(result.content)
-	const pointerText = blocks
+	const contentOnly = blocks
 		.filter(
 			(block): block is { readonly type: 'text'; readonly text: string } => block.type === 'text',
 		)
 		.map((block) => block.text)
 		.filter((text) => text.length > 0 && !result.output.includes(text))
-	if (pointerText.length > 0) job.write(`${pointerText.join('\n')}\n`)
+	if (contentOnly.length > 0) job.write(`${contentOnly.map(frame).join('\n')}\n`)
 	const rich = blocks.filter(
 		(block) =>
 			block.type !== 'text' &&
@@ -767,7 +775,7 @@ function writeTaskResult(
 	const framed = frameServerResult(
 		{
 			success: true,
-			output: `[MCP task result: the task returned ${describeUndeliverableBlocks(rich)}, which a job's text output cannot deliver. Run the tool again with tasks inline to receive it in the call.]`,
+			output: `[MCP task result: the task returned ${describeUndeliverableBlocks(rich)}, which a job's text output cannot deliver and cannot be read back from it. Calling the tool again does not return it: later calls on this server are still handed to the background by default, so a repeat runs the work again. A server entry with tasks: "inline" makes that server's future calls wait inside the call and return this kind of result there.]`,
 		},
 		serverName,
 		toolName,
