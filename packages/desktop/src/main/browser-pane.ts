@@ -64,6 +64,7 @@ interface Tab {
 	restored?: { url: string; dormant: boolean }
 	owner: BrowserTabOwner
 	control: BrowserTabControl
+	agentSiteRules?: boolean
 	/** The tab that asked for this one, for a popup of an agent's tab. */
 	opener?: string
 	/** Settles when a page is in the view that a debugger can talk to. */
@@ -249,7 +250,7 @@ export class BrowserPaneHost {
 		const tabs: SavedTab[] = []
 		let active = -1
 		for (const tab of browser.tabs) {
-			if (tab.owner !== 'person' || tab.view.webContents.isDestroyed()) continue
+			if (tab.owner !== 'person' || tab.agentSiteRules || tab.view.webContents.isDestroyed()) continue
 			const url = restorableAddress(tabUrl(tab), this.rules(sessionId))
 			if (!url) continue
 			if (tab.id === browser.active) browser.personActive = tab.id
@@ -310,7 +311,7 @@ export class BrowserPaneHost {
 		const blocked =
 			details.url.startsWith('file:') && !fileAllowed(details.url, this.rules(asked.sessionId))
 		const shut =
-			asked.tab.owner === 'agent' &&
+			(asked.tab.owner === 'agent' || asked.tab.agentSiteRules === true) &&
 			(details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') &&
 			!siteAllowed(details.url, this.browser(asked.sessionId).agentSites)
 		return blocked || shut
@@ -447,7 +448,7 @@ export class BrowserPaneHost {
 				event.preventDefault()
 				this.refuse(sessionId, found.reason)
 			} else if (
-				tab.owner === 'agent' &&
+				(tab.owner === 'agent' || tab.agentSiteRules) &&
 				!siteAllowed(found.url, this.browser(sessionId).agentSites)
 			) {
 				event.preventDefault()
@@ -457,9 +458,9 @@ export class BrowserPaneHost {
 		contents.on('will-navigate', (event, url) => guardNavigation(event, url))
 		contents.on('will-redirect', (event, url) => guardNavigation(event, url))
 		// A page that asks for a window gets a tab in this pane, never a window.
-		// A page of an agent's tab opens an agent's tab, which the agent is told about by its opener.
+		// A popup follows whoever controls its opener when it is created.
 		contents.setWindowOpenHandler(({ url }) => {
-			if (tab.owner === 'agent') {
+			if (tab.owner === 'agent' && tab.control === 'agent') {
 				this.createAgent(sessionId, url, tab.id)
 				return { action: 'deny' }
 			}
@@ -474,8 +475,15 @@ export class BrowserPaneHost {
 					this.refuse(sessionId, found.reason)
 					return { action: 'deny' }
 				}
+				if (
+					(tab.owner === 'agent' || tab.agentSiteRules) &&
+					!siteAllowed(found.url, this.browser(sessionId).agentSites)
+				) {
+					this.refuse(sessionId, 'This site is not open to Namzu here.')
+					return { action: 'deny' }
+				}
 			}
-			const popup = this.create(sessionId, undefined)
+			const popup = this.create(sessionId, undefined, tab.owner === 'agent' || tab.agentSiteRules)
 			if (!popup) return { action: 'deny' }
 			// A page that closes its own window takes its tab with it.
 			popup.view.webContents.once('destroyed', () => {
@@ -489,7 +497,7 @@ export class BrowserPaneHost {
 		})
 	}
 
-	private create(sessionId: string, address?: string): Tab | undefined {
+	private create(sessionId: string, address?: string, agentSiteRules = false): Tab | undefined {
 		const browser = this.browser(sessionId)
 		const found = address ? resolveAddress(address, this.rules(sessionId)) : undefined
 		if (found && !found.ok) {
@@ -500,7 +508,7 @@ export class BrowserPaneHost {
 			this.refuse(sessionId, 'Close a tab before opening another.')
 			return undefined
 		}
-		const tab = this.personTab(sessionId)
+		const tab = this.personTab(sessionId, agentSiteRules)
 		browser.tabs.push(tab)
 		browser.active = tab.id
 		browser.notice = undefined
@@ -510,14 +518,15 @@ export class BrowserPaneHost {
 		return tab
 	}
 
-	private personTab(sessionId: string): Tab {
+	private personTab(sessionId: string, agentSiteRules = false): Tab {
 		const tab: Tab = {
 			id: randomUUID(),
-			view: this.deps.createView(this.guard(sessionId)),
+			view: this.deps.createView(this.guard(sessionId, agentSiteRules ? 'agent' : 'person')),
 			title: '',
 			loading: false,
 			owner: 'person',
 			control: 'agent',
+			...(agentSiteRules ? { agentSiteRules } : {}),
 		}
 		this.watch(sessionId, tab)
 		return tab

@@ -226,11 +226,18 @@ export function createPaneTransport(
 	const onEvent = (event: PaneEvent): void => {
 		const t = targets.get(event.tabId)
 		if (!t?.announced) return
-		if (event.method === 'Target.detachedFromTarget') {
-			// A child that detached is gone: a command naming it fails at once as unknown.
-			const child = (event.params as { sessionId?: string } | undefined)?.sessionId
-			if (child !== undefined && child !== t.sid) owner.delete(child)
-		} else if (event.sessionId) owner.set(event.sessionId, t)
+		if (event.sessionId) owner.set(event.sessionId, t)
+		if (
+			event.method === 'Target.attachedToTarget' ||
+			event.method === 'Target.detachedFromTarget'
+		) {
+			const child = (event.params as { sessionId?: unknown } | undefined)?.sessionId
+			if (typeof child === 'string' && child !== t.sid) {
+				// The driver enables domains on a child as soon as it learns about the attachment.
+				if (event.method === 'Target.attachedToTarget') owner.set(child, t)
+				else owner.delete(child)
+			}
+		}
 		emit({
 			method: event.method,
 			params: event.params as Record<string, unknown>,

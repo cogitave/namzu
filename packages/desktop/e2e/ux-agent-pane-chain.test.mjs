@@ -380,11 +380,11 @@ const browsers = process.env.PLAYWRIGHT_BROWSERS_PATH
 	: {};
 
 chain(
-	"the agent reads a page in a tab of the Browser pane, the whole way from the model's call to the model's result",
+	"the agent reads a page in a tab of the Browser pane, then reads the new document after Hand back",
 	(fixture) => ({
 		rules: [
 			{
-				match: /read the shop/i,
+				match: /^read the shop page$/i,
 				steps: [
 					SEARCH,
 					{
@@ -393,6 +393,14 @@ chain(
 					},
 					{ tool: "browser", args: { action: "snapshot" } },
 					{ text: "I read the shop page in the pane.", hold: "finish" },
+				],
+			},
+			{
+				match: /^read the current page$/i,
+				steps: [
+					SEARCH,
+					{ tool: "browser", args: { action: "snapshot" } },
+					{ text: "I checked the current page." },
 				],
 			},
 		],
@@ -467,16 +475,21 @@ chain(
 		const address = browser.getByRole("textbox", { name: "Address" });
 		await expect(address).toHaveValue(`${fixture.base}/welcome`);
 		await expect(w.page.locator(".pane-tabs")).toContainText("Welcome back");
-		await browser.getByRole("button", { name: "Back", exact: true }).click();
-		await expect(address).toHaveValue(`${fixture.base}/`);
-		await expect(w.page.locator(".pane-tabs")).toContainText("Fixture shop");
-
 		await bar.getByRole("button", { name: "Hand back" }).click();
 		await expect(bar).toHaveAttribute("data-control", "agent");
 		w.model.release("finish");
 		await expect(
 			w.page.getByText("I read the shop page in the pane.").first(),
 		).toBeVisible({ timeout: T });
+		const before = w.model.requests.length;
+		await send(w, "read the current page");
+		await expect(w.page.getByText("I checked the current page.", { exact: true })).toBeVisible({
+			timeout: T,
+		});
+		const results = w.model.requests.slice(before).flatMap((request) =>
+			(request.messages ?? []).filter((message) => message.role === "tool"),
+		);
+		assert.match(JSON.stringify(results), /You are signed in to the fixture\./);
 		await shot(w, "chain-done-1280-dark");
 	},
 );
