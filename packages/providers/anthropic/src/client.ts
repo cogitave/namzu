@@ -841,6 +841,8 @@ function highWater(current: TokenUsage | undefined, next: TokenUsage): TokenUsag
 /** What a paused turn's earlier requests already spent, added under the one now running. */
 function addUsage(base: TokenUsage | undefined, request: TokenUsage): TokenUsage {
 	if (!base) return request
+	const earlierTtl = base.cacheWriteTtlTokens
+	const currentTtl = request.cacheWriteTtlTokens
 	return {
 		...request,
 		promptTokens: base.promptTokens + request.promptTokens,
@@ -849,7 +851,18 @@ function addUsage(base: TokenUsage | undefined, request: TokenUsage): TokenUsage
 		cachedTokens: base.cachedTokens + request.cachedTokens,
 		cacheWriteTokens: base.cacheWriteTokens + request.cacheWriteTokens,
 		cacheTokensInPrompt: (base.cacheTokensInPrompt ?? 0) + (request.cacheTokensInPrompt ?? 0),
-		cacheWriteTtlTokens: { oneHour: oneHourWrites(base) + oneHourWrites(request) },
+		...(earlierTtl || currentTtl
+			? {
+					cacheWriteTtlTokens: {
+						...(earlierTtl?.fiveMin !== undefined || currentTtl?.fiveMin !== undefined
+							? { fiveMin: (earlierTtl?.fiveMin ?? 0) + (currentTtl?.fiveMin ?? 0) }
+							: {}),
+						...(earlierTtl?.oneHour !== undefined || currentTtl?.oneHour !== undefined
+							? { oneHour: (earlierTtl?.oneHour ?? 0) + (currentTtl?.oneHour ?? 0) }
+							: {}),
+					},
+				}
+			: { cacheWriteTtlTokens: { oneHour: oneHourWrites(base) + oneHourWrites(request) } }),
 		...(base.reasoningTokens !== undefined || request.reasoningTokens !== undefined
 			? { reasoningTokens: (base.reasoningTokens ?? 0) + (request.reasoningTokens ?? 0) }
 			: {}),

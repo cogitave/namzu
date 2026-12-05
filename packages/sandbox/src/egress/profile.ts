@@ -24,7 +24,7 @@ import type {
 	KubernetesEgressVerification,
 } from '../backends/kubernetes/egress-policy.js'
 import type { EgressPolicy } from '../index.js'
-import { isHostAllowed } from './allowlist.js'
+import { isHostAllowed, normalizeHost } from './allowlist.js'
 
 /** One allowlist entry of a {@link SandboxEgressProfile}. */
 export interface SandboxEgressHostRule {
@@ -90,11 +90,6 @@ export class SandboxEgressProfileError extends Error {
 const DNS_1123_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/
 const DNS_NAME = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/
 
-/** Lowercase, no surrounding whitespace, no trailing dot. */
-function normalizeHost(host: string): string {
-	return host.trim().toLowerCase().replace(/\.$/, '')
-}
-
 function hostProblem(host: string): string | undefined {
 	if (host === '') return 'is empty'
 	if (host.includes('*')) {
@@ -116,8 +111,8 @@ function hostProblem(host: string): string | undefined {
 }
 
 /**
- * Validate and normalise a profile. The result is frozen, hosts are lowercased
- * without a trailing dot, and ports are sorted.
+ * Validate and normalise a profile. The result is frozen, hosts are converted
+ * to lowercase ASCII without a trailing dot, and ports are sorted.
  *
  * Refused with {@link SandboxEgressProfileError}: a name that is not a
  * DNS-1123 label; a host outside the allowlist grammar (`*`, a scheme, a path,
@@ -143,7 +138,8 @@ export function defineEgressProfile(input: SandboxEgressProfile): SandboxEgressP
 			throw new SandboxEgressProfileError('invalid-host', `${path}.host`, 'is not a string')
 		}
 		const host = normalizeHost(rule.host)
-		const problem = hostProblem(host)
+		const problem =
+			host === '' && rule.host.trim() !== '' ? 'is not a valid hostname' : hostProblem(host)
 		if (problem !== undefined) {
 			throw new SandboxEgressProfileError(
 				'invalid-host',
