@@ -42,6 +42,7 @@
 - **Update** [Code analysis](sdk/code-analysis.md) uses Unicode simple case folding for case-insensitive literal searches with either substring index setting. `.changeset/unicode-literal-search.md`.
 - **Creation** [Language server code navigation](sdk/lsp.md) describes how the stdio provider opens, refreshes, and closes source documents.
 - **Update** [Browser panes](sdk/browser-host.md#a-desktop-apps-browser-pane) reuse a matching tab or navigate the active tab when the pane cannot create tabs. .changeset/browser-pane-reuse-tabs.md.
+- **Update** [Releasing](cli/releasing.md) documents checks from symlinked source checkouts. The quality gate tests also accommodate older Bash and use isolated platform fixtures.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

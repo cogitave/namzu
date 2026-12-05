@@ -912,11 +912,17 @@ describe('a refusal says what it refused', () => {
 			'probe step label',
 			`the report did not name the step the run was in:\n${result.stderr}`,
 		)
-		assert.equal(
-			Number(result.stderr.match(/^\s+line:\s+(\d+)$/m)?.[1]),
-			failingLine,
-			`the report did not name the line that failed (line ${failingLine}):\n${result.stderr}`,
-		)
+		const bashMajor = runProbe('printf "%s" "${BASH_VERSINFO[0]}"')
+		assert.equal(bashMajor.status, 0, bashMajor.stderr)
+		assert.match(bashMajor.stdout, /^\d+$/)
+		// Bash 3.2 reports a different BASH_LINENO from within the ERR trap.
+		if (Number(bashMajor.stdout) >= 4) {
+			assert.equal(
+				Number(result.stderr.match(/^\s+line:\s+(\d+)$/m)?.[1]),
+				failingLine,
+				`the report did not name the line that failed (line ${failingLine}):\n${result.stderr}`,
+			)
+		}
 		assert.match(
 			result.stderr,
 			/^\s+command:\s+false$/m,

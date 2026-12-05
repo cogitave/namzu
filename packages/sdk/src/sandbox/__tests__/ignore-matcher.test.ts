@@ -208,6 +208,7 @@ describe.skipIf(!gitAvailable())('ignore rules against git', () => {
 	const root = mkdtempSync(join(tmpdir(), 'namzu-ignore-diff-'))
 	afterAll(() => removeTempDir(root))
 
+	// The corpus starts a Git subprocess for each path in every round.
 	it('agrees with `git check-ignore` on a generated corpus of rules and paths', () => {
 		const env = {
 			...process.env,
@@ -216,7 +217,7 @@ describe.skipIf(!gitAvailable())('ignore rules against git', () => {
 			GIT_CONFIG_GLOBAL: '/dev/null',
 			GIT_CONFIG_SYSTEM: '/dev/null',
 		}
-		execFileSync('git', ['init', '-q', root], { env })
+		execFileSync('git', ['init', '-q', root], { env, stdio: 'inherit' })
 		const disagreements: string[] = []
 		// Each round uses a different slice of the rule list, so rule interplay is exercised.
 		for (let round = 0; round < 8; round += 1) {
@@ -249,7 +250,7 @@ describe.skipIf(!gitAvailable())('ignore rules against git', () => {
 			}
 		}
 		expect(disagreements).toEqual([])
-	})
+	}, 30_000)
 })
 
 /** The walker's own decision for one path: every parent directory is tested first, as the walk prunes. */

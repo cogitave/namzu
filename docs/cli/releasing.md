@@ -47,6 +47,10 @@ tagged, uploaded or deleted. Start with one.
    and the command sets no timeout of its own, so it works from a shell without a keyboard, such as a
    chat tool's `!` shell.
 
+Source checkouts opened through a symbolic link can run the documentation,
+logging, and test scheduling gates, as well as the Zen catalogue check.
+These scripts resolve the path to their entry point before running.
+
 ### Remembered checks
 
 When the four checks pass and the tree is still clean, the command writes `.release/checks/<tree sha>.txt`
