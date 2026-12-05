@@ -661,6 +661,7 @@ class LocalSandbox implements Sandbox {
 		environment: SandboxEnvironment,
 		private readonly wrapperCommand: string | undefined,
 		private readonly removeRootOnDestroy: boolean,
+		private readonly seatbeltTempDir: string | undefined,
 		config: SandboxCreateConfig,
 		log: Logger,
 	) {
@@ -696,7 +697,7 @@ class LocalSandbox implements Sandbox {
 		this._status = 'busy'
 		const startTime = Date.now()
 
-		const env = buildSafeEnv(this.config.env, opts?.env)
+		const env = this.buildSpawnEnv(opts?.env)
 		const timeout = opts?.timeout ?? this.config.timeoutMs ?? SANDBOX_DEFAULT_TIMEOUT_MS
 
 		const cwd = opts?.cwd ? await resolveWithinAnyReal(this.roots, opts.cwd) : this.rootDir
@@ -859,9 +860,12 @@ class LocalSandbox implements Sandbox {
 		// A generated temp root belongs to this allocation. A working-directory
 		// root belongs to the caller. Conflating those lifetimes turns normal run
 		// teardown into recursive deletion of the project the turn just edited.
-		if (this.removeRootOnDestroy) {
-			await rm(this.rootDir, { recursive: true, force: true })
-		}
+		await Promise.all([
+			this.removeRootOnDestroy ? rm(this.rootDir, { recursive: true, force: true }) : undefined,
+			this.seatbeltTempDir === undefined
+				? undefined
+				: rm(this.seatbeltTempDir, { recursive: true, force: true }),
+		])
 
 		this.log.info('Sandbox destroyed', { 'namzu.sandbox.id': this.id })
 	}
@@ -884,7 +888,7 @@ class LocalSandbox implements Sandbox {
 		const { spawnCommand, spawnArgs, bwrapInfoFd, bwrapBlockFd } = this.buildSpawnArgs(command, [
 			...args,
 		])
-		const env = buildSafeEnv(this.config.env, opts?.env)
+		const env = this.buildSpawnEnv(opts?.env)
 		const child = spawn(spawnCommand, spawnArgs, {
 			cwd,
 			env,
@@ -931,6 +935,13 @@ class LocalSandbox implements Sandbox {
 		}
 	}
 
+	private buildSpawnEnv(overrides?: Record<string, string>): Record<string, string> {
+		const env = buildSafeEnv(this.config.env, overrides)
+		const tempDir = this.environment === 'linux-bwrap' ? '/tmp' : this.seatbeltTempDir
+		if (tempDir !== undefined) env.TMPDIR ??= tempDir
+		return env
+	}
+
 	private buildSpawnArgs(
 		command: string,
 		args: string[],
@@ -940,15 +951,17 @@ class LocalSandbox implements Sandbox {
 		bwrapInfoFd?: number
 		bwrapBlockFd?: number
 	} {
+		const additionalDirectories =
+			this.seatbeltTempDir === undefined
+				? this.additionalDirectories
+				: [...this.additionalDirectories, this.seatbeltTempDir]
 		const built = buildLimitedSpawn({
 			environment: this.environment,
 			...(this.wrapperCommand !== undefined ? { wrapperCommand: this.wrapperCommand } : {}),
 			command,
 			args,
 			rootDir: this.rootDir,
-			...(this.additionalDirectories.length > 0
-				? { additionalDirectories: this.additionalDirectories }
-				: {}),
+			additionalDirectories,
 			...(this.config.memoryLimitMb !== undefined
 				? { memoryLimitMb: this.config.memoryLimitMb }
 				: {}),
@@ -1247,24 +1260,39 @@ export class LocalSandboxProvider implements SandboxProvider {
 			rootDir = canonicalizePath(rawDir)
 			removeRootOnDestroy = true
 		}
-		if (config?.signal?.aborted) {
-			if (removeRootOnDestroy) await rm(rootDir, { recursive: true, force: true })
-			throw config.signal.reason
+		let seatbeltTempDir: string | undefined
+		try {
+			config?.signal?.throwIfAborted()
+			if (this.environment === 'macos-seatbelt') {
+				// Keep scratch outside caller-owned workspaces, which may be read-only
+				// on the host and outlive this sandbox.
+				seatbeltTempDir = canonicalizePath(await createTempDir('namzu-seatbelt-'))
+			}
+			config?.signal?.throwIfAborted()
+
+			this.log.info('Creating sandbox', {
+				'namzu.sandbox.id': id,
+				'namzu.sandbox.root_dir': rootDir,
+			})
+
+			return new LocalSandbox(
+				id,
+				rootDir,
+				this.environment,
+				this.wrapperCommand,
+				removeRootOnDestroy,
+				seatbeltTempDir,
+				config ?? {},
+				this.log,
+			)
+		} catch (error) {
+			await Promise.all([
+				removeRootOnDestroy ? rm(rootDir, { recursive: true, force: true }) : undefined,
+				seatbeltTempDir === undefined
+					? undefined
+					: rm(seatbeltTempDir, { recursive: true, force: true }),
+			])
+			throw error
 		}
-
-		this.log.info('Creating sandbox', {
-			'namzu.sandbox.id': id,
-			'namzu.sandbox.root_dir': rootDir,
-		})
-
-		return new LocalSandbox(
-			id,
-			rootDir,
-			this.environment,
-			this.wrapperCommand,
-			removeRootOnDestroy,
-			config ?? {},
-			this.log,
-		)
 	}
 }

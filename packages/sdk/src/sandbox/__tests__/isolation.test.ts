@@ -1,4 +1,6 @@
+import { ok } from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { existsSync, realpathSync } from 'node:fs'
 import { PassThrough } from 'node:stream'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
@@ -149,6 +151,7 @@ describe('the provider', () => {
 	// platform check answer for this one.
 	const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
 	let spawnedCommands: string[] = []
+	let spawnedArguments: string[][] = []
 	let spawnedEnvironments: Record<string, string>[] = []
 	let probedInnerCommands: string[] = []
 
@@ -165,6 +168,7 @@ describe('the provider', () => {
 	) {
 		vi.resetModules()
 		spawnedCommands = []
+		spawnedArguments = []
 		spawnedEnvironments = []
 		probedInnerCommands = []
 		const wanted =
@@ -181,7 +185,8 @@ describe('the provider', () => {
 					if (environment !== 'basic' && candidate.endsWith(`/${wanted}`)) return
 					throw new Error('not available')
 				},
-				realpathSync: (candidate: string) => candidate,
+				realpathSync: (candidate: string) =>
+					candidate.endsWith(`/${wanted}`) ? candidate : actual.realpathSync(candidate),
 			}
 		})
 		vi.doMock('node:child_process', async () => {
@@ -191,10 +196,11 @@ describe('the provider', () => {
 				...actual,
 				spawn: (
 					command: string,
-					_args: readonly string[],
+					args: string[],
 					options?: { readonly env?: Record<string, string> },
 				) => {
 					spawnedCommands.push(command)
+					spawnedArguments.push(args)
 					spawnedEnvironments.push({ ...(options?.env ?? {}) })
 					const child = new EventEmitter() as EventEmitter & {
 						pid: number
@@ -298,6 +304,38 @@ describe('the provider', () => {
 		expect(provider.environment).toBe('macos-seatbelt')
 	})
 
+	it('gives Seatbelt commands a writable temp path owned by the sandbox', async () => {
+		const { LocalSandboxProvider } = await providerWith('macos-seatbelt')
+		const provider = new LocalSandboxProvider(logger() as never)
+		const workspace = await provider.create()
+		try {
+			const sandbox = await provider.create({
+				workingDirectory: workspace.rootDir,
+			})
+			let scratch: string | undefined
+			try {
+				await sandbox.exec('/usr/bin/mktemp')
+				scratch = spawnedEnvironments.at(-1)?.TMPDIR
+				ok(scratch)
+				expect(realpathSync(scratch)).toBe(scratch)
+				const args = spawnedArguments.at(-1) ?? []
+				const profile = args[args.indexOf('-p') + 1]
+				expect(profile).toContain(`(allow file-read* (subpath ${JSON.stringify(scratch)}))`)
+				expect(profile).toContain(`(allow file-write* (subpath ${JSON.stringify(scratch)}))`)
+
+				sandbox.spawnDetached?.('/usr/bin/mktemp')
+				expect(spawnedEnvironments).toHaveLength(2)
+				expect(spawnedEnvironments.at(-1)?.TMPDIR).toBe(scratch)
+			} finally {
+				await sandbox.destroy()
+			}
+			expect(existsSync(scratch)).toBe(false)
+			expect(existsSync(workspace.rootDir)).toBe(true)
+		} finally {
+			await workspace.destroy()
+		}
+	})
+
 	it('keeps the exact probed Linux wrapper behind the selected tier', async () => {
 		const { LocalSandboxProvider } = await providerWith('linux-bwrap')
 		const provider = new LocalSandboxProvider(logger() as never, {
@@ -318,6 +356,7 @@ describe('the provider', () => {
 				env: { PATH: '/tmp/second-fake-wrapper-bin' },
 			})
 			expect(spawnedCommands).toEqual(['/usr/bin/bwrap'])
+			expect(spawnedEnvironments.at(-1)?.TMPDIR).toBe('/tmp')
 		} finally {
 			await sandbox.destroy()
 		}

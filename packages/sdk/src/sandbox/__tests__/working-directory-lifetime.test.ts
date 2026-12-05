@@ -1,7 +1,8 @@
+import { ok } from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, parse } from 'node:path'
+import { dirname, join, parse } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { removeTempDirs } from '../../__fixtures__/temp-dir.js'
@@ -53,6 +54,33 @@ describe('LocalSandboxProvider working-directory ownership', () => {
 			'still the same workspace',
 		)
 	})
+
+	it.runIf(process.platform === 'darwin')(
+		'runs mktemp inside the Seatbelt scratch directory',
+		async () => {
+			const cwd = await workspace()
+			const provider = new LocalSandboxProvider(NOOP_LOGGER, { requireIsolation: ['filesystem'] })
+			expect(provider.environment).toBe('macos-seatbelt')
+			const sandbox = await provider.create({ workingDirectory: cwd })
+			let file: string | undefined
+			try {
+				const result = await sandbox.exec('/bin/sh', [
+					'-c',
+					'printf "%s\\n" "${TMPDIR:?}"; /usr/bin/mktemp',
+				])
+				expect(result.exitCode, result.stderr).toBe(0)
+				const [scratch, created] = result.stdout.trimEnd().split('\n')
+				file = created
+				ok(file)
+				expect(dirname(file)).toBe(scratch)
+				expect(existsSync(file)).toBe(true)
+			} finally {
+				await sandbox.destroy()
+			}
+			expect(existsSync(file)).toBe(false)
+			expect(existsSync(cwd)).toBe(true)
+		},
+	)
 
 	it('still removes a provider-owned ephemeral root', async () => {
 		const provider = new LocalSandboxProvider(NOOP_LOGGER)

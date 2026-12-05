@@ -36,6 +36,8 @@ The startup notice says `Sandbox off (the default)` and names the key that turns
 
 With the sandbox on, each command runs confined to the working directory and the added directories (read-write), with the network cut where the platform can cut it (on Linux, `bwrap --unshare-all`). Under `bwrap` the command also sees the system directories and the Node runtime read-only, `/proc`, `/dev` and a private `/tmp`; a tier that cannot confine the file system (`linux-namespace`, `basic`) says so at startup and in the model's prompt. What the machine enforces is reported at startup, and `sandbox.requireIsolation` refuses to start when a named control cannot be enforced. The sandbox is the same strength it was: file tools resolve inside it, and a path it does not mount is refused.
 
+On macOS, Seatbelt gives each sandbox its own writable temporary directory and removes it when the sandbox is destroyed. On Linux, bwrap supplies its private `/tmp`. Sandboxed commands use these paths as their default `TMPDIR`, so tools such as `mktemp` can create temporary files.
+
 `sandbox.enabled` is on without being written when `sandbox.requireIsolation` names a control or `sandbox.workspace` is `ephemeral`, because both only mean something inside a sandbox. `sandbox.enabled: false` turns it off even then.
 
 A filesystem-confined shell can report `Operation not permitted` when it tries to read a startup file such as `~/.bashrc`. Interpreters installed under the home directory can also be unavailable when their files are outside the sandbox’s accessible directories.
