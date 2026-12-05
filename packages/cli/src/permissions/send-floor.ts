@@ -163,6 +163,62 @@ const BENIGN_HEADS = new Set([
 ])
 
 /** The CLI named anywhere in text, then `send` after it. For a line the reader cannot account for. */
+/** Programs that turn text into other text: what they feed a shell or a file is not what the line spells. */
+const TRANSFORM_HEADS = new Set([
+	'sed',
+	'gsed',
+	'awk',
+	'gawk',
+	'mawk',
+	'nawk',
+	'rev',
+	'tr',
+	'perl',
+	'python',
+	'python3',
+	'ruby',
+	'node',
+	'nodejs',
+	'php',
+	'lua',
+	'cut',
+	'paste',
+	'tac',
+	'fold',
+	'od',
+	'iconv',
+	'envsubst',
+	'm4',
+	'jq',
+	'column',
+	'expand',
+	'unexpand',
+	'sort',
+	'uniq',
+	'split',
+	'csplit',
+])
+/** Programs that decode text: a shell reading their output runs what the line never spells. */
+const DECODER_HEADS = new Set([
+	'base64',
+	'base32',
+	'basenc',
+	'xxd',
+	'uudecode',
+	'openssl',
+	'gzip',
+	'gunzip',
+	'zcat',
+	'bzcat',
+	'bunzip2',
+	'xzcat',
+	'unxz',
+	'zstdcat',
+	'unzstd',
+])
+const ENCODED_SHELL =
+	/\b(?:pwsh|powershell)(?:\.exe)?\b[^\n]*\s-e(?:c|nc(?:odedcommand)?)?\s+[a-z0-9+/=]{8,}/i
+
 const CLI_THEN_OPERATOR =
 	/(?:^|[^a-z0-9_.-])(?:namzu(?:\.(?:exe|cmd|bat|ps1))?|@namzu\/cli(?:@[a-z0-9._-]+)?|bin\.[cm]?js)(?![a-z0-9_-])[\s\S]{0,400}?(?:(?:^|[^a-z0-9_.-])mcp(?![a-z0-9_-])[\s\S]{0,400}?(?:^|[^a-z0-9_.-])approve(?![a-z0-9_-])|(?:^|[^a-z0-9_.-])acp(?![a-z0-9_-])[\s\S]{0,400}?(?:^|\s)--desktop(?![a-z0-9_-]))/
 
@@ -482,7 +538,7 @@ function argumentsRunOperation(
 		// Only `git` and `man` have messages among their words; for any other program every word counts.
 		if (prose && previous !== undefined && PROSE_OPTION.test(previous)) continue
 		if (prose && /^-m./.test(word.value)) continue
-		for (const part of lower(word.value).split(/[\s;&|()<>`"'$!={}:,]+/)) {
+		for (const part of lower(word.value).split(/[\s;&|()<>`"'$!={}:,#]+/)) {
 			if (part === '') continue
 			// `corepack pnpm dlx @namzu/cli send`: the package named instead of the binary.
 			tokens.push(part.includes('@namzu/cli') ? 'namzu' : part)
@@ -575,6 +631,34 @@ function writtenNames(commands: readonly ShellCommand[]): Set<string> {
 	return names
 }
 
+/**
+ * Whether the text a line writes or pipes is made by a program (a decoder, an editor, a format, an
+ * escape, a variable) so that what runs afterwards is not what the line spells. Only read when the line
+ * also runs something the reader cannot account for.
+ */
+function obscuredText(
+	commands: readonly ShellCommand[],
+	written: ReadonlySet<string>,
+): string | null {
+	const why = 'it runs text that a decoder, an editor, an escape or a variable builds'
+	for (const command of commands) {
+		const own = command.words.slice(command.assignments)
+		const head = own[0] ? commandName(own[0].value) : ''
+		if (DECODER_HEADS.has(head)) return why
+		// awk writes its own files from inside its program (`print … > "f"`).
+		if (/^[gmn]?awk$/.test(head) && own.slice(1).some((word) => /[>|]|system\(/.test(word.value)))
+			return why
+		if (written.size === 0) continue
+		if (TRANSFORM_HEADS.has(head)) return why
+		if (head === 'echo' || head === 'printf' || head === 'cat') {
+			const args = own.slice(1)
+			if (args.some((word) => word.expands || /\\(?:x|u|[0-7])/i.test(word.value))) return why
+			if (head === 'printf' && args.some((word) => word.value.includes('%'))) return why
+		}
+	}
+	return null
+}
+
 /** Whether a word names the CLI itself: its name, a path to it, or a substitution that looks it up (`$(command -v namzu)`). */
 function namesCliItself(word: ShellWord): boolean {
 	if (word.expands && /namzu/i.test(word.value)) return true
@@ -641,6 +725,7 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 	const dialects: readonly ('bash' | 'sh')[] = dialect === 'bash' ? ['bash'] : ['sh', 'bash']
 	const readings: ShellLexResult[] = dialects.map((d) => lexShellCommandLine(line, { dialect: d }))
 	let unaccounted = false
+	let obscured: string | null | undefined
 	for (const [index, reading] of readings.entries()) {
 		const shell = dialects[index] ?? 'sh'
 		const written = writtenNames(reading.commands)
@@ -695,7 +780,13 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 				unaccounted = true
 		}
 		if (reading.opaque) unaccounted = true
+		const runner = (command: ShellCommand) =>
+			!DECODER_HEADS.has(commandName(command.words[command.assignments]?.value ?? '')) &&
+			runsUnreadText(command, shell, written)
+		if (reading.commands.some(runner)) obscured ??= obscuredText(reading.commands, written)
 	}
+	if (ENCODED_SHELL.test(line)) return 'it hands a shell encoded text'
+	if (unaccounted && obscured) return obscured
 	if (!unaccounted) return null
 	const decoded = readings
 		.flatMap((r) => r.commands.flatMap((c) => c.words.map((w) => lower(w.value))))

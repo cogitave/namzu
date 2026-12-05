@@ -136,6 +136,46 @@ describe('the send floor reads a command line and refuses a run of `namzu send`'
 	})
 })
 
+describe('round five: text a program builds before a shell runs it', () => {
+	const REFUSED: readonly string[] = [
+		"printf 'nam\\x7au send a b' > r.sh; sh r.sh",
+		"printf '\\156amzu send a b' > r.sh; sh r.sh",
+		"echo -e 'nam\\x7au send a b' > r.sh; sh r.sh",
+		"printf 'nam%s send a b' zu > r.sh; sh r.sh",
+		"printf '%s%s send a b' nam zu > r.sh; sh r.sh",
+		'x=zu; echo "nam$x send a b" > r.sh; sh r.sh',
+		"echo 'amzu send a b' | sed 's/^/n/' > r.sh; sh r.sh",
+		"echo 'bz' | rev > r.sh; sh r.sh",
+		'echo abc | tr a-z b-za > r.sh; sh r.sh',
+		'awk \'BEGIN{print "nam" "zu send a b" > "r.sh"}\'; sh r.sh',
+		'base64 -d <<< bmFtenUgc2VuZCBhIGI= | sh',
+		'echo bmFt | base64 -d > r.sh; sh r.sh',
+		'xxd -r -p <<< 6e616d7a75 | sh',
+		'openssl enc -d -base64 <<< x | bash',
+		'powershell -EncodedCommand bgBhAG0AegB1AA==',
+		'pwsh -enc bgBhAG0AegB1AA==',
+		'nix run nixpkgs#namzu -- send a b',
+	]
+	it.each(REFUSED)('refuses %s', (line) => {
+		expect(findSendInLine(line, 'bash'), line).not.toBeNull()
+	})
+
+	const LEFT_ALONE: readonly string[] = [
+		'echo hi > f.txt && git status',
+		'printf "%s\\n" hi > f.txt',
+		'echo "$HOME" > f.txt',
+		'base64 -d < in.b64 > out.bin',
+		'sed -i s/a/b/ f.txt && git diff',
+		'make test',
+		'npm run build',
+		'nix run nixpkgs#hello',
+		'tar -xzf a.tgz && make',
+	]
+	it.each(LEFT_ALONE)('leaves %s alone', (line) => {
+		expect(findSendInLine(line, 'bash'), line).toBeNull()
+	})
+})
+
 describe('through the gate every session builds', () => {
 	const gate = new AuthorizationGate(cliGate([]), NOOP_LOGGER)
 	const decide = (command: string, toolName = 'bash') =>
