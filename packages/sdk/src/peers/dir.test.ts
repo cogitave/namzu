@@ -110,7 +110,8 @@ describe('resolvePeerRuntimeDir', () => {
 		// hardenPeerRuntimeDir would throw EPERM from chmod() on a directory
 		// this process does not own. The call must not fail outright — it
 		// should fall through to $NAMZU_HOME/run, which is perfectly usable.
-		const root = makeTempRoot()
+		// The injected hardener needs no filesystem. Keep both candidates within the socket budget.
+		const root = '/peer-test'
 		const attempted: string[] = []
 		const result = resolvePeerRuntimeDir({
 			env: { XDG_RUNTIME_DIR: join(root, 'hostile') },
