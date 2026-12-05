@@ -38,9 +38,10 @@ import { type PermissionEffect, isPermissionEffect } from '../permissions/rules.
 import { type SessionAllow, permissionsForAllows } from '../permissions/session-allow.js'
 import type { AttachedSkillHook } from '../skills/skill-hooks.js'
 import { CLI_VERSION } from '../version.js'
+import { widthOf } from './fullscreen/cells.js'
 import { displayPath, homePath, plural } from './person-terms.js'
 import { statusCard } from './status-card.js'
-import { terminalDisplayText } from './terminal-display.js'
+import { scriptText, terminalDisplayText } from './terminal-display.js'
 import { isToolServerTimeout } from './tool-server-rows.js'
 import {
 	TURN_LIMIT_FIELDS,
@@ -497,6 +498,8 @@ export interface SlashContext {
 			readonly name: string
 			readonly reason: string
 		}[]
+		/** Shared servers awaiting the person's approval. */
+		readonly waiting?: readonly string[]
 		/** Tool servers still being reached. */
 		readonly pending?: readonly string[]
 	} | null
@@ -2131,7 +2134,12 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		action: (ctx, args) =>
 			['prompts', 'prompt', 'resources', 'resource'].includes(args[0] ?? '')
 				? { kind: 'mcp-person', args }
-				: reportCommand('mcp', args, (details) => renderMcp(ctx.mcp(), details), 'tools'),
+				: reportCommand(
+						'mcp',
+						args,
+						(details) => renderMcp(ctx.mcp(), details, ctx.columns),
+						'tools',
+					),
 	},
 	{
 		name: 'diff',
@@ -3268,22 +3276,54 @@ function reviewTargetPrompt(target: readonly string[]): string {
 	].join('\n')
 }
 
-export function renderMcp(mcp: ReturnType<SlashContext['mcp']>, details = false): string {
+export function renderMcp(
+	mcp: ReturnType<SlashContext['mcp']>,
+	details = false,
+	columns?: number,
+): string {
 	if (mcp === null) return 'Not connected yet. Tool servers have not been checked.'
 	const pending = mcp.pending ?? []
-	if (mcp.connected.length === 0 && mcp.failed.length === 0 && pending.length === 0) {
-		return 'No tool servers configured. Add mcpServers to namzu.config.json.'
+	const waiting = mcp.waiting ?? []
+	if (
+		mcp.connected.length === 0 &&
+		mcp.failed.length === 0 &&
+		pending.length === 0 &&
+		waiting.length === 0
+	) {
+		return 'No tool servers configured. Try `namzu mcp add -s local filesystem -- npx -y @modelcontextprotocol/server-filesystem .`, or share a server in .mcp.json.'
+	}
+	const names = [...mcp.connected, ...mcp.failed]
+		.map((server) => server.name)
+		.concat(pending, waiting)
+	const nameWidth =
+		columns === undefined
+			? 0
+			: Math.max(
+					1,
+					Math.min(
+						Math.floor(columns / 3),
+						Math.max(...names.map((name) => widthOf(scriptText(name)))),
+					),
+				)
+	const row = (name: string, status: string): string => {
+		const label = scriptText(name, nameWidth ? { maxCells: nameWidth } : {})
+		const padding = ' '.repeat(Math.max(0, nameWidth - widthOf(label)))
+		return `${label}:${padding} ${status}`
 	}
 	const lines = [
 		`Tool servers: ${[
 			`${mcp.connected.length} connected`,
 			...(mcp.failed.length > 0 ? [`${mcp.failed.length} unavailable`] : []),
 			...(pending.length > 0 ? [`${pending.length} connecting`] : []),
+			...(waiting.length > 0 ? [`${waiting.length} waiting for approval`] : []),
 		].join(', ')}.`,
 	]
 	for (const server of mcp.connected) {
 		lines.push(
-			`${server.name}: connected, ${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`,
+			row(
+				server.name,
+				`connected, ${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`,
+			),
 		)
 		const drift = server.drift
 		if (drift) {
@@ -3305,9 +3345,10 @@ export function renderMcp(mcp: ReturnType<SlashContext['mcp']>, details = false)
 	}
 	for (const server of mcp.failed) {
 		const reason = isToolServerTimeout(server.reason) ? 'did not answer in time' : server.reason
-		lines.push(`${server.name}: unavailable — ${reason}`)
+		lines.push(row(server.name, `unavailable — ${reason}`))
 	}
-	for (const name of pending) lines.push(`${name}: connecting…`)
+	for (const name of pending) lines.push(row(name, 'connecting…'))
+	for (const name of waiting) lines.push(row(name, 'waiting for your approval'))
 	if (!details && mcp.connected.length > 0) lines.push('/mcp tools to list available tools.')
 	return lines.join('\n')
 }

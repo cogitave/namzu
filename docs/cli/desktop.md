@@ -5592,6 +5592,8 @@ the same record `namzu mcp approve` writes, and reads the list again. The engine
 user's whole table once the project has any approved, so the list shows what would start. A folder nobody
 trusted shows nothing; a `.mcp.json` that cannot be read shows its error. The old "Not set" row for this setting is gone.
 
+When the project’s `.mcp.json` gains a server, the conversation shows a **Tool server approval** card when the conversation is idle. **Approve** starts the server in that conversation. **Not now** dismisses the card for the session. **Never** suppresses the card for the entry as shown. The person answers on the card. For a private project server, use `namzu mcp add -s local`.
+
 **Add, change and remove.** A server that the user file holds shows **Edit** and **Remove** on its line, and **Add server**
 sits under the list (with no project open the row lists the user file's own servers and the same buttons). The form asks
 for a name (letters, digits, `_` and `-`, starting with a letter, up to 64: the rule `namzu mcp add` applies), then either a

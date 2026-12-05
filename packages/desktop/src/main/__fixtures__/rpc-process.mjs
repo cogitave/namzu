@@ -101,7 +101,19 @@ lines.on('line', (line) => {
 	else if (method === 'namzu/conversations/unarchive') reply(id, { id: params.sessionId, title: 'Restored title', updatedAt: '2026-10-05T00:00:00.000Z' })
 	else if (method === 'namzu/conversations/markdown') reply(id, { markdown: '# Exported', truncated: false })
 	else if (method === 'namzu/project/pr') reply(id, JSON.parse(process.env.FIXTURE_PR))
-	else if (method === 'namzu/mcp/servers') reply(id, JSON.parse(process.env.FIXTURE_MCP))
+	else if (method === 'namzu/mcp/servers') {
+		if (process.env.FIXTURE_IDLE_QUESTION && sessions.size > 0) {
+			const sessionId = [...sessions].at(-1)
+			const requestId = `idle-question-${id}`
+			questions.set(requestId, { sessionId })
+			send({ method: 'namzu/session/question', params: {
+				sessionId,
+				requestId,
+				question: JSON.parse(process.env.FIXTURE_IDLE_QUESTION),
+			} })
+		}
+		reply(id, JSON.parse(process.env.FIXTURE_MCP))
+	}
 	else if (method === 'namzu/hooks/list') reply(id, JSON.parse(process.env.FIXTURE_HOOKS))
 	else if (method.startsWith('namzu/schedule/')) reply(id, JSON.parse(process.env.FIXTURE_SCHEDULE)[method.slice('namzu/schedule/'.length)])
 	else if (method === 'namzu/extensions/list') reply(id, JSON.parse(process.env.FIXTURE_EXTENSIONS))
@@ -216,6 +228,7 @@ lines.on('line', (line) => {
 		if (!waiting || waiting.sessionId !== params.sessionId) { send({ id, error: { code: -32603, message: 'This question is no longer open.' } }); return }
 		questions.delete(params.requestId)
 		reply(id, { answered: true })
+		if (waiting.id === undefined) return
 		// The fixture echoes the answer it was given as the assistant's reply, so the wire shape is what is checked.
 		send({ method: 'session/update', params: { sessionId: waiting.sessionId, update: { kind: 'agent_message_chunk', text: `Answer: ${JSON.stringify(params.answer)}` } } })
 		send({ method: 'session/update', params: { sessionId: waiting.sessionId, update: { kind: 'turn_ended', stopReason: 'end_turn' } } })

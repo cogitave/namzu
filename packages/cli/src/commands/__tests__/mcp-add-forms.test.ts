@@ -140,7 +140,6 @@ it('writes a project server to .mcp.json, waiting for approval, and removes it',
 		other: 1,
 		mcpServers: { kept: { command: 'x' } },
 	})
-	expect((await invoke('add', '-s', 'local', 'x', '--', 'node')).code).toBe(64)
 })
 
 it('takes the transport, scope, env and header flags in either place', async () => {
@@ -263,4 +262,37 @@ it('treats an explicit -- as the delimiter before the stdin marker', async () =>
 	expect(loadConfig({ cwd: tmpdir(), env: { NAMZU_HOME: home } }).mcpServers).toMatchObject({
 		json: { command: '-' },
 	})
+})
+
+it('keeps a local server private to this project and uses it without approval', async () => {
+	const { home, project, invoke } = setup()
+	expect((await invoke('add', 'files', '--', 'node', 'global.js')).code).toBe(0)
+	expect(
+		(await invoke('add', '-s', 'local', 'files', '--', 'npx', '-y', 'files-server', project)).code,
+	).toBe(0)
+	expect((await invoke('add', '-s', 'local', 'files', '--', 'node')).code).toBe(64)
+	expect(existsSync(join(project, '.mcp.json'))).toBe(false)
+	expect(existsSync(join(home, 'mcp-approvals.json'))).toBe(false)
+	expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toContain('localMcpServers:')
+	expect(loadConfig({ cwd: project }).mcpServers?.files).toEqual({
+		command: 'npx',
+		args: ['-y', 'files-server', project],
+	})
+	expect(loadConfig({ cwd: tmpdir() }).mcpServers?.files).toEqual({
+		command: 'node',
+		args: ['global.js'],
+	})
+	writeFileSync(
+		join(project, 'namzu.config.json'),
+		JSON.stringify({
+			mcpServers: { other: { command: 'node' } },
+			localMcpServers: { [project]: { injected: { command: 'node' } } },
+		}),
+	)
+	expect(Object.keys(loadConfig({ cwd: project }).mcpServers ?? {}).sort()).toEqual([
+		'files',
+		'other',
+	])
+	expect((await invoke('remove', '-s', 'local', 'files')).code).toBe(0)
+	expect(loadConfig({ cwd: project }).mcpServers).toEqual({ other: { command: 'node' } })
 })

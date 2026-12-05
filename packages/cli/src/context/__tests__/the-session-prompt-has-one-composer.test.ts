@@ -291,3 +291,11 @@ describe('the question guidance', () => {
 		expect(ASK_USER_QUESTION_GUIDANCE).toContain('never ask for a password')
 	})
 })
+
+it('teaches the package runner and leaves project approval to the person', () => {
+	const prompt = compose({ delegationAvailable: false, toolsDeferred: false })
+	expect(prompt).toContain('namzu mcp add <name> -- npx -y <package> <args>')
+	expect(prompt).toContain('Prefer `-s local`')
+	expect(prompt).toContain('Use `-s project` only when they want to share it')
+	expect(prompt).toContain('The person answers project server approvals')
+})

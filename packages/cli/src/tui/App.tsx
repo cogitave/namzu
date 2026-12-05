@@ -218,6 +218,7 @@ import {
 	type QuestionGate,
 	createQuestionGate,
 } from '../integrations/learning/generator-trigger.js'
+import { watchProjectMcpApprovals } from '../integrations/mcp/live-project-approval.js'
 import { mcpPersonCommand } from '../integrations/mcp/person-commands.js'
 import {
 	approveShownMcpServers,
@@ -8586,7 +8587,7 @@ function AppBody({
 					const { pending } = pendingProjectMcpServers({
 						cwd: trustedCwdRef.current,
 					})
-					if (pending.length > 0) {
+					if (pending.length > 0 && !stdout.isTTY) {
 						pushMessage('system', pendingServersMessage(pending))
 					}
 				} catch {
@@ -8604,7 +8605,7 @@ function AppBody({
 			setTrustListNotice(problem ? unreadableTrustListNotice(problem) : undefined)
 			setPhase('trust')
 		}
-	}, [activateTrustedProject, pushMessage, runProbe])
+	}, [activateTrustedProject, pushMessage, runProbe, stdout.isTTY])
 
 	// Starts the settle window when the gate is on screen, and clears it when it
 	// leaves so a later stray key can never be measured against a stale one.
@@ -8981,13 +8982,23 @@ function AppBody({
 		// From the session, not re-resolved: resolving builds a provider, and a
 		// second one would describe a different sandbox than the turn is using.
 		sandbox: session?.sandbox ?? null,
-		mcp: () =>
-			session
-				? (session.mcpStatus?.() ?? {
-						connected: session.mcpConnected,
-						failed: session.mcpFailed,
-					})
-				: null,
+		mcp: () => {
+			if (!session) return null
+			const current = session.mcpStatus?.() ?? {
+				connected: session.mcpConnected,
+				failed: session.mcpFailed,
+			}
+			if (ctx.strictMcpConfig || ctx.palId) return current
+			try {
+				const waiting = pendingProjectMcpServers({ cwd: ctx.cwd }).pending.filter(
+					(name) => !Object.hasOwn(ctx.mcpServers ?? {}, name),
+				)
+				return { ...current, waiting }
+			} catch {
+				// The configuration loader reports unreadable project files.
+				return current
+			}
+		},
 		providerSummary: session?.providerSummary ?? null,
 		modelSummary: session?.modelSummary ?? null,
 		reasoningEffort: {
@@ -11623,6 +11634,36 @@ function AppBody({
 			}),
 		[closeLiveReply, announceApproval, setQuestionDialog, setJobSurface, resolveQuestion],
 	)
+	useEffect(() => {
+		const start = session?.startApprovedProjectServer
+		if (!start || phase !== 'ready' || !stdout.isTTY || ctx.strictMcpConfig || ctx.palId) return
+		return watchProjectMcpApprovals({
+			cwd: ctx.cwd,
+			profile: ctx.configDebug?.selectedProfile?.name,
+			ask: askQuestion,
+			isShadowed: (name) => Object.hasOwn(ctx.mcpServers ?? {}, name),
+			canAsk: () =>
+				stateRef.current === 'idle' &&
+				abortRef.current === null &&
+				!questionRef.current &&
+				!permissionResolveRef.current,
+			start,
+			onError: (error) =>
+				pushSystem('error', explainFailure(error, 'Could not review tool servers.')),
+		})
+	}, [
+		askQuestion,
+		ctx.cwd,
+		ctx.configDebug?.selectedProfile?.name,
+		ctx.mcpServers,
+		ctx.palId,
+		ctx.strictMcpConfig,
+		phase,
+		pushSystem,
+		session,
+		stdout.isTTY,
+	])
+
 	/**
 	 * `exit_plan_mode`, on screen. The box shows the plan from the file; the
 	 * answer is applied here, before the tool's promise resolves, so the next

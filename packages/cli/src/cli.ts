@@ -1215,6 +1215,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					},
 					...(launchOpts.addDir?.length ? { additionalDirectories: launchOpts.addDir } : {}),
 					...(launchMcp.servers ? { mcpServers: launchMcp.servers } : {}),
+					...(launchOpts.strictMcpConfig ? { strictMcpConfig: true } : {}),
 				})
 				const additionalDirectories = sessionOptions.additionalDirectories
 				const fullPlanResult = permissionPlanFor(resolvedCtx.config)
@@ -1255,6 +1256,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 					...(conversationId ? { initialConversationId: conversationId } : {}),
 					...(openResumePicker ? { openResumePicker } : {}),
 					...(launchMcp.servers ? { mcpServers: launchMcp.servers } : {}),
+					...(launchOpts.strictMcpConfig ? { strictMcpConfig: true } : {}),
 					...(resolvedCtx.config.disableMcpSkills === true ? { disableMcpSkills: true } : {}),
 					...(resolvedCtx.config.plugins ? { plugins: resolvedCtx.config.plugins } : {}),
 					...(resolvedCtx.config.skills ? { skills: resolvedCtx.config.skills } : {}),

@@ -42,8 +42,10 @@ import {
 import { readSwitch } from '../integrations/auto-update/policy.js'
 import { parseAutoCompactPercent } from '../integrations/compaction/auto-compact-switch.js'
 import { resolveDecisionShorthand } from '../integrations/decision/connection.js'
+import { LOCAL_MCP_KEY } from '../integrations/mcp/user-config.js'
 import { type PolicyEntry, policyEntryProblem } from '../integrations/plugins/fetch/policy.js'
 import { ALL_PROVIDER_IDS } from '../integrations/providers/registry.js'
+import { canonicalProjectPath } from '../permissions/canonical-project.js'
 import { parsePrefix } from '../workspaces/prefix.js'
 
 import { parse as yamlParse } from 'yaml'
@@ -379,11 +381,22 @@ function resolveConfigWithProvenance(
 	// `decision: true` is the shorthand for the decision model the person connected from the
 	// terminal: it becomes that connection's block, or nothing when none is connected (the
 	// terminal then offers the connect flow). Only the user's own file can say it.
+	let localServers: McpServersConfig | undefined
 	const userCfg = readYamlIfExists(userPath, (parsed) => {
 		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return parsed
-		const mapping = parsed as Record<string, unknown>
+		const { [LOCAL_MCP_KEY]: local, ...mapping } = parsed as Record<string, unknown>
+		if (mode.includeProject && isConfigMapping(local)) {
+			let folder = resolve(cwd)
+			try {
+				folder = canonicalProjectPath(folder)
+			} catch {
+				// Config can also be inspected for a folder that does not exist yet.
+			}
+			const servers = local[folder]
+			if (isConfigMapping(servers)) localServers = servers as McpServersConfig
+		}
 		for (const key of MANAGED_ONLY_PLUGIN_KEYS) dropKey(mapping, key.split('.'))
-		if (mapping.decision !== true) return parsed
+		if (mapping.decision !== true) return mapping
 		const { decision: _shorthand, ...rest } = mapping
 		const resolved = resolveDecisionShorthand(true, {
 			...(opts.home ? { home: opts.home } : {}),
@@ -458,7 +471,7 @@ function resolveConfigWithProvenance(
 		new Set(folderCfgs.map(({ file }) => file.path)),
 	)
 
-	const layers: readonly ConfigLayer[] = [
+	const folderLayers: readonly ConfigLayer[] = [
 		constantLayer(DEFAULT_CONFIG, { kind: 'default' }),
 		constantLayer(userCfg, { kind: 'user-file', path: userPath }),
 		...(sharedServers && !projectDeclaresServers
@@ -475,6 +488,20 @@ function resolveConfigWithProvenance(
 				path: file.path,
 			}),
 		),
+	]
+	const inheritedServers = [...folderLayers]
+		.reverse()
+		.find((layer) => layer.config.mcpServers !== undefined)
+	const layers: readonly ConfigLayer[] = [
+		...folderLayers,
+		...(localServers && Object.keys(localServers).length > 0
+			? [
+					constantLayer(
+						{ mcpServers: { ...inheritedServers?.config.mcpServers, ...localServers } },
+						{ kind: 'user-file', path: userPath },
+					),
+				]
+			: []),
 		// After both files and before the environment. A profile is a
 		// deliberate choice about a set of settings, so it beats the ambient
 		// values in the file it came from; a variable is a statement about this
@@ -606,10 +633,20 @@ export function readPermissionLayers(
 		[
 			file.layer === 'project' ? 'project-file' : 'local-file',
 			file.path,
-			opts.includeProject === false ? {} : readJsonIfExists(file.path, folderFileLabel(file)),
+			opts.includeProject === false
+				? {}
+				: readJsonIfExists(file.path, folderFileLabel(file), [LOCAL_MCP_KEY]),
 		] as const
 	for (const [source, path, config] of [
-		['user-file', userPath, readYamlIfExists(userPath)] as const,
+		[
+			'user-file',
+			userPath,
+			readYamlIfExists(userPath, (parsed) => {
+				if (parsed && typeof parsed === 'object')
+					delete (parsed as Record<string, unknown>)[LOCAL_MCP_KEY]
+				return parsed
+			}),
+		] as const,
 		...projectConfigFiles(cwd).map(folder),
 		...(opts.includeProject === false ? allLocalConfigFiles(cwd) : localConfigFiles(cwd)).map(
 			folder,
@@ -795,6 +832,7 @@ const MANAGED_ONLY_PLUGIN_KEYS = [
 
 /** Keys a project file cannot carry; see the note where the project files are read. */
 const PROJECT_DROPPED_KEYS = [
+	LOCAL_MCP_KEY,
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
@@ -832,6 +870,7 @@ const PROJECT_DROPPED_KEYS = [
 const LOCAL_DROPPED_KEYS = [
 	'semanticSearch',
 	'profiles.*.semanticSearch',
+	LOCAL_MCP_KEY,
 	'plugins.blockedMarketplaces',
 	...MANAGED_ONLY_PLUGIN_KEYS,
 	'decision',
@@ -872,6 +911,7 @@ export function pendingProjectMcpServers(opts: {
 	readonly env?: NodeJS.ProcessEnv
 }): { readonly declared: McpServersConfig; readonly pending: readonly string[] } {
 	const declared = readSharedMcpServers(resolve(opts.cwd, PROJECT_MCP_FILE)) ?? {}
+	if (Object.keys(declared).length === 0) return { declared, pending: [] }
 	const namzuHome = resolveNamzuHome({
 		...(opts.home ? { home: opts.home } : {}),
 		env: opts.env ?? process.env,

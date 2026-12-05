@@ -1237,7 +1237,10 @@ export class Operator {
 	 * which conversation asked, and the engine's own id for it. Entries of a turn that ended are
 	 * dropped when the next question opens, and a request that is no longer waiting is never answered.
 	 */
-	private readonly questionRequests = new Map<string, { sessionId: string; requestId: string }>()
+	private readonly questionRequests = new Map<
+		string,
+		{ sessionId: string; requestId: string; host?: true }
+	>()
 	/** Forgets the open application and browser cards of a conversation whose requests were all cleared. */
 	private dropOpenAskRecords(sessionId: string): void {
 		for (const [id, entry] of this.appRequests)
@@ -7748,10 +7751,11 @@ export class Operator {
 			return
 		}
 		const session = this.runtimeSession(project, notice.sessionId)
+		const host = notice.questions[0]?.id === 'project-mcp-approval'
 		if (
 			!session ||
 			session.view.projectId !== project.view.id ||
-			!session.running ||
+			(!session.running && !host) ||
 			session.view.palId ||
 			(session.view.harness && session.view.harness !== 'namzu') ||
 			!project.client.supportsQuestionAnswer()
@@ -7770,7 +7774,11 @@ export class Operator {
 				this.questionRequests.delete(id)
 		const id = randomUUID()
 		session.permissions.set(id, `question:${notice.requestId}`)
-		this.questionRequests.set(id, { sessionId: session.view.id, requestId: notice.requestId })
+		this.questionRequests.set(id, {
+			sessionId: session.view.id,
+			requestId: notice.requestId,
+			...(host ? { host: true } : {}),
+		})
 		const request: PermissionView = {
 			id,
 			sessionId: session.view.id,
@@ -7803,7 +7811,7 @@ export class Operator {
 			!question ||
 			question.sessionId !== sessionId ||
 			!session.permissions.has(requestId) ||
-			!session.running
+			(!session.running && !question.host)
 		)
 			throw new ExpectedHostAnswer('This question is no longer open.')
 		await session.client.request(

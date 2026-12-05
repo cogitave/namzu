@@ -374,6 +374,7 @@ import {
 	type ConnectedMcpServer,
 	type FailedMcpServer,
 	type McpResourceListing,
+	type McpServerSpec,
 	type McpServersConfig,
 	connectMcpServers,
 	startMcpServers,
@@ -1972,6 +1973,7 @@ export interface AgentSession {
 	 */
 	readonly mcpFailed: readonly FailedMcpServer[]
 	/** One coherent present-tense view for operator surfaces such as `/mcp`. */
+	readonly startApprovedProjectServer?: (name: string, spec: McpServerSpec) => void
 	readonly mcpStatus?: () => {
 		readonly connected: readonly ConnectedMcpServer[]
 		readonly failed: readonly FailedMcpServer[]
@@ -6371,7 +6373,7 @@ export async function createAgentSession(
 	const delegationOffered =
 		(workflowHost !== undefined && options.workflow?.enabled !== false) ||
 		toolsets.some((ts) => ts.tools().some((tool) => tool.name === 'agent'))
-	const sessionToolsets: readonly Toolset[] = sessionToolsetsWith(
+	let sessionToolsets = sessionToolsetsWith(
 		eagerToolsWithDelegation(eagerToolNames, delegationOffered),
 	)
 	// The same toolsets with the agent and workflow tools loaded, for a turn that
@@ -6399,11 +6401,13 @@ export async function createAgentSession(
 	// `toolResultScreens`) — never for execution, which `query()` does with
 	// its own manager built fresh per turn from the same toolsets. `messages`
 	// is a constant empty window: nothing here reads derived availability.
-	const manager = new ToolManager({
-		toolsets: sessionToolsets,
-		...(screensConfig !== undefined ? { resultGuardrails: screensConfig } : {}),
-		messages: () => [],
-	})
+	const makeManager = () =>
+		new ToolManager({
+			toolsets: sessionToolsets,
+			...(screensConfig !== undefined ? { resultGuardrails: screensConfig } : {}),
+			messages: () => [],
+		})
+	let manager = makeManager()
 	// Read per turn: computer use can be switched on after the session starts, and the host is
 	// only there from then.
 	const browserDesktopRouting = (): string | undefined =>
@@ -8007,6 +8011,18 @@ export async function createAgentSession(
 			return mcp.failed
 		},
 		mcpStatus: () => mcp.current(),
+		startApprovedProjectServer: (name, spec) => {
+			const additions = mcp.addServer?.(name, spec)
+			if (!additions?.length) return
+			toolsets.push(...additions)
+			sessionToolsets = sessionToolsetsWith(
+				eagerToolsWithDelegation(eagerToolNames, delegationOffered),
+			)
+			busySessionToolsets = undefined
+			const previous = manager
+			manager = makeManager()
+			previous.dispose()
+		},
 		...(pluginRemote
 			? {
 					pluginRemoteStatus: () => pluginRemote.status(),
