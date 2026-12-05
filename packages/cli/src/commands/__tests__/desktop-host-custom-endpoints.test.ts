@@ -93,7 +93,9 @@ it('classifies live checks and sends the credential only to the saved route', as
 		await expect(check({ id })).resolves.toEqual({ status: 'ok' })
 		expect(received.at(-1)).toBeUndefined()
 		// Changing the route drops the old key; the store file may be gone with it.
-		expect(existsSync(apiKeysPath()) ? readFileSync(apiKeysPath(), 'utf8') : '').not.toContain(secret)
+		expect(existsSync(apiKeysPath()) ? readFileSync(apiKeysPath(), 'utf8') : '').not.toContain(
+			secret,
+		)
 	} finally {
 		await close()
 	}
