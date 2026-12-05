@@ -818,6 +818,7 @@ export interface DesktopUndoSkipped {
 	reason: DesktopUndoSkipReason
 }
 export interface DesktopTurnUndo {
+	redoAvailable?: true
 	turnId: string
 	status: DesktopUndoState
 	files: number
@@ -859,6 +860,7 @@ export interface DesktopUndoPreview {
 }
 export type DesktopUndoFileResult = 'restored' | 'removed' | 'skipped' | 'failed' | 'noop'
 export interface DesktopUndoOptions {
+	redo?: boolean
 	/** Per path: skip (the default) or keep a copy of the file as it is now, then restore. */
 	resolutions?: Record<string, 'skip' | 'keep_copy'>
 	alsoUndoLater?: boolean
@@ -1762,10 +1764,19 @@ export interface DesktopApi {
 		toolCallId: string,
 		byteOffset?: number,
 	): Promise<SavedToolOutput>
+	turnRestoreSupport?(sessionId: string): Promise<{ redo: boolean; rewind: boolean }>
+	rewindCode?(
+		sessionId: string,
+		before: ForkPrompt,
+	): Promise<{
+		changed: number
+		kept: number
+		uncovered: boolean
+	}>
 	undoPreview?(
 		sessionId: string,
 		turnId: string,
-		options?: { alsoUndoLater?: boolean },
+		options?: { alsoUndoLater?: boolean; redo?: boolean },
 	): Promise<DesktopUndoPreview>
 	undoTurn?(
 		sessionId: string,

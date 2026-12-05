@@ -3550,6 +3550,11 @@ under the writes, validates its arguments and the CLI's answer, and releases the
 `undoPreview` and `undoStatus` only read. The renderer API is optional (`undoStatus`, `undoPreview`,
 `undoTurn`) and is fenced to the owning pane like the other session actions.
 
+
+An undone or partly undone reply offers **Redo** while its saved changes are available. Open it to review the files, then confirm to put the reply's changes back. If a file changed after Undo, Redo shows the conflict and keeps the workspace as it is.
+
+Each prompt's **Rewind** menu offers **Restore code**, **Restore conversation**, and **Both**. Restoring code takes back covered file changes from that prompt onward, leaving conflicts alone. Restoring the conversation opens a fork from before the prompt and puts the prompt in the new tab's composer. **Both** restores code first, reports any files it could not restore, then opens the fork. An older CLI hides Redo and Rewind and still offers **Fork from here** where supported.
+
 ### Changes review view
 
 Select line numbers on one side of a diff and choose **Add to message** to quote
@@ -6010,6 +6015,7 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/tools/image` | `{sessionId, toolCallId, index}` | reads an image from an owned conversation in a trusted folder and returns `mediaType` and base64 `data`. The index is the one reported on the completed call. |
 | `namzu/tools/output` | `{sessionId, turnId, toolCallId, byteOffset?}` | reads up to 64 KiB from an owned shell result in a trusted folder and returns `text`, `totalBytes`, `nextByteOffset` and `completeness` (`full`, `partial` or `expired`). Continue at the returned offset. Offsets are UTF-8 byte positions and must fall at character boundaries. |
 | `namzu/turns/undo-status`, `namzu/turns/undo-preview`, `namzu/turns/undo` | see [Turn undo](turn-undo.md#acp-methods) | per-reply file undo, used by [Undoing a reply](#undoing-a-reply) |
+| `namzu/turns/redo-preview`, `namzu/turns/redo`, `namzu/turns/rewind` | see [Turn undo](turn-undo.md#acp-methods) | redo a reply and restore files to a prompt boundary |
 | `namzu/session/context` | `sessionId`, optional `detail` (`summary` or `full`) | where the conversation's context window goes: the [context panel](#context-panel)'s answer, or `null` before the engine has reported a window. Optional group `contextPanel` |
 | `namzu/session/set-permission-mode` | `sessionId`, `mode` | sets the mode of the reply running now, so its next call is decided under it, and records the change; `{ mode, applied: 'now' }`, or `applied: 'next-message'` when no reply runs. Refused with the reason when the settings close the mode. See [changing the mode while Namzu is working](permission-modes.md#changing-the-mode-while-namzu-is-working). Optional group `livePermissionMode` |
 | `namzu/session/revoke-browser` | `sessionId`, `app` | the person took a browser's click-and-type yes back in the app; the engine drops its own grant for that browser so it asks again; `{ revoked }` (whether it was held). Optional group `browserRevoke` |

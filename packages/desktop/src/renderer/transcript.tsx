@@ -797,6 +797,7 @@ interface TurnGroupProps {
 	/** Leads from a "sent to a Pal" line to that Pal's messages; the same function for the life of the transcript. */
 	onOpenPalInbox?: (palName: string) => void
 	onUndoTurn?: (turnId: string) => void
+	onRedoTurn?: (turnId: string) => void
 	/** Copies the result line's summary; the same function for the life of the transcript. */
 	onCopySummary?: (text: string) => void
 	projectRoot?: string
@@ -833,6 +834,7 @@ function TurnFoot({
 	onCopy,
 	undo,
 	onUndo,
+	onRedo,
 }: {
 	thread: ThreadState
 	turn: number
@@ -842,6 +844,7 @@ function TurnFoot({
 	onCopy?: (text: string) => void
 	undo?: UndoCardView
 	onUndo?: () => void
+	onRedo?: () => void
 }) {
 	const outcome = visibleOutcome(thread, turn)
 	const timing = thread.turns[turn]
@@ -865,6 +868,7 @@ function TurnFoot({
 			onOpenFile={onOpenFile}
 			undo={undo}
 			onUndo={onUndo}
+			onRedo={onRedo}
 			onCopy={onCopy}
 		/>
 	)
@@ -895,6 +899,7 @@ const TurnGroupView = memo(function TurnGroupView({
 	onOpenChangedFile,
 	onOpenPalInbox,
 	onUndoTurn,
+	onRedoTurn,
 	onCopySummary,
 	projectRoot,
 	planTurn,
@@ -1019,7 +1024,7 @@ const TurnGroupView = memo(function TurnGroupView({
 						onOpen={actionsValue.onOpenTurnChanges}
 						onOpenFile={onOpenChangedFile}
 						onCopy={onCopySummary}
-						{...turnUndo(thread, group.turn, onUndoTurn, undoKept)}
+						{...turnUndo(thread, group.turn, onUndoTurn, undoKept, onRedoTurn)}
 					/>
 				)}
 				{abandoned && <p className="notice">{terminalNotice('abandoned')}</p>}
@@ -1048,6 +1053,7 @@ function turnGroupPropsEqual(previous: TurnGroupProps, next: TurnGroupProps): bo
 		previous.onOpenChangedFile !== next.onOpenChangedFile ||
 		previous.onOpenPalInbox !== next.onOpenPalInbox ||
 		previous.onUndoTurn !== next.onUndoTurn ||
+		previous.onRedoTurn !== next.onRedoTurn ||
 		previous.onCopySummary !== next.onCopySummary ||
 		previous.planTurn !== next.planTurn ||
 		previous.onOpenTasks !== next.onOpenTasks ||
@@ -1077,6 +1083,7 @@ export function Transcript({
 	onOpenChangedFile,
 	onOpenPalInbox,
 	onUndoTurn,
+	onRedoTurn,
 	onCopySummary,
 	onOpenTasks,
 	undoKept,
@@ -1106,6 +1113,7 @@ export function Transcript({
 	onOpenPalInbox?: (palName: string) => void
 	/** Opens the undo dialog for a reply by its journal turn id; absent where the CLI cannot undo. */
 	onUndoTurn?: (turnId: string) => void
+	onRedoTurn?: (turnId: string) => void
 	/** Copies a reply's result summary to the clipboard; absent hides "Copy summary". */
 	onCopySummary?: (text: string) => void
 	/** Opens the full task list, for the plan row's "+N more". */
@@ -1148,6 +1156,7 @@ export function Transcript({
 		onOpenChangedFile,
 		onOpenPalInbox,
 		onUndoTurn,
+		onRedoTurn,
 		onCopySummary,
 		onOpenTasks,
 	})
@@ -1157,6 +1166,7 @@ export function Transcript({
 		onOpenChangedFile,
 		onOpenPalInbox,
 		onUndoTurn,
+		onRedoTurn,
 		onCopySummary,
 		onOpenTasks,
 	}
@@ -1169,6 +1179,7 @@ export function Transcript({
 			onOpenChangedFile: (path: string) => handlers.current.onOpenChangedFile?.(path),
 			onOpenPalInbox: (palName: string) => handlers.current.onOpenPalInbox?.(palName),
 			onUndoTurn: (turnId: string) => handlers.current.onUndoTurn?.(turnId),
+			onRedoTurn: (turnId: string) => handlers.current.onRedoTurn?.(turnId),
 			onCopySummary: (text: string) => handlers.current.onCopySummary?.(text),
 			onOpenTasks: () => handlers.current.onOpenTasks?.(),
 		}),
@@ -1280,6 +1291,7 @@ export function Transcript({
 						onOpenChangedFile={onOpenChangedFile ? stable.onOpenChangedFile : undefined}
 						onOpenPalInbox={onOpenPalInbox ? stable.onOpenPalInbox : undefined}
 						onUndoTurn={onUndoTurn ? stable.onUndoTurn : undefined}
+						onRedoTurn={onRedoTurn ? stable.onRedoTurn : undefined}
 						onCopySummary={onCopySummary ? stable.onCopySummary : undefined}
 						planTurn={planTurn}
 						onOpenTasks={onOpenTasks ? stable.onOpenTasks : undefined}

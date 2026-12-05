@@ -49,6 +49,8 @@ export function createWorkspacePaneApi(
 		reopenLastMessage,
 		undoStatus,
 		undoPreview,
+		turnRestoreSupport,
+		rewindCode,
 		undoTurn,
 		deletePal,
 		removeConversation,
@@ -640,6 +642,12 @@ export function createWorkspacePaneApi(
 			: {}),
 		...(undoStatus
 			? { undoStatus: (owner, turnIds) => invoke(() => undoStatus(owner, turnIds), [owner]) }
+			: {}),
+		...(turnRestoreSupport
+			? { turnRestoreSupport: (owner) => invoke(() => turnRestoreSupport(owner), [owner]) }
+			: {}),
+		...(rewindCode
+			? { rewindCode: (owner, before) => invoke(() => rewindCode(owner, before), [owner]) }
 			: {}),
 		...(undoPreview
 			? {
