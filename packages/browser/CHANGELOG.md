@@ -1,12 +1,5 @@
 # @namzu/browser
 
-## 3.3.0
-
-### Minor Changes
-
-- 324ce8c: The Desktop Browser pane can recover from a failed open and supports additional agent tabs within the conversation's cap. When a pane open fails and the engine opens its own browser, the first result carries a typed reason and Desktop shows a notice.
-- afbfd19: Browser actions now refuse an origin mismatch even when both sites allow actions. After a redirect, take a fresh snapshot and use its origin and refs before acting. An action also refuses a ref if the current tab or page differs from the snapshot, or the ref's role or accessible name has changed.
-
 ## 3.2.4
 
 ### Patch Changes
