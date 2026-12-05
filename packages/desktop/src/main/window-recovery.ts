@@ -1,4 +1,8 @@
-import { RECOVERY_RELOAD_URL, type RecoveryCause } from './recovery-card.js'
+import {
+	RECOVERY_RELOAD_URL,
+	RECOVERY_SAFE_RESTART_URL,
+	type RecoveryCause,
+} from './recovery-card.js'
 
 /** Reloads allowed inside one window of time before Namzu stops and says so. */
 export const MAX_AUTOMATIC_RELOADS = 3
@@ -21,6 +25,8 @@ export interface WindowRecoveryDeps {
 	timers: RecoveryTimers
 	/** Loads the app's page again. */
 	reload(): void
+	/** Restarts the app for one launch without optional extensions. */
+	safeRestart(): void
 	/** Puts the recovery card in the window. */
 	showCard(cause: RecoveryCause): void
 	/** Ends a window process that stopped answering. */
@@ -47,7 +53,7 @@ export class WindowRecovery {
 
 	constructor(private readonly deps: WindowRecoveryDeps) {}
 
-	/** The card is on screen and the Reload link is live. */
+	/** The card is on screen and its links are live. */
 	get cardShowing(): boolean {
 		return this.card
 	}
@@ -100,10 +106,13 @@ export class WindowRecovery {
 		this.deps.reload()
 	}
 
-	/** True when `url` is the card's Reload link, which is acted on only while the card shows. */
+	/** Consume recovery links everywhere, and act on them only while the card shows. */
 	navigation(url: string): boolean {
-		if (url !== RECOVERY_RELOAD_URL) return false
-		if (this.card) this.manualReload()
+		if (url !== RECOVERY_RELOAD_URL && url !== RECOVERY_SAFE_RESTART_URL) return false
+		if (this.card && !this.deps.closed()) {
+			if (url === RECOVERY_RELOAD_URL) this.manualReload()
+			else this.deps.safeRestart()
+		}
 		return true
 	}
 

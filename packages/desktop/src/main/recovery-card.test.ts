@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { RECOVERY_RELOAD_URL, recoveryCardPage, recoveryCardText } from './recovery-card.js'
+import {
+	RECOVERY_RELOAD_URL,
+	RECOVERY_SAFE_RESTART_URL,
+	recoveryCardPage,
+	recoveryCardText,
+} from './recovery-card.js'
 
 describe('recoveryCardText', () => {
 	it('names the diagnostic shortcut for the platform', () => {
@@ -39,6 +44,10 @@ describe('recoveryCardPage', () => {
 		expect(page).toMatch(/<main>\s*<div role="alert"><h1>/)
 		expect(page).toContain(`<a href="${RECOVERY_RELOAD_URL}" autofocus>Reload</a>`)
 		expect(page).toMatch(/\.drag\{[^}]*height:36px[^}]*-webkit-app-region:drag/)
+	})
+
+	it('offers one restart without extensions', () => {
+		expect(page).toContain(`<a href="${RECOVERY_SAFE_RESTART_URL}">Restart without extensions</a>`)
 	})
 
 	it('follows the scheme main last heard', () => {

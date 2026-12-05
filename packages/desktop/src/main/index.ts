@@ -513,6 +513,10 @@ app.on('second-instance', (_event, argv) =>
 		showMainWindow,
 	),
 )
+const SAFE_START_FLAG = '--safe-start'
+const safeStart = process.argv.includes(SAFE_START_FLAG)
+const normalLaunchArgs = process.argv.slice(1).filter((arg) => arg !== SAFE_START_FLAG)
+let safeStartNoticePending = safeStart
 const cliEntry =
 	process.env.NAMZU_DESKTOP_CLI ??
 	bundledCliEntry({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath })
@@ -585,7 +589,10 @@ const command: RuntimeCommand = {
 	transformEnv: (env) => toolchain.env(env),
 	// Where the engine can read the app's own preferences, for the settings tools. Read only: a
 	// change is asked of the app by notification.
-	extraEnv: { NAMZU_DESKTOP_SETTINGS_FILE: join(app.getPath('userData'), 'desktop-settings.json') },
+	extraEnv: {
+		NAMZU_DESKTOP_SETTINGS_FILE: join(app.getPath('userData'), 'desktop-settings.json'),
+		NAMZU_DESKTOP_SAFE_START: safeStart ? '1' : '0',
+	},
 	clientVersion: app.getVersion(),
 	// Told to each engine as it starts: it may ask for a tab of the Browser pane to work in.
 	capabilities: () => [
@@ -1690,6 +1697,13 @@ function register(): void {
 			const view = workspace.view(context.id)
 			const layout = view.layout.windows.find((item) => item.id === context.id)
 			const tabs = workspaceGroups(layout?.root ?? null).flatMap((group) => group.tabs)
+			const damaged = damagedNotices.current()
+			const notice = safeStartNoticePending
+				? {
+						id: damaged?.id ?? 'safe-start',
+						text: ['Namzu started without extensions.', damaged?.text].filter(Boolean).join(' '),
+					}
+				: damaged
 			event.returnValue = {
 				settings: settingsStore.get(),
 				workspace: view,
@@ -1698,7 +1712,7 @@ function register(): void {
 				launch,
 				sidebar: sidebarSnapshot.get(),
 				collapsedSections: operator.sidebarCollapsed(),
-				notice: damagedNotices.current(),
+				notice,
 			} satisfies DesktopBoot
 		} catch (error) {
 			diagnostics.record('ipc_failed', { operation: 'boot', error })
@@ -2165,7 +2179,8 @@ function register(): void {
 	handle('pals', () => operator.listPals())
 	handle('sidebarCollapsed', () => operator.sidebarCollapsed())
 	handle('acknowledgeNotice', (id: unknown) => {
-		damagedNotices.acknowledge(id)
+		const damagedAcknowledged = damagedNotices.acknowledge(id)
+		if (id === 'safe-start' || damagedAcknowledged) safeStartNoticePending = false
 	})
 	handle('setSidebarSnapshot', (value: unknown) => {
 		if (!sidebarSnapshot.set(value)) throw new Error('Invalid sidebar snapshot.')
@@ -2292,20 +2307,21 @@ function register(): void {
 	})
 	// Extension pages: the renderer reports a rectangle and the main process draws the page there, in its own
 	// view and its own session. Every value from the renderer is read defensively before it is used.
-	extensionUi ??= new ExtensionUiService({
-		preloadPath: join(here, '../extension-page-preload.cjs'),
-		engine: (method, params) => operator.extensionsForPages(method, params),
-		locale: () => app.getLocale(),
-		emit: (event) =>
-			windows.fanout({ kind: 'extension-page', ...event }, (error) =>
-				diagnostics.record('renderer_failed', { error }),
-			),
-		audit: (id, event, detail) =>
-			diagnostics.record('ipc_failed', {
-				operation: `extension-page ${event}`,
-				error: `${id}: ${detail}`,
-			}),
-	})
+	if (!safeStart)
+		extensionUi ??= new ExtensionUiService({
+			preloadPath: join(here, '../extension-page-preload.cjs'),
+			engine: (method, params) => operator.extensionsForPages(method, params),
+			locale: () => app.getLocale(),
+			emit: (event) =>
+				windows.fanout({ kind: 'extension-page', ...event }, (error) =>
+					diagnostics.record('renderer_failed', { error }),
+				),
+			audit: (id, event, detail) =>
+				diagnostics.record('ipc_failed', {
+					operation: `extension-page ${event}`,
+					error: `${id}: ${detail}`,
+				}),
+		})
 	handleWindow(
 		'extensionPageShow',
 		async ({ window }, extensionId: unknown, pageId: unknown, bounds: unknown) => {
@@ -2884,6 +2900,9 @@ async function createWindow(
 				// A failed load reaches did-fail-load, which shows the card; nothing more to do here.
 			})
 		},
+		safeRestart: () => {
+			if (window.webContents.getURL().startsWith('data:text/html')) restartWithoutExtensions()
+		},
 		showCard: (cause) => {
 			if (window.isDestroyed()) return
 			const html = recoveryCardPage(cause, {
@@ -2901,7 +2920,7 @@ async function createWindow(
 		closed: () => window.isDestroyed() || window.webContents.isDestroyed(),
 	})
 	window.webContents.on('will-navigate', (event, url) => {
-		// The card's Reload link is the one address a page may ask for that is not the app's page.
+		// Recovery links are consumed here and only act while the card is showing.
 		if (recovery.navigation(url)) {
 			event.preventDefault()
 			return
@@ -3098,7 +3117,7 @@ const updates = new UpdateController({
 	},
 	shutdown,
 	relaunch: () => {
-		app.relaunch()
+		app.relaunch(safeStart ? { args: normalLaunchArgs } : undefined)
 		app.exit(0)
 	},
 	broadcast: (state) => {
@@ -3297,6 +3316,19 @@ function shutdown(): Promise<void> {
 			shutdownRun = undefined
 		})
 	return shutdownRun
+}
+function restartWithoutExtensions(): void {
+	if (quitting || stopped) return
+	void shutdown()
+		.then(() => {
+			app.relaunch({ args: [...normalLaunchArgs, SAFE_START_FLAG] })
+			recording.dispose()
+			app.exit(0)
+		})
+		.catch((error: unknown) => {
+			diagnostics.record('shutdown_failed', { error })
+			dialog.showErrorBox('Namzu couldn’t restart', nativeFailureBody(error, 'stop'))
+		})
 }
 app.on('before-quit', (event) => {
 	if (stopped) return
