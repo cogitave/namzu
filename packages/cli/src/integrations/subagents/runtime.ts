@@ -419,6 +419,7 @@ export interface SubagentRuntimeOptions {
 		reason?: string,
 	) => 'stopped' | 'ended' | 'unknown'
 	readonly model: string
+	readonly sessionProvider?: string
 	/** Operator's default for ordinary children; explicit choices and pinned agent files win. */
 	readonly defaultModel?: DelegatedModel
 	/** Process-local defaults; explicit child selections and agent-file effort win. */
@@ -2441,9 +2442,10 @@ export async function createSubagentRuntime(
 				`Unknown agent type "${launch.agentType}". Available: ${agentTypeIds.join(', ')}.`,
 			)
 		}
-		if (launch.effort !== undefined && launch.model === undefined) {
-			throw new Error('Supply model when selecting an agent effort.')
-		}
+		const inheritsModel = launch.model === undefined && launch.effort !== undefined
+		const inherited = inheritsModel ? opts.resolveTurnModel?.(launch.turnId) : undefined
+		const model = inheritsModel ? (inherited?.model ?? opts.model) : launch.model
+		const provider = inheritsModel ? (inherited?.provider ?? opts.sessionProvider) : undefined
 		const step =
 			launch.schema === undefined
 				? launch.prompt
@@ -2469,7 +2471,8 @@ export async function createSubagentRuntime(
 					prompt,
 					run_in_background: false,
 					...(launch.agentType !== undefined ? { subagent_type: launch.agentType } : {}),
-					...(launch.model !== undefined ? { model: launch.model } : {}),
+					...(model !== undefined ? { model } : {}),
+					...(provider !== undefined ? { provider } : {}),
 					...(launch.effort !== undefined ? { effort: launch.effort } : {}),
 					workflow: label,
 					...(launch.phaseTitle !== undefined ? { phase: launch.phaseTitle } : {}),
