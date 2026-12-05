@@ -20,12 +20,12 @@ import {
 	normalizeEditInput,
 } from './edit-apply.js'
 import { withFileMutationLock } from './file-mutation-lock.js'
-import { decodeFileText, unreadableFileText } from './file-text.js'
 import { jsonStringEscapes } from './json-string-hint.js'
 import { lineDiff } from './line-diff.js'
 import { notebookRefusal } from './notebook-guard.js'
 import { readRegularFileBytes } from './read-regular-file.js'
 import { staleBeforeReview } from './stale-before-review.js'
+import { decodeUtf8ForEdit } from './utf8-file.js'
 
 type RawEditInput = {
 	path: string
@@ -507,6 +507,11 @@ function editFacts(path: string, replacements: number, before: string, after: st
 	}
 }
 
+/** A file whose bytes are not UTF-8, refused before anything is written. */
+function refusedUndecodable(error: string) {
+	return { success: false as const, output: '' as const, error }
+}
+
 /** A refused edit, with the kind of refusal when the text said it. */
 function refusedEdit(result: EditApplyFailure, path: string) {
 	return {
@@ -559,9 +564,9 @@ async function refuseEditBeforeReview(
 			return staleBeforeReview(context, parsed.data.path, 'edit')
 		key = allowed ?? (await resolveWithinAnyReal(toolRoots(context), parsed.data.path))
 		const bytes = await readRegularFileBytes(key, 'Edit')
-		const decoded = decodeFileText(bytes)
-		if (decoded === undefined) return { error: unreadableFileText(bytes.length) }
-		content = decoded
+		const decoded = decodeUtf8ForEdit(bytes, key)
+		if (!decoded.ok) return { error: decoded.error }
+		content = decoded.text
 	} catch {
 		return undefined
 	}
@@ -730,10 +735,9 @@ export const EditTool = defineTool({
 			if (sandbox) {
 				refuseSandboxHomePath(parsed.data.path)
 				const buffer = await sandbox.readFile(parsed.data.path)
-				const content = decodeFileText(buffer)
-				if (content === undefined) {
-					return { success: false as const, output: '', error: unreadableFileText(buffer.length) }
-				}
+				const decoded = decodeUtf8ForEdit(buffer, parsed.data.path)
+				if (!decoded.ok) return refusedUndecodable(decoded.error)
+				const content = decoded.text
 				const admitted = admitAgainstRead(context, parsed.data.path, content, normalized.operations)
 				if (!admitted.success) return admitted
 				const result = admitted.result
@@ -758,10 +762,9 @@ export const EditTool = defineTool({
 
 			const hostPath = filePath as string
 			const buffer = await readRegularFileBytes(hostPath, 'Edit')
-			const content = decodeFileText(buffer)
-			if (content === undefined) {
-				return { success: false as const, output: '', error: unreadableFileText(buffer.length) }
-			}
+			const decoded = decodeUtf8ForEdit(buffer, hostPath)
+			if (!decoded.ok) return refusedUndecodable(decoded.error)
+			const content = decoded.text
 
 			const admitted = admitAgainstRead(context, hostPath, content, normalized.operations)
 			if (!admitted.success) return admitted
