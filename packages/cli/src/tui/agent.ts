@@ -5220,6 +5220,7 @@ export async function createAgentSession(
 			...(options.askUser ? { backgroundByDefault: true } : {}),
 			worktreeStateRoot: paths.home,
 			model,
+			sessionProvider: primary.id,
 			tokenBudget: options.limits?.tokenBudget,
 			...(modelEnvironment.subagentModel
 				? {
