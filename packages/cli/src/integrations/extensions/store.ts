@@ -15,6 +15,7 @@ import {
 	writeSync,
 } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
+import { ExtensionError } from './errors.js'
 import type { PackageFile } from './package.js'
 
 /**
@@ -154,7 +155,8 @@ export class ExtensionStore {
 		return join(this.home, 'extensions')
 	}
 	dir(id: string): string {
-		if (!/^[a-z0-9.-]+$/.test(id) || id.includes('..')) throw new Error(`bad extension id: ${id}`)
+		if (!/^[a-z0-9.-]+$/.test(id) || id === '.' || id.includes('..'))
+			throw new ExtensionError('invalid-id', 'id', `Invalid extension id: ${JSON.stringify(id)}.`)
 		return join(this.root, id)
 	}
 	versionDir(id: string, version: string): string {

@@ -657,7 +657,8 @@ it is operator-only or gated, and why one cannot be used. `namzu --format json
 skills list` adds `tier`, `shadows`, `disabled`, `invocation` and
 `requiresTools` to each item. `namzu skills list --json` (for host UIs) prints
 `{ name, description, source }` with `source` one of `system`, `user` or
-`project`, and leaves disabled skills out.
+`project`, and leaves disabled skills out. Both listing formats exit with status
+64 when `--cwd` does not name an existing directory.
 
 ### Audit model readiness
 
@@ -675,7 +676,7 @@ manifest budget for a particular model window. The estimate follows the
 catalog's precedence order and stops admitting entries at its first overflow;
 all overflowing skills remain loadable by name. The total is a potential
 cost before per-turn required-tool gating. Plugin skills and their cost depend
-on the session and are not included. `namzu --format json skills --audit`
+on the session and are not included. `namzu --format json skills list --audit`
 returns the same statuses and counts as structured data.
 
 ## Source

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -240,6 +240,23 @@ describe('namzu extension', () => {
 		expect(out.join('\n')).not.toContain('sk-secret-value')
 		expect(out.join('\n')).toMatch(/9876/)
 		expect(await run('key', ID, 'openai', '--remove')).toBe(0)
+	})
+
+	it.each(['--keep-data', '--delete-data', '--json'])(
+		'refuses removal of an unknown id (%s)',
+		async (flag) => {
+			const id = 'com.example.ghost'
+			expect(await run('remove', id, flag)).toBe(1)
+			expect([...out, ...err].join(' ')).toContain(`No extension ${id} is added.`)
+			expect(existsSync(join(dir, 'home', 'extensions', id))).toBe(false)
+		},
+	)
+
+	it('refuses a malformed removal id in one line', async () => {
+		expect(await run('remove', '../../..')).toBe(64)
+		expect(out).toEqual([])
+		expect(err).toHaveLength(1)
+		expect(err[0]).toMatch(/invalid extension id/i)
 	})
 
 	it('remove with --delete-data and without, and the words about what was sent elsewhere', async () => {

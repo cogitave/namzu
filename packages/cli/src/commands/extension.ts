@@ -177,6 +177,7 @@ export async function runExtension(raw: readonly string[], d: ExtensionDeps): Pr
 					}),
 				)
 			else d.err(`${e.message}${hint}`)
+			if (e.code === 'invalid-id') return EXIT_USAGE
 			return e.code === 'needs-person' ? EXIT_NEEDS_CONSENT : EXIT_FAIL
 		}
 		throw e
@@ -502,6 +503,7 @@ export async function runExtension(raw: readonly string[], d: ExtensionDeps): Pr
 			case 'remove': {
 				const e = need(p, 1, 'remove <id> [--delete-data]')
 				if (e) return usage(e)
+				d.host.checkRemoval(id)
 				let del = p.flags.has('--delete-data')
 				if (!del && !p.flags.has('--keep-data') && d.isTTY) {
 					const a = (await d.ask('Delete the data it collected too? [Y/n] ')).trim().toLowerCase()

@@ -1,8 +1,8 @@
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { customisationLockNote, customisationLocked } from '../config/customisation-lock.js'
-import { loadConfig, pendingProjectMcpServers } from '../config/load.js'
+import { loadConfig, loadConfigWithProvenance, pendingProjectMcpServers } from '../config/load.js'
 import { userConfigPath } from '../config/user-config.js'
 import {
 	EXIT_BAD_CONFIG,
@@ -634,22 +634,24 @@ async function testMcpServer(
 	const report = (
 		status: 'connected' | 'unavailable',
 		transport: 'stdio' | 'http' | 'invalid',
-		toolCount: number,
+		toolNames: readonly string[],
 		reason?: string,
 		warning?: string,
 		resourceHelperCount = 0,
 	): void => {
+		const toolCount = toolNames.length
 		ctx.formatter.print({
 			name: displayName,
 			status,
 			transport,
 			toolCount,
+			...(status === 'connected' ? { toolNames } : {}),
 			...(resourceHelperCount > 0 ? { resourceHelperCount } : {}),
 			...(reason ? { reason } : {}),
 			...(warning ? { warning } : {}),
 			text:
 				status === 'connected'
-					? `${displayName}: connected; ${toolCount} server ${toolCount === 1 ? 'tool or prompt' : 'tools or prompts'}.${resourceHelperCount > 0 ? ` ${resourceHelperCount} resource helpers available.` : ''}${warning ? ` ${warning}` : ''}`
+					? `${displayName}: connected; ${toolCount} server ${toolCount === 1 ? 'tool or prompt' : 'tools or prompts'}.${resourceHelperCount > 0 ? ` ${resourceHelperCount} resource helpers available.` : ''}${warning ? ` ${warning}` : ''}${toolNames.map((tool) => `\n  ${tool}`).join('')}`
 					: `${displayName}: unavailable; ${reason ?? 'the server did not become ready'}.`,
 		})
 	}
@@ -659,7 +661,7 @@ async function testMcpServer(
 		report(
 			'unavailable',
 			'invalid',
-			0,
+			[],
 			'project is not trusted; open namzu here or pass --trust for this test',
 		)
 		return EXIT_UNTRUSTED
@@ -669,17 +671,30 @@ async function testMcpServer(
 		// `mcp list/get` intentionally read the user file for repair. A test
 		// instead checks what a new session would run, including project,
 		// selected-profile and managed overrides.
-		selected = loadConfig({ profile: ctx.selectedProfile, cwd: trust.cwd }).mcpServers?.[name]
+		const { config, provenance } = loadConfigWithProvenance({
+			profile: ctx.selectedProfile,
+			cwd: trust.cwd,
+		})
+		const servers = config.mcpServers
+		if (servers && Object.hasOwn(servers, name)) selected = servers[name]
+		if (selected === undefined) {
+			const source = provenance.mcpServers
+			const reason = pendingProjectMcpServers({ cwd: trust.cwd }).pending.includes(name)
+				? 'project server is waiting for approval; run namzu mcp approve'
+				: source?.kind === 'project-file' &&
+						basename(source.path) === '.mcp.json' &&
+						readUserMcpServers().some((server) => server.name === name)
+					? "user server is hidden by the project's .mcp.json"
+					: 'no server with this name in effective MCP configuration'
+			report('unavailable', 'invalid', [], reason)
+			return EXIT_USAGE
+		}
 	} catch {
-		report('unavailable', 'invalid', 0, 'effective MCP configuration could not be loaded')
+		report('unavailable', 'invalid', [], 'effective MCP configuration could not be loaded')
 		return EXIT_BAD_CONFIG
 	}
-	if (selected === undefined) {
-		report('unavailable', 'invalid', 0, 'no server with this name in effective MCP configuration')
-		return EXIT_USAGE
-	}
 	if (typeof selected !== 'object' || selected === null || Array.isArray(selected)) {
-		report('unavailable', 'invalid', 0, 'server specification must be a mapping')
+		report('unavailable', 'invalid', [], 'server specification must be a mapping')
 		return EXIT_BAD_CONFIG
 	}
 	const spec = selected as McpServerSpec
@@ -687,7 +702,7 @@ async function testMcpServer(
 	const hasUrl = typeof spec.url === 'string' && spec.url.trim().length > 0
 	const transport =
 		hasCommand && hasUrl ? 'invalid' : hasCommand ? 'stdio' : hasUrl ? 'http' : 'invalid'
-	let toolCount = 0
+	let toolNames: string[] = []
 	let resourceHelperCount = 0
 	let reason: string | undefined
 	let warning: string | undefined
@@ -704,10 +719,12 @@ async function testMcpServer(
 			// its second entry contains deferred resource helpers. Counting both
 			// as server tools can turn an empty tools/list and resources/list into
 			// a misleading "2 usable tools" diagnosis.
-			toolCount = connected ? (connection.toolsets[0]?.tools().length ?? 0) : 0
+			toolNames = connected
+				? (connection.toolsets[0]?.tools().map((tool) => oneLine(tool.name)) ?? [])
+				: []
 			resourceHelperCount = connected ? (connection.toolsets[1]?.tools().length ?? 0) : 0
 			if (!connected) reason = 'server did not reach a connected state'
-			else if (toolCount === 0) warning = 'No server tools or prompts were exposed.'
+			else if (toolNames.length === 0) warning = 'No server tools or prompts were exposed.'
 		}
 	} catch {
 		reason = 'MCP connection or tool discovery failed; inspect the server logs'
@@ -721,7 +738,7 @@ async function testMcpServer(
 	report(
 		reason ? 'unavailable' : 'connected',
 		transport,
-		toolCount,
+		toolNames,
 		reason,
 		warning,
 		resourceHelperCount,

@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Extensions](cli/extensions.md), [Plugin validation](cli/plugin-validate.md), [MCP servers](cli/mcp-servers.md) and [Skills](cli/skills.md) cover removal refusals, invalid hook matcher warnings, named MCP tools and configuration diagnostics, and directory validation for JSON skill listings. [MCP toolsets](sdk/mcp-toolset.md) document skipped tool entries. `.changeset/cli-config-diagnostics.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
