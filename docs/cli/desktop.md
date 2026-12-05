@@ -1119,7 +1119,7 @@ Every error a person reads goes through one function, `plainError(error, context
 
 Picking a folder that is gone says "That folder no longer exists. Choose another folder." and opens no tab; a folder Namzu cannot read says so with the next step.
 
-Attachments name the file and the limit in one size style (`shared/format-size.ts`: "12 KB", "1.2 MB", rounded up, never KiB or MiB): "“big.txt” is 6 MB. Choose a file under 3 MB.", "“bin.dat” can’t be attached. Namzu reads images and text files.", "You can attach up to 8 files to one message." The same style is used for the voice download and the 4 MB copy limit. A Pal that was created but did not start says "*name* was created, but Namzu couldn’t open it." with **Retry**, **Dismiss** and **Details** (the raw cause), and the first-run welcome that asks for a name is not shown for a Pal that exists.
+Attachments name the file and the limit in one size style (`shared/format-size.ts`: "12 KB", "1.2 MB", rounded up, never KiB or MiB): "“big.txt” is 6 MB. Text files can be up to 128 KB. Choose a smaller file.", "“bin.dat” can’t be attached. Namzu reads images and text files.", "You can attach up to 8 files to one message." The same style is used for the voice download and the 4 MB copy limit. A Pal that was created but did not start says "*name* was created, but Namzu couldn’t open it." with **Retry**, **Dismiss** and **Details** (the raw cause), and the first-run welcome that asks for a name is not shown for a Pal that exists.
 
 A model or engine list read that a newer choice overtook is never an error and never leaves the model button on "Not available": the main process waits for the choice to settle and reads again against the current selection (`readCurrent`, `Operator.rereadCurrent`), a read whose connection was replaced runs once more against the new one, and a choice that a later choice replaced answers with what is selected now. The window has no message matching and no retry loop of its own.
 
@@ -5354,15 +5354,17 @@ change the turn already running.
 
 The attachment/settings popup exposes Attach images or files and Plugins.
 Attach images or files opens the native chooser, closes the popup at once and returns the
-keyboard to the message box, so the new file's chip is never covered. Drop files into the editor or paste an image to add their actual
-bytes. Supported native inputs are PNG, JPEG, GIF, WebP and strict UTF-8 text.
-PDF and other binary files are currently refused in the desktop preview. Image
-thumbnails open a full preview; each file has a removal action. A file-only
-message can be sent. Each draft/message accepts up to eight files and 3 MiB in
-total, with text limited to 128 KiB per file and 256 KiB combined. The main process
-retains at most 24 MiB of attachment data across active messages, queues and
-drafts. Native paths stay in main; file names, safe previews and bounded metadata
-are the renderer's view.
+keyboard to the message box, so the new file's chip is never covered. The picker,
+drag and drop, and paste accept PNG, JPEG, GIF, and WebP images up to 20 MB. Images
+over 3 MB are resized to at most 2,000 pixels on the longest edge and converted
+to a still JPEG with a white background. Strict UTF-8 text files can be up to
+128 KB each and 256 KB combined. PDF and other binary files are refused.
+Image thumbnails open a full preview, and each file has a removal action.
+A file-only message can be sent. A draft can carry up to eight ordinary files
+totaling 3 MB after resizing. The main process retains at most 24 MiB of
+attachment data across active messages, queues and drafts. Native paths stay
+in main. The renderer receives the selected file names and bounded bytes to
+prepare them for attachment.
 
 Copied image previews in live message histories have a separate, profile-wide
 budget of 16 MiB of encoded data URLs and 256 retained message references. Each
