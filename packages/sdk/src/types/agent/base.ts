@@ -82,6 +82,23 @@ export interface BaseAgentConfig {
 	sandbox?: import('../session/config.js').TurnConfig['sandbox']
 
 	/**
+	 * The host's background job registry for this turn. A turn given one can
+	 * offer a long foreground command for hand-over to the background, so the
+	 * command keeps running while the turn reads the next message.
+	 *
+	 * See `AgentManager.continueTask`: a message held for a running task also
+	 * moves that task's open foreground command to the background when it is
+	 * given a reason of `message`.
+	 */
+	backgroundJobs?: import('../../runtime/jobs/registry.js').BackgroundJobRegistry
+	/**
+	 * Who owns this turn's background jobs. Absent, the turn id does; a host
+	 * that keeps one registry per conversation names the owner so a message
+	 * to a task can find the command that holds it.
+	 */
+	backgroundJobOwner?: string
+
+	/**
 	 * The tools this turn may use, narrowing whatever its registry holds.
 	 *
 	 * `allowedTools` existed on `QueryParams` and on `ToolContext` and

@@ -21,6 +21,8 @@
 - **Update** [Schedules](sdk/schedules.md) documents calendar and clock validation for ISO instants with an explicit offset. `.changeset/sdk-reject-invalid-iso-schedule-dates.md`.
 - **Update** [Schedules](sdk/schedules.md) explains how explicit weekday steps can reach Sunday at `7`.
 - **Update** [Computer use host](sdk/computer-use-host.md#the-macos-helper-windows-the-controls-tree-and-scroll) documents the signing test stand-ins and the stubbed compiler probe in the desktop guard test.
+- **Update** [Delegated work](cli/delegated-work.md): a message to a running agent moves that agent's open foreground command to the background as a job instead of waiting for it to return, so the agent reads the message at its next turn; the reply says the command was moved, not stopped. `.changeset/hand-over-command-for-a-message.md`.
+- **Update** [The bash tool](sdk/bash-tool.md#moving-a-running-command-to-the-background): the message reason for hand-over also covers a delegated child, whose turn carries the host's job registry under an owner of its own.
 - **Update** [Model prices](sdk/model-prices.md), [Spend by day and model](cli/cost.md) and [Token budgets](sdk/token-budgets.md) describe cache-inclusive token counts, length and cache-lifetime pricing, subscription usage and conversation-tree spend.
 - **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Update** [Skills](cli/skills.md) explains why `exec --skills` exits 64 before the turn when a requested skill is unavailable. `.changeset/cli-exec-required-skills.md`.
