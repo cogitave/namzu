@@ -489,6 +489,7 @@ type CoreSessionEvent =
 			outputLines?: number
 			readonly childSessionId?: string
 			readonly childStatus?: import('../agent/task.js').AgentTaskState
+			output?: import('../tool/index.js').ToolOutputWindow
 	  }
 	/** Provider-executed activity, retained as evidence rather than a local tool request. */
 	| {

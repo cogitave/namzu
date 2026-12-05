@@ -41,6 +41,7 @@ const REQUEST_MS = 8_000
 const OUTCOME_UNKNOWN = new Set(['timeout', 'helper_exited', 'bad_reply', 'input_blocked'])
 
 export interface NativeWin32AdapterOptions extends NativeWinProcessOptions {
+	readonly fallbackReason?: string | undefined
 	/**
 	 * A directory the helper writes pictures into, made when missing. Default:
 	 * a new private directory under the system's temporary one, removed on dispose.
@@ -83,6 +84,7 @@ export class NativeWin32Adapter implements Adapter {
 		private readonly helperDir: string,
 		ownsDir: boolean,
 		private readonly executable: string,
+		readonly fallbackReason: string | undefined,
 	) {
 		this.ownsDir = ownsDir
 		this.backend = `namzu-native ${process.hello?.version ?? ''}`.trim()
@@ -134,7 +136,14 @@ export class NativeWin32Adapter implements Adapter {
 		const dir = options.captureDir ?? mkdtempSync(join(tmpdir(), 'namzu-native-'))
 		if (!ownsDir) mkdirSync(dir, { recursive: true })
 		const helperDir = (options.toHelperPath ?? ((p: string) => p))(dir)
-		return new NativeWin32Adapter(process, dir, helperDir, ownsDir, options.executable)
+		return new NativeWin32Adapter(
+			process,
+			dir,
+			helperDir,
+			ownsDir,
+			options.executable,
+			options.fallbackReason,
+		)
 	}
 
 	/**

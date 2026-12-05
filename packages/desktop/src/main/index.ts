@@ -1482,6 +1482,8 @@ function register(): void {
 		['conversationMarkdown', 0],
 		['undoStatus', 0],
 		['undoPreview', 0],
+		['toolOutput', 0],
+		['toolOutputSupported', 0],
 		['models', 2],
 		['modelSettings', 3],
 		['plugins', 1],
@@ -2770,6 +2772,10 @@ function register(): void {
 	handle('reopenLastMessage', (id: string) => operator.reopenLastMessage(id))
 	handle('undoStatus', (id: string, turnIds?: string[]) =>
 		operator.rereadCurrent(id, () => operator.undoStatus(id, turnIds)),
+	)
+	handle('toolOutputSupported', (id: string) => operator.toolOutputSupported(id))
+	handle('toolOutput', (id: string, turn: string, call: string, offset?: number) =>
+		operator.toolOutput(id, turn, call, offset),
 	)
 	handle('undoPreview', (id: string, turnId: string, options?: { alsoUndoLater?: boolean }) =>
 		operator.undoPreview(id, turnId, options),

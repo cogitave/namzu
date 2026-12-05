@@ -309,7 +309,7 @@ class ToolProgressPublisher {
 		private readonly emitEvent: EmitEvent,
 		private readonly base: Omit<
 			Extract<SessionEventDraft, { type: 'tool_progress' }>,
-			'message' | 'fraction' | 'outputLines'
+			'message' | 'fraction' | 'outputLines' | 'output'
 		>,
 	) {}
 
@@ -319,6 +319,7 @@ class ToolProgressPublisher {
 			message,
 			childSessionId: details?.childSessionId,
 			childStatus: details?.childStatus,
+			...(details?.output ? { output: details.output } : {}),
 			...(fraction !== undefined ? { fraction: Math.min(1, Math.max(0, fraction)) } : {}),
 			...(details?.outputLines !== undefined && Number.isFinite(details.outputLines)
 				? { outputLines: Math.max(0, Math.floor(details.outputLines)) }
@@ -358,6 +359,7 @@ class ToolProgressPublisher {
 				message: boundedToolProgress(update.message),
 				...(update.childSessionId ? { childSessionId: update.childSessionId } : {}),
 				...(update.childStatus ? { childStatus: update.childStatus } : {}),
+				...(update.output ? { output: update.output } : {}),
 				...(update.fraction !== undefined ? { fraction: update.fraction } : {}),
 				...(update.outputLines !== undefined ? { outputLines: update.outputLines } : {}),
 			}).catch(() => {})

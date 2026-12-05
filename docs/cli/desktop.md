@@ -3742,6 +3742,16 @@ single-line result text does not create an empty or duplicate disclosure.
 Distinct output, diffs and progress retain their actual content. Empty pending
 output says **No output yet**, while settled rows describe the actual outcome.
 
+Open a running shell command to see its recent standard output and errors. The viewer
+follows new output until you scroll away from the end. The finished command shows
+its settled output in the same row. Hover over the row or move keyboard focus into
+it to copy the command, the visible output or the error when available.
+
+When a shell output preview has clipped text, **Open saved output** opens the
+retained text with **Next page**. The pane indicates whether the saved text is
+full, partial or expired. Older engines that do not advertise the method hide the
+control.
+
 An interrupted assistant lifecycle is not a delivered Pal reply. Live Pal chat
 and cold history exclude explicitly cancelled partial messages, retaining
 genuinely completed earlier replies and the durable journal. The
@@ -5930,6 +5940,7 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/agents/list` | `{sessionId}` | lists the conversation's children and any current status |
 | `namzu/agents/read` | `{sessionId, childSessionId, cursor?}` | returns up to 50 read-only transcript messages and their work, with a numeric `nextCursor` when more messages are available |
 | `namzu/agents/stop` | `{sessionId, childSessionId}` | requests cancellation of one live child and returns `{stopped}` |
+| `namzu/tools/output` | `{sessionId, turnId, toolCallId, byteOffset?}` | reads up to 64 KiB from an owned shell result in a trusted folder and returns `text`, `totalBytes`, `nextByteOffset` and `completeness` (`full`, `partial` or `expired`). Continue at the returned offset. Offsets are UTF-8 byte positions and must fall at character boundaries. |
 | `namzu/turns/undo-status`, `namzu/turns/undo-preview`, `namzu/turns/undo` | see [Turn undo](turn-undo.md#acp-methods) | per-reply file undo, used by [Undoing a reply](#undoing-a-reply) |
 | `namzu/session/context` | `sessionId`, optional `detail` (`summary` or `full`) | where the conversation's context window goes: the [context panel](#context-panel)'s answer, or `null` before the engine has reported a window. Optional group `contextPanel` |
 | `namzu/session/set-permission-mode` | `sessionId`, `mode` | sets the mode of the reply running now, so its next call is decided under it, and records the change; `{ mode, applied: 'now' }`, or `applied: 'next-message'` when no reply runs. Refused with the reason when the settings close the mode. See [changing the mode while Namzu is working](permission-modes.md#changing-the-mode-while-namzu-is-working). Optional group `livePermissionMode` |

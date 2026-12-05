@@ -203,6 +203,9 @@
       "namzu/agents/read",
       "namzu/agents/stop"
     ],
+    "toolOutput": [
+      "namzu/tools/output"
+    ],
     "turnUndo": [
       "namzu/turns/undo-status",
       "namzu/turns/undo-preview",

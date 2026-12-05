@@ -400,12 +400,20 @@ function commandStatus(facts: CommandFacts): string | undefined {
 	return undefined
 }
 
+function clippedStream(stream: CommandFacts['stdout']): boolean {
+	if (!stream) return false
+	const shown = [stream.head, stream.tail].filter(Boolean).join('\n')
+	return stream.totalBytes > new TextEncoder().encode(shown).byteLength + 1
+}
+
 function commandShell(facts: CommandFacts): ShellCellData {
 	const status = commandStatus(facts)
 	const stdout = facts.stdout && facts.stdout.totalLines > 0 ? streamText(facts.stdout) : undefined
 	const stderr = facts.stderr && facts.stderr.totalLines > 0 ? streamText(facts.stderr) : undefined
 	return {
 		failed: status !== undefined,
+		command: facts.command,
+		clipped: clippedStream(facts.stdout) || clippedStream(facts.stderr),
 		...(stdout ? { stdout } : {}),
 		...(stderr ? { stderr } : {}),
 		...(status ? { status } : {}),

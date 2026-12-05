@@ -166,7 +166,10 @@ import {
 	type CommitMessageRequest,
 	commitMessageBody,
 } from './desktop-commit.js'
-import { COMPUTER_FRAME_NOTIFICATION } from './desktop-computer-feed.js'
+import {
+	COMPUTER_BACKEND_NOTIFICATION,
+	COMPUTER_FRAME_NOTIFICATION,
+} from './desktop-computer-feed.js'
 import {
 	type ContextDetail,
 	type ContextReport,
@@ -1431,6 +1434,15 @@ export function createCliAcpRuntime(
 					// Computer use, browser windows and image generation, from the host's descriptor and
 					// read live, so a change in Settings applies on the next turn.
 					...capabilityOptionsFromConfig(projectCtx.config, host, liveConfig),
+					...(host === HOSTS.acpDesktop && runtimeOptions.announce
+						? {
+								onComputerBackend: (sessionId, notice) =>
+									runtimeOptions.announce?.(COMPUTER_BACKEND_NOTIFICATION, {
+										sessionId,
+										...notice,
+									}),
+							}
+						: {}),
 					...(host === HOSTS.acpDesktop && runtimeOptions.observeComputer
 						? {
 								onComputerObservation: (seen: ComputerUseObservation) =>

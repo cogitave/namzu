@@ -5027,7 +5027,7 @@ export function mergeBrowserConfig(
 // computerUse
 // ---------------------------------------------------------------------------
 
-const COMPUTER_USE_KEYS = new Set(['enabled', 'deniedApps', 'browserWindows'])
+const COMPUTER_USE_KEYS = new Set(['enabled', 'deniedApps', 'browserWindows', 'timings'])
 const BROWSER_WINDOWS_RANK = { look: 0, ask: 1, act: 2 } as const
 
 function readComputerUseConfig(v: unknown, context: ConfigReaderContext): ComputerUseConfig {
@@ -5037,11 +5037,13 @@ function readComputerUseConfig(v: unknown, context: ConfigReaderContext): Comput
 			return invalidConfigValue(
 				context,
 				[key],
-				'is not a computer use setting (enabled, deniedApps, browserWindows)',
+				'is not a computer use setting (enabled, deniedApps, browserWindows, timings)',
 			)
 		}
 	}
 	const raw = v as Record<string, unknown>
+	if (raw.timings !== undefined && typeof raw.timings !== 'boolean')
+		return invalidConfigValue(context, ['timings'], 'must be true or false')
 	if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean')
 		return invalidConfigValue(context, ['enabled'], 'must be true or false')
 	if (
@@ -5068,6 +5070,7 @@ function readComputerUseConfig(v: unknown, context: ConfigReaderContext): Comput
 	}
 	return {
 		...(raw.enabled !== undefined ? { enabled: raw.enabled as boolean } : {}),
+		...(raw.timings !== undefined ? { timings: raw.timings as boolean } : {}),
 		...(deniedApps !== undefined ? { deniedApps } : {}),
 		...(raw.browserWindows !== undefined
 			? { browserWindows: raw.browserWindows as ComputerUseConfig['browserWindows'] }
@@ -5099,6 +5102,7 @@ export function mergeComputerUseConfig(
 	const denied = [...(below?.deniedApps ?? [])]
 	for (const app of layer.deniedApps ?? [])
 		if (!denied.some((held) => held.toLowerCase() === app.toLowerCase())) denied.push(app)
+	const timings = layer.timings ?? below?.timings
 	let browserWindows = below?.browserWindows
 	if (layer.browserWindows !== undefined) {
 		const held = below?.browserWindows ?? 'ask'
@@ -5112,6 +5116,7 @@ export function mergeComputerUseConfig(
 		...(enabled !== undefined ? { enabled } : {}),
 		...(denied.length > 0 ? { deniedApps: denied } : {}),
 		...(browserWindows !== undefined ? { browserWindows } : {}),
+		...(timings !== undefined ? { timings } : {}),
 	}
 }
 

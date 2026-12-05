@@ -1,5 +1,6 @@
 import type { ToolPresenter } from '../../registry/tool/presentation.js'
 import { admitToolFacts } from '../../tools/admit-facts.js'
+import { limitOutputWindow } from '../../tools/shell-output-window.js'
 import type { AcpSessionUpdate, AcpStopReason } from '../../types/acp/index.js'
 import type { SessionEvent } from '../../types/session/events.js'
 import type { StopReason } from '../../types/session/stop-reason.js'
@@ -161,6 +162,7 @@ export function toAcpSessionUpdate(
 				...childFields(event),
 				progress: {
 					message: event.message,
+					...(event.output ? { output: limitOutputWindow(event.output) } : {}),
 					...(event.fraction === undefined ? {} : { fraction: event.fraction }),
 				},
 			}

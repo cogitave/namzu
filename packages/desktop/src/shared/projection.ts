@@ -1,6 +1,11 @@
 import type { AcpSessionUpdate, AcpTask, ToolCallView } from '@namzu/sdk'
 import { splitAttachmentWrapper } from './attachment-wrapper.js'
-import { type ComputerAppsView, type ComputerFrameView, keepFrames } from './computer-protocol.js'
+import {
+	type ComputerAppsView,
+	type ComputerBackendView,
+	type ComputerFrameView,
+	keepFrames,
+} from './computer-protocol.js'
 import type { TurnOutcomeSummary } from './outcome-protocol.js'
 import type {
 	ChatMessage,
@@ -68,6 +73,7 @@ function withEditDiff(tool: ProjectedToolCall, callView?: ToolCallView): Project
 }
 
 export type ProjectedToolCall = Extract<AcpSessionUpdate, { kind: 'tool_call' }> & {
+	outputClipped?: true
 	/** First admitted call presentation, distinct from the current result view. */
 	readonly callView?: ToolCallView
 	/** Display-only historical outcome absent from ACP's live three-state union. */
@@ -147,6 +153,7 @@ export interface ThreadState {
 	overflowUpTo?: number
 	/** What the model saw after its newest computer actions (small, the newest few), by call. */
 	computerFrames?: ComputerFrameView[]
+	computerBackend?: ComputerBackendView
 	/** The applications this conversation has allowed and the ones it has used. */
 	computerApps?: ComputerAppsView
 	/** Calls that were still waiting for an answer when the turn ended: they never ran. */
@@ -789,6 +796,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 			queuedItems: event.queuedItems ?? [],
 			...(event.error ? { error: event.error } : event.clearError ? { error: undefined } : {}),
 		}
+	if (event.kind === 'computer-backend') return { ...thread, computerBackend: event.backend }
 	if (event.kind === 'computer-frame')
 		return { ...thread, computerFrames: keepFrames(thread.computerFrames ?? [], event.frame) }
 	if (event.kind === 'computer-apps')

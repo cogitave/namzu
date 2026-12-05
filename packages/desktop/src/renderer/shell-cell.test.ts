@@ -1,8 +1,14 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
+import { ActivityActionsContext } from './activity-actions.js'
 import { ShellCell } from './shell-cell-view.js'
-import { type ShellCellData, shellCellRows } from './shell-cell.js'
+import {
+	type ShellCellData,
+	liveShellRows,
+	shellCellRows,
+	shellOutputClipped,
+} from './shell-cell.js'
 
 const lines = (count: number, prefix = 'l') =>
 	Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`).join('\n')
@@ -106,4 +112,73 @@ it('says what a background command is doing by reading its job, and why it moved
 	)
 	expect(printed.lines).toHaveLength(1)
 	expect(printed.note).toBe('Running in background')
+})
+
+it('renders live streams with their own omitted counts and tones', () => {
+	expect(
+		liveShellRows({
+			sequence: 5,
+			stdout: { lines: ['İş tamam 😀'], omitted: 0 },
+			stderr: { lines: ['警告'], omitted: 4 },
+		}).lines,
+	).toEqual([
+		{ text: 'İş tamam 😀', tone: 'out' },
+		{ text: '… 4 earlier lines not shown', tone: 'gap' },
+		{ text: '警告', tone: 'err' },
+	])
+})
+
+it('offers recovery only for clipped output when the engine offers a reader', () => {
+	const full = { failed: false, stdout: { head: 'İş 😀 中', omitted: 0, total: 1 } }
+	const clipped = { failed: false, stdout: { head: 'İş 😀 中', omitted: 3, total: 4 } }
+	const notice = { failed: true, clipped: true }
+	const render = (cell: ShellCellData, supported: boolean) =>
+		renderToStaticMarkup(
+			createElement(
+				ActivityActionsContext.Provider,
+				{
+					value: supported
+						? {
+								readSavedOutput: async () => ({
+									text: '',
+									totalBytes: 0,
+									nextByteOffset: null,
+									completeness: 'expired' as const,
+								}),
+							}
+						: {},
+				},
+				createElement(ShellCell, { cell, turnId: 'turn', callId: 'call' }),
+			),
+		)
+	expect(shellOutputClipped(full)).toBe(false)
+	expect(render(full, true)).not.toContain('Open saved output')
+	expect(render(clipped, false)).not.toContain('Open saved output')
+	expect(render(clipped, true)).toContain('Open saved output')
+	expect(render(notice, true)).toContain('Open saved output')
+})
+
+it('shows copy actions for the output held in each shell state', () => {
+	const running = renderToStaticMarkup(
+		createElement(ShellCell, {
+			cell: { failed: false, command: 'printf İstanbul' },
+			output: {
+				sequence: 1,
+				stdout: { lines: ['İstanbul 😀 東京'], omitted: 0 },
+				stderr: { lines: [], omitted: 0 },
+			},
+		}),
+	)
+	expect(running).toContain('aria-label="Copy command"')
+	expect(running).toContain('aria-label="Copy output"')
+	expect(running).not.toContain('aria-label="Copy error"')
+
+	const failed = renderToStaticMarkup(
+		createElement(ShellCell, {
+			cell: { failed: true, command: 'exit 3', status: 'Didn’t finish (code 3)' },
+		}),
+	)
+	expect(failed).toContain('aria-label="Copy command"')
+	expect(failed).toContain('aria-label="Copy error"')
+	expect(failed).not.toContain('aria-label="Copy output"')
 })

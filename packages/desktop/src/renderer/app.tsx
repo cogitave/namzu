@@ -8793,6 +8793,7 @@ export function App({
 																	key={sessionId || 'blank'}
 																	thread={thread}
 																	delegation={delegationActions}
+																	sessionId={sessionId || undefined}
 																	pending={pendingMessages(thread)}
 																	pendingActions={pendingActions}
 																	pendingEditing={
@@ -9298,6 +9299,7 @@ export function App({
 											: undefined
 									}
 									apps={thread.computerApps}
+									computerBackend={thread.computerBackend}
 									onRevokeApp={
 										api.revokeComputerApp && sessionId
 											? (app) =>

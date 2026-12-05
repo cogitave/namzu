@@ -1,6 +1,11 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { modelReadsImages, resolveProviderCapabilities } from '../../provider/capabilities.js'
+import type {
+	ComputerUseStageTimes,
+	ComputerUseTimingStage,
+} from '../../types/computer-use/index.js'
 import type {
 	ActionDelivery,
 	ActionRetrySafety,
@@ -75,6 +80,7 @@ async function settleAfterActions(
 	windowId: string | undefined,
 	settleMs: number,
 	signal: AbortSignal | undefined,
+	wait: (run: () => Promise<void>) => Promise<void>,
 ): Promise<void> {
 	if (settleMs > 0 && typeof host.settle === 'function') {
 		try {
@@ -87,7 +93,7 @@ async function settleAfterActions(
 			// Fall through to the fixed wait; a cancelled signal makes it reject at once.
 		}
 	}
-	await sleep(settleMs, signal)
+	await wait(() => sleep(settleMs, signal))
 }
 const MAX_LISTED_WINDOWS = 50
 /** Steps after which a batch may end with the window's controls instead of a picture. */
@@ -153,11 +159,58 @@ const ADVICE_MIN_MARGIN = 0.4
 /** The most controls an advisor is asked about at once. */
 const MAX_ADVISED_CANDIDATES = 255
 
+/** Operator diagnostics for one computer-use call. */
+export interface ComputerUseTimingRecord {
+	readonly app?: string
+	readonly elapsedMs: number
+	readonly stages: ComputerUseStageTimes
+	readonly steps: readonly {
+		readonly action: string
+		readonly elapsedMs: number
+		readonly stages: ComputerUseStageTimes
+	}[]
+}
+
+function timingTail(
+	elapsedMs: number,
+	stages: ComputerUseStageTimes,
+	steps: ComputerUseTimingRecord['steps'],
+): string {
+	const totals = { ...stages }
+	for (const step of steps) {
+		for (const stage of Object.keys(step.stages) as ComputerUseTimingStage[]) {
+			totals[stage] = (totals[stage] ?? 0) + (step.stages[stage] ?? 0)
+		}
+	}
+	const labels = {
+		verify_reads: 'verify',
+		settle_wait: 'settle',
+		ui_snapshot: 'tree',
+		capture_encode: 'capture',
+		list_windows: 'windows',
+		input_delivery: 'input',
+		foreground_gate: 'foreground',
+	} satisfies Record<ComputerUseTimingStage, string>
+	const detail = (Object.keys(totals) as ComputerUseTimingStage[])
+		.sort((a, b) => (totals[b] ?? 0) - (totals[a] ?? 0))
+		.slice(0, 3)
+		.map((stage) => `${labels[stage]} ${((totals[stage] ?? 0) / 1000).toFixed(1)}`)
+	return `took ${(elapsedMs / 1000).toFixed(1)}s${detail.length ? ` (${detail.join(', ')})` : ''}`
+}
+
 /**
  * How `createComputerUseTool` sizes screenshots, paces actions and bounds a
  * batch. Every field is optional.
  */
 export interface ComputerUseToolOptions {
+	/** Operator-only timing report. Defaults to on. */
+	readonly timings?: boolean | (() => boolean)
+	/** Receives one timing record after each call, including failures. */
+	readonly onTiming?: (
+		record: ComputerUseTimingRecord,
+		context: ToolContext,
+	) => void | Promise<void>
+
 	/**
 	 * A second opinion on which control an intent names; see
 	 * {@link ComputerUseAdvisor}. With one that `acts`, the tool offers `ui_do`
@@ -1868,6 +1921,40 @@ export function createComputerUseTool(
 	// passes it so an interrupted turn stops waiting for the desktop.
 	let callSignal: AbortSignal | undefined
 
+	const timing = new AsyncLocalStorage<{
+		stages: ComputerUseStageTimes
+		steps: ComputerUseTimingRecord['steps'][number][]
+	}>()
+	const measure = async <T>(stage: ComputerUseTimingStage, run: () => Promise<T>): Promise<T> => {
+		const store = timing.getStore()
+		if (!store) return run()
+		const start = performance.now()
+		try {
+			return await run()
+		} finally {
+			store.stages[stage] = (store.stages[stage] ?? 0) + performance.now() - start
+		}
+	}
+	const timeStep = async <T>(action: string, run: () => Promise<T>): Promise<T> => {
+		const store = timing.getStore()
+		if (!store) return run()
+		const stages: ComputerUseStageTimes = {}
+		const start = performance.now()
+		try {
+			return await timing.run({ stages, steps: store.steps }, run)
+		} finally {
+			store.steps.push({ action, elapsedMs: performance.now() - start, stages })
+		}
+	}
+	const settle = (window: string | undefined, signal?: AbortSignal) =>
+		host.withTiming
+			? settleAfterActions(host, window, settings.settleMs, signal, (wait) =>
+					measure('settle_wait', wait),
+				)
+			: measure('settle_wait', () =>
+					settleAfterActions(host, window, settings.settleMs, signal, (wait) => wait()),
+				)
+
 	/** Capture the display or one explicitly named window, fit it, and number it. */
 	const capture = async (windowId?: string): Promise<Capture> => {
 		if (windowId !== undefined) {
@@ -1879,7 +1966,7 @@ export function createComputerUseTool(
 				windowId,
 				callSignal,
 			)
-			const image = await fitPng(shot.data, settings.limits())
+			const image = await measure('capture_encode', () => fitPng(shot.data, settings.limits()))
 			if (image.sourceWidth !== shot.width || image.sourceHeight !== shot.height)
 				throw new StepFailure(
 					'the window PNG dimensions changed during capture; take a new screenshot',
@@ -1896,7 +1983,7 @@ export function createComputerUseTool(
 		if (result.type !== 'screenshot')
 			throw new Error(`computer_use: the host answered a screenshot with "${result.type}"`)
 		const shot = result.result
-		const image = await fitPng(shot.data, settings.limits())
+		const image = await measure('capture_encode', () => fitPng(shot.data, settings.limits()))
 		const display = shot.display ?? assumedDisplay(image.sourceWidth, image.sourceHeight)
 		const frame = frames.record(image, display)
 		noteDigest(frame, image)
@@ -2974,7 +3061,7 @@ export function createComputerUseTool(
 			fitted = await cropAndFitPng(frame.window.data, rect, settings.limits())
 		} else if (caps.regionCapture === true && typeof host.captureRegion === 'function') {
 			const piece = await host.captureRegion(rect, callSignal)
-			fitted = await fitPng(piece.data, settings.limits())
+			fitted = await measure('capture_encode', () => fitPng(piece.data, settings.limits()))
 		} else {
 			const result = await host.execute({ type: 'screenshot' }, callSignal)
 			if (result.type !== 'screenshot')
@@ -3134,6 +3221,26 @@ export function createComputerUseTool(
 				break
 			}
 			try {
+				await timeStep(step.item.type, runStep)
+			} catch (error) {
+				const unknown = error instanceof StepFailure ? error.unknown : undefined
+				const delivery = error instanceof StepFailure ? error.delivery : undefined
+				const retrySafety = error instanceof StepFailure ? error.retrySafety : undefined
+				const message = signal?.aborted ? 'cancelled' : errorText(error)
+				failure = { index, error: message, ...(unknown ? { unknown } : {}) }
+				records.push({
+					label: step.label,
+					status: 'failed',
+					error: message,
+					...(unknown ? { unknown } : {}),
+					...(delivery ? { delivery } : {}),
+					...(retrySafety ? { retrySafety } : {}),
+				})
+				if (delivery === 'delivered_unverified' || unknown) changed = true
+				break
+			}
+
+			async function runStep(): Promise<void> {
 				const keyboard = step.item.type === 'type_text' || step.item.type === 'key'
 				if (keyboard && !actionFrame?.window && !frontChecked) {
 					await refuseTerminalInFront()
@@ -3167,24 +3274,6 @@ export function createComputerUseTool(
 					postWindowId = actionFrame.window.window.id
 				records.push({ label: step.label, status: 'done', ...outcome })
 				if (step.mutating) changed = true
-			} catch (error) {
-				const unknown = error instanceof StepFailure ? error.unknown : undefined
-				const delivery = error instanceof StepFailure ? error.delivery : undefined
-				const retrySafety = error instanceof StepFailure ? error.retrySafety : undefined
-				const message = signal?.aborted ? 'cancelled' : errorText(error)
-				failure = { index, error: message, ...(unknown ? { unknown } : {}) }
-				records.push({
-					label: step.label,
-					status: 'failed',
-					error: message,
-					...(unknown ? { unknown } : {}),
-					...(delivery ? { delivery } : {}),
-					...(retrySafety ? { retrySafety } : {}),
-				})
-				// A step that may have acted changed the desktop even though it failed.
-				if (delivery === 'delivered_unverified') changed = true
-				if (unknown) changed = true
-				break
 			}
 		}
 		for (const step of planned.slice(records.length))
@@ -3197,7 +3286,7 @@ export function createComputerUseTool(
 		let frameShot: Capture | undefined
 		if (unsent.length > 0 && !failure && !signal?.aborted) {
 			try {
-				if (changed) await settleAfterActions(host, undefined, settings.settleMs, signal)
+				if (changed) await settle(undefined, signal)
 				frameShot = await capture()
 				const before = single
 					? ''
@@ -3258,7 +3347,7 @@ export function createComputerUseTool(
 		}
 		if (treeEnding && postWindowId !== undefined) {
 			try {
-				await settleAfterActions(host, postWindowId, settings.settleMs, signal)
+				await settle(postWindowId, signal)
 				const read = await uiSnapshot({
 					type: 'ui_snapshot',
 					window_id: postWindowId,
@@ -3288,7 +3377,7 @@ export function createComputerUseTool(
 		}
 		if (looks && treeText === undefined && windowClosed === undefined) {
 			try {
-				await settleAfterActions(host, postWindowId, settings.settleMs, signal)
+				await settle(postWindowId, signal)
 				shot = await capture(postWindowId)
 			} catch (error) {
 				shotError = signal?.aborted ? 'cancelled' : errorText(error)
@@ -3798,13 +3887,15 @@ export function createComputerUseTool(
 		try {
 			switch (input.type) {
 				case 'screenshot':
-					return await firstLookWithTree(await capture(input.window_id), input.window_id)
+					return await timeStep(input.type, async () =>
+						firstLookWithTree(await capture(input.window_id), input.window_id),
+					)
 				case 'zoom':
-					return await zoom(input)
+					return await timeStep(input.type, () => zoom(input))
 				case 'ui_snapshot':
-					return await uiSnapshot(input)
+					return await timeStep(input.type, () => uiSnapshot(input))
 				case 'wait_for':
-					return await waitFor(input, context)
+					return await timeStep(input.type, () => waitFor(input, context))
 				case 'batch':
 					return await runSteps(input.actions, input.screenshot_id, context, false)
 				default: {
@@ -3849,12 +3940,21 @@ export function createComputerUseTool(
 		presentResult: (_input, result) => {
 			// The first call to work on an application says so, so a person reading the
 			// conversation can see which applications this conversation has used.
-			const first = isRecord(result.data) ? result.data.firstUseOf : undefined
+			const data = isRecord(result.data) ? result.data : undefined
+			const first = data?.firstUseOf
+			const tail = typeof data?.timingTail === 'string' ? data.timingTail : undefined
 			if (result.success && typeof first === 'string')
 				return {
 					kind: 'generic',
-					label: `Using ${applicationName(first)}`,
+					label: `Using ${applicationName(first)}${tail ? ` · ${tail}` : ''}`,
 					presentation: 'activity',
+				}
+			if (tail)
+				return {
+					kind: 'terminal',
+					output: [result.success ? result.output : (result.error ?? result.output), tail]
+						.filter(Boolean)
+						.join('\n'),
 				}
 			return result.success && ACKNOWLEDGEMENT.test(result.output)
 				? { kind: 'generic', label: result.output, visibility: 'hidden' }
@@ -3862,24 +3962,68 @@ export function createComputerUseTool(
 		},
 
 		async execute(input, context): Promise<ToolResult> {
-			const keptOut = await deniedAppRefusal(input, context)
-			if (keptOut) return { success: false, output: '', error: keptOut }
-			const tiered = await appTierRefusal(input, context)
-			if (tiered) return { success: false, output: '', error: tiered }
-			const shotId = 'screenshot_id' in input ? input.screenshot_id : undefined
-			const before = shotId ? frames.get(shotId) : frames.latest()
-			// Only what is already known: acting must not cost the host a call it would not make.
-			const app = appKnown(input)
-			const result = await runAction(input, context)
-			if (app && result.success !== false && !appsUsed.has(app) && !isReadOnlyInput(input)) {
-				appsUsed.add(app)
-				result.data = {
-					...(isRecord(result.data) ? result.data : {}),
-					firstUseOf: app,
+			const show =
+				typeof options.timings === 'function' ? options.timings() : options.timings !== false
+			if (!options.onTiming && (!show || !host.withTiming)) return execute()
+			const stages: ComputerUseStageTimes = {}
+			const steps: ComputerUseTimingRecord['steps'][number][] = []
+			const start = performance.now()
+			let elapsedMs: number
+			let result: ToolResult
+			try {
+				result = await timing.run(
+					{ stages, steps },
+					() =>
+						host.withTiming?.((stage, ms) => {
+							const current = timing.getStore()?.stages
+							if (current) current[stage] = (current[stage] ?? 0) + ms
+						}, execute) ?? execute(),
+				)
+			} finally {
+				elapsedMs = performance.now() - start
+				const record = { app: appKnown(input), elapsedMs, stages, steps }
+				try {
+					await options.onTiming?.(
+						{
+							...(record.app ? { app: record.app } : {}),
+							elapsedMs,
+							stages,
+							steps,
+						},
+						context,
+					)
+				} catch {
+					// Diagnostics must never change an input's outcome.
 				}
 			}
-			await observe(input, before, result, context.toolUseId, app)
+			if (show) {
+				result.data = {
+					...(isRecord(result.data) ? result.data : {}),
+					timingTail: timingTail(elapsedMs, stages, steps),
+				}
+			}
 			return result
+
+			async function execute(): Promise<ToolResult> {
+				const keptOut = await deniedAppRefusal(input, context)
+				if (keptOut) return { success: false, output: '', error: keptOut }
+				const tiered = await appTierRefusal(input, context)
+				if (tiered) return { success: false, output: '', error: tiered }
+				const shotId = 'screenshot_id' in input ? input.screenshot_id : undefined
+				const before = shotId ? frames.get(shotId) : frames.latest()
+				// Only what is already known: acting must not cost the host a call it would not make.
+				const app = appKnown(input)
+				const result = await runAction(input, context)
+				if (app && result.success !== false && !appsUsed.has(app) && !isReadOnlyInput(input)) {
+					appsUsed.add(app)
+					result.data = {
+						...(isRecord(result.data) ? result.data : {}),
+						firstUseOf: app,
+					}
+				}
+				await observe(input, before, result, context.toolUseId, app)
+				return result
+			}
 		},
 	})
 	const browserQuestionPending = (app: string): boolean =>

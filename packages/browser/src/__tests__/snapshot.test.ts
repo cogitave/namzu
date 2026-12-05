@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import type { Page } from 'playwright-core'
+import { describe, expect, it, vi } from 'vitest'
 import {
 	type AriaNode,
 	REDACTED,
@@ -6,6 +7,7 @@ import {
 	SNAPSHOT_TOTAL_MAX_CHARS,
 	SnapshotPager,
 	buildEffect,
+	captureAriaTree,
 	diffLines,
 	findInTree,
 	renderAriaTree,
@@ -480,4 +482,29 @@ describe('buildEffect, as the host uses it around an action', () => {
 		const capped = { quiet: false, waitedMs: 2000, capMs: 2000 }
 		expect(buildEffect(facts(text, text, { settle: capped })).settle).toEqual(capped)
 	})
+})
+
+it('reads current credential facts when a later page reuses a textbox ref', async () => {
+	const fieldFacts = vi.fn()
+	const page = {
+		ariaSnapshotJSON: async () => [{ role: 'textbox', name: 'Value', ref: 'e3', text: 'held' }],
+		evaluate: async () => ({ boxes: [], scrollX: 0, scrollY: 0 }),
+		locator: () => ({ evaluate: fieldFacts }),
+	} as unknown as Page
+
+	for (const type of ['text', 'password', 'text', 'password']) {
+		fieldFacts.mockResolvedValue({
+			tag: 'input',
+			type,
+			autocomplete: '',
+			name: '',
+			id: '',
+			label: '',
+		})
+		const { nodes, hidden, redact } = await captureAriaTree(page, 1000)
+		const snapshot = renderAriaTree(nodes, hidden, undefined, redact)
+		expect(snapshot?.text).toContain(type === 'text' ? ': held' : REDACTED)
+		expect(redact.has('e3')).toBe(type === 'password')
+	}
+	expect(fieldFacts).toHaveBeenCalledTimes(4)
 })

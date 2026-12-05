@@ -147,6 +147,7 @@ export class Win32Adapter {
 				return guard(
 					await NativeWin32Adapter.create({
 						executable: helper,
+						fallbackReason,
 						env: nativeHelperEnvironment(env, wsl, probes),
 						...(options.captureDir ? { captureDir: options.captureDir } : {}),
 						...(wsl ? { toHelperPath: (path: string) => windowsPathFor(path, env) } : {}),
@@ -163,7 +164,12 @@ export class Win32Adapter {
 				}),
 			)
 		}
-		if (backend === 'powershell') return perAction()
+		if (backend === 'powershell')
+			return perAction(
+				configured.off
+					? 'Pinned driver disabled by environment'
+					: 'Per-action backend selected explicitly',
+			)
 
 		const cuaDriverPath = options.cuaDriverPath ?? configured.path
 		let adapter: Adapter | undefined

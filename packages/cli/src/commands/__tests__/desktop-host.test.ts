@@ -2412,3 +2412,108 @@ it('validates delegated work requests and checks project and child ownership', a
 		await owner.close()
 	}
 })
+
+it('pages a cold shell result by owned turn and UTF-8 byte offset', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	const read = host['namzu/tools/output']!
+	const state = await openSessions(cwd)
+	const sessionId = await startConversation(state)
+	const partial = '[stdout was truncated by the sandbox output cap.]'
+	const output = '😀 İstanbul 東京\n'.repeat(6000)
+	try {
+		await recordTurn(
+			state,
+			sessionId,
+			Array.from({ length: 70 }, (_, index) => createUserMessage(`Earlier record ${index}`)),
+		)
+		const bash = getBuiltinTools().find((tool) => tool.name === 'bash')!
+		await drainQuery({
+			provider: new MockLLMProvider({
+				turns: [
+					{
+						toolCalls: [
+							{ name: 'bash', args: { command: 'printf full' } },
+							{ name: 'bash', args: { command: 'printf partial' } },
+						],
+					},
+					{ text: 'Done.' },
+				],
+			}),
+			messages: [createUserMessage('Print the fixture')],
+			toolsets: [
+				toolset('fixture', [
+					{
+						...bash,
+						execute: async (input) => ({
+							success: true,
+							output: (input as { command: string }).command === 'printf full' ? output : partial,
+						}),
+					},
+				]),
+			],
+			agentId: 'fixture',
+			agentName: 'Fixture',
+			sessionLog: DiskSessionLog.at(state.paths, { sessionId }),
+			sessionId,
+			tenantId: state.tenantId,
+			projectId: state.projectId,
+			topicId: state.topicId,
+			workingDirectory: cwd,
+			turnConfig: { model: 'mock', maxIterations: 3, tokenBudget: 100_000, timeoutMs: 30_000 },
+		})
+		const journal = await sessionStorage.readConversationRecords(state, sessionId)
+		const result = journal?.records.find(
+			(record) =>
+				record.type === 'tool_completed' &&
+				record.toolName === 'bash' &&
+				Boolean(record.outputSpillPath),
+		)
+		if (result?.type !== 'tool_completed' || !result.outputSpillPath)
+			throw new Error('Expected retained shell output')
+		const params = { sessionId, turnId: result.turnId, toolCallId: result.toolUseId }
+		await expect(read(params)).rejects.toThrow(/trust/i)
+		host['namzu/project/trust']({ confirmed: true, cwd })
+		await expect(read({ ...params, sessionId: generateSessionId() })).rejects.toThrow(
+			/does not belong/,
+		)
+		await expect(read({ ...params, byteOffset: -1 })).rejects.toThrow(/Invalid byte offset/)
+		await expect(read({ ...params, byteOffset: 1 })).rejects.toThrow(/UTF-8 character/)
+		let recovered = ''
+		let offset: number | null = 0
+		while (offset !== null) {
+			const page = (await read({ ...params, byteOffset: offset })) as {
+				text: string
+				totalBytes: number
+				nextByteOffset: number | null
+				completeness: string
+			}
+			expect(page.completeness).toBe('full')
+			expect(page.totalBytes).toBe(Buffer.byteLength(output))
+			expect(Buffer.byteLength(page.text)).toBeLessThanOrEqual(65536)
+			if (page.nextByteOffset !== null) expect(page.nextByteOffset).toBeGreaterThan(offset)
+			recovered += page.text
+			offset = page.nextByteOffset
+		}
+		expect(recovered).toBe(output)
+		const clipped = journal?.records.find(
+			(record) => record.type === 'tool_completed' && record.result === partial,
+		)
+		if (clipped?.type !== 'tool_completed') throw new Error('Expected partial shell output')
+		await expect(
+			read({ sessionId, turnId: clipped.turnId, toolCallId: clipped.toolUseId }),
+		).resolves.toMatchObject({
+			text: partial,
+			completeness: 'partial',
+			nextByteOffset: null,
+		})
+		rmSync(result.outputSpillPath)
+		await expect(read(params)).resolves.toMatchObject({
+			completeness: 'expired',
+			nextByteOffset: null,
+		})
+	} finally {
+		closeSessions(state)
+		await owner.close()
+	}
+})

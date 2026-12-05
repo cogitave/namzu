@@ -22,7 +22,12 @@ import {
 	readCommitPreview,
 } from '../shared/commit-protocol.js'
 import { resolveComposerSendOptions } from '../shared/composer-send-options.js'
-import { COMPUTER_FRAME_NOTIFICATION, readComputerFrame } from '../shared/computer-protocol.js'
+import {
+	COMPUTER_BACKEND_NOTIFICATION,
+	COMPUTER_FRAME_NOTIFICATION,
+	readComputerBackend,
+	readComputerFrame,
+} from '../shared/computer-protocol.js'
 import {
 	type EngineBrowserView,
 	type InstalledSkillsView,
@@ -183,6 +188,7 @@ import type {
 	ProviderConnectionView,
 	ProviderTestResult,
 	ProviderView,
+	SavedToolOutput,
 } from '../shared/protocol.js'
 import { readProviderConnections } from '../shared/provider-connections.js'
 import {
@@ -6972,6 +6978,55 @@ export class Operator {
 			throw new Error('Invalid turns.')
 		await this.refreshUndo(session, turnIds)
 	}
+	toolOutputSupported(sessionId: string): boolean {
+		return this.session(sessionId).client.toolOutput
+	}
+	async toolOutput(
+		sessionId: string,
+		turnId: string,
+		toolCallId: string,
+		byteOffset?: number,
+	): Promise<SavedToolOutput> {
+		const session = this.session(sessionId)
+		const client = session.client
+		const runtimeId = session.runtimeSessionId
+		if (!client.toolOutput) throw new ExpectedHostAnswer('Saved output is unavailable.')
+		const page = (await client.request('namzu/tools/output', {
+			sessionId: runtimeId,
+			turnId,
+			toolCallId,
+			...(byteOffset === undefined ? {} : { byteOffset }),
+		})) as Partial<SavedToolOutput> | null
+		if (
+			this.session(sessionId) !== session ||
+			session.client !== client ||
+			session.runtimeSessionId !== runtimeId
+		)
+			throw new ExpectedHostAnswer('The connection changed while opening saved output.')
+		if (
+			!page ||
+			typeof page.text !== 'string' ||
+			Buffer.byteLength(page.text) > 64 * 1024 ||
+			typeof page.totalBytes !== 'number' ||
+			!Number.isSafeInteger(page.totalBytes) ||
+			page.totalBytes < 0 ||
+			(page.nextByteOffset !== null &&
+				(typeof page.nextByteOffset !== 'number' ||
+					!Number.isSafeInteger(page.nextByteOffset) ||
+					page.nextByteOffset <= (byteOffset ?? 0) ||
+					page.nextByteOffset > page.totalBytes)) ||
+			(page.completeness !== 'full' &&
+				page.completeness !== 'partial' &&
+				page.completeness !== 'expired')
+		)
+			throw new Error('Namzu returned an invalid saved output page.')
+		return {
+			text: page.text,
+			totalBytes: page.totalBytes,
+			nextByteOffset: page.nextByteOffset,
+			completeness: page.completeness,
+		}
+	}
 	async undoPreview(
 		sessionId: string,
 		turnId: string,
@@ -8323,6 +8378,15 @@ export class Operator {
 				(!session.view.harness || session.view.harness === 'namzu')
 			)
 				this.emit({ ...notice, kind: 'usage', sessionId: session.view.id })
+		} else if (frame.method === COMPUTER_BACKEND_NOTIFICATION) {
+			const on = readComputerBackend(frame.params)
+			const session = on ? this.runtimeSession(project, on.sessionId) : undefined
+			if (on && session && (!session.view.harness || session.view.harness === 'namzu'))
+				this.emit({
+					kind: 'computer-backend',
+					sessionId: session.view.id,
+					backend: { ...on, sessionId: session.view.id },
+				})
 		} else if (frame.method === COMPUTER_FRAME_NOTIFICATION) {
 			// What the model saw after a computer action, small. One that does not read, or names a
 			// conversation this connection does not own, is dropped.
