@@ -2,6 +2,7 @@
 
 ## 2026-12-05
 
+- **Update** [Not from a tool or an agent](cli/watching-a-session.md#not-from-a-tool-or-an-agent): a goal gate's command now starts with the session marker like every other process the kernel starts for a session; the page also lists the forms measured to escape both the marker and ancestry (a process orphaned and run with `env -i`, `systemd-run --user`), which need no terminal and no approval. `.changeset/cli-goal-gate-marker.md`.
 - **Update** [Tool servers](cli/mcp-servers.md), [Desktop](cli/desktop.md#tool-servers-in-settings), [Slash commands](cli/slash-commands.md), and [Permission layers](cli/permission-layers.md). Add private project servers with `namzu mcp add -s local`, approve shared servers in the conversation, and see where a server is waiting when `namzu mcp test` cannot start it. The shell gate allows expanded arguments after a literal `mcp add` action.
 
 ## 2026-12-04
