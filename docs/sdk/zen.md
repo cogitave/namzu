@@ -24,7 +24,7 @@ Models that need an API key are listed after the free ones, under their own head
 Zen Go is a separate service and requires its own API key.
 
 ```bash
-pnpm add @namzu/sdk @namzu/zen zod
+pnpm add @namzu/sdk @namzu/zen zod@^4
 ```
 
 The driver calls the official AI SDK provider adapters' low-level

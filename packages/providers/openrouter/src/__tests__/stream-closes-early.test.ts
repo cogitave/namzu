@@ -14,13 +14,13 @@ const frame = (finishReason: string | null, content = 'x') =>
 		choices: [{ index: 0, delta: { content }, finish_reason: finishReason }],
 	})}\n\n`
 
-async function drain(body: string): Promise<unknown[]> {
+async function drain(body: string, contentType = 'text/event-stream'): Promise<unknown[]> {
 	vi.stubGlobal(
 		'fetch',
 		vi
 			.fn()
 			.mockResolvedValue(
-				new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+				new Response(body, { status: 200, headers: { 'Content-Type': contentType } }),
 			),
 	)
 	const provider = new OpenRouterProvider({
@@ -57,5 +57,13 @@ describe('a stream that closes before it says it is over', () => {
 			drain(`${frame(null, 'Done')}${frame('stop', '')}data: [DONE]\n\n`),
 		).resolves.toHaveLength(2)
 		await expect(drain(frame('stop'))).resolves.toHaveLength(1)
+	})
+})
+
+it('reports a non-retryable error for a successful HTML response', async () => {
+	await expect(drain('<html>login</html>', 'text/html')).rejects.toMatchObject({
+		kind: 'bad_request',
+		shouldRetry: false,
+		message: expect.stringContaining('endpoint did not return an event stream'),
 	})
 })

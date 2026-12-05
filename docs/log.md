@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Provider retry](sdk/provider-retry.md), [Provider capabilities](sdk/native-provider-capabilities.md#google-thinking-levels), [Model lists](sdk/model-lists.md) and [Zen setup](sdk/zen.md) describe stream diagnostics and cancellation, model-specific effort, local listing failures, and the installation correction.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

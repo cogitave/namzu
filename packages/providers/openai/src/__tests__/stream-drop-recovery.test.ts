@@ -250,3 +250,42 @@ describe('a Responses stream cut by the connection', () => {
 		})
 	})
 })
+
+it('preserves the caller reason when the response goes silent', async () => {
+	const fetch = vi.fn<typeof globalThis.fetch>(async (_url, options) => {
+		const body = new ReadableStream<Uint8Array>({
+			start(stream) {
+				stream.enqueue(new TextEncoder().encode(sse({ content: 'partial' })))
+				options?.signal?.addEventListener(
+					'abort',
+					() => {
+						stream.error(new DOMException('Aborted', 'AbortError'))
+					},
+					{ once: true },
+				)
+			},
+		})
+		return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+	})
+	vi.stubGlobal('fetch', fetch)
+	try {
+		const provider = new OpenAIProvider({ apiKey: 'fixture', maxRetries: 2 })
+		const controller = new AbortController()
+		const reason = new Error('stop the stream')
+		const stream = withProviderRetry(provider)
+			.chatStream({
+				model: 'm',
+				messages: [{ role: 'user', content: 'go' }],
+				signal: controller.signal,
+			})
+			[Symbol.asyncIterator]()
+
+		expect((await stream.next()).done).toBe(false)
+		const next = stream.next()
+		controller.abort(reason)
+		await expect(next).rejects.toBe(reason)
+		expect(fetch).toHaveBeenCalledTimes(1)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})

@@ -716,6 +716,16 @@ export class HttpProvider implements LLMProvider {
 			})
 		}
 
+		const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+		if (mediaType !== 'text/event-stream') {
+			void response.body?.cancel().catch(() => undefined)
+			throw new ProviderRequestError({
+				kind: 'bad_request',
+				providerId: 'http',
+				shouldRetry: false,
+				detail: 'the endpoint did not return an event stream. Check the base URL or gateway',
+			})
+		}
 		if (!response.body) {
 			throw new ProviderRequestError({
 				kind: 'server',

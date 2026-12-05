@@ -27,6 +27,21 @@ terminal finish reason for Google, and a stop reason for LM Studio (a reply that
 ends with none, or because the model failed or was unloaded, is cut). A certificate that fails verification (expired, self-signed, wrong host)
 is a network failure that is not retried. An abort is never retried.
 
+A successful HTTP response to a streaming call must have media type
+`text/event-stream`. The OpenAI, DeepSeek, Anthropic, HTTP and OpenRouter
+drivers report a non-retryable `bad_request` with “the endpoint did not return
+an event stream” when a gateway or base URL returns another media type.
+
+OpenAI, DeepSeek and Anthropic preserve the caller's exact `signal.reason`,
+including when the response is idle. An explicit rate-limit frame becomes
+`throttle`, and other error frames and malformed JSON become `server`. These
+errors omit the response payload.
+
+For OpenAI and DeepSeek, `timeout` bounds the wait for response headers on each
+request attempt. Pass an abort signal to bound the full request when calling
+the driver directly. The kernel's `streamIdleTimeoutMs` bounds stream silence
+during a turn.
+
 Two failures on the way to the provider are classified as `network` but are not
 retried, because the same request meets the same obstacle again: a proxy that
 answered the tunnel request with a refusal (a 407 asks for credentials) and a

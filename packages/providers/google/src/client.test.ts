@@ -321,3 +321,24 @@ describe('a stream that closes before it says it is over', () => {
 		expect(chunks.at(-1)?.finishReason).toBe('stop')
 	})
 })
+
+it.each([
+	['gemini-3.1-pro-preview', ['low', 'medium', 'high']],
+	['gemini-3.5-flash', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3.5-flash-lite', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3.6-flash', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3.7-flash', ['low', 'medium', 'high']],
+	['gemini-3.8-flash', ['low', 'medium', 'high']],
+])('advertises the thinking levels for %s', (model, levels) => {
+	expect(new GoogleProvider({ apiKey: 'key' }).reasoningEffortLevelsFor(model)).toEqual(levels)
+	for (const effort of ['minimal', 'low', 'medium', 'high'] as const) {
+		const request = () => buildRequest({ model, effort, messages: [createUserMessage('hi')] })
+		if (levels.includes(effort)) {
+			expect(request()).toMatchObject({
+				generationConfig: { thinkingConfig: { thinkingLevel: effort.toUpperCase() } },
+			})
+		} else {
+			expect(request).toThrow('does not publish effort')
+		}
+	}
+})

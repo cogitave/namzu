@@ -13,8 +13,9 @@
 
 import { type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OpenAIProvider } from '../client.js'
+import { CodexProvider } from '../codex.js'
 
 /** Obviously fake, non-functional token — present only as a leak probe. */
 const FAKE_CREDENTIAL = 'sk-ant-FAKE-DO-NOT-USE-0000'
@@ -70,7 +71,7 @@ async function captureChatStreamError(reply: ScriptedReply): Promise<unknown> {
 }
 
 async function captureProviderError(
-	provider: OpenAIProvider,
+	provider: OpenAIProvider | CodexProvider,
 	signal?: AbortSignal,
 ): Promise<unknown> {
 	try {
@@ -258,3 +259,51 @@ describe('@namzu/openai — provider error taxonomy', () => {
 		expect(err).toBe(reason)
 	})
 })
+
+async function streamFrom(response: Response, responsesApi = false) {
+	vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(response))
+	try {
+		const provider = responsesApi
+			? new CodexProvider({ responsesApi: true, apiKey: 'fixture' })
+			: new OpenAIProvider({ apiKey: 'fixture' })
+		return await captureProviderError(provider)
+	} finally {
+		vi.unstubAllGlobals()
+	}
+}
+
+it.each([
+	['data: {"error":{"message":"PRIVATE_FRAME","code":429}}', 'throttle'],
+	['event: error\ndata: {"code":"rate_limit_error","message":"PRIVATE_FRAME"}', 'throttle'],
+	['data: {"error":{"message":"PRIVATE_FRAME"}}', 'server'],
+	['data: {"x": PRIVATE_FRAME', 'server'],
+	['event: thread.run.delta\ndata: {"x": PRIVATE_FRAME', 'server'],
+])('classifies the stream failure without disclosing its frame (%s)', async (frame, kind) => {
+	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+	try {
+		const error = await streamFrom(
+			new Response(`${frame}\n\n`, {
+				headers: { 'Content-Type': 'text/event-stream' },
+			}),
+		)
+		expect(error).toMatchObject({ kind })
+		expect(String(error)).not.toContain('PRIVATE_FRAME')
+		expect(consoleError).not.toHaveBeenCalled()
+	} finally {
+		consoleError.mockRestore()
+	}
+})
+
+it.each([false, true])(
+	'rejects a successful HTML response (Responses API: %s)',
+	async (responsesApi) => {
+		const error = await streamFrom(
+			new Response('<html>login</html>', {
+				headers: { 'Content-Type': 'text/html' },
+			}),
+			responsesApi,
+		)
+		expect(error).toMatchObject({ kind: 'bad_request', shouldRetry: false })
+		expect(String(error)).toContain('endpoint did not return an event stream')
+	},
+)

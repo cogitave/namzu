@@ -88,3 +88,21 @@ member that declares nothing counts as 24 MiB), so a request built for a wide
 head is never sent to a narrower fallback. `@namzu/anthropic` declares 100 MiB
 for the vendor's own endpoint (the first-party limit is 128 MB) and nothing
 behind another base URL; the other drivers declare nothing. The turn record keeps only the value a caller set; the provider's declaration is read where the budget is applied, so it follows the provider serving the turn and a resumed turn or nested agent never inherits it as an override.
+
+
+## Google thinking levels
+
+The driver publishes the following values through
+`reasoningEffortLevelsFor(model)` and validates an explicit `effort` against
+the selected model before sending the request.
+
+| Model | Thinking levels |
+|---|---|
+| `gemini-3.1-pro-preview` | `low`, `medium`, `high` |
+| `gemini-3.5-flash` | `minimal`, `low`, `medium`, `high` |
+| `gemini-3.5-flash-lite` | `minimal`, `low`, `medium`, `high` |
+| `gemini-3.6-flash` | `minimal`, `low`, `medium`, `high` |
+| `gemini-3.7-flash` | `low`, `medium`, `high` |
+| `gemini-3.8-flash` | `low`, `medium`, `high` |
+
+[Thinking levels by model](https://ai.google.dev/gemini-api/docs/thinking?hl=es)
