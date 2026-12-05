@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.8.0
+
+### Minor Changes
+
+- 4c45d48: See which computer-use backend started, why it fell back and how long it spent on each stage. Set `computerUse.timings` to false to hide the timing summary in tool reports.
+
 ## 4.7.1
 
 ### Patch Changes
