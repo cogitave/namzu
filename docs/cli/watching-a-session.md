@@ -218,7 +218,7 @@ bytes and the lease files before and after).
 |---|---|
 | an interactive terminal, a turn running | taken at the next request boundary: after the current tool batch or model response settles, before the next request. It does not interrupt a call in flight. |
 | an interactive terminal, idle (between turns, or finished and still open) | it starts a turn for the message and the message opens it. After a stopped or failed turn, or while a picker is open, it waits, as other mail does, until you go on in that terminal. |
-| waiting on an approval or a question | the message waits in the inbox. It cannot answer the dialog; the turn takes it at the first request boundary after you answer in that terminal. |
+| waiting on an approval or a question | the message waits in the inbox and cannot answer the dialog. If your answer lets the turn continue, it takes the message at its first request boundary. If declining an approval ends the turn, the message waits for your next instruction in that terminal. |
 | a background, scheduled or non-interactive run, or a sub-agent | refused: no terminal that reads messages has that conversation open. Nothing is written. A scheduled run is not steered by a message; what it can do about its own job is the run-only `schedule_self` tool (a note for its next run, a pause, a proposed edit you accept yourself), see [A run and its own job](scheduled-tasks.md#a-run-and-its-own-job). |
 | finished, with nothing running it | unreachable, and the reason says so. Resume it with `namzu --resume`. |
 | its terminal is gone | unreachable ("its process has ended"). |

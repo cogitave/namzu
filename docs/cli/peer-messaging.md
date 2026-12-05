@@ -123,9 +123,12 @@ An idle, ready receiver starts a model turn for accepted peer context. During
 work, mail enters history at the runtime's next provider-valid request boundary,
 after the current tool batch or model response settles. It does not interrupt an
 in-flight request or tool. Mail arriving during an apparent final response can
-cause a further request. After a stopped or failed operator or peer turn, or
-while a picker is open, pending mail waits. A new operator instruction can
-resume the held queue; peer mail cannot make that continuation decision.
+cause a further request. If you approve a tool and the turn continues, it takes
+pending mail at its next request boundary. If you decline and the turn ends,
+the mail waits for your next instruction in that terminal. Pending mail also
+waits after other stopped or failed operator or peer turns and while a picker
+is open. A new operator instruction can resume the held queue; peer mail cannot
+make that continuation decision.
 Automatic goal rounds retain their separate goal-driver continuation policy.
 
 The transcript attributes peer text to the other terminal. Durable history uses
