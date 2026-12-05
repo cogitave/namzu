@@ -1137,6 +1137,7 @@ export interface DesktopApi {
 	copyText?(text: string): Promise<void>
 	/** The visible project's folders to watch in this window. An absent project clears the watch. */
 	watchProjectFiles?(projectId?: string, folders?: readonly string[]): Promise<void>
+	pasteTerminal?(): Promise<void>
 	/** One directory of a project, ignored paths hidden; `dir` '' is the root. */
 	listProjectDirectory?(projectId: string, dir: string): Promise<ProjectFileEntry[]>
 	/** Every project path for quick open; `truncated` when a cap was hit. */

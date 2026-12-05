@@ -1,3 +1,10 @@
+import {
+	type CommandId,
+	type CommandShortcuts,
+	commandAria,
+	commandHint,
+	commandPressed,
+} from '../shared/commands.js'
 import type { AttachmentView, ChatMessage, ConversationView } from '../shared/protocol.js'
 import { lastReplyText } from '../shared/reply.js'
 
@@ -232,27 +239,40 @@ export function conversationActionGroups(
 	return groups.filter((group) => group.length > 0)
 }
 
-// Chords. Rename, pin and side chat use Ctrl+Alt (Cmd+Option on a Mac); archive Ctrl+Shift.
-const SHORTCUTS: Partial<
-	Record<ConversationActionId, { code: string; alt: boolean; shift: boolean; key: string }>
-> = {
-	rename: { code: 'KeyR', alt: true, shift: false, key: 'R' },
-	pin: { code: 'KeyP', alt: true, shift: false, key: 'P' },
-	'side-chat': { code: 'KeyS', alt: true, shift: false, key: 'S' },
-	archive: { code: 'KeyA', alt: false, shift: true, key: 'A' },
+const SHORTCUTS: Readonly<Partial<Record<ConversationActionId, CommandId>>> = {
+	rename: 'rename-conversation',
+	pin: 'pin-conversation',
+	'side-chat': 'side-chat',
+	archive: 'archive-conversation',
 }
 
-export function shortcutLabel(id: ConversationActionId, mac: boolean): string | undefined {
-	const chord = SHORTCUTS[id]
-	if (!chord) return undefined
-	if (mac) return `${chord.alt ? '⌥' : '⇧'}⌘${chord.key}`
-	return `Ctrl+${chord.alt ? 'Alt' : 'Shift'}+${chord.key}`
+export function shortcutLabel(
+	id: ConversationActionId,
+	mac: boolean,
+	overrides?: CommandShortcuts,
+): string | undefined {
+	const command = SHORTCUTS[id]
+	const hint = command && commandHint(command, mac, overrides)
+	if (!hint || !mac) return hint
+	const symbols: Readonly<Record<string, string>> = { Cmd: '⌘', Ctrl: '⌃', Alt: '⌥', Shift: '⇧' }
+	const parts = hint.split('+')
+	const key = parts.pop()
+	return [
+		...Object.keys(symbols)
+			.reverse()
+			.filter((part) => parts.includes(part))
+			.map((part) => symbols[part]),
+		key,
+	].join('')
 }
 
-export function ariaShortcut(id: ConversationActionId, mac: boolean): string | undefined {
-	const chord = SHORTCUTS[id]
-	if (!chord) return undefined
-	return `${mac ? 'Meta' : 'Control'}+${chord.alt ? 'Alt' : 'Shift'}+${chord.key}`
+export function ariaShortcut(
+	id: ConversationActionId,
+	mac: boolean,
+	overrides?: CommandShortcuts,
+): string | undefined {
+	const command = SHORTCUTS[id]
+	return command && commandAria(command, mac, overrides)
 }
 
 export interface ShortcutEvent {
@@ -274,18 +294,14 @@ export interface ShortcutEvent {
 export function conversationShortcut(
 	event: ShortcutEvent,
 	mac: boolean,
+	overrides?: CommandShortcuts,
+	/** In a text field a remapped chord is ignored, so a rebinding never takes a key from typing. */
+	typing = false,
 ): ConversationActionId | null {
-	if (event.isComposing || event.keyCode === 229) return null
-	if (event.getModifierState('AltGraph')) return null
-	const primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-	if (!primary) return null
-	for (const [id, chord] of Object.entries(SHORTCUTS)) {
-		if (!chord || event.code !== chord.code) continue
-		if (event.altKey === chord.alt && event.shiftKey === chord.shift)
-			return id as ConversationActionId
+	for (const [id, command] of Object.entries(SHORTCUTS)) {
+		if (typing && overrides?.[command] !== undefined) continue
+		if (commandPressed(command, event, mac, overrides)) return id as ConversationActionId
 	}
-	// Ctrl+; (Cmd+; on a Mac) opens a side chat as well.
-	if (event.code === 'Semicolon' && !event.altKey && !event.shiftKey) return 'side-chat'
 	return null
 }
 

@@ -8,6 +8,7 @@ import {
 	type Ref,
 	useRef,
 } from 'react'
+import { useCommandShortcuts } from './command-shortcuts-context.js'
 import {
 	type ConversationActionEntry,
 	type ConversationActionId,
@@ -86,7 +87,8 @@ function EntryItem({
 	onSelect: (id: ConversationActionId) => void
 }) {
 	const Icon = ICONS[entry.icon]
-	const keys = shortcutLabel(entry.id, mac)
+	const shortcuts = useCommandShortcuts()
+	const keys = shortcutLabel(entry.id, mac, shortcuts)
 	const body = (
 		<>
 			<Icon aria-hidden="true" />
@@ -129,7 +131,7 @@ function EntryItem({
 			aria-description={entry.reason}
 			// The hint is announced through aria-keyshortcuts, not read again as part of the name.
 			aria-label={entry.label}
-			aria-keyshortcuts={ariaShortcut(entry.id, mac)}
+			aria-keyshortcuts={ariaShortcut(entry.id, mac, shortcuts)}
 			onClick={() => onSelect(entry.id)}
 		>
 			{body}

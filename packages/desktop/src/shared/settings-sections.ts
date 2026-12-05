@@ -10,6 +10,7 @@ export const SETTINGS_SECTIONS = [
 	'appearance',
 	'notifications',
 	'terminal',
+	'keyboard',
 	'desktop',
 	'privacy',
 	'telemetry',

@@ -23,6 +23,7 @@ export const SETTINGS_SECTION_TITLES: Record<SettingsSection, string> = {
 	appearance: 'Appearance',
 	notifications: 'Notifications',
 	terminal: 'Terminal',
+	keyboard: 'Keyboard',
 	desktop: 'Desktop app',
 	privacy: 'Privacy',
 	telemetry: 'Telemetry',
@@ -43,6 +44,7 @@ export const SETTINGS_SECTION_SUBTITLES: Record<SettingsSection, string> = {
 	appearance: 'Choose how Namzu looks.',
 	notifications: 'When Namzu tells you something while you are in another window.',
 	terminal: 'The terminals in this window, the terminal app, and the command line.',
+	keyboard: 'Change shortcuts for commands inside Namzu.',
 	desktop: 'How this app itself runs on your computer.',
 	privacy: 'What Namzu may record on this computer, and where it stays.',
 	telemetry: 'Where records of your work may be sent. Off unless you set a place.',
@@ -82,6 +84,7 @@ export const SETTINGS_NAV_GROUPS: readonly (readonly SettingsSection[])[] = [
 	['general', 'appearance', 'notifications', 'speech'],
 	['agent', 'tools', 'extensions', 'projects', 'terminal'],
 	['desktop', 'privacy', 'telemetry', 'updates', 'about'],
+	['keyboard'],
 ]
 
 /** The groups with only the sections that have a match; with no search, every group whole. */

@@ -50,6 +50,7 @@ describe('launch seed', () => {
 		launch,
 		settings: {
 			newConversationModel: null,
+			commandShortcuts: {},
 			startup: 'continue',
 			retrustOnConfigChange: true,
 			autoDownloadUpdates: true,
@@ -119,6 +120,7 @@ describe('sidebar seed', () => {
 		launch,
 		settings: {
 			newConversationModel: null,
+			commandShortcuts: {},
 			startup: 'continue',
 			retrustOnConfigChange: true,
 			autoDownloadUpdates: true,

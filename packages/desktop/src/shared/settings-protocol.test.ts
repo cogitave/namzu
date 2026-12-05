@@ -44,6 +44,7 @@ it('reads a stored file entry by entry and ignores what it does not know', () =>
 		}),
 	).toEqual({
 		newConversationModel: null,
+		commandShortcuts: {},
 		startup: 'home',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: false,
@@ -93,6 +94,7 @@ it('reads a stored file entry by entry and ignores what it does not know', () =>
 it('documents the defaults the spec names', () => {
 	expect(DEFAULT_DESKTOP_SETTINGS).toEqual({
 		newConversationModel: null,
+		commandShortcuts: {},
 		startup: 'continue',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: true,

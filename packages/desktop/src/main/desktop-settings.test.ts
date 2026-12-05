@@ -20,6 +20,7 @@ it('starts on the documented defaults without writing anything', () => {
 	const store = new DesktopSettingsStore({ file, onError })
 	expect(store.get()).toEqual({
 		newConversationModel: null,
+		commandShortcuts: {},
 		startup: 'continue',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: true,
@@ -76,6 +77,7 @@ it('validates a change, saves it atomically, and survives a restart', () => {
 	})
 	expect(store.set({ startup: 'home', autoDownloadUpdates: false })).toEqual({
 		newConversationModel: null,
+		commandShortcuts: {},
 		startup: 'home',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: false,
@@ -124,6 +126,7 @@ it('validates a change, saves it atomically, and survives a restart', () => {
 	expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
 		version: 1,
 		newConversationModel: null,
+		commandShortcuts: {},
 		startup: 'home',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: false,

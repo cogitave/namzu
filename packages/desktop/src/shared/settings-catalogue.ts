@@ -89,6 +89,7 @@ export type CatalogueControl =
 	| { kind: 'shortcut'; placeholder?: string }
 	/** A page of its own or a list: there is no single value to validate. */
 	| { kind: 'panel' }
+	| { kind: 'command-shortcuts' }
 
 export type CatalogueOwner =
 	/** `desktop-settings.json`, written by the main process. */
@@ -109,7 +110,7 @@ export interface CatalogueEntry {
 	description: string
 	control: CatalogueControl
 	/** The value with nothing saved: a switch's on or off, or the chosen option. */
-	default?: boolean | string | number | null
+	default?: boolean | string | number | Readonly<Record<string, string>> | null
 	appliesWhen: CatalogueAppliesWhen
 	/** Replaces the sentence for `appliesWhen` when the plain one would say too much. */
 	appliesNote?: string
@@ -133,6 +134,19 @@ const toggle: CatalogueControl = { kind: 'toggle' }
 const panel: CatalogueControl = { kind: 'panel' }
 
 export const SETTINGS_CATALOGUE: readonly CatalogueEntry[] = [
+	{
+		id: 'command-shortcuts',
+		key: 'commandShortcuts',
+		owner: 'desktop',
+		section: 'keyboard',
+		label: 'Command shortcuts',
+		description: 'Change, clear or reset keys for commands inside Namzu.',
+		control: { kind: 'command-shortcuts' },
+		default: Object.freeze({}),
+		appliesWhen: 'now',
+		keywords: ['keys', 'keybindings', 'remap'],
+	},
+
 	// General
 	{
 		id: 'startup',
@@ -1564,6 +1578,8 @@ export function catalogueAccepts(entry: CatalogueEntry, value: unknown): boolean
 			value <= entry.control.max
 		)
 	if (entry.control.kind === 'shortcut') return isShortcutSetting(value)
+	if (entry.control.kind === 'command-shortcuts')
+		return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 	if (entry.control.kind === 'text') {
 		if (typeof value !== 'string' || value.length > entry.control.maxLength) return false
 		if (entry.key === 'responseFont')

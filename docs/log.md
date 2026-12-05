@@ -17,6 +17,7 @@
 - **Update** [Desktop](cli/desktop.md) explains how to restart without extensions for one launch from the window recovery card. `.changeset/desktop-safe-start.md`.
 - **Update** [Desktop](cli/desktop.md#the-browser-pane) reuses open tabs for reply links, supports a per-click destination override, and opens project HTML files from Files and reply link menus.
 - **Update** [Desktop](cli/desktop.md) can fork from a prompt, copying the earlier history and saving the selected prompt as the new tab’s draft. `.changeset/desktop-fork-from-prompt.md`.
+- **Update** [Desktop keyboard shortcuts](cli/desktop.md#in-app-command-shortcuts) can be changed, cleared or reset from Settings. `.changeset/desktop-command-shortcuts.md`.
 - **Update** [Model prices](sdk/model-prices.md), [Spend by day and model](cli/cost.md) and [Token budgets](sdk/token-budgets.md) describe cache-inclusive token counts, length and cache-lifetime pricing, subscription usage and conversation-tree spend.
 - **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Update** [Skills](cli/skills.md) explains why `exec --skills` exits 64 before the turn when a requested skill is unavailable. `.changeset/cli-exec-required-skills.md`.

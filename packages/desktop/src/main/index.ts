@@ -189,7 +189,7 @@ import { type StorageLayout, clearStorage, measureStorage } from './storage-usag
 import { installStreamRendererPolicy, withStreamRendererPort } from './stream-renderer-policy.js'
 import { SupersededConversationSettingsError } from './superseded-settings.js'
 import { SystemNotices } from './system-notices.js'
-import { SHOW_TABS_MENU_ID, showTabsMenuItem, tabMenuItems } from './tab-menu.js'
+import { SHOW_TABS_MENU_ID, commandMenuKeys, showTabsMenuItem, tabMenuItems } from './tab-menu.js'
 import { TerminalHostClient } from './terminal-client.js'
 import { engineHost, findProgram, shellEnvironment } from './terminal-env.js'
 import { TerminalHub } from './terminal-hub.js'
@@ -983,6 +983,7 @@ const viewState = new StateStore({
 let viewStateOrigin: string | undefined
 /** Windows created by this app start that have not read their pre-paint snapshot yet. */
 const launchWindows = new Set<string>()
+let refreshCommandMenu: (() => void) | undefined
 const settingsStore = new DesktopSettingsStore({
 	file: join(app.getPath('userData'), 'desktop-settings.json'),
 	onChange: (settings, previous) => {
@@ -1015,6 +1016,7 @@ const settingsStore = new DesktopSettingsStore({
 					.catch((error) =>
 						diagnostics.record('ipc_failed', { operation: 'clearBrowserSignIns', error }),
 					)
+		if (settings.commandShortcuts !== previous.commandShortcuts) refreshCommandMenu?.()
 		osRowsChanged(settings, previous)
 		if (settings.retrustOnConfigChange && !previous.retrustOnConfigChange)
 			void operator
@@ -2075,6 +2077,9 @@ function register(): void {
 	// registerHandler authenticates the exact owned main frame before this
 	// narrow write-only capability; no browser permission or read API is added.
 	handle('copyText', (text: unknown) => clipboardWriter.copy(text))
+	handleWindow('pasteTerminal', ({ window }) => {
+		if (window.isFocused()) window.webContents.paste()
+	})
 	// Both resolve null for every refusal or failure, so nothing reaches diagnostics.
 	handle('linkPreview', (url: unknown) => linkPreview.page(url))
 	handle('linkPreviewImage', (url: unknown, kind: unknown) => linkPreview.image(url, kind))
@@ -3429,98 +3434,107 @@ void app
 			}
 		}
 		const openSettingsFromMenu = () => sendToFocusedWindow({ kind: 'open-settings' })
-		const tabItems = tabMenuItems(process.platform, (command) =>
-			sendToFocusedWindow({ kind: 'tab-command', command }),
-		)
-		const settingsItem = {
-			label: 'Settings…',
-			accelerator: 'CmdOrCtrl+,',
-			click: openSettingsFromMenu,
-		}
-		Menu.setApplicationMenu(
-			Menu.buildFromTemplate([
-				...(process.platform === 'darwin'
-					? [
+		refreshCommandMenu = () => {
+			const shortcuts = settingsStore.get().commandShortcuts
+			const tabItems = tabMenuItems(
+				process.platform,
+				(command) => sendToFocusedWindow({ kind: 'tab-command', command }),
+				shortcuts,
+			)
+			const settingsItem = {
+				...commandMenuKeys(process.platform, 'open-settings', 'Settings…', shortcuts),
+				click: openSettingsFromMenu,
+			}
+			Menu.setApplicationMenu(
+				Menu.buildFromTemplate([
+					...(process.platform === 'darwin'
+						? [
+								{
+									label: app.name,
+									submenu: [
+										{ role: 'about' as const },
+										{ type: 'separator' as const },
+										settingsItem,
+										{ type: 'separator' as const },
+										{ role: 'services' as const },
+										{ type: 'separator' as const },
+										{ role: 'hide' as const },
+										{ role: 'hideOthers' as const },
+										{ role: 'unhide' as const },
+										{ type: 'separator' as const },
+										{ role: 'quit' as const },
+									],
+								},
+							]
+						: []),
+					{
+						label: 'File',
+						submenu:
+							process.platform === 'darwin'
+								? tabItems
+								: [...tabItems, { type: 'separator' as const }, settingsItem],
+					},
+					{ id: 'edit', role: 'editMenu' },
+					{
+						id: 'view',
+						label: 'View',
+						// Namzu is an app, not a browser: no Reload / Force Reload, and the
+						// developer tools only in a development build.
+						submenu: [
+							{ role: 'resetZoom' as const },
+							{ role: 'zoomIn' as const },
+							{ role: 'zoomOut' as const },
+							{ type: 'separator' as const },
+							showTabsMenuItem(settingsStore.get().showConversationTabs, (show) => {
+								try {
+									settingsStore.set({ showConversationTabs: show })
+								} catch (error) {
+									diagnostics.record('ipc_failed', { operation: 'setSettings', error })
+									const item = Menu.getApplicationMenu()?.getMenuItemById(SHOW_TABS_MENU_ID)
+									if (item) item.checked = settingsStore.get().showConversationTabs
+								}
+							}),
+							{ type: 'separator' as const },
+							{ role: 'togglefullscreen' as const },
+							...(app.isPackaged
+								? []
+								: [{ type: 'separator' as const }, { role: 'toggleDevTools' as const }]),
+						],
+					},
+					{ id: 'window', role: 'windowMenu' },
+					{
+						label: 'Help',
+						submenu: [
 							{
-								label: app.name,
-								submenu: [
-									{ role: 'about' as const },
-									{ type: 'separator' as const },
-									settingsItem,
-									{ type: 'separator' as const },
-									{ role: 'services' as const },
-									{ type: 'separator' as const },
-									{ role: 'hide' as const },
-									{ role: 'hideOthers' as const },
-									{ role: 'unhide' as const },
-									{ type: 'separator' as const },
-									{ role: 'quit' as const },
-								],
+								...commandMenuKeys(
+									process.platform,
+									'open-support-logs',
+									'Open support logs',
+									shortcuts,
+								),
+								click: () => {
+									void observeDesktopIpc(
+										diagnostics,
+										'openLogs',
+										async () => {
+											const error = await shell.openPath(diagnostics.directory)
+											if (error) throw new Error('Diagnostic storage is unavailable.')
+										},
+										0,
+									).catch(() =>
+										dialog.showErrorBox(
+											'Couldn’t open the support folder',
+											'Try again. If it keeps failing, restart Namzu.',
+										),
+									)
+								},
 							},
-						]
-					: []),
-				{
-					label: 'File',
-					submenu:
-						process.platform === 'darwin'
-							? tabItems
-							: [...tabItems, { type: 'separator' as const }, settingsItem],
-				},
-				{ id: 'edit', role: 'editMenu' },
-				{
-					id: 'view',
-					label: 'View',
-					// Namzu is an app, not a browser: no Reload / Force Reload, and the
-					// developer tools only in a development build.
-					submenu: [
-						{ role: 'resetZoom' as const },
-						{ role: 'zoomIn' as const },
-						{ role: 'zoomOut' as const },
-						{ type: 'separator' as const },
-						showTabsMenuItem(settingsStore.get().showConversationTabs, (show) => {
-							try {
-								settingsStore.set({ showConversationTabs: show })
-							} catch (error) {
-								diagnostics.record('ipc_failed', { operation: 'setSettings', error })
-								const item = Menu.getApplicationMenu()?.getMenuItemById(SHOW_TABS_MENU_ID)
-								if (item) item.checked = settingsStore.get().showConversationTabs
-							}
-						}),
-						{ type: 'separator' as const },
-						{ role: 'togglefullscreen' as const },
-						...(app.isPackaged
-							? []
-							: [{ type: 'separator' as const }, { role: 'toggleDevTools' as const }]),
-					],
-				},
-				{ id: 'window', role: 'windowMenu' },
-				{
-					label: 'Help',
-					submenu: [
-						{
-							label: 'Open support logs',
-							accelerator: 'CmdOrCtrl+Shift+L',
-							click: () => {
-								void observeDesktopIpc(
-									diagnostics,
-									'openLogs',
-									async () => {
-										const error = await shell.openPath(diagnostics.directory)
-										if (error) throw new Error('Diagnostic storage is unavailable.')
-									},
-									0,
-								).catch(() =>
-									dialog.showErrorBox(
-										'Couldn’t open the support folder',
-										'Try again. If it keeps failing, restart Namzu.',
-									),
-								)
-							},
-						},
-					],
-				},
-			]),
-		)
+						],
+					},
+				]),
+			)
+		}
+		refreshCommandMenu()
 		register()
 		palComputerIdle.start()
 		updates.start()
