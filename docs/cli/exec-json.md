@@ -31,6 +31,15 @@ name rather than ignored. With `--output-schema <file>` the settled answer in
 `error` event and exit 0, because the caller can fix it. See
 [Exit codes of `namzu exec`](exec-exit-codes.md#a-structured-answer---output-schema).
 
+## Settings for unattended runs
+
+`namzu exec` and `namzu -p` accept two settings flags in every output mode.
+
+- `--strict-config` stops with exit status 78 when a loaded settings file contains an unknown key or an invalid value. The diagnostic goes to stderr and names the file, the setting, and how to fix it.
+- `--ignore-user-config` skips `$NAMZU_HOME/config.yaml`. Project and local project settings, managed settings, credentials, and saved sign-ins still apply.
+
+Combine the flags to validate the settings used by a run without loading your personal settings. Folder trust still comes from `$NAMZU_HOME/trust.json`. Pass `--trust` to accept the target folder for one run.
+
 ## Explicit input and output formats
 
 `namzu exec --print` (or `-p`) explicitly selects headless execution; `exec`

@@ -26,6 +26,7 @@
 - **Update** [Tool execution](sdk/tool-execution.md#preparing-asynchronous-input) now ends a turn after four identical schema validation failures for a tool and reports the error, even when the malformed arguments vary.
 - **Update** [Slash commands](cli/slash-commands.md) and [Desktop](cli/desktop.md): `/btw [question]` opens a temporary side chat with follow-ups. Closing it discards the messages. `.changeset/temporary-side-chat.md`.
 - **Update** [Kubernetes sandboxes](sdk/kubernetes-sandbox.md#limit-guest-replies-on-the-host) and [Firecracker sandboxes](sdk/firecracker-sandbox.md#limit-guest-replies) document host caps for incoming frames, command output and file slices, and the typed error returned when a cap is exceeded.
+- **Update** [Exec](cli/exec-json.md#settings-for-unattended-runs) and [settings](cli/config-command.md) document strict validation and skipping the user config for headless runs.
 
 ## 2026-12-04
 - **Update** [Model prices](sdk/model-prices.md) covers Haiku 5.5 offline availability and both prompt-length pricing tiers, including cache reads and writes.
