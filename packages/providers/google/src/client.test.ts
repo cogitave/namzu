@@ -234,6 +234,59 @@ describe('native Gemini transport', () => {
 			providerCode: 'MALFORMED_FUNCTION_CALL',
 		})
 	})
+	it('reports a quota error after streaming partial content', async () => {
+		const provider = new GoogleProvider({
+			apiKey: 'key',
+			fetch: async () =>
+				response([
+					{ candidates: [{ content: { parts: [{ text: 'partial' }] } }] },
+					{ error: { code: 429, message: 'quota exceeded', status: 'RESOURCE_EXHAUSTED' } },
+				]),
+		})
+		const stream = provider.chatStream({ model, messages: [createUserMessage('hi')] })
+		const iterator = stream[Symbol.asyncIterator]()
+		await expect(iterator.next()).resolves.toMatchObject({
+			done: false,
+			value: { delta: { content: 'partial' } },
+		})
+		await expect(iterator.next()).rejects.toMatchObject({
+			kind: 'throttle',
+			status: 429,
+			detail: expect.stringContaining('quota exceeded'),
+		})
+	})
+	it.each([
+		{ delay: '17s', header: null, expected: 17000 },
+		{ delay: '0.125s', header: null, expected: 125 },
+		{ delay: '17s', header: '7', expected: 7000 },
+		{ delay: '-17s', header: null, expected: undefined },
+	])(
+		'handles RetryInfo delay $delay with Retry-After $header',
+		async ({ delay, header, expected }) => {
+			const provider = new GoogleProvider({
+				apiKey: 'key',
+				fetch: async () =>
+					Response.json(
+						{
+							error: {
+								code: 429,
+								message: 'quota exceeded',
+								status: 'RESOURCE_EXHAUSTED',
+								details: [
+									{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: delay },
+								],
+							},
+						},
+						{ status: 429, headers: header === null ? {} : { 'retry-after': header } },
+					),
+			})
+			await expect(collect(provider)).rejects.toMatchObject({
+				kind: 'throttle',
+				status: 429,
+				retryAfterMs: expected,
+			})
+		},
+	)
 	it('classifies a refused connection and pauses the agent turn', async () => {
 		const fetch = vi
 			.fn<typeof globalThis.fetch>()
