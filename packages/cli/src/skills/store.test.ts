@@ -135,6 +135,27 @@ describe('discoverSkills', () => {
 	})
 })
 
+describe('roots that are one folder', () => {
+	it('does not report a skill as shadowing itself when the working folder is the home', () => {
+		const shared = join(home, '.agents')
+		writeSkill(shared, 'api-design', '---\nname: api-design\ndescription: shared\n---\nB')
+		const roster = discoverSkillRoster({ home, cwd: home, systemDir: system })
+		const found = roster.skills.filter((s) => s.name === 'api-design')
+		expect(found).toHaveLength(1)
+		expect(found[0]?.shadows).toBeUndefined()
+		expect(roster.shadowed).toEqual([])
+	})
+
+	it('still reports a real shadow between two different files', () => {
+		writeSkill(join(home, '.agents'), 'dup', '---\nname: dup\ndescription: shared\n---\nS')
+		writeSkill(join(cwd, '.agents'), 'dup', '---\nname: dup\ndescription: project\n---\nP')
+		const roster = discoverSkillRoster({ home, cwd, systemDir: system })
+		const dup = roster.skills.find((s) => s.name === 'dup')
+		expect(dup?.shadows).toHaveLength(1)
+		expect(roster.shadowed).toHaveLength(1)
+	})
+})
+
 describe('loadSkillBody', () => {
 	it('returns the body of a discovered skill', () => {
 		writeSkill(cwd, 'greet', '---\nname: greet\n---\nAlways greet warmly.')

@@ -8,6 +8,7 @@
  */
 
 import { resolve } from 'node:path'
+import { formatRefusal } from './commands/format-support.js'
 import { flushCompileCacheWhenIdle } from './compile-cache.js'
 import { applyPromptSettings, promptSettingsFromOptions } from './context/prompt-settings.js'
 import { usesCustomNetwork } from './network/settings.js'
@@ -416,6 +417,17 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		.hook('preAction', async (command, action) => {
 			if (action === completionCommand) return
 			rt ??= await startupTime('cli_setup.runtime_import', () => import('./cli-runtime.js'))
+			// A command that prints text only does not take `--format json|yaml`
+			// quietly: it is refused here, before it runs.
+			const requested = program.opts<{ format?: string }>().format
+			const refusal = formatRefusal(
+				action.name(),
+				!asksForHelp(helpArgv) && requested !== undefined && isFormatName(requested)
+					? requested
+					: undefined,
+			)
+			if (refusal !== undefined)
+				program.error(refusal, { exitCode: EX_USAGE, code: 'commander.invalidArgument' })
 			// `namzu resume <flags>`: the launch options given after the subcommand
 			// are folded into the root's, which is where the launch reads them. A
 			// flag given on both sides is not an error: the one after `resume`
