@@ -1551,6 +1551,7 @@ function register(): void {
 		'createProject',
 		'trustFolder',
 		'reconnectProject',
+		'restartProject',
 		'trustProject',
 		'newConversation',
 		'forkConversation',
@@ -2539,6 +2540,26 @@ function register(): void {
 		return project
 	})
 	handle('reconnectProject', (id: string) => operator.reconnect(id))
+	handleWindow('restartProject', async ({ window }, id: string) => {
+		const result = await operator.restart(id)
+		if (!('confirm' in result)) return result.project
+		const detail = [
+			result.replies ? 'Any replies in progress will stop.' : '',
+			result.permissions ? 'Any unanswered permission requests will close.' : '',
+			'Your saved conversation history will still be available.',
+		]
+			.filter(Boolean)
+			.join(' ')
+		const { response } = await dialog.showMessageBox(window, {
+			type: 'warning',
+			message: 'Restart the project engine?',
+			detail,
+			buttons: ['Keep working', 'Restart engine'],
+			defaultId: 0,
+			cancelId: 0,
+		})
+		return response === 1 ? result.confirm() : result.project
+	})
 	handleWindow('trustProject', ({ id: windowId }, id: string, token?: string) =>
 		folderAccess.confirm(windowId, id, token),
 	)

@@ -11,6 +11,7 @@
 - **Update** [Desktop](cli/desktop.md) adds shortcuts to cycle through visible panes and return to the composer from a focused Browser page or terminal.
 - **Update** [Desktop](cli/desktop.md) and [Desktop settings](cli/desktop-settings.md) describe model favourites, recents, hiding, and choosing a fixed model for new conversations. `.changeset/desktop-model-memory.md`.
 - **Update** [Desktop](cli/desktop.md), [Permission modes](cli/permission-modes.md) and [Permission layers](cli/permission-layers.md) explain how to confirm and save an allow rule from an eligible approval card. `.changeset/desktop-approval-to-rule.md`.
+- **Update** [Desktop recovery](cli/desktop.md) adds **Restart engine** to the project menu and timeout notice. `.changeset/desktop-restart-engine.md`.
 - **Update** [Model prices](sdk/model-prices.md), [Spend by day and model](cli/cost.md) and [Token budgets](sdk/token-budgets.md) describe cache-inclusive token counts, length and cache-lifetime pricing, subscription usage and conversation-tree spend.
 - **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Update** [Skills](cli/skills.md) explains why `exec --skills` exits 64 before the turn when a requested skill is unavailable. `.changeset/cli-exec-required-skills.md`.

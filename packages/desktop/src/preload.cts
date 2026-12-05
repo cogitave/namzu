@@ -271,6 +271,7 @@ const api: DesktopApi = {
 	createProject: () => invoke('createProject'),
 	trustFolder: (token) => invoke('trustFolder', token),
 	reconnectProject: (id) => invoke('reconnectProject', id),
+	restartProject: (id) => invoke('restartProject', id),
 	trustProject: (id, token) => invoke('trustProject', id, token),
 	conversations: (id) => invoke('conversations', id),
 	newConversation: (id) => invoke('newConversation', id),

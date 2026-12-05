@@ -206,6 +206,7 @@ const OPERATIONS = new Set([
 	'createProject',
 	'trustFolder',
 	'reconnectProject',
+	'restartProject',
 	'trustProject',
 	'conversations',
 	'newConversation',

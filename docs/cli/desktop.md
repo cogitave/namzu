@@ -1548,6 +1548,11 @@ connection is back the line that said it was lost (the failure shown for a turn 
 and the banner's stale error) is cleared; a failed *first* open still shows the old full-pane
 "Couldn’t open this folder" with **Try again**.
 
+**An engine stops answering.** Choose **Restart engine** in the project’s actions menu or on the
+notice shown when an engine request times out. If a reply is still running or a permission request
+is waiting for an answer, Namzu asks before stopping that work. **Keep working** cancels the
+restart. Only that project’s engine restarts, and its saved conversations remain available.
+
 **An engine that cannot start.** When Codex or `claude-code` does not answer, the banner names the
 engine ("… could not start. Check that it is installed on this computer and that you are signed in to it,
 then choose Retry setup."), the model button reads "… unavailable" (or "Sign in to Codex" when the engine reported no account)

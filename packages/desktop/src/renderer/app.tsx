@@ -859,6 +859,7 @@ export function App({
 	const activeSession = useRef('')
 	activeSession.current = sessionId
 	const activeProjectId = useRef('')
+	const engineTimeoutNotices = useRef(new Map<string, string>())
 	activeProjectId.current = projectId
 	const editingQueue = useRef(new Set<string>())
 	const [, setQueueEditing] = useState<Record<string, boolean>>({})
@@ -2420,6 +2421,13 @@ export function App({
 		},
 		[showError],
 	)
+	const restartProject = useCallback(
+		(id: string) => {
+			if (context.current.frozen) return
+			void api.restartProject(id).catch((failure) => showError(failure, 'restart the engine'))
+		},
+		[api, showError],
+	)
 	const runJobAction = async <T,>(owner: string, generation: number, action: () => Promise<T>) => {
 		const current = () =>
 			mounted.current && activeSession.current === owner && navigation.current === generation
@@ -2752,7 +2760,24 @@ export function App({
 				upsertConversation(event.view)
 				return
 			}
+			if (event.kind === 'project-request-timeout') {
+				if (activeProjectId.current === event.projectId) {
+					const id = event.projectId
+					const notice = notify(`The engine for “${event.projectName}” did not answer.`, {
+						tone: 'error',
+						action: { label: 'Restart engine', onClick: () => restartProject(id) },
+						onClose: () => engineTimeoutNotices.current.delete(id),
+					})
+					engineTimeoutNotices.current.set(id, notice)
+				}
+				return
+			}
 			if (event.kind === 'connection') {
+				if (event.project.status === 'ready') {
+					const notice = engineTimeoutNotices.current.get(event.project.id)
+					if (notice) dismissNotice(notice)
+					engineTimeoutNotices.current.delete(event.project.id)
+				}
 				// A message about a dropped connection ends with the drop: once Namzu is back it is stale.
 				if (event.project.lost) lostProjects.current.add(event.project.id)
 				else if (lostProjects.current.delete(event.project.id) && event.project.status === 'ready')
@@ -2942,6 +2967,7 @@ export function App({
 		upsertConversation,
 		attached.reload,
 		api,
+		restartProject,
 		invalidateComputerInput,
 		showError,
 		setLimitsView,
@@ -7995,6 +8021,7 @@ export function App({
 							open={sideOpen}
 							onRemoveProject={api.removeProject ? requestProjectRemoval : undefined}
 							onRenameProject={api.renameProject ? requestProjectRename : undefined}
+							onRestartProject={restartProject}
 							onLocateProject={
 								api.locateProject ? (value) => void act(() => locateProject(value)) : undefined
 							}
