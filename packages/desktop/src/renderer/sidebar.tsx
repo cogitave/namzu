@@ -97,6 +97,7 @@ export function Sidebar({
 	rowActions,
 	onRemoveProject,
 	onRenameProject,
+	onRestartProject,
 	onLocateProject,
 	onOpenProjectFolder,
 	archive,
@@ -145,6 +146,7 @@ export function Sidebar({
 	onRemoveProject?: (project: ProjectView, trigger: HTMLElement | null) => void
 	/** Absent when the host cannot rename a project; the menu then has no Rename. */
 	onRenameProject?: (project: ProjectView, trigger: HTMLElement | null) => void
+	onRestartProject?: (id: string) => void
 	/** Absent when the host cannot relink a project; a missing folder then offers only Remove. */
 	onLocateProject?: (project: ProjectView) => void
 	/** Absent when the host cannot show a folder in the file manager. */
@@ -383,6 +385,7 @@ export function Sidebar({
 											selected={!sessionId && projectId === project.id}
 											onRemoveProject={onRemoveProject}
 											onRenameProject={onRenameProject}
+											onRestartProject={onRestartProject}
 											onOpenProjectFolder={onOpenProjectFolder}
 											onOpenArchived={archive?.onShowArchived}
 										>
@@ -627,6 +630,7 @@ function ProjectHeading({
 	selected,
 	onRemoveProject,
 	onRenameProject,
+	onRestartProject,
 	onOpenProjectFolder,
 	onOpenArchived,
 	children,
@@ -635,6 +639,7 @@ function ProjectHeading({
 	selected: boolean
 	onRemoveProject?: (project: ProjectView, trigger: HTMLElement | null) => void
 	onRenameProject?: (project: ProjectView, trigger: HTMLElement | null) => void
+	onRestartProject?: (id: string) => void
 	onOpenProjectFolder?: (project: ProjectView) => void
 	onOpenArchived?: () => void
 	children: ReactNode
@@ -654,6 +659,9 @@ function ProjectHeading({
 			? {
 					onRemove: () => onRemoveProject(project, trigger()),
 					...(onRenameProject ? { onRename: () => onRenameProject(project, trigger()) } : {}),
+					...(onRestartProject && project.status === 'ready'
+						? { onRestart: () => onRestartProject(project.id) }
+						: {}),
 					...(onOpenProjectFolder && project.path
 						? { onOpenFolder: () => onOpenProjectFolder(project) }
 						: {}),

@@ -572,6 +572,7 @@ export function createWorkspacePaneApi(
 		stopPalComputer: (id) => invoke(() => base.stopPalComputer(id), [], { global: true }),
 		openProject: () => invoke(() => base.openProject(), [], { global: true }),
 		reconnectProject: (id) => invoke(() => base.reconnectProject(id), [], { global: true }),
+		restartProject: (id) => invoke(() => base.restartProject(id), [], { global: true }),
 		trustProject: (id, token) => invoke(() => base.trustProject(id, token), [], { global: true }),
 		...(selectHarness
 			? {

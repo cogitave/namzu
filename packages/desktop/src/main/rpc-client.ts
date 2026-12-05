@@ -531,6 +531,7 @@ export class RuntimeClient extends EventEmitter {
 								error,
 							})
 							reject(error)
+							this.emit('request-timeout')
 						}, timeoutMs)
 					: undefined
 			this.pending.set(id, { method, resolve, reject, timer })

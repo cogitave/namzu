@@ -1,7 +1,14 @@
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { Menu } from '@base-ui/react/menu'
 import { type ReactElement, type ReactNode, useRef } from 'react'
-import { ArchiveIcon, FolderOpenIcon, MoreHorizontalIcon, PencilIcon, XIcon } from './icons.js'
+import {
+	ArchiveIcon,
+	FolderOpenIcon,
+	MoreHorizontalIcon,
+	PencilIcon,
+	RefreshIcon,
+	XIcon,
+} from './icons.js'
 import { Button } from './ui/button.js'
 import './conversation-actions-menu.css'
 import { MENU_OFFSET } from './menu-metrics.js'
@@ -14,6 +21,7 @@ export interface ProjectRowActions {
 	onArchived?: () => void
 	/** Change the name Namzu shows for the project; the folder keeps its name. */
 	onRename?: () => void
+	onRestart?: () => void
 	/** Leave Namzu; the caller confirms and performs it. */
 	onRemove: () => void
 }
@@ -29,7 +37,7 @@ function ProjectMenuItems({
 		accepted.current = true
 		action()
 	}
-	const { onOpenFolder, onArchived, onRename, onRemove } = actions
+	const { onOpenFolder, onArchived, onRename, onRestart, onRemove } = actions
 	return (
 		<>
 			{onRename && (
@@ -50,7 +58,13 @@ function ProjectMenuItems({
 					<span className="conversation-actions-label">Archived conversations</span>
 				</Menu.Item>
 			)}
-			{(onRename || onOpenFolder || onArchived) && (
+			{onRestart && (
+				<Menu.Item className="conversation-actions-item" onClick={onRestart}>
+					<RefreshIcon aria-hidden="true" />
+					<span className="conversation-actions-label">Restart engine</span>
+				</Menu.Item>
+			)}
+			{(onRename || onOpenFolder || onArchived || onRestart) && (
 				<Menu.Separator className="conversation-actions-separator" />
 			)}
 			<Menu.Item className="conversation-actions-item" data-destructive onClick={run(onRemove)}>

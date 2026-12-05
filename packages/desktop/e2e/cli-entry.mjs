@@ -1,7 +1,7 @@
 // NAMZU_DESKTOP_CLI for the e2e world: patch fetch so the chat-completions driver talks to
 // the scripted local server, then hand over to the real CLI. Electron strips
 // NODE_OPTIONS from its own environment, so a --require preload cannot be used.
-import { appendFileSync, existsSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { createRequire, register } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -110,6 +110,22 @@ if (gateDir) {
 			const watcher = watch(gateDir, release);
 			writeFileSync(join(gateDir, `${folder}.${kind}.held`), "");
 			release();
+			return true;
+		}
+		return emit(event, ...args);
+	};
+}
+// The restart flow makes one project host ignore requests from the next model selection onward.
+const hang = process.env.NAMZU_E2E_HANG_HOST_FILE;
+if (hang) {
+	let hung = false;
+	const emit = process.stdin.emit.bind(process.stdin);
+	process.stdin.emit = (event, ...args) => {
+		if (event !== "data") return emit(event, ...args);
+		if (hung) return true;
+		if (String(args[0]).includes("namzu/providers/select") && existsSync(hang)) {
+			hung = true;
+			unlinkSync(hang);
 			return true;
 		}
 		return emit(event, ...args);

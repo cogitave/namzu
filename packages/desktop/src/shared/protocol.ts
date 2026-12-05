@@ -905,6 +905,7 @@ export type DesktopEvent = (
 			status: 'pending' | 'delivered' | 'unknown' | 'queued'
 	  }
 	| { kind: 'connection'; project: ProjectView }
+	| { kind: 'project-request-timeout'; projectId: string; projectName: string }
 	| { kind: 'workspace'; view: WorkspaceView }
 	/** The terminal tabs changed (one added, ended, renamed, closed or its badge moved). */
 	| { kind: 'terminals'; terminals: TerminalTabView[] }
@@ -1500,6 +1501,7 @@ export interface DesktopApi {
 	/** Adds a pending picked folder after the in-app trust dialog; `token` came from the pick. */
 	trustFolder?(token: string): Promise<ProjectView>
 	reconnectProject(projectId: string): Promise<ProjectView>
+	restartProject(projectId: string): Promise<ProjectView>
 	trustProject(projectId: string, token?: string): Promise<ProjectView>
 	conversations(projectId: string): Promise<ConversationView[]>
 	newConversation(projectId: string): Promise<ConversationView>

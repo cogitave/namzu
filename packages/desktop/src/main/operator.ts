@@ -2855,6 +2855,7 @@ export class Operator {
 	private emit(event: DesktopEvent): void {
 		if (
 			event.kind !== 'connection' &&
+			event.kind !== 'project-request-timeout' &&
 			event.kind !== 'workspace' &&
 			event.kind !== 'terminals' &&
 			event.kind !== 'pal-deleted' &&
@@ -3238,6 +3239,12 @@ export class Operator {
 		if (existing) {
 			this.backgroundWork.invalidateProject(existing.view.id)
 			await this.closeClient(existing.client)
+			if (this.restartingProjects.has(existing.view.id)) {
+				const runs = [...this.conversations.values()]
+					.filter((session) => session.view.projectId === existing.view.id)
+					.map((session) => session.runSettled)
+				await Promise.allSettled(runs)
+			}
 			if (this.closing) throw new ExpectedHostAnswer('Namzu is closing.')
 			this.projects.delete(existing.view.id)
 		}
@@ -3295,6 +3302,10 @@ export class Operator {
 		client.on('frame', (frame) => {
 			if (!this.closing && this.projects.get(view.id) === project) this.onFrame(project, frame)
 		})
+		client.on('request-timeout', () => {
+			if (!this.closing && this.projects.get(view.id) === project && view.status === 'ready')
+				this.emit({ kind: 'project-request-timeout', projectId: view.id, projectName: view.name })
+		})
 		client.on('closed', (error: Error) => {
 			this.releasePanes(client, 'engine-closed')
 			if (this.closing || this.projects.get(view.id) !== project) return
@@ -3311,7 +3322,7 @@ export class Operator {
 				session.running = false
 				session.permissions.clear()
 				this.dropOpenAskRecords(session.view.id)
-				if (lost) session.connectionLost = true
+				if (lost || this.restartingProjects.has(view.id)) session.connectionLost = true
 				this.state(session, failure)
 				this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
 			}
@@ -5433,10 +5444,78 @@ export class Operator {
 		// Closing the host reports the failed project to every window.
 		void this.closeClient(project.client)
 	}
+	private readonly restartingProjects = new Map<string, Promise<ProjectView>>()
+
+	async restart(id: string): Promise<
+		| { project: ProjectView }
+		| {
+				project: ProjectView
+				replies: boolean
+				permissions: boolean
+				confirm: () => Promise<ProjectView>
+		  }
+	> {
+		const pending = this.restartingProjects.get(id)
+		if (pending) return { project: await pending }
+		const project = this.projects.get(id)
+		if (!project) throw new ExpectedHostAnswer('This project is not open.')
+		if (project.view.status === 'connecting') return { project: { ...project.view } }
+		const sessions = [...this.conversations.values()].filter(
+			(session) => session.view.projectId === id,
+		)
+		const replies = sessions.some((session) => session.running || !!session.admitting)
+		const permissions = sessions.some((session) => session.permissions.size > 0)
+		const confirm = () => this.restartConnection(project)
+		return replies || permissions
+			? { project: { ...project.view }, replies, permissions, confirm }
+			: { project: await confirm() }
+	}
+
+	private async restartConnection(project: Project): Promise<ProjectView> {
+		const { id } = project.view
+		const pending = this.restartingProjects.get(id)
+		if (pending) return pending
+		if (this.closing || this.removingProjects.has(id) || this.projects.get(id) !== project)
+			throw new ExpectedHostAnswer('This project changed while the restart was being confirmed.')
+		project.view.status = 'error'
+		project.view.error = 'Restarting the project engine…'
+		project.view.lost = true
+		project.view.reconnecting = true
+		const operation = Promise.resolve().then(async () => {
+			try {
+				await this.closeClient(project.client)
+				if (this.removingProjects.has(id) || this.projects.get(id) !== project)
+					throw new ExpectedHostAnswer('This project changed during the restart.')
+				const reopened = await this.reopenProject(project)
+				if (this.projects.get(id) !== project) return reopened
+			} catch (error) {
+				project.view.error = engineFailureText(error)
+				throw error
+			} finally {
+				if (this.projects.get(id) === project) {
+					project.view.reconnecting = undefined
+					this.emit({ kind: 'connection', project: { ...project.view } })
+				}
+			}
+			return { ...project.view }
+		})
+		this.restartingProjects.set(id, operation)
+		try {
+			return await operation
+		} finally {
+			this.restartingProjects.delete(id)
+		}
+	}
+
 	async reconnect(id: string): Promise<ProjectView> {
+		const pending = this.restartingProjects.get(id)
+		if (pending) return pending
 		const project = this.projects.get(id)
 		if (!project) throw new Error('Unknown project.')
 		if (project.view.status !== 'error') return { ...project.view }
+		return this.reopenProject(project)
+	}
+	private async reopenProject(project: Project): Promise<ProjectView> {
 		if (!project.view.palId && !existsSync(project.view.path)) {
 			project.view.missing = true
 			project.view.error = this.folderMissingMessage(project.view.path)
@@ -7459,6 +7538,7 @@ export class Operator {
 				session.admitting = undefined
 				if (
 					(completed || released) &&
+					!this.restartingProjects.has(session.view.projectId) &&
 					!this.closing &&
 					(!session.view.palId || !this.changingPals.has(session.view.palId))
 				) {
