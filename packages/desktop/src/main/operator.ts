@@ -227,7 +227,6 @@ import {
 import type { RelayEvent } from './agent-pane-relay.js'
 import { AttachmentPreviewBudget } from './attachment-preview-budget.js'
 import {
-	type AdmittedAttachment,
 	MAX_ATTACHMENT_COUNT,
 	admitAttachment,
 	admitRecording,
@@ -274,23 +273,16 @@ import {
 } from './superseded-settings.js'
 import { terminalFolder } from './terminal-env.js'
 import type { FolderTrustGuard } from './trusted-folders.js'
+import {
+	type LiveInputReceipt,
+	type OwnedAttachment,
+	type PendingMessage,
+	TurnLedger,
+} from './turn-ledger.js'
 import { readUnreadFile, writeUnreadFile } from './unread-file.js'
 
 /** The engine's answer to a load of a conversation it already holds on this connection. */
 const ENGINE_ALREADY_OPEN = 'is already open or being loaded on this connection'
-
-interface PendingMessage {
-	id: string
-	prompt: string
-	files: OwnedAttachment[]
-	/** A status read failed, so this text requires an explicit edit before replay. */
-	uncertainLiveInput?: boolean
-	/** Authored edits and explicit clears fence first-prompt recovery. */
-	draftRevision: number
-	options?: Omit<DesktopSendOptions, 'attachmentIds'>
-	/** Pasted stretches of `prompt`, checked; sent only to an engine that sets them apart. */
-	pasted?: { start: number; end: number }[]
-}
 
 /** The ranges of `prompt` a renderer says were pasted, or none when they do not fit it. */
 function readPastedRanges(value: unknown, prompt: string): { start: number; end: number }[] {
@@ -313,16 +305,6 @@ function readPastedRanges(value: unknown, prompt: string): { start: number; end:
 		ranges.push({ start: range.start as number, end: range.end as number })
 	}
 	return ranges
-}
-interface LiveInputReceipt {
-	id: string
-	prompt: string
-	scopeId: string
-	status: 'pending' | 'delivered'
-	unknown?: boolean
-	predecessors: string[]
-	options?: Omit<DesktopSendOptions, 'attachmentIds'>
-	draftRevision: number
 }
 export interface LiveInputStatus {
 	available: boolean
@@ -362,11 +344,6 @@ export function readLiveInputStatus(value: unknown): LiveInputStatus {
 		inputs,
 	}
 }
-interface OwnedAttachment extends AdmittedAttachment {
-	ownerId: string
-	draft: boolean
-}
-
 interface Project {
 	view: ProjectView
 	client: RuntimeClient
@@ -374,7 +351,7 @@ interface Project {
 	/** Display metadata from this connection's authoritative catalogue; never history admission. */
 	conversationCatalogue?: Map<string, ConversationView>
 }
-interface Conversation {
+interface ConversationRecord {
 	view: ConversationView
 	/** The words of the first message the title was made from; a title still equal to it is replaceable. */
 	promptTitle?: string
@@ -394,31 +371,13 @@ interface Conversation {
 	/** Settles when the selection in flight does; a read it overtook waits on it, then reads again. */
 	selectionSettled?: Promise<void>
 	client: RuntimeClient
-	running: boolean
-	/** Exact owner of preflight or settlement; an older finally cannot release it. */
-	admitting?: symbol
 	executionRevision?: number
 	runSettled?: Promise<void>
-	queue: PendingMessage[]
-	/** "Send now" stopped this reply on purpose, so its settlement hands the next message on at once. */
-	sendNowRelease?: boolean
-	/** Waiting messages being handed to the running reply by Send now, so a second press does nothing. */
-	takingIn?: Set<string>
-	/** The hand-over of waiting messages to the running reply, so the reply's settlement waits for it. */
+	/** Waits for an in-flight Send now handoff before reconciling receipts. */
 	takingInCall?: Promise<boolean>
-	liveInputs?: Map<string, LiveInputReceipt>
 	liveInputCalls?: Set<Promise<unknown>>
 	liveInputRead?: Promise<LiveInputStatus | undefined>
 	liveInputReadOnNextUpdate?: boolean
-	liveInputRetry?: {
-		id: string
-		prompt: string
-		scopeId: string
-		draftRevision: number
-		client: RuntimeClient
-		runtimeId: string
-		executionRevision: number
-	}
 	draft: string
 	draftRevision?: number
 	draftSettings?: DraftSettings
@@ -445,7 +404,13 @@ interface Conversation {
 		promise: Promise<void>
 	}
 	restorePending?: boolean
-	permissions: Map<string, string | number>
+}
+interface Conversation extends ConversationRecord {
+	readonly turn: TurnLedger
+	readonly running: boolean
+	readonly admitting?: symbol
+	readonly queue: TurnLedger['queue']
+	readonly permissions: TurnLedger['permissions']
 }
 type ComputerAppsViewResult = import('../shared/computer-protocol.js').ComputerAppsView
 /** A stored model list older than this is read again in the background. */
@@ -1223,26 +1188,6 @@ export class Operator {
 			made: (MadeFile & { turn: number })[]
 		}
 	>()
-	/** The requests that ask whether to allow applications, by request id. */
-	private readonly appRequests = new Map<
-		string,
-		{ sessionId: string; apps: string[]; browser?: true }
-	>()
-	/** The requests that put the engine's own browser question to the person, by request id. */
-	private readonly browserQuestions = new Map<string, { sessionId: string; app: string }>()
-	/**
-	 * The questions the agent put to the person, by the id of the waiting request that shows each:
-	 * which conversation asked, and the engine's own id for it. Entries of a turn that ended are
-	 * dropped when the next question opens, and a request that is no longer waiting is never answered.
-	 */
-	private readonly questionRequests = new Map<string, { sessionId: string; requestId: string }>()
-	/** Forgets the open application and browser cards of a conversation whose requests were all cleared. */
-	private dropOpenAskRecords(sessionId: string): void {
-		for (const [id, entry] of this.appRequests)
-			if (entry.sessionId === sessionId) this.appRequests.delete(id)
-		for (const [id, entry] of this.browserQuestions)
-			if (entry.sessionId === sessionId) this.browserQuestions.delete(id)
-	}
 	private grantsFor(sessionId: string): ComputerGrants {
 		let grants = this.computerGrants.get(sessionId)
 		if (!grants) {
@@ -2824,6 +2769,29 @@ export class Operator {
 		this.computerViewers.delete(id)
 		this.streamProxy?.close(id)
 	}
+	private withTurnLedger(record: ConversationRecord): Conversation {
+		const sessionId = record.view.id
+		const ledger = new TurnLedger(() => {
+			if (this.conversations.get(sessionId)?.turn === ledger)
+				this.emit({ kind: 'turn-state', sessionId, ledger: ledger.snapshot() })
+		})
+		return {
+			...record,
+			turn: ledger,
+			get running() {
+				return ledger.running
+			},
+			get admitting() {
+				return ledger.admitting
+			},
+			get queue() {
+				return ledger.queue
+			},
+			get permissions() {
+				return ledger.permissions
+			},
+		}
+	}
 	private emit(event: DesktopEvent): void {
 		if (
 			event.kind !== 'connection' &&
@@ -3237,22 +3205,23 @@ export class Operator {
 		const project = { view, client }
 		for (const saved of this.savedDesktop?.conversations ?? []) {
 			if (saved.view.projectId !== view.id || this.conversations.has(saved.view.id)) continue
-			this.conversations.set(saved.view.id, {
-				view: { ...saved.view },
-				runtimeSessionId: saved.runtimeSessionId,
-				hasPrompted: saved.hasPrompted,
-				client,
-				running: false,
-				queue: [],
-				draft: saved.draft,
-				projection: emptyThread(),
-				permissions: new Map(),
-				needsLoad: true,
-				needsHistory: saved.hasPrompted,
-				restorePending: true,
-				...(saved.draftSettings ? { draftSettings: structuredClone(saved.draftSettings) } : {}),
-				...(saved.providerSelection ? { providerSelection: { ...saved.providerSelection } } : {}),
-			})
+			this.conversations.set(
+				saved.view.id,
+				this.withTurnLedger({
+					view: { ...saved.view },
+					runtimeSessionId: saved.runtimeSessionId,
+					hasPrompted: saved.hasPrompted,
+					client,
+
+					draft: saved.draft,
+					projection: emptyThread(),
+					needsLoad: true,
+					needsHistory: saved.hasPrompted,
+					restorePending: true,
+					...(saved.draftSettings ? { draftSettings: structuredClone(saved.draftSettings) } : {}),
+					...(saved.providerSelection ? { providerSelection: { ...saved.providerSelection } } : {}),
+				}),
+			)
 		}
 		for (const session of this.conversations.values()) {
 			if (session.view.projectId !== view.id) continue
@@ -3280,9 +3249,7 @@ export class Operator {
 			if (lost) view.lost = true
 			for (const session of this.conversations.values()) {
 				if (session.view.projectId !== view.id) continue
-				session.running = false
-				session.permissions.clear()
-				this.dropOpenAskRecords(session.view.id)
+				session.turn.engineClosed()
 				if (lost) session.connectionLost = true
 				this.state(session, failure)
 				this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
@@ -3930,19 +3897,20 @@ export class Operator {
 			.find((item) => item.id === sessionId)
 		if (!catalogued) return
 		const project = this.project(catalogued.projectId)
-		this.conversations.set(sessionId, {
-			view: { ...catalogued },
-			runtimeSessionId: sessionId,
-			hasPrompted: true,
-			needsLoad: true,
-			needsHistory: true,
-			client: project.client,
-			running: false,
-			queue: [],
-			draft: '',
-			projection: emptyThread(),
-			permissions: new Map(),
-		})
+		this.conversations.set(
+			sessionId,
+			this.withTurnLedger({
+				view: { ...catalogued },
+				runtimeSessionId: sessionId,
+				hasPrompted: true,
+				needsLoad: true,
+				needsHistory: true,
+				client: project.client,
+
+				draft: '',
+				projection: emptyThread(),
+			}),
+		)
 	}
 	/** Rename, fork and Markdown export exist for Namzu-engine ordinary conversations only. */
 	private namzuConversation(sessionId: unknown, action: string): Conversation {
@@ -4043,22 +4011,25 @@ export class Operator {
 			// The copy carries the whole history, so it holds whatever reply the source did.
 			...(session.view.replied ? { replied: true as const } : {}),
 		}
-		this.conversations.set(view.id, {
-			view,
-			runtimeSessionId: view.id,
-			hasPrompted: true,
-			// The copy's history is read from its own journal when it is first opened.
-			needsLoad: true,
-			needsHistory: true,
-			client,
-			running: false,
-			queue: [],
-			draft: '',
-			projection: emptyThread(),
-			permissions: new Map(),
-			...(session.draftSettings ? { draftSettings: structuredClone(session.draftSettings) } : {}),
-			...(session.providerSelection ? { providerSelection: { ...session.providerSelection } } : {}),
-		})
+		this.conversations.set(
+			view.id,
+			this.withTurnLedger({
+				view,
+				runtimeSessionId: view.id,
+				hasPrompted: true,
+				// The copy's history is read from its own journal when it is first opened.
+				needsLoad: true,
+				needsHistory: true,
+				client,
+
+				draft: '',
+				projection: emptyThread(),
+				...(session.draftSettings ? { draftSettings: structuredClone(session.draftSettings) } : {}),
+				...(session.providerSelection
+					? { providerSelection: { ...session.providerSelection } }
+					: {}),
+			}),
+		)
 		project.conversationCatalogue?.set(view.id, { ...view })
 		this.persistDesktop()
 		return { ...view }
@@ -4732,20 +4703,21 @@ export class Operator {
 			...(row.replied === true ? { replied: true as const } : {}),
 		}
 		if (!this.conversations.has(sessionId))
-			this.conversations.set(sessionId, {
-				view,
-				runtimeSessionId: sessionId,
-				hasPrompted: true,
-				// History is read from the journal when the conversation is first opened.
-				needsLoad: true,
-				needsHistory: true,
-				client,
-				running: false,
-				queue: [],
-				draft: '',
-				projection: emptyThread(),
-				permissions: new Map(),
-			})
+			this.conversations.set(
+				sessionId,
+				this.withTurnLedger({
+					view,
+					runtimeSessionId: sessionId,
+					hasPrompted: true,
+					// History is read from the journal when the conversation is first opened.
+					needsLoad: true,
+					needsHistory: true,
+					client,
+
+					draft: '',
+					projection: emptyThread(),
+				}),
+			)
 		project.conversationCatalogue?.set(sessionId, { ...view })
 		this.persistDesktop()
 		this.emit({ kind: 'conversation-updated', sessionId, view })
@@ -4781,17 +4753,18 @@ export class Operator {
 				...(project.view.palId ? { palId: project.view.palId } : {}),
 				...(claim?.palGreeting ? { palGreeting: claim.palGreeting } : {}),
 			}
-			this.conversations.set(view.id, {
-				view,
-				runtimeSessionId: view.id,
-				hasPrompted: Boolean(project.view.palId),
-				client: project.client,
-				running: false,
-				queue: [],
-				draft: '',
-				projection: emptyThread(),
-				permissions: new Map(),
-			})
+			this.conversations.set(
+				view.id,
+				this.withTurnLedger({
+					view,
+					runtimeSessionId: view.id,
+					hasPrompted: Boolean(project.view.palId),
+					client: project.client,
+
+					draft: '',
+					projection: emptyThread(),
+				}),
+			)
 			this.persistDesktop()
 			return view
 		} finally {
@@ -4976,7 +4949,7 @@ export class Operator {
 			return {
 				messages: existing.projection.messages,
 				partial: existing.projection.partial ?? false,
-				thread: existing.projection,
+				thread: { ...existing.projection, turnLedger: existing.turn.snapshot() },
 			}
 		}
 		const project = this.project(projectId)
@@ -4998,15 +4971,14 @@ export class Operator {
 			}
 			assertCurrent()
 			this.assertConversationAvailable(sessionId)
-			const record: Conversation = {
+			const record = this.withTurnLedger({
 				view,
 				runtimeSessionId: sessionId,
 				hasPrompted: true,
 				needsLoad: true,
 				needsHistory: false,
 				client: project.client,
-				running: false,
-				queue: [],
+
 				draft: '',
 				projection: {
 					...seedStoredUsage(
@@ -5015,8 +4987,7 @@ export class Operator {
 					),
 					partial: history.partial,
 				},
-				permissions: new Map(),
-			}
+			})
 			this.conversations.set(sessionId, record)
 			this.persistDesktop()
 			this.trackBackgroundWork(sessionId)
@@ -5024,7 +4995,7 @@ export class Operator {
 			return {
 				...history,
 				messages: record.projection.messages,
-				thread: record.projection,
+				thread: { ...record.projection, turnLedger: record.turn.snapshot() },
 			}
 		}
 		await this.restoreConversationHistory(existing)
@@ -5038,7 +5009,7 @@ export class Operator {
 		return {
 			messages: existing.projection.messages,
 			partial: existing.projection.partial ?? false,
-			thread: existing.projection,
+			thread: { ...existing.projection, turnLedger: existing.turn.snapshot() },
 		}
 	}
 	/** Durable display does not require a provider context. Share the exact owned read with admission. */
@@ -5315,6 +5286,7 @@ export class Operator {
 			session.needsLoad = false
 			session.restorePending = false
 			session.replacement = undefined
+			session.turn.restartLoaded()
 			this.persistDesktop()
 		})()
 		session.reattaching = operation
@@ -5906,12 +5878,12 @@ export class Operator {
 		return status
 	}
 	private async refreshLiveInputs(session: Conversation): Promise<LiveInputStatus | undefined> {
-		if (!session.liveInputs?.size) return
+		if (!session.turn.liveInputs.size) return
 		if (session.liveInputRead) return session.liveInputRead
 		const client = session.client
 		const runtimeId = session.runtimeSessionId
 		const revision = session.executionRevision ?? 0
-		const scopeId = [...session.liveInputs.values()][0]?.scopeId
+		const scopeId = [...session.turn.liveInputs.values()][0]?.scopeId
 		if (!scopeId) return undefined
 		const read = (async () => {
 			const status = await this.liveInputStatus(session, client, runtimeId, scopeId)
@@ -5920,12 +5892,12 @@ export class Operator {
 				session.executionRevision !== revision
 			)
 				return undefined
-			for (const receipt of session.liveInputs?.values() ?? []) {
+			for (const receipt of session.turn.liveInputs.values()) {
 				if (receipt.scopeId !== scopeId || receipt.status === 'delivered') continue
 				const observed = status.inputs.find((item) => item.id === receipt.id)?.status
 				if (!observed) continue
 				if (receipt.unknown) {
-					receipt.unknown = false
+					session.turn.confirmReceipt(receipt, 'pending')
 					this.emit({
 						kind: 'live-input',
 						sessionId: session.view.id,
@@ -5935,7 +5907,7 @@ export class Operator {
 					})
 				}
 				if (observed !== 'delivered') continue
-				receipt.status = 'delivered'
+				session.turn.confirmReceipt(receipt, 'delivered')
 				if (session.draft === receipt.prompt && session.draftRevision === receipt.draftRevision) {
 					session.draft = ''
 					this.persistDesktop()
@@ -6034,11 +6006,11 @@ export class Operator {
 		const operation = (async (): Promise<'accepted' | 'queued'> => {
 			assertCurrent()
 			const waiting = session.queue.filter((item) => item.id !== fixedInputId)
-			if (waiting.length + (session.liveInputs?.size ?? 0) >= 20)
+			if (waiting.length + session.turn.liveInputs.size >= 20)
 				throw new ExpectedHostAnswer('The message queue is full.')
 			const predecessors = [
 				...waiting.map((item) => item.id),
-				...[...(session.liveInputs?.values() ?? [])].map((item) => item.id),
+				...[...session.turn.liveInputs.values()].map((item) => item.id),
 			]
 			const status = await this.liveInputStatus(session, client, runtimeId)
 			assertCurrent()
@@ -6047,28 +6019,13 @@ export class Operator {
 				return 'queued'
 			}
 			const scopeId = status.scopeId
-			const previous = session.liveInputRetry
-			const inputId =
-				previous &&
-				previous.client === client &&
-				previous.runtimeId === runtimeId &&
-				previous.executionRevision === revision &&
-				previous.scopeId === scopeId &&
-				previous.draftRevision === draftRevision &&
-				previous.prompt === prompt
-					? previous.id
-					: (fixedInputId ?? randomUUID())
-			session.liveInputRetry = {
+			const inputId = session.turn.steerId(
+				{ client, runtimeId, executionRevision: revision, scopeId, draftRevision, prompt },
+				() => fixedInputId ?? randomUUID(),
+			)
+			const receipt: LiveInputReceipt = session.turn.liveInputs.get(inputId) ?? {
 				id: inputId,
-				prompt,
-				scopeId,
-				draftRevision,
-				client,
-				runtimeId,
-				executionRevision: revision,
-			}
-			const receipt: LiveInputReceipt = session.liveInputs?.get(inputId) ?? {
-				id: inputId,
+				createdAt: Date.now(),
 				prompt,
 				scopeId,
 				status: 'pending',
@@ -6077,14 +6034,8 @@ export class Operator {
 				draftRevision,
 				...(options ? { options: resolveComposerSendOptions(options) } : {}),
 			}
-			if (!session.liveInputs) session.liveInputs = new Map()
-			session.liveInputs.set(inputId, receipt)
-			if (fixedInputId !== undefined) {
-				// The waiting row leaves the queue in the same step it becomes a receipt, never before.
-				const waitingIndex = session.queue.findIndex((item) => item.id === fixedInputId)
-				if (waitingIndex >= 0) session.queue.splice(waitingIndex, 1)
-				this.state(session)
-			}
+			session.turn.admitSteer(receipt, fixedInputId)
+			if (fixedInputId !== undefined) this.state(session)
 			// Anchor the authored input before dispatch. A provider update can overtake
 			// its ACK or the later delivery-status read.
 			this.emit({
@@ -6123,8 +6074,8 @@ export class Operator {
 					throw error
 				}
 				if (!acceptedStatus) {
-					session.liveInputs.delete(inputId)
-					session.liveInputRetry = undefined
+					session.turn.removeReceipt(inputId)
+					session.turn.clearSteerAttempt()
 					this.emit({
 						kind: 'live-input',
 						sessionId,
@@ -6144,9 +6095,8 @@ export class Operator {
 				throw new ExpectedHostAnswer(
 					'The conversation changed after live input admission. Its delivery is being reconciled.',
 				)
-			receipt.unknown = false
-			receipt.status = acceptedStatus ?? 'pending'
-			session.liveInputRetry = undefined
+			session.turn.confirmReceipt(receipt, acceptedStatus ?? 'pending')
+			session.turn.clearSteerAttempt()
 			if (session.draft === prompt && session.draftRevision === draftRevision) {
 				session.draft = ''
 				this.persistDesktop()
@@ -6257,6 +6207,7 @@ export class Operator {
 		const pasted = readPastedRanges(options?.pasted, prompt)
 		const captured: PendingMessage = {
 			id: randomUUID(),
+			createdAt: Date.now(),
 			prompt,
 			files,
 			draftRevision: session.draftRevision ?? 0,
@@ -6273,11 +6224,11 @@ export class Operator {
 				file.draft = false
 				file.ownerId = sessionId
 			}
-			session.queue.push(captured)
 			// A newer admitted queue item owns the empty composer. An earlier
 			// preflight failure must not put its prompt back over that ownership.
 			session.draftRevision = (session.draftRevision ?? 0) + 1
 			captured.draftRevision = session.draftRevision
+			session.turn.enqueue(captured)
 			if (session.draft === prompt) session.draft = ''
 			this.state(session)
 			return
@@ -6285,7 +6236,7 @@ export class Operator {
 		if (session.client.supportsTurnRetry()) {
 			const admission = Symbol('prompt admission')
 			const selectionRevision = session.selectionRevision ?? 0
-			session.admitting = admission
+			session.turn.holdAdmission(admission)
 			return (async () => {
 				await this.reattach(session)
 				const assertCurrent = this.metadataRead(this.project(session.view.projectId), session)
@@ -6327,7 +6278,7 @@ export class Operator {
 				this.assertPalAdmission(session.view.palId)
 				this.admitMessage(session, captured)
 			})().finally(() => {
-				if (session.admitting === admission) session.admitting = undefined
+				session.turn.releaseAdmission(admission)
 			})
 		}
 		if (session.projection.reason === 'paused')
@@ -6528,7 +6479,7 @@ export class Operator {
 			throw new Error('Invalid retry settings.')
 		const admission = Symbol('retry admission')
 		const selectionRevision = session.selectionRevision ?? 0
-		session.admitting = admission
+		session.turn.holdAdmission(admission)
 		try {
 			await this.reattach(session)
 			const assertCurrent = this.metadataRead(this.project(session.view.projectId), session)
@@ -6548,7 +6499,7 @@ export class Operator {
 						'This checkpoint is no longer available for retry. Open the conversation again.',
 				)
 			this.assertPalAdmission(session.view.palId, true)
-			session.running = true
+			session.turn.submit()
 			session.executionRevision = (session.executionRevision ?? 0) + 1
 			const running = this.runRetry(session, turnId, checkpointId, options)
 			session.runSettled = running
@@ -6557,7 +6508,7 @@ export class Operator {
 			}
 			void running.then(clear, clear)
 		} finally {
-			if (session.admitting === admission) session.admitting = undefined
+			session.turn.releaseAdmission(admission)
 		}
 	}
 	/** Undo state is the CLI's to say. A failed or stale read leaves what the card already shows. */
@@ -6697,7 +6648,7 @@ export class Operator {
 			throw new Error('Invalid undo options.')
 		const admission = Symbol('undo admission')
 		const selectionRevision = session.selectionRevision ?? 0
-		session.admitting = admission
+		session.turn.holdAdmission(admission)
 		try {
 			const client = session.client
 			const runtimeId = session.runtimeSessionId
@@ -6767,7 +6718,7 @@ export class Operator {
 			}
 			return undone
 		} finally {
-			if (session.admitting === admission) session.admitting = undefined
+			session.turn.releaseAdmission(admission)
 		}
 	}
 	private async runRetry(
@@ -6822,10 +6773,7 @@ export class Operator {
 			this.state(session, engineFailureText(error))
 		} finally {
 			const settlement = Symbol('retry settlement')
-			session.admitting = settlement
-			session.running = false
-			session.permissions.clear()
-			this.dropOpenAskRecords(session.view.id)
+			session.turn.endTurn(settlement, session.projection.stopReason)
 			this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
 			try {
 				await this.refreshRetry(session)
@@ -6834,7 +6782,7 @@ export class Operator {
 			}
 			await this.readTasksSnapshot(session, true)
 			this.state(session)
-			if (session.admitting === settlement) session.admitting = undefined
+			session.turn.releaseAdmission(settlement)
 		}
 		// Retry resumes only the checkpoint. Authored queue and draft are retained.
 	}
@@ -7067,8 +7015,7 @@ export class Operator {
 				? error.message
 				: 'Namzu could not change the mode for this conversation.'
 		}
-		for (const item of session.queue)
-			item.options = { ...resolveComposerSendOptions(item.options), permissionMode: mode }
+		session.turn.setQueuedPermissionMode(mode)
 		this.state(session)
 		if (mode === 'bypass') this.answerOpenAsks(session)
 		return undefined
@@ -7078,7 +7025,7 @@ export class Operator {
 		for (const request of [...session.projection.permissions]) {
 			if (
 				!session.permissions.has(request.id) ||
-				this.appRequests.has(request.id) ||
+				request.appRequest !== undefined ||
 				request.calls.some((call) => call.alwaysAsk === true)
 			)
 				continue
@@ -7136,8 +7083,8 @@ export class Operator {
 	}
 	private startRun(session: Conversation, item: PendingMessage): void {
 		session.executionRevision = (session.executionRevision ?? 0) + 1
-		session.liveInputs = new Map()
-		session.liveInputRetry = undefined
+		session.turn.clearReceipts()
+		session.turn.clearSteerAttempt()
 		session.liveInputReadOnNextUpdate = false
 		const running = this.run(session, item)
 		session.runSettled = running
@@ -7152,7 +7099,7 @@ export class Operator {
 			session.hasPrompted &&
 			(!session.view.palId ||
 				session.projection.messages.some((message) => message.role === 'user'))
-		session.running = true
+		session.turn.submit()
 		if (session.view.title === 'New conversation') {
 			session.view.title = (prompt.trim() || files.map((file) => file.view.name).join(', ')).slice(
 				0,
@@ -7307,7 +7254,7 @@ export class Operator {
 			} catch {
 				liveStatusUnknown = true
 			}
-			for (const receipt of session.liveInputs?.values() ?? []) {
+			for (const receipt of session.turn.liveInputs.values()) {
 				if (receipt.status === 'delivered') {
 					if (session.draft === receipt.prompt && session.draftRevision === receipt.draftRevision) {
 						session.draft = ''
@@ -7329,7 +7276,7 @@ export class Operator {
 				}
 				if (receipt.unknown || !finalLiveStatus || !observed) liveStatusUnknown = true
 				if (
-					!session.sendNowRelease &&
+					!session.turn.sendNowRelease &&
 					(!session.draft || session.draft === receipt.prompt) &&
 					session.draftRevision === receipt.draftRevision
 				) {
@@ -7345,18 +7292,7 @@ export class Operator {
 					})
 					continue
 				}
-				const predecessors = new Set(receipt.predecessors)
-				let insertAt = 0
-				for (const [index, queued] of session.queue.entries())
-					if (predecessors.has(queued.id)) insertAt = index + 1
-				session.queue.splice(insertAt, 0, {
-					id: receipt.id,
-					prompt: receipt.prompt,
-					files: [],
-					...(receipt.unknown || !finalLiveStatus || !observed ? { uncertainLiveInput: true } : {}),
-					draftRevision: receipt.draftRevision,
-					...(receipt.options ? { options: receipt.options } : {}),
-				})
+				session.turn.requeueSteer(receipt, !!(receipt.unknown || !finalLiveStatus || !observed))
 				this.emit({
 					kind: 'live-input',
 					sessionId: session.view.id,
@@ -7369,14 +7305,11 @@ export class Operator {
 			// queue for review and never start it automatically on this settlement.
 			if (liveStatusUnknown) completed = false
 			// "Send now" stopped the reply to run what was waiting: keep its steers as queued rows, not as a draft.
-			const released = session.sendNowRelease === true && !liveStatusUnknown && !this.closing
-			session.sendNowRelease = undefined
-			session.liveInputs?.clear()
+			const released = session.turn.sendNowRelease === true && !liveStatusUnknown && !this.closing
+			session.turn.setSendNowRelease(false)
+			session.turn.clearReceipts()
 			const settlement = Symbol('prompt settlement')
-			session.admitting = settlement
-			session.running = false
-			session.permissions.clear()
-			this.dropOpenAskRecords(session.view.id)
+			session.turn.endTurn(settlement, session.projection.stopReason)
 			this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
 			// The reads are independent of each other, so the conversation waits for the slowest of
 			// them rather than their sum, and one that fails cannot keep it from being released.
@@ -7395,16 +7328,15 @@ export class Operator {
 						? restoredDraft
 						: undefined),
 			)
-			if (session.admitting === settlement) {
+			if (session.turn.releaseAdmission(settlement)) {
 				// Release and hand off in one synchronous span; new admission cannot
 				// race the previous run's status read or consume its authored queue.
-				session.admitting = undefined
 				if (
 					(completed || released) &&
 					!this.closing &&
 					(!session.view.palId || !this.changingPals.has(session.view.palId))
 				) {
-					const next = session.queue[0]?.uncertainLiveInput ? undefined : session.queue.shift()
+					const next = session.turn.takeNextQueued()
 					if (next) this.startRun(session, next)
 				}
 			}
@@ -7450,8 +7382,7 @@ export class Operator {
 	}
 	/** Closes every open approval card of a conversation without sending an answer (a stopped reply). */
 	private withdrawPermissions(session: Conversation): void {
-		if (session.permissions.size === 0) return
-		session.permissions.clear()
+		if (!session.turn.stop().length) return
 		// One notice for all of them, with no request named: the window reads that as the reply being
 		// stopped, so the turn's closing line still says which action waiting for an answer never ran.
 		this.emit({ kind: 'permission-cleared', sessionId: session.view.id })
@@ -7467,10 +7398,13 @@ export class Operator {
 			throw new ExpectedHostAnswer('Wait for this conversation’s admission to finish.')
 		if (itemId !== undefined) {
 			// A message the reply already has, or is being handed, has nothing left to do.
-			if ((session.liveInputs?.has(itemId) || session.takingIn?.has(itemId)) && session.running)
+			if (
+				(session.turn.liveInputs.has(itemId) || session.turn.takingIn.has(itemId)) &&
+				session.running
+			)
 				return
 			const index = session.queue.findIndex((item) => item.id === itemId)
-			if (index < 0 && !session.liveInputs?.has(itemId))
+			if (index < 0 && !session.turn.liveInputs.has(itemId))
 				throw new ExpectedHostAnswer('This message has already started or was removed.')
 		}
 		if (session.running) {
@@ -7485,8 +7419,7 @@ export class Operator {
 		if (itemId !== undefined) {
 			const index = session.queue.findIndex((item) => item.id === itemId)
 			if (index > 0) {
-				const [item] = session.queue.splice(index, 1)
-				if (item) session.queue.unshift(item)
+				session.turn.prioritizeQueued(index)
 			}
 		}
 		if (!session.running) {
@@ -7494,17 +7427,17 @@ export class Operator {
 			if (!next || next.uncertainLiveInput)
 				throw new ExpectedHostAnswer('This message has already started or was removed.')
 			this.assertPalAdmission(session.view.palId)
-			session.queue.shift()
+			session.turn.removeQueued(0)
 			this.startRun(session, next)
 			return
 		}
-		if (!session.queue.length && !session.liveInputs?.size) return
-		session.sendNowRelease = true
+		if (!session.queue.length && !session.turn.liveInputs.size) return
+		session.turn.setSendNowRelease(true)
 		this.state(session)
 		try {
 			await this.cancel(sessionId)
 		} catch (error) {
-			session.sendNowRelease = undefined
+			session.turn.setSendNowRelease(false)
 			throw error
 		}
 	}
@@ -7531,8 +7464,7 @@ export class Operator {
 		if (carried.some((item) => item.files.length > 0 || item.uncertainLiveInput)) return false
 		const status = await this.liveInputStatus(session, session.client, session.runtimeSessionId)
 		if (!status.available || !status.scopeId || !session.running) return false
-		if (!session.takingIn) session.takingIn = new Set()
-		for (const item of carried) session.takingIn.add(item.id)
+		session.turn.markTakingIn(carried, true)
 		try {
 			for (const item of carried) {
 				if (!session.queue.some((queued) => queued.id === item.id)) continue
@@ -7550,7 +7482,7 @@ export class Operator {
 			}
 			return true
 		} finally {
-			for (const item of carried) session.takingIn.delete(item.id)
+			session.turn.markTakingIn(carried, false)
 		}
 	}
 	takeQueued(sessionId: string, itemId?: string): string | null {
@@ -7578,7 +7510,7 @@ export class Operator {
 			file.draft = true
 			file.ownerId = sessionId
 		}
-		session.queue.splice(index, 1)
+		session.turn.removeQueued(index)
 		this.state(session)
 		return prompt
 	}
@@ -7635,7 +7567,7 @@ export class Operator {
 			throw new ExpectedHostAnswer('Update Namzu to stop this turn.')
 		this.assertPalAdmission(session.view.palId, true)
 		const admission = Symbol('stop admission')
-		session.admitting = admission
+		session.turn.holdAdmission(admission)
 		try {
 			await this.reattach(session)
 			const status = await this.refreshRetry(session)
@@ -7650,7 +7582,7 @@ export class Operator {
 			await this.refreshRetry(session).catch(() => undefined)
 			this.state(session)
 		} finally {
-			if (session.admitting === admission) session.admitting = undefined
+			session.turn.releaseAdmission(admission)
 		}
 	}
 	/**
@@ -7670,7 +7602,7 @@ export class Operator {
 		const files = this.restorableFiles(sessionId, last)
 		this.assertPalAdmission(session.view.palId, true)
 		const admission = Symbol('continue admission')
-		session.admitting = admission
+		session.turn.holdAdmission(admission)
 		this.continuing.add(sessionId)
 		try {
 			await this.reattach(session)
@@ -7685,7 +7617,7 @@ export class Operator {
 			return this.putBack(sessionId, last, files)
 		} finally {
 			this.continuing.delete(sessionId)
-			if (session.admitting === admission) session.admitting = undefined
+			session.turn.releaseAdmission(admission)
 		}
 	}
 	/** Rewrites the text of a message that has not gone out yet; it keeps its place and its files. */
@@ -7693,10 +7625,8 @@ export class Operator {
 		const session = this.session(sessionId)
 		if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 50_000)
 			throw new ExpectedHostAnswer('Enter a message under 50,000 characters.')
-		const item = session.queue.find((entry) => entry.id === itemId)
-		if (!item || item.uncertainLiveInput)
+		if (!session.turn.editQueued(itemId, prompt))
 			throw new ExpectedHostAnswer('This message has already started or was removed.')
-		item.prompt = prompt
 		this.state(session)
 	}
 	removeQueued(sessionId: string, itemId: string): void {
@@ -7704,7 +7634,7 @@ export class Operator {
 		const index = session.queue.findIndex((item) => item.id === itemId)
 		if (index < 0) throw new ExpectedHostAnswer('This message has already started or was removed.')
 		for (const file of session.queue[index]?.files ?? []) this.attachmentFiles.delete(file.view.id)
-		session.queue.splice(index, 1)
+		session.turn.removeQueued(index)
 		this.state(session)
 	}
 	/**
@@ -7746,12 +7676,7 @@ export class Operator {
 				.catch(() => {})
 			return
 		}
-		for (const [id, question] of this.questionRequests)
-			if (!this.conversations.get(question.sessionId)?.permissions.has(id))
-				this.questionRequests.delete(id)
 		const id = randomUUID()
-		session.permissions.set(id, `question:${notice.requestId}`)
-		this.questionRequests.set(id, { sessionId: session.view.id, requestId: notice.requestId })
 		const request: PermissionView = {
 			id,
 			sessionId: session.view.id,
@@ -7769,6 +7694,7 @@ export class Operator {
 			...(notice.skillSave ? { skillSave: notice.skillSave } : {}),
 			...(notice.scheduleReview ? { scheduleReview: notice.scheduleReview } : {}),
 		}
+		session.turn.openPrompt(request, notice.requestId)
 		this.emit({ kind: 'permission', request })
 	}
 	/**
@@ -7779,29 +7705,28 @@ export class Operator {
 		const session = this.session(sessionId)
 		this.assertPalAdmission(session.view.palId, true)
 		const answer = readQuestionResponse(response)
-		const question = this.questionRequests.get(requestId)
-		if (
-			!question ||
-			question.sessionId !== sessionId ||
-			!session.permissions.has(requestId) ||
-			!session.running
-		)
+		const question = session.permissions.get(requestId)
+		if (question?.kind !== 'question' || !session.running)
 			throw new ExpectedHostAnswer('This question is no longer open.')
-		await session.client.request(
-			ANSWER_QUESTION_METHOD,
-			{
-				sessionId: session.runtimeSessionId,
-				requestId: question.requestId,
-				answer:
-					answer.kind === 'answer'
-						? { kind: 'answer', selectedOptionIds: [], answers: answer.answers }
-						: answer,
-			},
-			8_000,
-		)
-		this.questionRequests.delete(requestId)
-		if (session.permissions.delete(requestId))
-			this.emit({ kind: 'permission-cleared', sessionId, requestId })
+		const finishAnswer = session.turn.beginAnswer(requestId)
+		try {
+			await session.client.request(
+				ANSWER_QUESTION_METHOD,
+				{
+					sessionId: session.runtimeSessionId,
+					requestId: question.wireId,
+					answer:
+						answer.kind === 'answer'
+							? { kind: 'answer', selectedOptionIds: [], answers: answer.answers }
+							: answer,
+				},
+				8_000,
+			)
+			if (session.turn.settlePrompt(requestId, 'answer'))
+				this.emit({ kind: 'permission-cleared', sessionId, requestId })
+		} finally {
+			finishAnswer()
+		}
 	}
 	respondPermission(sessionId: string, requestId: string, response: PermissionResponse): void {
 		const session = this.session(sessionId)
@@ -7809,20 +7734,21 @@ export class Operator {
 		const answer = readPermissionResponse(response)
 		// A question has its own answer; a yes or a no from a card, the pill or a mode change
 		// is never an answer to it.
-		if (this.questionRequests.has(requestId))
+		const pending = session.permissions.get(requestId)
+		if (pending?.kind === 'question')
 			throw new ExpectedHostAnswer('This is a question; answer it with its own card.')
-		const wireId = session.permissions.get(requestId)
-		if (wireId === undefined || !session.running)
+		if (!pending || !session.running)
 			throw new ExpectedHostAnswer('This approval is no longer pending.')
-		session.permissions.delete(requestId)
-		const appRequest = this.appRequests.get(requestId)
-		this.appRequests.delete(requestId)
-		const browserQuestion = this.browserQuestions.get(requestId)
-		this.browserQuestions.delete(requestId)
+		session.turn.settlePrompt(requestId, 'answer')
+		const {
+			wireId,
+			browserApp,
+			request: { appRequest },
+		} = pending
 		// The person's yes to the engine's browser question is also their yes to the application here,
 		// so Desktop's own card is not drawn for it as well.
-		if (browserQuestion && answer.outcome !== 'reject') {
-			this.grantsFor(sessionId).grant([browserQuestion.app], { browser: true })
+		if (browserApp !== undefined && answer.outcome !== 'reject') {
+			this.grantsFor(sessionId).grant([browserApp], { browser: true })
 			this.announceComputerApps(sessionId)
 		}
 		if (appRequest) {
@@ -7973,10 +7899,8 @@ export class Operator {
 				for (const session of this.conversations.values()) {
 					if (session.view.projectId !== project.view.id) continue
 					for (const [id, held] of session.permissions) {
-						if (held !== wireId) continue
-						session.permissions.delete(id)
-						this.appRequests.delete(id)
-						this.browserQuestions.delete(id)
+						if (held.kind === 'question' || held.wireId !== wireId) continue
+						session.turn.settlePrompt(id, session.turn.phase === 'stopping' ? 'stop' : 'message')
 						this.emit({ kind: 'permission-cleared', sessionId: session.view.id, requestId: id })
 					}
 				}
@@ -7987,11 +7911,9 @@ export class Operator {
 			const closed = readQuestionClosedNotice(frame.params)
 			const session = closed ? this.runtimeSession(project, closed.sessionId) : undefined
 			if (closed && session) {
-				for (const [id, question] of this.questionRequests) {
-					if (question.sessionId !== session.view.id || question.requestId !== closed.requestId)
-						continue
-					this.questionRequests.delete(id)
-					if (session.permissions.delete(id))
+				for (const [id, question] of session.permissions) {
+					if (question.kind !== 'question' || question.wireId !== closed.requestId) continue
+					if (session.turn.settlePrompt(id, session.turn.phase === 'stopping' ? 'stop' : 'message'))
 						this.emit({ kind: 'permission-cleared', sessionId: session.view.id, requestId: id })
 				}
 			}
@@ -8006,8 +7928,8 @@ export class Operator {
 					update: params.update ? withPlainProgress(params.update) : params.update,
 				})
 				if (
-					session.liveInputs?.size &&
-					[...session.liveInputs.values()].some((item) => item.status === 'pending') &&
+					session.turn.liveInputs.size &&
+					[...session.turn.liveInputs.values()].some((item) => item.status === 'pending') &&
 					((session.liveInputReadOnNextUpdate && params.update?.kind === 'agent_message_chunk') ||
 						(params.update?.kind === 'tool_call' && params.update.status !== 'pending') ||
 						params.update?.kind === 'turn_ended')
@@ -8075,7 +7997,6 @@ export class Operator {
 				return
 			}
 			const id = randomUUID()
-			session.permissions.set(id, frame.id)
 			const request: PermissionView = {
 				id,
 				sessionId: session.view.id,
@@ -8090,17 +8011,14 @@ export class Operator {
 						}
 					: {}),
 			}
-			if (decision.kind === 'ask-app')
-				this.appRequests.set(id, {
-					sessionId: session.view.id,
-					apps: decision.apps,
-					...(decision.browser ? { browser: true as const } : {}),
-				})
-			else if (browserApp) {
-				const input = browserApp.input as Record<string, unknown> | undefined
-				if (typeof input?.app === 'string')
-					this.browserQuestions.set(id, { sessionId: session.view.id, app: input.app })
-			}
+			const browserInput = browserApp?.input as { app?: unknown } | undefined
+			session.turn.openPrompt(
+				request,
+				frame.id,
+				decision.kind !== 'ask-app' && typeof browserInput?.app === 'string'
+					? browserInput.app
+					: undefined,
+			)
 			this.emit({ kind: 'permission', request })
 			const driving = calls.some(
 				(call) =>

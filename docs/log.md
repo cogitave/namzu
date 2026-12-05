@@ -1,5 +1,8 @@
 # Documentation update log
 
+## 2026-12-05
+- **Update** [Desktop](cli/desktop.md): main owns each conversation’s in-memory turn ledger and sends its snapshot in conversation order. `.changeset/desktop-turn-ledger.md`.
+
 ## 2026-12-04
 - **Update** [Query inputs](sdk/query.md#a-message-while-a-question-is-open), [Desktop](cli/desktop.md): a message written while an approval, a question or a plan waits for the person now settles it (the card comes down, the call is answered as not run and not as the person's No, a question is answered "talk it over", a plan "keep planning") instead of leaving it open beside a running reply; over ACP the server sends `$/cancel_request` when it takes a request back. `.changeset/message-closes-open-prompt.md`.
 - **Update** [OpenAI reasoning effort](sdk/openai-reasoning.md#output-ceiling-sampling-and-the-responses-route): sampling fields follow measured per-family acceptance (`gpt-5.1` to `gpt-5.4` take them while reasoning is off), `gpt-live-*` and any model Chat Completions answers with a 404 naming `v1/responses` go through Responses. [Context limits](sdk/context-limits.md) and [Model prices](sdk/model-prices.md) gain the `gpt-6*` window, rates and the `longContext` tier.

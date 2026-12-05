@@ -831,6 +831,22 @@ export interface DesktopUndoResult {
 	copies?: { path: string; sha256: string }[]
 	replan?: DesktopUndoPreview
 }
+export type TurnPromptKind = 'approval' | 'question' | 'plan' | 'consent'
+
+export interface TurnLedgerView {
+	phase: 'idle' | 'running' | 'waiting' | 'settling' | 'stopping' | 'lost'
+	rows: {
+		id: string
+		text: string
+		files: Omit<AttachmentView, 'preview'>[]
+		options?: Omit<DesktopSendOptions, 'attachmentIds'>
+		createdAt: number
+		delivery: 'steer' | 'queue'
+		state: 'waiting' | 'delivering' | 'delivered' | 'parked' | 'unverified'
+	}[]
+	prompts: { promptId: string; kind: TurnPromptKind; state: 'open' | 'sending' }[]
+}
+
 export type DesktopEvent = (
 	| BackgroundWorkStatusEvent
 	| {
@@ -869,6 +885,7 @@ export type DesktopEvent = (
 	  }
 	| ({ kind: 'retry-status'; sessionId: string } & DesktopRetryStatus)
 	| { kind: 'retry'; sessionId: string; turnId: string }
+	| { kind: 'turn-state'; sessionId: string; ledger: TurnLedgerView }
 	/**
 	 * The paused turn was closed without being repeated; the conversation takes new messages.
 	 * `withdrawn` means its message went back to the message box, so nothing of the turn stays in
