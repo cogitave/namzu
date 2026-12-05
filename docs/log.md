@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Context and compaction](cli/context-and-compaction.md) and [Tool execution](sdk/tool-execution.md) describe the turn-start file change reminder, including on `exec --resume`, and the SDK helper for replaying comparison baselines. `.changeset/notice-external-file-changes.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

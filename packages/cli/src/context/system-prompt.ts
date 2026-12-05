@@ -249,6 +249,7 @@ export function composeSessionSystemPrompt(input: SessionPromptInput): string | 
 		input.palBlock,
 		input.conversationEvidence,
 		input.filePlacementGuidance,
+		'Remembered file content may be stale. Re-read files named in a change reminder, and verify remembered values on disk when the task depends on their current state.',
 		input.memoryGuidance,
 		input.shellEscapeGuidance,
 		input.questionGuidance,
