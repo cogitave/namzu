@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createUserMessage } from '@namzu/sdk'
+import { Command } from 'commander'
 import { afterEach, expect, it, vi } from 'vitest'
 import { recordTurn } from '../../__fixtures__/session-log.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
@@ -13,7 +14,9 @@ import {
 	resolveConversation,
 	startConversation,
 } from '../../integrations/sessions/store.js'
+import { createFormatter } from '../../output/index.js'
 import { historyCommand } from '../host-queries.js'
+import { registerCommand } from '../registry.js'
 import type { CommandContext } from '../types.js'
 
 const roots: string[] = []
@@ -23,26 +26,53 @@ afterEach(() => {
 	for (const root of roots.splice(0)) removeTempDir(root)
 })
 
+it.each([
+	{ args: ['--sesion', 'other-id'], error: 'unknown option: --sesion' },
+	{ args: ['--bogus'], error: 'unknown option: --bogus' },
+	{ args: ['--model=anything'], error: 'unknown option: --model=anything' },
+	{ args: ['other-id'], error: 'unknown option: other-id' },
+	{ args: ['--session', '--bogus'], error: 'unknown option: --bogus' },
+	{ args: ['--cwd'], error: '--cwd takes a value' },
+])('rejects $args without printing history', async ({ args, error }) => {
+	const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+	const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+	const program = new Command().enablePositionalOptions()
+	const setExitCode = vi.fn()
+	registerCommand(program, historyCommand, {
+		getContext: () => ({ config: {}, formatter: createFormatter('text', { quiet: true }) }),
+		setExitCode,
+	})
+	await program.parseAsync(['history', ...args], { from: 'user' })
+
+	expect(setExitCode).toHaveBeenCalledWith(64)
+	expect(stdout).not.toHaveBeenCalled()
+	expect(stderr).toHaveBeenCalledWith(`Error: ${error}\n`)
+})
+
 it('reads a conversation UUID, the latest conversation, and a host key through the real session logs', async () => {
 	const root = mkdtempSync(join(tmpdir(), 'namzu-history-database-'))
 	roots.push(root)
 	const cwd = join(root, 'work')
 	const home = join(root, 'home')
-	mkdirSync(cwd)
+	mkdirSync(join(cwd, '.git'), { recursive: true })
 	mkdirSync(home)
 	vi.stubEnv('NAMZU_HOME', home)
 	const sessions = await openSessions(cwd)
 	const id = await startConversation(sessions)
 	await recordTurn(sessions, id, [createUserMessage('UUID history')])
 	const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
-	const invoke = async (args: string[]) => {
+	const invoke = async (args: string[], cwdArgs = ['--cwd', cwd]) => {
 		write.mockClear()
 		expect(
-			await historyCommand.handler({ rawArgs: ['--cwd', cwd, ...args], ctx: {} as CommandContext }),
+			await historyCommand.handler({ rawArgs: [...cwdArgs, ...args], ctx: {} as CommandContext }),
 		).toBe(0)
 		return JSON.parse(write.mock.calls.map(([text]) => String(text)).join(''))
 	}
 	expect(await invoke(['--session', id])).toEqual([{ role: 'user', content: 'UUID history' }])
+	expect(await invoke([`--session=${id}`], [`--cwd=${cwd}`])).toEqual([
+		{ role: 'user', content: 'UUID history' },
+	])
 	expect(await invoke([])).toEqual([{ role: 'user', content: 'UUID history' }])
 	const mapped = await resolveConversation(sessions, 'desktop-window')
 	await recordTurn(sessions, mapped, [createUserMessage('host history')])
@@ -50,7 +80,7 @@ it('reads a conversation UUID, the latest conversation, and a host key through t
 		{ role: 'user', content: 'host history' },
 	])
 	const other = join(root, 'other-workspace')
-	mkdirSync(other)
+	mkdirSync(join(other, '.git'), { recursive: true })
 	write.mockClear()
 	await historyCommand.handler({
 		rawArgs: ['--cwd', other, '--session', id],

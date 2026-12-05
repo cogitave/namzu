@@ -3,12 +3,13 @@
  * conversation's persisted messages (`history`), the skills a working
  * directory offers (`skills list --json`) and the providers with their models
  * (`providers list --json`). Each prints one JSON value on stdout and an empty
- * array on any failure.
+ * array if the query fails.
  */
 
 import { asSessionId, isEntityId, jsonLinesSink } from '@namzu/sdk'
 
 import { isModelOnlyContext } from '../context/runtime-message.js'
+import { EXIT_USAGE } from '../exit-codes.js'
 import {
 	closeSessions,
 	findMappedConversation,
@@ -19,6 +20,28 @@ import {
 import { contextLogging, installCliLogging } from '../logging.js'
 import { parseExecFlags, resolveWorkingDirectory } from './exec-flags.js'
 import type { CommandContext, CommandDef } from './types.js'
+
+function parseHistoryFlags(
+	rawArgs: readonly string[],
+): { session: string | null; cwd: string | null } | { error: string } {
+	const flags = { session: null as string | null, cwd: null as string | null }
+	for (let i = 0; i < rawArgs.length; i++) {
+		const arg = rawArgs[i]
+		const [option] = arg.split('=', 1)
+		if (option !== '--session' && option !== '--cwd') {
+			return { error: `unknown option: ${arg}` }
+		}
+		const value = arg === option ? rawArgs[++i] : arg.slice(option.length + 1)
+		if (value === undefined || (arg === option && (value === '--session' || value === '--cwd'))) {
+			return { error: `${option} takes a value` }
+		}
+		if (arg === option && value.startsWith('-')) {
+			return { error: `unknown option: ${value}` }
+		}
+		flags[option === '--session' ? 'session' : 'cwd'] = value.trim() || null
+	}
+	return flags
+}
 
 export const historyCommand: CommandDef = {
 	name: 'history',
@@ -33,8 +56,12 @@ export const historyCommand: CommandDef = {
 		'An empty array means the session exists and has no messages yet — it',
 		'is not an error.',
 	].join('\n'),
-	handler: async ({ rawArgs }) => {
-		const flags = parseExecFlags(rawArgs)
+	handler: async ({ ctx, rawArgs }) => {
+		const flags = parseHistoryFlags(rawArgs)
+		if ('error' in flags) {
+			ctx.formatter.error({ message: flags.error })
+			return EXIT_USAGE
+		}
 		const key = flags.session
 
 		try {
