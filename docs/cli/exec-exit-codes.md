@@ -41,6 +41,14 @@ been independently checked, and budget/cancellation can stop verification.
 | 77 | The folder has not been trusted and nothing ran. | Trust the folder once interactively, or pass `--trust` for this invocation. |
 | killed by SIGTERM, SIGHUP or SIGINT (a shell shows 143, 129, 130) | The invocation was stopped from outside. It gave the session's writer lease back before it died, and stderr names the session and says where the signal found the turn: mid-flight, the turn is left **interrupted**, not closed; waiting out a provider pause (`--wait-for-provider`), it stays **paused** at the checkpoint stderr names and is not resumed; after it ended (the session still closing, for example a slow `session_end` hook), it is recorded and the reply may already be on stdout. | For an interrupted turn, the next run in that conversation closes it when it never reached a checkpoint, and `/resume` or `namzu drain` continues it when it did (`namzu drain --abandon` or `/abandon` closes it on purpose); for a paused one, `/resume` or `namzu drain` continues it from its checkpoint. Any of them works at once; nothing waits for the lease to expire. A turn that ended needs nothing. |
 
+## Prompts that start with a dash
+
+`namzu exec` and `namzu -p` reject unknown options before sending a model
+request. A single dash followed by an ASCII letter is treated as an option.
+A bare `-` and negative numbers can appear directly in a prompt, as in
+`namzu exec -5 degrees`. Place `--` before literal option-like text, as in
+`namzu exec -- -z hello`.
+
 ## Why a task handed back is not a failure
 
 Without the setting, a model that cannot do a task as specified ends the turn with prose, and the turn exits 0 or, when a limit stopped it, 1. A wrapper cannot tell "done" from "the model gave up and said so". With `--hand-back` the model has a tool for it, and the command exits 3: not 0 because the task was not done, not 1 because nothing failed and a retry would hand it back again. 3 is not a sysexits code; it is free of every code above and below it. `exec --json` keeps exiting 0 after a turn that ended, as it does for a failed task, since the stream is the protocol; its `done` event carries `handedBack`. With the setting off (the default) the exit status is never 3.

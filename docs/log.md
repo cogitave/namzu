@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Exec exit codes](cli/exec-exit-codes.md#prompts-that-start-with-a-dash) documents short-option errors and how to pass dash-prefixed prompts. `.changeset/cli-exec-short-options.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
