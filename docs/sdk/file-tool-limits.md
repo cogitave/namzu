@@ -51,7 +51,10 @@ does not apply; the token rule does.
   follows the last line.
 - A file whose bytes are not text (a NUL, or a share of control or replacement characters) is not numbered.
   The failed read reports the size. It suggests `file` or `xxd` when `bash` is available to call.
-  Reads of `.docx`, `.pptx` and `.xlsx` identify the document format and suggest shell extraction when `bash` is available.
+- For `.docx`, `.pptx`, `.xlsx`, `.xlsm` and `.odt`, the failed read identifies the document format. When `bash`
+  is available to call, it also names a format-specific Python extractor and suggests checking its import where
+  the read ran, on the host or in the sandbox. If the import fails because the module is missing, the message
+  gives the package that may need installing. For `.docm`, it points to the document XML inside the archive.
 
 ### Pictures, PDFs and notebooks
 
