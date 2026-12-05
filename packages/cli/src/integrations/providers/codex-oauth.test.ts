@@ -10,7 +10,7 @@ import {
 	readStoredCodexCredential,
 	writeStoredCodexCredential,
 } from './credential-store.js'
-import { CredentialWithdrawnError } from './oauth.js'
+import { CredentialRefreshRejectedError, CredentialWithdrawnError } from './oauth.js'
 
 const roots: string[] = []
 
@@ -122,6 +122,86 @@ describe('stored Codex refresh', () => {
 
 		await expect(pending).resolves.toEqual(winner)
 		expect(readStoredCodexCredential(root)).toEqual(winner)
+	})
+
+	it.each(['fresh', 'expired', 'unchanged', 'rejected again'] as const)(
+		'rechecks a refused grant when the stored credential is %s',
+		async (replacement) => {
+			const root = home()
+			const now = 1_800_000_000_000
+			const credential = (grant: string, expiresAt: number) => ({
+				accessToken: accessToken('account-1', expiresAt),
+				refreshToken: grant,
+				accountId: 'account-1',
+				expiresAt,
+			})
+			const original = credential('old-grant', now - 2_000)
+			const winner = credential(
+				'new-grant',
+				replacement === 'fresh' ? now + 3_600_000 : now - 1_000,
+			)
+			const successor = credential('renewed-grant', now + 7_200_000)
+			writeStoredCodexCredential(original, root)
+			const reject = () =>
+				new Response(JSON.stringify({ error: { code: 'refresh_token_reused' } }), {
+					status: 401,
+				})
+			const fetchFn = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+				if (replacement !== 'unchanged') writeStoredCodexCredential(winner, root)
+				return reject()
+			})
+			fetchFn.mockImplementationOnce(async (_url, init) => {
+				expect(JSON.parse(String(init?.body)).refresh_token === winner.refreshToken).toBe(true)
+				if (replacement === 'rejected again') {
+					writeStoredCodexCredential(credential('third-grant', now), root)
+					return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })
+				}
+				return new Response(
+					JSON.stringify({
+						access_token: successor.accessToken,
+						refresh_token: successor.refreshToken,
+					}),
+				)
+			})
+			const pending = ensureFreshStoredCodexCredential(undefined, {
+				home: root,
+				fetch: fetchFn,
+				now,
+			})
+			if (replacement === 'unchanged' || replacement === 'rejected again') {
+				await expect(pending).rejects.toBeInstanceOf(CredentialRefreshRejectedError)
+			} else {
+				const result = await pending
+				const expected = replacement === 'fresh' ? winner : successor
+				expect(result.accessToken === expected.accessToken).toBe(true)
+				expect(result.refreshToken === expected.refreshToken).toBe(true)
+				expect(readStoredCodexCredential(root)?.refreshToken === result.refreshToken).toBe(true)
+			}
+			expect(fetchFn).toHaveBeenCalledTimes(
+				replacement === 'fresh' || replacement === 'unchanged' ? 1 : 2,
+			)
+		},
+	)
+
+	it('uses a fresh rotation already in the store without making a request', async () => {
+		const root = home()
+		const now = 1_800_000_000_000
+		const expiresAt = now + 3_600_000
+		const winner = {
+			accessToken: accessToken('account-1', expiresAt),
+			refreshToken: 'new-grant',
+			expiresAt,
+			accountId: 'account-1',
+		}
+		writeStoredCodexCredential(winner, root)
+		const fetchFn = vi.fn<typeof fetch>()
+		const result = await ensureFreshStoredCodexCredential(undefined, {
+			home: root,
+			fetch: fetchFn,
+			now,
+		})
+		expect(result.accessToken === winner.accessToken).toBe(true)
+		expect(fetchFn).not.toHaveBeenCalled()
 	})
 
 	it('treats logout during refresh as credential withdrawal, never as a session-local grant', async () => {
