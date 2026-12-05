@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop Browser pane](cli/desktop.md#the-agents-browser-in-the-pane) and [Browser host](sdk/browser-host.md) describe retrying pane opens, creating additional agent tabs and reporting a switch to the engine’s own browser. `.changeset/browser-pane-tabs.md`.
 - **Update** [Model prices](sdk/model-prices.md), [Spend by day and model](cli/cost.md) and [Token budgets](sdk/token-budgets.md) describe cache-inclusive token counts, length and cache-lifetime pricing, subscription usage and conversation-tree spend.
 - **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.

@@ -156,6 +156,7 @@ import { recoveryCardPage, recoveryCardUrl } from './recovery-card.js'
 import { selectRendererPage } from './renderer-page.js'
 import {
 	DESKTOP_BROWSER_PANE_CAPABILITY,
+	DESKTOP_BROWSER_PANE_NEW_TAB_CAPABILITY,
 	DESKTOP_SCHEDULE_CARD_CAPABILITY,
 } from './required-extensions.js'
 import { restoreProjects } from './restore-projects.js'
@@ -589,7 +590,7 @@ const command: RuntimeCommand = {
 			windows: browserPanes.size,
 			display: hasDisplay(process.platform, process.env),
 		})
-			? [DESKTOP_BROWSER_PANE_CAPABILITY]
+			? [DESKTOP_BROWSER_PANE_CAPABILITY, DESKTOP_BROWSER_PANE_NEW_TAB_CAPABILITY]
 			: []),
 		// This app draws the card for a job the model proposes.
 		DESKTOP_SCHEDULE_CARD_CAPABILITY,

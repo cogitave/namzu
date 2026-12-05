@@ -29,6 +29,7 @@ export const DESKTOP_CLIENT_CAPABILITIES = ['permission', 'namzu/tasks'] as cons
  * browser of its own.
  */
 export const DESKTOP_BROWSER_PANE_CAPABILITY = 'namzu/browser-pane'
+export const DESKTOP_BROWSER_PANE_NEW_TAB_CAPABILITY = 'namzu/browser-pane/new-tab'
 
 /**
  * Named at `initialize` by every app that can draw the schedule confirmation card (a job the model

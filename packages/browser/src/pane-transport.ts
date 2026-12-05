@@ -66,6 +66,8 @@ export interface PaneTransportOptions {
 export interface PaneTransport extends ConnectOverCDPTransport {
 	/** The tabs the shim knows now, for tests and diagnostics. */
 	targets(): readonly { tabId: string; targetId: string }[]
+	/** The original channel refusal, before it was converted to a protocol error. */
+	openError(): unknown
 }
 
 /**
@@ -123,10 +125,12 @@ export function createPaneTransport(
 	let counter = 0
 	let closed = false
 	let initial: Promise<void> | undefined
+	let openError: unknown
 
 	const transport: PaneTransport = {
 		send: (message) => void dispatch(message as Message),
 		close: () => shutdown(),
+		openError: () => openError,
 		targets: () => [...targets.values()].map((t) => ({ tabId: t.tabId, targetId: t.targetId })),
 	}
 
@@ -263,8 +267,13 @@ export function createPaneTransport(
 	async function startup(): Promise<void> {
 		initial ??= (async () => {
 			const tabs = await channel.listTabs()
-			await Promise.all(tabs.map((tab) => register(tab.tabId)))
-		})()
+			openError = undefined
+			await Promise.all(tabs.map((tab) => register(tab.tabId, tab.paused === true)))
+		})().catch((error: unknown) => {
+			openError = error
+			initial = undefined
+			throw error
+		})
 		await initial
 	}
 
@@ -336,28 +345,25 @@ export function createPaneTransport(
 			case 'Target.detachFromTarget':
 				return answer(m, {})
 			case 'Target.createTarget': {
-				if (!channel.openTab) {
-					// Playwright asks for a page when it finds none. A tab that was not ready at connect
-					// time (the person held it, then handed it back) may be ready now: take it up again
-					// rather than refuse with a message that blames the pane for something else.
-					if (targets.size === 0) {
-						const tabs = await channel.listTabs().catch(() => [])
-						await Promise.all(tabs.map((tab) => register(tab.tabId)))
-						const first = firstTarget()
-						if (first) {
-							if (!first.announced) announce(first)
-							return answer(m, { targetId: first.targetId })
-						}
-						// Only a tab the channel still lists can explain it; a closed tab's old failure cannot.
-						const why = tabs.map((tab) => failures.get(tab.tabId)).find((w) => w !== undefined)
-						if (why !== undefined)
-							return fail(m, `The browser pane tab cannot be used right now: ${why}`)
+				// A closed primary tab can be opened again, and a tab the person handed
+				// back can be taken up again before creating an additional tab.
+				if (targets.size === 0) {
+					const tabs = await channel.listTabs()
+					await Promise.all(tabs.map((tab) => register(tab.tabId, tab.paused === true)))
+					const first = firstTarget()
+					if (first) {
+						if (!first.announced) announce(first)
+						return answer(m, { targetId: first.targetId })
 					}
+					const why = tabs.map((tab) => failures.get(tab.tabId)).find((w) => w !== undefined)
+					if (why !== undefined)
+						return fail(m, `The browser pane tab cannot be used right now: ${why}`)
+				}
+				if (!channel.openTab)
 					return fail(
 						m,
 						'The browser pane does not let the agent open tabs. Use the tab that is already open.',
 					)
-				}
 				const url =
 					typeof m.params?.url === 'string' && m.params.url !== 'about:blank'
 						? m.params.url

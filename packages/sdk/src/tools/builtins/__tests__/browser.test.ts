@@ -486,6 +486,20 @@ describe('structural host errors', () => {
 	})
 })
 
+it('exposes the pane fallback in tool data and the Desktop result view', async () => {
+	const host = fakeHost()
+	const paneFallback = { reason: 'no-window' }
+	host.next = { page: SHOP, message: 'The pane could not open.', paneFallback }
+	const input = { action: 'tabs', op: 'list' } as const
+	const result = await run(host, BROWSER_TOOL_NAME, input)
+	expect(result.data).toMatchObject({ paneFallback })
+	expect(result.output).toContain('The pane could not open.')
+	expect(tools(host).browser.presentResult?.(input, result)).toMatchObject({
+		kind: 'terminal',
+		paneFallback,
+	})
+})
+
 describe('snapshots', () => {
 	it('puts the host-verified header outside the envelope and the page inside it', async () => {
 		const host = fakeHost()

@@ -937,6 +937,16 @@ const TurnGroupView = memo(function TurnGroupView({
 								onOpenTasks={onOpenTasks}
 							/>
 						)}
+						{segment.activity.map((entry) => {
+							if (entry.kind !== 'tool') return null
+							const view = thread.tools[entry.id]?.view
+							if (view?.kind !== 'terminal' || !view.paneFallback) return null
+							return (
+								<p key={entry.id} className="notice" data-pane-fallback={view.paneFallback.reason}>
+									The Browser pane couldn’t open. Namzu opened its own browser.
+								</p>
+							)
+						})}
 						<PalMessageReceipts
 							entries={segment.activity}
 							thread={thread}

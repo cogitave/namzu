@@ -22,7 +22,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { enumMembers } from './__fixtures__/enum-members.js'
 import { removeTempDir } from './__fixtures__/temp-dir.js'
 import { runCli } from './cli.js'
-import { BROWSER_PANE_CAPABILITY, BROWSER_PANE_METHODS } from './commands/acp-browser-pane.js'
+import {
+	BROWSER_PANE_CAPABILITY,
+	BROWSER_PANE_METHODS,
+	BROWSER_PANE_NEW_TAB_CAPABILITY,
+} from './commands/acp-browser-pane.js'
 import {
 	QUESTION_CLOSED_NOTIFICATION,
 	QUESTION_NOTIFICATION,
@@ -302,6 +306,7 @@ describe('every recorded name still exists in what the host offers', () => {
 			'cli EXTENSIONS_STATE_NOTIFICATION': EXTENSIONS_STATE_NOTIFICATION,
 			'sdk ACP_CLIENT_REQUESTS.REQUEST_PERMISSION': ACP_CLIENT_REQUESTS.REQUEST_PERMISSION,
 			'cli BROWSER_PANE_METHODS.open': BROWSER_PANE_METHODS.open,
+			'cli BROWSER_PANE_METHODS.newTab': BROWSER_PANE_METHODS.newTab,
 			'cli BROWSER_PANE_METHODS.cdp': BROWSER_PANE_METHODS.cdp,
 			'cli BROWSER_PANE_METHODS.close': BROWSER_PANE_METHODS.close,
 		}
@@ -318,6 +323,7 @@ describe('every recorded name still exists in what the host offers', () => {
 	it('serves the Browser pane group whole, and names the capability the app announces for it', () => {
 		expect(inventory.initialize.client.optionalCapabilities).toEqual([
 			BROWSER_PANE_CAPABILITY,
+			BROWSER_PANE_NEW_TAB_CAPABILITY,
 			SCHEDULE_CARD_CAPABILITY,
 		])
 		expect(inventory.optionalGroups.agentBrowserPane?.sort()).toEqual(

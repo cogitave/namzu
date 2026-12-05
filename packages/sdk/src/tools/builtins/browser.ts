@@ -725,7 +725,10 @@ function renderResult(host: BrowserHost, result: BrowserResult): ToolResult {
 	else if (result.page && !result.screenshot) parts.push(formatBrowserPageHeader(result.page))
 
 	const page = result.snapshot?.page ?? result.screenshot?.page ?? result.value?.page ?? result.page
-	const data = page ? { page: { origin: headerOrigin(page), url: page.url, tab: page.tab } } : {}
+	const data = {
+		...(page ? { page: { origin: headerOrigin(page), url: page.url, tab: page.tab } } : {}),
+		...(result.paneFallback ? { paneFallback: result.paneFallback } : {}),
+	}
 
 	if (result.screenshot) {
 		const shot = result.screenshot
@@ -749,6 +752,14 @@ function renderResult(host: BrowserHost, result: BrowserResult): ToolResult {
 		}
 	}
 	return { success: true, output: parts.join('\n') || 'Done.', data }
+}
+
+function presentPaneFallback(_input: unknown, result: ToolResult) {
+	const fallback = (result.data as Pick<BrowserResult, 'paneFallback'> | undefined)?.paneFallback
+	if (fallback) {
+		return { kind: 'terminal' as const, output: result.output, paneFallback: fallback }
+	}
+	return undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -1197,6 +1208,7 @@ export function createBrowserTools(
 		// A page is looked at to be acted on, and an action is read back by
 		// looking: the two load in one search.
 		loadsWith: [BROWSER_ACT_TOOL_NAME],
+		presentResult: presentPaneFallback,
 		presentCall: (input) => ({
 			kind: 'generic',
 			label: observeLabel(host, input),
@@ -1256,6 +1268,7 @@ export function createBrowserTools(
 		concurrencySafe: false,
 		pathArgument: 'path',
 		loadsWith: [BROWSER_TOOL_NAME],
+		presentResult: presentPaneFallback,
 		presentCall: (input) => ({
 			kind: 'generic',
 			label: actLabel(host, input),

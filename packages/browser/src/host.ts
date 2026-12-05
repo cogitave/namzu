@@ -109,6 +109,8 @@ import {
 } from './snapshot.js'
 
 export interface PlaywrightBrowserHostOptions {
+	/** Diagnostic reporting for a switch from the preferred pane to the plan's browser. */
+	readonly onPaneFallback?: (detail: { stage: 'open'; category: string }) => void
 	/** Profile to run under. Default `default`. Chosen by the operator, never by the model. */
 	readonly profile?: string
 	/** `NAMZU_HOME`. Default: resolved from the environment when the browser first starts. */
@@ -323,6 +325,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 	private ownPageOpening = false
 	private pendingDialog: PendingDialog | undefined
 	private readonly notes: string[] = []
+	private paneFallback: BrowserResult['paneFallback']
 	private readonly blanking = new Set<Promise<unknown>>()
 	private refs: ReadonlyMap<string, BrowserRefDescription> = new Map()
 
@@ -423,21 +426,38 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			},
 		}
 		let opened: OpenedBrowserContext | undefined
+		let fallback: { reason: string; message: string } | undefined
 		this.viaPreferred = false
 		if (!this.provider && this.preferredProvider) {
 			try {
 				opened = await this.preferredProvider.open(services)
 				this.viaPreferred = true
 			} catch (error) {
-				this.notes.push(
-					`The Browser pane could not be used (${firstLine(error)}), so Namzu opened its own browser.`,
-				)
+				const cause = error instanceof Error ? (error.cause ?? error) : error
+				const code = (cause as { data?: { code?: unknown } } | null)?.data?.code
+				const reason =
+					typeof code === 'string' && /^[a-z][a-z-]{0,39}$/.test(code) ? code : 'open-failed'
+				fallback = { reason, message: firstLine(error) }
 			}
 		}
 		if (!opened) {
 			if (!this.provider && plan.unavailableReason !== undefined)
-				throw new BrowserUnavailableError(plan.unavailableReason)
-			opened = await this.contextProvider(plan).open(services)
+				throw new BrowserUnavailableError(fallback?.message ?? plan.unavailableReason)
+			try {
+				opened = await this.contextProvider(plan).open(services)
+			} catch (error) {
+				if (!fallback) throw error
+				throw new BrowserUnavailableError(
+					`The Browser pane could not be used (${fallback.message}). ${firstLine(error)}`,
+				)
+			}
+			if (fallback) {
+				this.notes.push(
+					`The Browser pane could not be used (${fallback.message}), so Namzu opened its own browser.`,
+				)
+				this.paneFallback = { reason: fallback.reason }
+				this.options.onPaneFallback?.({ stage: 'open', category: fallback.reason })
+			}
 		}
 		const context = opened.context
 		this.lease = opened.lease
@@ -773,9 +793,15 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		}
 	}
 
-	private result(extra: Omit<BrowserResult, 'message'>): BrowserResult {
+	private result(extra: Omit<BrowserResult, 'message' | 'paneFallback'>): BrowserResult {
 		const message = this.drainNotes()
-		return { ...extra, ...(message !== undefined ? { message } : {}) }
+		const paneFallback = this.paneFallback
+		this.paneFallback = undefined
+		return {
+			...extra,
+			...(message !== undefined ? { message } : {}),
+			...(paneFallback ? { paneFallback } : {}),
+		}
 	}
 
 	// -------------------------------------------------------------------------
@@ -1506,7 +1532,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			case 'close': {
 				const tab = this.tabs.get(action.tab ?? '')
 				if (!tab) throw new Error(`There is no tab ${action.tab}. List the tabs to see their ids.`)
-				await tab.page.close().catch(() => undefined)
+				await this.closeTabPage(tab)
 				this.tabs.delete(tab.id)
 				if (this.activeTabId === tab.id) {
 					this.activeTabId = [...this.tabs.keys()].pop()
@@ -1524,6 +1550,26 @@ export class PlaywrightBrowserHost implements BrowserHost {
 				}
 				return this.navigate(tab, action.url)
 			}
+		}
+	}
+
+	private async closeTabPage(tab: Tab): Promise<void> {
+		if (this.where !== 'pane') {
+			await tab.page.close().catch(() => undefined)
+			return
+		}
+		// Page.close waits for a detach even when the pane rejects Target.closeTarget.
+		// Send the request directly so a held or primary tab returns its refusal.
+		const context = tab.page.context()
+		const browser = context.browser()
+		if (!browser) throw new Error('The Browser pane is not connected.')
+		tab.cdp ??= await context.newCDPSession(tab.page)
+		const { targetInfo } = await tab.cdp.send('Target.getTargetInfo')
+		const session = await browser.newBrowserCDPSession()
+		try {
+			await session.send('Target.closeTarget', { targetId: targetInfo.targetId })
+		} finally {
+			await session.detach().catch(() => undefined)
 		}
 	}
 

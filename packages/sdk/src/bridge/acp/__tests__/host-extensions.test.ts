@@ -173,9 +173,12 @@ describe('asking the client for work', () => {
 		handler?.({
 			jsonrpc: '2.0',
 			id: next?.id,
-			error: { code: -32000, message: 'No such tab.' },
+			error: { code: -32000, message: 'No such tab.', data: { code: 'not-found' } },
 		})
-		await expect(failed).rejects.toThrow('No such tab.')
+		await expect(failed).rejects.toMatchObject({
+			message: 'No such tab.',
+			data: { code: 'not-found' },
+		})
 
 		await expect(server.askClient('session/prompt', {})).rejects.toThrow(
 			'Invalid ACP client request',

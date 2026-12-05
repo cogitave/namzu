@@ -43,7 +43,11 @@ export class PaneProvider implements BrowserContextProvider {
 			})
 		} catch (error) {
 			transport.close()
-			throw new BrowserUnavailableError(`The browser pane could not be driven: ${firstLine(error)}`)
+			const cause = transport.openError() ?? error
+			throw Object.assign(
+				new BrowserUnavailableError(`The browser pane could not be driven: ${firstLine(cause)}`),
+				{ cause },
+			)
 		}
 		const context: BrowserContext | undefined = browser.contexts()[0]
 		if (!context) {

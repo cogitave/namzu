@@ -302,6 +302,8 @@ export interface BrowserValue {
  * the tool renders whichever are present.
  */
 export interface BrowserResult {
+	/** The preferred pane failed to open and this result came from the host's own browser. */
+	readonly paneFallback?: { readonly reason: string }
 	/** The page after the action. */
 	readonly page?: BrowserPageInfo
 	/**

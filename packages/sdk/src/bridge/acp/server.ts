@@ -436,7 +436,12 @@ export class ACPServer {
 			if (message.id !== undefined && this.pending.has(message.id)) {
 				const waiting = this.pending.get(message.id)
 				if (message.error) {
-					waiting?.reject(new Error(message.error.message))
+					const error = new Error(message.error.message)
+					waiting?.reject(
+						message.error.data === undefined
+							? error
+							: Object.assign(error, { data: message.error.data }),
+					)
 				} else {
 					waiting?.resolve(message.result)
 				}
