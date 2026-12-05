@@ -29,6 +29,7 @@
 - **Update** [Desktop model popup](cli/desktop.md) keeps the reasoning-effort slider and its endpoint labels aligned with the surrounding rows in wide and narrow windows.
 - **Update** [Desktop speech setup](cli/desktop.md#local-turkish-speech) resolves paths when checking cleanup after a failed installation, so a linked parent directory no longer blocks removal of the partial runtime. .changeset/desktop-linked-temp-paths.md.
 - **Update** [Desktop](cli/desktop.md) documents the collapsed New conversation button, new-file approval previews in private chat workspaces, named delegation summaries, and the Desktop identity in the assistant prompt. `.changeset/desktop-qa-observations.md`.
+- **Update** [Browser host](sdk/browser-host.md) clears internal error pages without leaving a notice on the next successful navigation and reports identical policy clearance notices once per result. `.changeset/browser-error-page-notices.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

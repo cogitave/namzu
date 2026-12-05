@@ -633,6 +633,19 @@ describe.skipIf(!E2E)('PlaywrightBrowserHost against a local site', { timeout: 3
 		})
 	})
 
+	it.each([1, 2])('opens a clean page after %i HTTP auth failures', async (count) => {
+		for (let attempt = 0; attempt < count; attempt += 1) {
+			const error = await refusal(host.observe({ action: 'navigate', url: `${origin()}/basic` }))
+			expect(error).toMatchObject({ code: 'browser_human_required', reason: 'http-auth' })
+		}
+
+		const url = `${origin()}/index.html`
+		const result = await host.observe({ action: 'navigate', url })
+		expect(result.page?.url).toBe(url)
+		expect(result.snapshot?.text).toContain('heading')
+		expect(result.message).toBeUndefined()
+	})
+
 	it('reports bare 401 and 407 as failed access, without a password handoff', async () => {
 		for (const status of [401, 407] as const) {
 			// Chromium turns an origin's 407 into a browser error page. Keep

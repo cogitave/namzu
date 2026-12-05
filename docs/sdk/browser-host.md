@@ -170,6 +170,7 @@ The gate decides whether a call may run. The host decides whether the page the b
 - `navigate` and `tabs new` record their target's origin as asked for.
 - Every top-level request (a link, a form, a script moving the tab, a popup's first load) is screened before it is sent. One the policy does not allow is aborted, so its address, and anything a page put into it, never reaches the network; the tab stays on its page and the result says what was blocked.
 - A server redirect is not screened by Playwright's routing, so every committed main-frame navigation is checked when it lands. A page that may not stay is cleared to `about:blank` and the result says so.
+- Internal error pages from failed loads are cleared silently, so the next successful navigation carries no clearance notice from those failures. Identical policy clearance notices appear once per result.
 - Non-web schemes (`file:`, `chrome:`, `data:`), cloud metadata addresses and error pages never stay. A `blob:` document is judged by the origin inside it.
 - Before every `browser_act`, the call's `origin` must equal the live page's canonical origin (`browser_origin_mismatch` otherwise), and that origin must be at `ask` or `act`.
 
