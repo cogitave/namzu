@@ -6,7 +6,7 @@
  * layer needs to change.
  */
 
-export type ProviderId =
+export type BuiltinProviderId =
 	| 'anthropic'
 	| 'codex'
 	| 'google'
@@ -20,8 +20,10 @@ export type ProviderId =
 	| 'bedrock'
 	| 'http'
 
+export type ProviderId = BuiltinProviderId | `custom:${string}`
+
 /** SDK type passed to `ProviderRegistry.create({type, ...})`. */
-export type SdkProviderType = ProviderId
+export type SdkProviderType = BuiltinProviderId
 
 export type SubscriptionProviderId = 'anthropic' | 'codex'
 
@@ -149,7 +151,7 @@ export interface ProviderRegistryEntry {
 	readonly driverPackage?: `@namzu/${string}`
 }
 
-export const PROVIDER_REGISTRY: Readonly<Record<ProviderId, ProviderRegistryEntry>> = Object.freeze(
+const BUILTIN_PROVIDERS: Readonly<Record<BuiltinProviderId, ProviderRegistryEntry>> = Object.freeze(
 	{
 		anthropic: {
 			id: 'anthropic',
@@ -322,26 +324,29 @@ export const PROVIDER_REGISTRY: Readonly<Record<ProviderId, ProviderRegistryEntr
 	},
 )
 
-/**
- * Every provider this build knows about, in registry order.
- *
- * DERIVED from `PROVIDER_REGISTRY` rather than listed beside it. It was a
- * hand-written array typed `readonly ProviderId[]`, and that type accepts a
- * SUBSET — so adding a provider to the union and to the registry while
- * forgetting this line compiled, ran, and left the new provider invisible to
- * every consumer that iterates: the picker, the chain validator, and the test
- * that holds `ensureRegistered` in agreement with `constructible`. Which is
- * exactly what happened when `deepseek` was added, and the test written to
- * catch that class of mistake was itself vacuous for the one provider it was
- * written alongside.
- *
- * `PROVIDER_REGISTRY` is a `Record<ProviderId, …>`, so its keys are exhaustive
- * by construction and a missing entry is a compile error rather than a silent
- * omission.
- */
-export const ALL_PROVIDER_IDS: readonly ProviderId[] = Object.freeze(
-	Object.keys(PROVIDER_REGISTRY) as ProviderId[],
+/** The fixed inventory of built-in providers in declaration order. */
+export const ALL_PROVIDER_IDS: readonly BuiltinProviderId[] = Object.freeze(
+	Object.keys(BUILTIN_PROVIDERS) as BuiltinProviderId[],
 )
+
+// The built-in inventory stays fixed. Discovered endpoints participate in direct lookup
+// by ID, which is how saved choices, capabilities and session creation resolve providers.
+let customProviders = new Map<string, ProviderRegistryEntry>()
+export function replaceCustomProviderEntries(entries: readonly ProviderRegistryEntry[]): void {
+	customProviders = new Map(entries.map((entry) => [entry.id, entry]))
+}
+
+export const PROVIDER_REGISTRY: Readonly<Record<ProviderId, ProviderRegistryEntry>> = new Proxy(
+	BUILTIN_PROVIDERS,
+	{
+		get: (target, id) =>
+			typeof id === 'string' && customProviders.has(id)
+				? customProviders.get(id)
+				: Reflect.get(target, id),
+		has: (target, id) =>
+			(typeof id === 'string' && customProviders.has(id)) || Object.hasOwn(target, id),
+	},
+) as Readonly<Record<ProviderId, ProviderRegistryEntry>>
 
 /**
  * The entries one vendor is made of, in registry order.

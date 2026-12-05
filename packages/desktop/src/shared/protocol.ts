@@ -30,6 +30,11 @@ import type {
 } from './config-settings-protocol.js'
 import type { ContextReport } from './context-protocol.js'
 import type {
+	CustomEndpointAction,
+	CustomEndpointCheck,
+	CustomEndpointsView,
+} from './custom-endpoint-protocol.js'
+import type {
 	MarketplaceAddView,
 	MarketplaceAvailableView,
 	MarketplaceListView,
@@ -1499,6 +1504,10 @@ export interface DesktopApi {
 	providerSignInStatus?(attemptId: string): Promise<SignInStatus>
 	cancelProviderSignIn?(attemptId: string): Promise<SignInStatus>
 	completeProviderSignIn?(attemptId: string, code: string): Promise<void>
+	customEndpoints?(): Promise<CustomEndpointsView | undefined>
+	customEndpointAction?(
+		input: CustomEndpointAction,
+	): Promise<CustomEndpointsView | { status: CustomEndpointCheck }>
 	providerConnections?(): Promise<ProviderConnectionView[]>
 	/** Saves a pasted key in the CLI's private store. The key is never returned or logged. */
 	saveProviderKey?(provider: string, apiKey: string): Promise<ProviderConnectionView[]>

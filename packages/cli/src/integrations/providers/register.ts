@@ -55,6 +55,16 @@ const registered = new Set<ProviderId>()
  * reason, and the picker declines to offer the row at all.
  */
 export async function ensureRegistered(id: ProviderId): Promise<void> {
+	if (id.startsWith('custom:')) {
+		if (!registered.has('http')) {
+			const mod = await import('@namzu/http')
+			if (!registered.has('http')) {
+				mod.registerHttp()
+				registered.add('http')
+			}
+		}
+		return
+	}
 	if (registered.has(id)) return
 	switch (id) {
 		case 'anthropic': {
@@ -116,7 +126,7 @@ export async function ensureRegistered(id: ProviderId): Promise<void> {
  * different words.
  */
 export function isRegistered(id: ProviderId): boolean {
-	return registered.has(id)
+	return registered.has(id.startsWith('custom:') ? 'http' : id)
 }
 
 /**
@@ -148,7 +158,9 @@ export async function resolveChainCapabilities(
 			out.push({
 				kind: 'known',
 				capabilities: resolveProviderCapabilities({
-					capabilities: ProviderRegistry.getCapabilities(member.id),
+					capabilities: ProviderRegistry.getCapabilities(
+						member.id.startsWith('custom:') ? 'http' : member.id,
+					),
 				} as { capabilities: ResolvedProviderCapabilities | undefined }),
 			})
 		} catch (err) {

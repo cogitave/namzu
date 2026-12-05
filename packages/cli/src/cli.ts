@@ -456,6 +456,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			// settings or logs: checked first, so a bad value costs nothing else.
 			const launchValues = command.opts<{
 				bare?: boolean
+				profile?: string
 				teams?: boolean
 				settings?: string[]
 				debugFile?: string
@@ -481,6 +482,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				})
 			}
 			launchLayers = layers.layers
+			execConfig.launchLayers = launchLayers
+			if (launchValues.profile !== undefined) execConfig.profile = launchValues.profile
 			if (launchValues.debugFile !== undefined) {
 				try {
 					runtime().openDebugFile(launchValues.debugFile)

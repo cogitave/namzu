@@ -1537,6 +1537,7 @@ function register(): void {
 		'conversationMarkdown',
 	])
 	const globalWrites = new Set([
+		'customEndpointAction',
 		'startProviderSignIn',
 		'cancelProviderSignIn',
 		'completeProviderSignIn',
@@ -2231,6 +2232,10 @@ function register(): void {
 	handle('cancelProviderSignIn', (attemptId: unknown) => operator.cancelProviderSignIn(attemptId))
 	handle('completeProviderSignIn', (attemptId: unknown, code: unknown) =>
 		operator.completeProviderSignIn(attemptId, code),
+	)
+	handle('customEndpoints', () => operator.customEndpoints())
+	handle('customEndpointAction', (input: Parameters<typeof operator.customEndpointAction>[0]) =>
+		operator.customEndpointAction(input),
 	)
 	handle('providerConnections', () => operator.providerConnections())
 	handle('saveProviderKey', (provider: unknown, apiKey: unknown) =>

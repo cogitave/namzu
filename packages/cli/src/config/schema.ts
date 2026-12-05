@@ -795,6 +795,8 @@ export interface PluginConfig {
 }
 
 export interface NamzuCliConfig {
+	/** Named endpoints from operator-owned or managed settings. */
+	readonly customEndpoints?: readonly import('./custom-endpoints.js').CustomEndpoint[]
 	/** Default output format when not overridden by --format. */
 	readonly format?: FormatName
 	/** Default quiet mode. */

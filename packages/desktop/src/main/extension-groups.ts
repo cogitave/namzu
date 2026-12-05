@@ -29,6 +29,13 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 		'namzu/providers/test',
 		'namzu/providers/refresh',
 	],
+	customEndpoints: [
+		'namzu/providers/custom/list',
+		'namzu/providers/custom/add',
+		'namzu/providers/custom/change',
+		'namzu/providers/custom/remove',
+		'namzu/providers/custom/check',
+	],
 	providerSignIn: [
 		'namzu/providers/signin/available',
 		'namzu/providers/signin/start',

@@ -74,3 +74,12 @@ The variables are set on the process, so a host that keeps several projects open
 (Desktop) carries the entries of the project that was read last. A variable Namzu reads while loading
 its own settings (a `NAMZU_*` switch) is read before the block is exported, so setting one here does
 not change that load.
+
+## Custom model endpoint scope
+
+The `customEndpoints` list belongs to the user configuration. An active user
+profile, launch settings, or managed settings can replace the whole list. Project and local
+project settings cannot direct model requests or credentials to an endpoint.
+Desktop edits the user list when it is the effective list. See
+[Named custom endpoints](model-profiles.md#named-custom-endpoints) for the
+fields and credential storage.

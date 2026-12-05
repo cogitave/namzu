@@ -20,7 +20,6 @@ import {
 	type ProviderId,
 	type ProviderRegistryEntry,
 	type SubscriptionProviderId,
-	type VendorId,
 	apiKeyLogoutWord,
 	signedInSubscriptionProviders,
 	unsupportedProviderMessage,
@@ -565,7 +564,7 @@ export function Picker({
 	// row would be the list as it looked on the keystroke that opened this screen.
 	// The screen is only ever reached from a row, so the lookup cannot come back
 	// empty while it is up.
-	const [pathVendor, setPathVendor] = useState<VendorId | null>(null)
+	const [pathVendor, setPathVendor] = useState<VendorRow['vendor'] | null>(null)
 	const pathRow =
 		pathVendor === null ? null : (rows.find((row) => row.vendor === pathVendor) ?? null)
 	const shownStepRef = useRef<ModelStep | undefined>(undefined)
@@ -2185,7 +2184,9 @@ function RowLine({
 		<Text>
 			<Text color={numberColor}>{cursor}</Text> <Text color={numberColor}>{number}</Text>{' '}
 			<Text color={labelColor} bold={labelBold} dimColor={dim}>
-				{stacked ? label : label.padEnd(ROW_LABEL_WIDTH)}
+				{stacked
+					? label
+					: `${label}${' '.repeat(Math.max(0, ROW_LABEL_WIDTH - choiceDisplayWidth(label)))}`}
 			</Text>
 			<Text color={sourceColor} dimColor={dim}>
 				{source}
@@ -2231,7 +2232,10 @@ function DetectedVendorRow({
 			<RowLine
 				cursor={selected ? '›' : ' '}
 				number={`${index + 1}.`}
-				label={row.label}
+				label={truncateChoiceText(
+					row.label,
+					shape.stacked ? Math.max(1, contentWidth - STACKED_INDENT_WIDTH) : ROW_LABEL_WIDTH - 1,
+				)}
 				labelColor={
 					usable ? (selected ? theme.border.focus : theme.text.primary) : theme.text.muted
 				}
@@ -2517,6 +2521,7 @@ function describePath(path: VendorPath): string {
 }
 
 function describeSource(d: DetectedProvider): string {
+	if (d.customEndpoint) return 'custom endpoint'
 	switch (d.source.kind) {
 		case 'env':
 			if (d.entry.id === 'zen' && !hasApiCredential(d.entry, d.apiKey))

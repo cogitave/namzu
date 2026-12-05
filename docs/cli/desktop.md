@@ -1344,6 +1344,16 @@ renderer API is `settings()`, `setSettings(patch)`, `desktopInfo()` and `openDat
 
 ## Connecting a provider
 
+To connect a local or self-hosted model server, open **Settings → Models →
+Add endpoint** and enter a name, base URL, wire format and model IDs. Add a
+credential if the server requires one. **Check** sends a short request using the
+first configured model and reports whether it answered, rejected the credential,
+or could not serve the request. The endpoint’s models appear in the model picker
+as soon as you save. Edits and removal affect new connections, and a live
+conversation keeps its existing connection. See
+[Named custom endpoints](model-profiles.md#named-custom-endpoints).
+
+
 Models work on first open when something usable is found, and the free Zen models are experimental, so Zen may refuse them. When the project connects, the CLI host looks at
 the computer (`discoverProviders`, the same discovery the terminal app runs) and the window starts on
 the best thing it found, in this order when nothing is saved: a sign-in Namzu already reuses (see

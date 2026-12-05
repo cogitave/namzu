@@ -124,6 +124,7 @@ import {
 } from './desktop-commit.js'
 import { readContextRequest } from './desktop-context.js'
 import { createProjectChanges } from './desktop-host-changes.js'
+import { createCustomEndpointMethods } from './desktop-host-custom-endpoints.js'
 import { type ProjectGitState, capMarkdown, createProjectGit } from './desktop-host-header.js'
 import { createMemoryHost } from './desktop-host-memory.js'
 import { createDesktopPluginActions } from './desktop-host-plugins.js'
@@ -2516,7 +2517,12 @@ export function createDesktopHostExtensions(
 			await runtime.selectAuto(await ownedSession(params))
 			return { selected: true }
 		},
-		...(pal() ? {} : createProviderSignInMethods()),
+		...(pal()
+			? {}
+			: {
+					...createProviderSignInMethods(),
+					...createCustomEndpointMethods(() => runtime.refreshProviders()),
+				}),
 		'namzu/providers/connections': () => runtime.providerConnections(),
 		'namzu/providers/save_key': async (params: Record<string, unknown>) => {
 			if (Object.keys(params).some((key) => !['provider', 'apiKey'].includes(key)))
