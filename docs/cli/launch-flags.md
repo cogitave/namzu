@@ -65,6 +65,8 @@ These options change what one launch starts with. All are session-only: nothing 
 
 `--system-prompt "<text>"` or `--system-prompt @rules.md` (a file, relative to the folder you ran the command from; up to 100,000 characters) puts your text where Namzu's own system prompt text would be.
 
+In `namzu exec --system-prompt --bare "First message"`, the system prompt is the literal text `--bare` and the run prompt is `First message`.
+
 **Replaced:** Namzu's identity and working rules, the sections that teach tools (memory, questions, files, delegation, browser), the reply style and commit-text notes, and the environment block (folder, date, git facts).
 
 **Not replaced:** the tools themselves and their descriptions, `--append-system-prompt` (it still goes after your text), project instruction files (`AGENTS.md`), saved memory notes, the notes a turn adds about itself (the permission mode, a hook's message), and skills. A launch with `--system-prompt` and `--bare` is the plainest start Namzu has. An empty value, an unreadable file or a folder is refused with exit status 64 before anything opens.

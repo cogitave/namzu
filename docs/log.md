@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Launch flags](cli/launch-flags.md#--system-prompt) describes flag-shaped values in `exec`, and [namzu config](cli/config-command.md) shows how to set a literal value after `--`. `.changeset/cli-literal-option-values.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

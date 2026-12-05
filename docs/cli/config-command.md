@@ -43,6 +43,9 @@ namzu config unset <key> [--yes]
 
 Only the user file is written, never a project file.
 
+Use `--` to end option parsing before a value that begins with `--`, as in
+`namzu config set attribution -- '-- Alice'`. Put options such as `--yes` before the terminator.
+
 ## Lists and maps
 
 A setting that holds a list or a small map takes the same words as its Desktop control. `namzu config get`
