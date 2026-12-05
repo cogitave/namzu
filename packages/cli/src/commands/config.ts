@@ -155,7 +155,7 @@ export const configCommand: CommandDef = {
 	help: HELP,
 	actions: CONFIG_ACTIONS,
 	handler: async ({ rawArgs, ctx }) => {
-		const format = ctx.formatter.name
+		const format: FormatName = ctx.formatter?.name ?? 'text'
 		const flags = parseConfigArgs(rawArgs)
 		const usage = (message: string): number => {
 			complain(`${message}\nRun namzu config --help for usage.`)
