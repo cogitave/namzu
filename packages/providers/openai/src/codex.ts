@@ -13,7 +13,6 @@ import type {
 } from '@namzu/sdk'
 import {
 	ProviderRequestError,
-	isCallerAbortError,
 	isProviderRequestError,
 	providerVendorError,
 	selectAssistantText,
@@ -32,6 +31,7 @@ import type {
 	Tool,
 } from 'openai/resources/responses/responses'
 
+import { openAIEventStream, providerStreamError } from './event-stream.js'
 import { type FastTier, assertFastModeAccepted, servedSpeed } from './fast-mode.js'
 import { CODEX_DEFAULT_BASE_URL, codexRequestHeaders } from './images.js'
 import { subscriptionLimits } from './model-limits.js'
@@ -740,6 +740,7 @@ export class CodexProvider implements LLMProvider {
 	}
 
 	async *chatStream(params: ChatCompletionParams): AsyncIterable<StreamChunk> {
+		params.signal?.throwIfAborted()
 		const model = this.resolveModel(params)
 		const targetRoute = params.providerRoute ?? {
 			providerId: this.id,
@@ -780,7 +781,7 @@ export class CodexProvider implements LLMProvider {
 				// with no guidance to send is not a refusal.
 				...(downgradeState.noDeveloper ? { developerRefused: true } : {}),
 			}
-			return this.client.responses.create(withTier(body), {
+			const pending = this.client.responses.create(withTier(body), {
 				signal: params.signal,
 				...(fast?.header || (sessionHeader && params.cacheKey)
 					? {
@@ -790,7 +791,8 @@ export class CodexProvider implements LLMProvider {
 							},
 						}
 					: {}),
-			}) as Promise<AsyncIterable<ResponseStreamEvent>>
+			})
+			return openAIEventStream(pending, this.id)
 		}
 		let stream: AsyncIterable<ResponseStreamEvent>
 		try {
@@ -826,7 +828,7 @@ export class CodexProvider implements LLMProvider {
 				)
 			}
 		} catch (error) {
-			if (isCallerAbortError(error, params.signal)) throw params.signal?.reason ?? error
+			params.signal?.throwIfAborted()
 			if (isProviderRequestError(error)) throw error
 			throw providerVendorError({ providerId: this.id, error })
 		}
@@ -1087,13 +1089,14 @@ export class CodexProvider implements LLMProvider {
 					}
 					case 'error':
 					case 'response.failed':
-						throw new ProviderRequestError({
-							kind: 'server',
-							providerId: this.id,
-							detail: apiKey ? 'the Responses stream failed' : 'the Codex Responses stream failed',
-						})
+						throw providerStreamError(
+							this.id,
+							event.type === 'error' ? event : event.response.error,
+							apiKey ? 'the Responses stream failed' : 'the Codex Responses stream failed',
+						)
 				}
 			}
+			params.signal?.throwIfAborted()
 			if (!finished) {
 				throw new ProviderRequestError({
 					kind: 'network',
@@ -1102,7 +1105,7 @@ export class CodexProvider implements LLMProvider {
 				})
 			}
 		} catch (error) {
-			if (isCallerAbortError(error, params.signal)) throw params.signal?.reason ?? error
+			params.signal?.throwIfAborted()
 			if (isProviderRequestError(error)) throw error
 			throw providerVendorError({ providerId: this.id, error })
 		}

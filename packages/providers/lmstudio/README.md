@@ -43,14 +43,13 @@ pnpm add @namzu/sdk @namzu/lmstudio
 
 ```ts
 import { ProviderRegistry } from '@namzu/sdk'
-import { registerHttp } from '@namzu/http'
+import { registerLMStudio } from '@namzu/lmstudio'
 
-registerHttp()
+registerLMStudio()
 
 const { provider } = ProviderRegistry.create({
-  type: 'http',
-  baseURL: 'http://localhost:1234/v1',
-  dialect: 'openai',
+  type: 'lmstudio',
+  host: 'ws://localhost:1234',
 })
 ```
 

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import Anthropic from '@anthropic-ai/sdk'
+import { Stream } from '@anthropic-ai/sdk/core/streaming'
 import type {
 	ChatCompletionParams,
 	ChatCompletionResponse,
@@ -20,7 +21,6 @@ import type {
 import {
 	ProviderRequestError,
 	assertStrictSchema,
-	isCallerAbortError,
 	isProviderRequestError,
 	modelVersionAtLeast,
 	providerVendorError,
@@ -1179,6 +1179,7 @@ export class AnthropicProvider implements LLMProvider {
 		const clientOpts: Record<string, unknown> = {
 			timeout: config.timeout ?? DEFAULT_TIMEOUT_MS,
 			maxRetries: config.maxRetries ?? 0,
+			logLevel: 'off',
 		}
 		if (config.authToken && config.compatibleEndpoint === true) {
 			// A compatible third-party endpoint: the token is a plain bearer
@@ -1448,13 +1449,36 @@ export class AnthropicProvider implements LLMProvider {
 			signal: opts?.signal,
 			...(beta ? { headers: { 'anthropic-beta': beta } } : {}),
 		}) as Promise<unknown> & {
-			withResponse?: () => Promise<{ data: unknown; response: { headers: Headers } }>
+			withResponse?: () => Promise<{ data: unknown; response: Response }>
 		}
 		// The usage windows ride on the response headers of the request already being made.
 		if (typeof pending.withResponse !== 'function') return pending
 		return pending.withResponse().then(({ data, response }) => {
 			const seen = parseUnifiedLimits(response.headers, Date.now())
 			if (seen) this.lastLimits = seen
+			if (body.stream === true) {
+				const mediaType = response.headers
+					.get('content-type')
+					?.split(';', 1)[0]
+					?.trim()
+					.toLowerCase()
+				if (mediaType !== 'text/event-stream') {
+					void response.body?.cancel().catch(() => undefined)
+					throw new ProviderRequestError({
+						kind: 'bad_request',
+						providerId: 'anthropic',
+						shouldRetry: false,
+						detail: 'the endpoint did not return an event stream. Check the base URL or gateway',
+					})
+				}
+				// The default parser constructs the stream without the client and
+				// therefore uses console logging for malformed frames.
+				return Stream.fromSSEResponse(
+					response,
+					(data as Stream<StreamEvent>).controller,
+					this.client,
+				)
+			}
 			return data
 		})
 	}
@@ -1488,6 +1512,7 @@ export class AnthropicProvider implements LLMProvider {
 	}
 
 	async *chatStream(params: ChatCompletionParams): AsyncIterable<StreamChunk> {
+		params.signal?.throwIfAborted()
 		const providerRoute = resolveAnthropicRoute(this.resolveModel(params), params.providerRoute)
 		const createParams = this.buildCreateParams(params, true)
 		const requestedSpeed = createParams.speed === 'fast' ? ('fast' as const) : undefined
@@ -1505,7 +1530,7 @@ export class AnthropicProvider implements LLMProvider {
 				// before this code runs (proven with a planted fake token). Classify from
 				// the status and drop the vendor error entirely — no re-throw, no
 				// `cause`, because a `cause` is exactly what a structured logger walks.
-				if (isCallerAbortError(err, signal)) throw signal?.reason ?? err
+				signal?.throwIfAborted()
 				if (isProviderRequestError(err)) throw err
 				throw providerVendorError({ providerId: 'anthropic', error: err })
 			}
@@ -1618,6 +1643,7 @@ export class AnthropicProvider implements LLMProvider {
 				// (the runtime also races this, and the SDK request is aborted).
 				signal?.throwIfAborted()
 				const result = await nextWithIdleTimeout()
+				signal?.throwIfAborted()
 				if (result.done) break
 				const event =
 					indexOffset > 0 && typeof result.value.index === 'number'
@@ -1942,8 +1968,19 @@ export class AnthropicProvider implements LLMProvider {
 			//
 			// An abort is NOT a provider failure: restore the caller's signal.reason
 			// even when the SDK replaced it with its own APIUserAbortError object.
-			if (isCallerAbortError(err, signal)) throw signal?.reason ?? err
+			signal?.throwIfAborted()
 			if (isProviderRequestError(err)) throw err
+			if (err instanceof SyntaxError) {
+				throw new ProviderRequestError({
+					kind: 'server',
+					providerId: 'anthropic',
+					detail: 'the provider stream returned malformed JSON',
+				})
+			}
+			if (err instanceof Anthropic.APIError && err.status === undefined && err.headers) {
+				const body = err.error as { error?: unknown } | null
+				throw providerStreamError('anthropic', body?.error)
+			}
 			throw providerVendorError({ providerId: 'anthropic', error: err })
 		} finally {
 			// A stalled next() can keep return() queued indefinitely. Let cleanup
@@ -2198,4 +2235,17 @@ function hostedSearchQuery(json: string | undefined): string | undefined {
 	} catch {
 		return undefined
 	}
+}
+
+/** Classify an SSE error using structured fields without attaching its payload. */
+function providerStreamError(providerId: string, payload: unknown): ProviderRequestError {
+	const fields = payload as { code?: unknown; status?: unknown; type?: unknown } | null
+	const throttled = [fields?.code, fields?.status, fields?.type].some(
+		(value) =>
+			value === 429 ||
+			value === '429' ||
+			value === 'rate_limit_error' ||
+			value === 'rate_limit_exceeded',
+	)
+	return new ProviderRequestError({ kind: throttled ? 'throttle' : 'server', providerId })
 }

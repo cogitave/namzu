@@ -320,7 +320,10 @@ export class LMStudioProvider implements LLMProvider {
 
 	private get client(): LMStudioClient {
 		if (!this.clientInstance) {
-			this.clientInstance = new LMStudioClient(this.baseUrl ? { baseUrl: this.baseUrl } : {})
+			this.clientInstance = new LMStudioClient({
+				...(this.baseUrl ? { baseUrl: this.baseUrl } : {}),
+				logger: { debug() {}, info() {}, warn() {}, error() {} },
+			})
 		}
 		return this.clientInstance
 	}
@@ -462,8 +465,8 @@ export class LMStudioProvider implements LLMProvider {
 					supportsStreaming: true,
 				}
 			})
-		} catch {
-			return []
+		} catch (error) {
+			throw providerVendorError({ providerId: 'lmstudio', error })
 		}
 	}
 

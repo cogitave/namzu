@@ -29,6 +29,10 @@ Studio lists loaded language models, Zen lists only models whose wire is a chat
 wire, Bedrock's list is fixed, and an OpenAI-compatible host (a custom base URL)
 is shown as the host sent it, because its ids are its own.
 
+An empty LM Studio list means no language models are loaded. If the server is
+unreachable, `listModels()` throws a `ProviderRequestError` with kind
+`network`, and `healthCheck()` returns `false`.
+
 ## Using a hidden model
 
 The filter shapes the list and nothing else. A model typed by id (`--model`,

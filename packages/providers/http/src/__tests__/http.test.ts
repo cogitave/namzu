@@ -960,3 +960,28 @@ describe('@namzu/http — anthropic dialect usage', () => {
 		})
 	})
 })
+
+it('cancels a non-streaming success response before reading its body', async () => {
+	const cancel = vi.fn()
+	const body = new ReadableStream({ cancel })
+	vi.stubGlobal(
+		'fetch',
+		vi
+			.fn()
+			.mockResolvedValue(new Response(body, { headers: { 'Content-Type': 'application/json' } })),
+	)
+	const provider = new HttpProvider({ baseURL: 'https://example.test', dialect: 'openai' })
+	await expect(
+		collectChatCompletionStream(
+			provider.chatStream({
+				model: 'm',
+				messages: [{ role: 'user', content: 'hi' }],
+			}),
+		),
+	).rejects.toMatchObject({
+		kind: 'bad_request',
+		shouldRetry: false,
+		message: expect.stringContaining('endpoint did not return an event stream'),
+	})
+	expect(cancel).toHaveBeenCalledTimes(1)
+})

@@ -26,7 +26,7 @@ pickers (a list with only one group keeps an "(API key)" note on those rows
 instead). Zen Go requires its own API key.
 
 ```bash
-pnpm add @namzu/sdk @namzu/zen zod@^3
+pnpm add @namzu/sdk @namzu/zen zod@^4
 ```
 
 Requires Node.js 20+ and `@namzu/sdk >=36.0.0`; the example below uses the
