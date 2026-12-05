@@ -4958,6 +4958,7 @@ did not publish is left out, a model carried with placeholder limits shows no wi
 no second line (its own note, if it has one, stays). Engines that list only names show none.
 Under the list are the reasoning-effort slider (only where the model offers a choice, and only while the list on screen is the model in use's provider: beside another provider's models it is left out, since it would read as theirs; its fill is a neutral tone, lime stays on Send) and one **More** row, worded
 from what it holds ("More: provider, engine, Desktop or CLI"), which is not drawn when there is nothing behind it.
+The slider and its endpoint labels align with the Reasoning effort and Hypermode rows on both sides, including in narrow windows.
 **More** holds the engine (its chip opens the engine list, with updates noted there), the **Desktop | CLI** switch
 and its caption, and "Show models from" (the provider filter, drawn only when there are two or more providers;
 choosing one returns to the list of that provider). Arrow keys move, Enter chooses, Escape inside More goes back one step to the list (focus returns to the **More** row) and Escape on the list closes the popup (focus returns to the model control), **/** or the search

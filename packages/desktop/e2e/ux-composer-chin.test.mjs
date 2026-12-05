@@ -164,6 +164,39 @@ test("the effort control belongs to the model in use: it is left out beside anot
 		await expect(popup.locator(".composer-effort-panel")).toHaveCount(0);
 		await showProvider(page, new RegExp("OpenAI"));
 		await expect(popup.locator(".composer-effort-panel")).toHaveCount(1, { timeout: T });
+		for (const [width, height] of [[1280, 800], [560, 460]]) {
+			await world.app.evaluate(({ BrowserWindow }, [w, h]) => {
+				BrowserWindow.getAllWindows()[0].setContentSize(w, h);
+			}, [width, height]);
+			await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
+			const panel = popup.locator(".composer-effort-panel");
+			await expect(panel.locator(".composer-effort-control")).toBeVisible();
+			await panel.evaluate((element) =>
+				Promise.all(element.closest(".model-picker-popup").getAnimations({ subtree: true })
+					.filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
+					.map((animation) => animation.finished.catch(() => {}))),
+			);
+			const { left, right, rows } = await panel.evaluate((element) => {
+				const bounds = element.getBoundingClientRect();
+				const style = getComputedStyle(element);
+				const contentLeft = bounds.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+				const contentRight = bounds.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+				const inset = (selector) => {
+					const rect = element.querySelector(selector).getBoundingClientRect();
+					return [rect.left - contentLeft, contentRight - rect.right];
+				};
+				return {
+					left: inset('.composer-effort-scale-name[data-edge="start"]')[0],
+					right: inset('.composer-effort-scale-name[data-edge="end"]')[1],
+					rows: [".composer-effort-header", ".composer-effort-control", ".composer-effort-mode"].map(inset),
+				};
+			});
+			const expected = rows[0][0];
+			assert.ok(expected > 0, "the effort rows have an inset inside the panel");
+			for (const actual of [left, right, ...rows.flat()]) {
+				assert.ok(Math.abs(actual - expected) <= 0.5, `${width}x${height}: expected ${expected}px inset, got ${actual}px`);
+			}
+		}
 		assert.deepEqual(world.faults, [], "the renderer raised no uncaught errors");
 		failed = false;
 	} finally {
