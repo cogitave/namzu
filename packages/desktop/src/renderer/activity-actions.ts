@@ -15,6 +15,7 @@ export interface DelegationActions {
  */
 export interface ActivityActions {
 	delegation?: DelegationActions
+	sessionId?: string
 	/** The turn's completed edits; absent while it has none yet. */
 	changes?: TurnChanges
 	/** The folder the conversation works in, to turn a relative path into the full one. */
@@ -83,4 +84,19 @@ export function openTarget(actions: ActivityActions | null, path: string): OpenT
 export function openAction(actions: ActivityActions, path: string): void {
 	if (openTarget(actions, path) === 'changes' && actions.changes) actions.onOpenTurnChanges?.(path)
 	else actions.onOpenChangedFile?.(path)
+}
+
+/** Send a project-relative search hit through the same resolver as a read row. */
+export function searchMatchTarget(path: string, line?: number): string | undefined {
+	if (
+		typeof path !== 'string' ||
+		!path ||
+		path.trim() !== path ||
+		/[:\\\p{Cc}]/u.test(path) ||
+		path.split('/').some((part) => !part || part === '.' || part === '..')
+	)
+		return undefined
+	return typeof line === 'number' && Number.isSafeInteger(line) && line > 0
+		? `${path}:${line}`
+		: path
 }

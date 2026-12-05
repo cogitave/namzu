@@ -221,10 +221,22 @@ export const ARCHIVE_ACTIONS: readonly ActionHelp[] = [
 		example: 'namzu archive list --page 2',
 	},
 	{
+		path: ['active'],
+		summary: 'List active conversations in this folder with their full IDs and titles.',
+		flags: [{ flag: '--page <n>', description: 'Which page to show.' }],
+		example: 'namzu archive active --page 2',
+	},
+	{
+		path: ['add'],
+		operands: '<conversation-id>',
+		summary: 'Archive a conversation while keeping its history available.',
+		example: 'namzu archive add 019b0000-0000-7000-8000-000000000001',
+	},
+	{
 		path: ['restore'],
 		operands: '<conversation-id>',
 		summary: 'Make an archived conversation available to namzu resume again.',
-		example: 'namzu archive restore 3f2a9c',
+		example: 'namzu archive restore 019b0000-0000-7000-8000-000000000001',
 	},
 ]
 

@@ -33,6 +33,10 @@ token usage from the finish frame or from a separate frame with
 `choices: []` before the stream ends. A usage-only frame does not replace the
 finish reason required to complete the stream.
 
+The routing driver (`@namzu/openrouter`) also reads token usage from a choice
+frame or a separate frame with empty or omitted `choices`, including on custom
+endpoints configured through `baseUrl`. The stream still requires a finish reason.
+
 Both dialects of the generic HTTP driver and the routing driver accept SSE
 events with LF, CRLF, or CR line endings. A blank line ends an event. The
 drivers ignore comments and metadata fields, accept a space immediately after
@@ -54,10 +58,12 @@ including when the response is idle. An explicit rate-limit frame becomes
 `throttle`, and other error frames and malformed JSON become `server`. These
 errors omit the response payload.
 
-For OpenAI and DeepSeek, `timeout` bounds the wait for response headers on each
-request attempt. Pass an abort signal to bound the full request when calling
-the driver directly. The kernel's `streamIdleTimeoutMs` bounds stream silence
-during a turn.
+For OpenAI and DeepSeek, `timeout` (ten minutes when unset) bounds the wait for
+response headers on each request attempt and, once the stream is open, the
+silence between two events: a stream that stays quiet that long is aborted and
+fails as a retryable `network` error. Pass an abort signal to bound the full
+request when calling the driver directly. The kernel's `streamIdleTimeoutMs`
+bounds stream silence during a turn.
 
 Two failures on the way to the provider are classified as `network` but are not
 retried, because the same request meets the same obstacle again: a proxy that

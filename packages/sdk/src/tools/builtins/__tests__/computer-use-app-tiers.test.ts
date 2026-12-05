@@ -134,7 +134,7 @@ describe('appTier', () => {
 })
 
 describe('computer_use app tiers', () => {
-	it('refuses a click, a drag, a key and a control press in a browser, naming the browser tool', async () => {
+	it('refuses a click, a drag, a key and a control press in a look-only browser, naming the window', async () => {
 		const { host, touched } = makeHost('chrome')
 		const tool = createComputerUseTool(host, { settleMs: 0 })
 		await run(tool, { type: 'screenshot', window_id: '0x1' })
@@ -148,8 +148,8 @@ describe('computer_use app tiers', () => {
 		]) {
 			const result = await run(tool, input)
 			expect(result.success, JSON.stringify(input)).toBe(false)
-			expect(result.error).toContain('browser tool')
-			expect(result.error).toContain('Chrome')
+			expect(result.error).toContain('only observes Chrome window 0x1')
+			expect(result.error).toContain('No action ran')
 		}
 		expect(touched).toEqual([])
 	})
@@ -236,11 +236,11 @@ describe('computer_use app tiers', () => {
 		expect(description).toContain(
 			'Look at the screen before you say what state an application is in.',
 		)
-		expect(description).toContain('Never click links with computer use')
+		expect(description).not.toContain('Never click links')
 		expect(description).toContain(
 			'Prefer a connected tool or a command line to the screen when one does the job.',
 		)
-		expect(description).toContain('act on a page with the browser tool')
+		expect(description).toContain('Only look')
 	})
 })
 
@@ -259,7 +259,7 @@ describe('computer_use app tiers, fresh placement and scroll keys', () => {
 			button: 'left',
 		})
 		expect(refused.success).toBe(false)
-		expect(refused.error).toContain('only looks at')
+		expect(refused.error).toContain('only observes Chrome')
 	})
 
 	it('allows page-moving keys in a browser and refuses others', async () => {
@@ -267,10 +267,10 @@ describe('computer_use app tiers, fresh placement and scroll keys', () => {
 		const tool = createComputerUseTool(host, { settleMs: 0 })
 		await run(tool, { type: 'screenshot', window_id: '0x1' })
 		const scroll = await run(tool, { type: 'key', keys: 'PAGE_DOWN' })
-		expect(scroll.error ?? '').not.toContain('only looks at')
+		expect(scroll.error ?? '').not.toContain('only observes')
 		const other = await run(tool, { type: 'key', keys: 'CTRL+L' })
 		expect(other.success).toBe(false)
-		expect(other.error).toContain('only looks at')
+		expect(other.error).toContain('only observes')
 	})
 
 	it('does not advise keys when window pixel scrolling is unavailable', async () => {

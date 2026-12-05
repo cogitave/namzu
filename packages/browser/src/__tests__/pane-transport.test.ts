@@ -156,13 +156,14 @@ describe('createPaneTransport', () => {
 			method: 'Target.attachedToTarget',
 			params: { sessionId: 'child-1' },
 		})
+		expect((await w.request('Runtime.enable', {}, 'child-1')).error).toBeUndefined()
 		fake.emitEvent({
 			tabId: 'a',
 			method: 'Runtime.executionContextCreated',
 			params: {},
 			sessionId: 'child-1',
 		})
-		await w.request('Runtime.enable', {}, 'child-1')
+		await Promise.resolve()
 		const page = fake.calls.find((c) => c.method === 'Page.enable')
 		const child = fake.calls.find((c) => c.method === 'Runtime.enable')
 		expect(page).toMatchObject({ tabId: 'a', sessionId: undefined })
@@ -173,6 +174,14 @@ describe('createPaneTransport', () => {
 			(m) => m.method === 'Target.attachedToTarget' && m.sessionId === sid,
 		)
 		expect(own).toHaveLength(1)
+		fake.emitEvent({
+			tabId: 'a',
+			method: 'Target.detachedFromTarget',
+			params: { sessionId: 'child-1' },
+		})
+		expect((await w.request('Runtime.enable', {}, 'child-1')).error).toMatchObject({
+			message: 'unknown session',
+		})
 	})
 
 	it('maps Target.createTarget to the channel and refuses it when the pane does not offer tabs', async () => {

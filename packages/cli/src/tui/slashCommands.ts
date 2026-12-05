@@ -854,6 +854,23 @@ export function kernelCommandDescriptors(): readonly SerializableHostCommand[] {
 	return kernelHostCommands({}).map(({ handler: _handler, ...rest }) => rest)
 }
 
+/** Exact spellings take precedence over case and accent folding. */
+export function resolveSlashCommand(
+	name: string,
+	builtins: readonly SlashCommand[],
+	userCommands: readonly UserCommand[],
+): { builtin?: SlashCommand; user?: UserCommand } {
+	const exactBuiltin = builtins.find((command) => command.name === name)
+	if (exactBuiltin) return { builtin: exactBuiltin }
+	const exactUser = findUserCommand(userCommands, name)
+	if (exactUser) return { user: exactUser }
+
+	const builtin = findSlashCommand(builtins, name)
+	if (builtin) return { builtin }
+	const user = findSlashCommand(userCommands, name)
+	return user ? { user } : {}
+}
+
 /**
  * When a submitted line runs if a reply is in progress.
  *
@@ -870,13 +887,13 @@ export function slashTiming(
 ): 'now' | 'queue' | null {
 	const parsed = parseSlash(line)
 	if (!parsed) return null
-	const command = findSlashCommand(builtins, parsed.name)
+	const { builtin: command, user } = resolveSlashCommand(parsed.name, builtins, userCommands)
 	if (command) {
 		const { immediate } = command
 		const now = typeof immediate === 'function' ? immediate(parsed.args) : immediate === true
 		return now ? 'now' : 'queue'
 	}
-	return findSlashCommand(userCommands, parsed.name) ? 'queue' : 'now'
+	return user ? 'queue' : 'now'
 }
 
 /** Old hyphenated spellings. They run nothing; each names the one new spelling. */
@@ -912,7 +929,11 @@ function commandHelp(ctx: SlashContext, args: readonly string[]): SlashAction {
 			content: 'Usage: /help [command]. For example: /help permissions.',
 		}
 	}
-	const command = (ctx.builtins ?? CLI_LOCAL_COMMANDS).find((entry) => entry.name === name)
+	const { builtin: command, user } = resolveSlashCommand(
+		name,
+		ctx.builtins ?? CLI_LOCAL_COMMANDS,
+		ctx.userCommands,
+	)
 	if (command) {
 		const reason = command.unavailable?.(ctx)
 		return {
@@ -929,7 +950,6 @@ function commandHelp(ctx: SlashContext, args: readonly string[]): SlashAction {
 			].join('\n'),
 		}
 	}
-	const user = findUserCommand(ctx.userCommands, name)
 	if (user) {
 		// Any command takes text after its name; the usage line shows a slot for it when the
 		// template names where it goes or the author wrote a hint.
@@ -3769,11 +3789,7 @@ export function runSlash(
 	const parsed = parseSlash(line)
 	if (!parsed) return null
 
-	// Builtins first, always. A file appearing on disk must not take over a name
-	// the TUI already answers to — `discoverUserCommands` marks those files with
-	// a `problem` so their author is told, rather than leaving them to wonder
-	// why the file never ran.
-	const cmd = findSlashCommand(builtins, parsed.name)
+	const { builtin: cmd, user } = resolveSlashCommand(parsed.name, builtins, ctx.userCommands)
 	if (cmd) {
 		const commandContext = { ...ctx, builtins }
 		const reason = cmd.unavailable?.(commandContext)
@@ -3782,9 +3798,6 @@ export function runSlash(
 			: cmd.action(commandContext, parsed.args)
 	}
 
-	const user =
-		findUserCommand(ctx.userCommands, parsed.name) ??
-		findSlashCommand(ctx.userCommands, parsed.name)
 	if (!user) {
 		const renamed = RENAMED_SLASH[parsed.name]
 		if (renamed) {

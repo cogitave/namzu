@@ -1158,9 +1158,9 @@ describe('what a person reads', () => {
 		const text = renderSpend(
 			buildSpendReport({ ledger, clock: clockAt('2026-11-12T00:00:00.000Z'), days: 7 }),
 		)
-		expect(text).toContain('7e4d6')
-		expect(text).toContain('ee55e2')
-		expect(text).not.toMatch(/^01a1cecb\b/m)
+		// the whole id, so it can be handed to `exec -r` or `archive add`
+		expect(text).toContain('01a1cecb-22ca-7053-b069-cd0f98e7e4d6 api')
+		expect(text).toContain('01a1cecb-2bff-77dc-9305-b76897ee55e2 api')
 	})
 
 	it('says when spend sits on days after today, instead of leaving it unexplained', async () => {

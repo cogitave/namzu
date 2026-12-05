@@ -1146,7 +1146,7 @@ export class OpenRouterProvider implements LLMProvider {
 						const parsed = JSON.parse(data) as {
 							id: string
 							error?: unknown
-							choices: Array<{
+							choices?: Array<{
 								delta: {
 									content?: string
 									reasoning?: string | null
@@ -1171,8 +1171,12 @@ export class OpenRouterProvider implements LLMProvider {
 							})
 						}
 
-						const choice = parsed.choices[0]
-						if (!choice) continue
+						const choice = parsed.choices?.[0]
+						if (!choice) {
+							if (parsed.usage)
+								yield { id: parsed.id ?? '', delta: {}, usage: parseUsage(parsed.usage) }
+							continue
+						}
 						if (choice.finish_reason) finished = true
 
 						const fragments = parseReasoning(choice.delta.reasoning_details, choice.delta.reasoning)

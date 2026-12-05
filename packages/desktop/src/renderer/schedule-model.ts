@@ -4,6 +4,7 @@ import type {
 	ScheduleJobSummaryAnswer,
 	ScheduleServiceAnswer,
 } from '../shared/schedule-protocol.js'
+import { foldSearchText } from './text-fold.js'
 
 /**
  * What the Scheduled screen shows, as plain functions of the engine's answers: chips, lines, order,
@@ -315,9 +316,9 @@ export function metaLines(job: ScheduleJobSummaryAnswer, now: Date): MetaLine[] 
 	return lines
 }
 
-/** The service line under the control row. Desktop starts no scheduler: it only says what is there. */
+/** The scheduler and optional service line under the control row. */
 export interface ServiceLine {
-	tone: 'good' | 'warn'
+	tone: 'good' | 'warn' | 'plain'
 	text: string
 	/** A command to copy, shown in mono after the text. */
 	command?: string
@@ -334,11 +335,11 @@ export function serviceLine(
 	if (service.status === 'installed')
 		return {
 			tone: 'warn',
-			text: 'The schedule service is installed but not answering. Tasks run only while the terminal app is open.',
+			text: 'The schedule service is installed but not answering. Tasks run while Namzu is open, including in the tray.',
 		}
 	return {
-		tone: 'warn',
-		text: 'No schedule service. Tasks run only while the terminal app is open. Install it:',
+		tone: 'plain',
+		text: 'Tasks run while Namzu is open, including in the tray. To also run tasks when Namzu is closed, you can set up the optional schedule service.',
 		command: SERVICE_INSTALL_COMMAND,
 	}
 }
@@ -431,13 +432,13 @@ export function listView(
 	jobs: readonly ScheduleJobSummaryAnswer[],
 	options: { query: string; filter: ScheduleFilter; sort: ScheduleSort; showCompleted: boolean },
 ): ListView {
-	const query = options.query.trim().toLowerCase()
+	const query = foldSearchText(options.query.trim())
 	const found = jobs.filter(
 		(job) =>
 			matchesFilter(job, options.filter) &&
 			(!query ||
-				job.name.toLowerCase().includes(query) ||
-				(job.folder ?? '').toLowerCase().includes(query)),
+				foldSearchText(job.name).includes(query) ||
+				foldSearchText(job.folder ?? '').includes(query)),
 	)
 	const hidden = options.showCompleted ? 0 : found.filter(isHiddenByDefault).length
 	const shown = options.showCompleted ? found : found.filter((job) => !isHiddenByDefault(job))

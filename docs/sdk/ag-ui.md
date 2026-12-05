@@ -15,16 +15,15 @@ clients such as the official `HttpAgent`. It is an optional leaf package:
 the host supplies a trusted SDK query configuration, and the adapter runs
 `query` with that configuration.
 
-Install `@namzu/ag-ui` 3.x, `@namzu/sdk >=48.0.0`, and the SDK's Zod v4 peer in a
-Node.js 20+ ESM application. Use `@namzu/ag-ui` 2.x with SDK 45.1–47; version 3
-requires `QueryParams.toolsets` in each host `createQuery` result. `zod` is a
+Install `@namzu/ag-ui` 6.x, `@namzu/sdk >=70.1.0`, and `zod ^4.6.6` in a
+Node.js 20+ ESM application. Supply `QueryParams.toolsets` in each host
+`createQuery` result. `zod` is a
 peer of `@namzu/ag-ui` too, because the frontend tools it builds carry a Zod
 input schema. The adapter speaks AG-UI protocol 1.0 and pins
 `@ag-ui/core` and `@ag-ui/encoder` to `1.0.4`. Tests use the official
 `@ag-ui/client` at `1.0.4` to parse SSE, verify event order, and rebuild
 messages and state. Since 1.0 `@ag-ui/core` keeps its validators on the
-`@ag-ui/core/schemas` subpath and takes the application's own `zod` (4.6.6 or
-later) as a peer; the adapter validates every inbound request and message
+`@ag-ui/core/schemas` subpath and takes the application's own `zod` (^4.6.6) as a peer; the adapter validates every inbound request and message
 with those validators, so the `zod` you install for the adapter is the one they use.
 
 **What changed from protocol 0.0.59.** A user or tool message's content is a

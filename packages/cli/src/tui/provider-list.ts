@@ -117,7 +117,7 @@ export function pathProviderId(path: VendorPath): ProviderId {
  * that dropped the second would hide a discovery that genuinely happened.
  */
 export interface VendorRow {
-	readonly vendor: VendorId
+	readonly vendor: VendorId | `custom:${string}`
 	/** What the row is called, from the registry's one name for that vendor. */
 	readonly label: string
 	/** What this machine has for the vendor, in discovery order. */
@@ -236,9 +236,19 @@ export function providerListRows(
 	detected: readonly DetectedProvider[],
 	includeUnconfigured = true,
 ): readonly VendorRow[] {
+	const custom: VendorRow[] = []
 	const order: VendorId[] = []
 	const byVendor = new Map<VendorId, DetectedProvider[]>()
 	for (const provider of detected) {
+		if (provider.customEndpoint && provider.entry.id.startsWith('custom:')) {
+			custom.push({
+				vendor: provider.entry.id as `custom:${string}`,
+				label: provider.entry.label,
+				detected: [provider],
+				paths: [{ kind: 'detected', detected: provider }],
+			})
+			continue
+		}
 		const vendor = provider.entry.vendor
 		const group = byVendor.get(vendor)
 		if (group) {
@@ -255,7 +265,7 @@ export function providerListRows(
 			order.push(entry.vendor)
 		}
 	}
-	return order.map((vendor) => {
+	const builtIn = order.map((vendor) => {
 		const group = byVendor.get(vendor) ?? []
 		return {
 			vendor,
@@ -264,6 +274,11 @@ export function providerListRows(
 			paths: vendorPaths(providerEntriesOfVendor(vendor), group, includeUnconfigured),
 		}
 	})
+	return [
+		...builtIn.filter((row) => row.detected.length > 0),
+		...custom,
+		...builtIn.filter((row) => row.detected.length === 0),
+	]
 }
 
 /**
@@ -316,8 +331,10 @@ export function rowNeedsChoice(row: VendorRow): boolean {
 export function typedCredentialEntry(
 	row: VendorRow | undefined,
 ): ProviderRegistryEntry | undefined {
-	if (!row) return undefined
-	return providerEntriesOfVendor(row.vendor).find((entry) => entry.acceptsTypedCredential)
+	if (!row || !Object.hasOwn(VENDOR_NAMES, row.vendor)) return undefined
+	return providerEntriesOfVendor(row.vendor as VendorId).find(
+		(entry) => entry.acceptsTypedCredential,
+	)
 }
 
 /**

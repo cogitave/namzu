@@ -10,8 +10,14 @@ generated: { by: human:bahadirarda, at: 2026-11-30T00:00:00Z }
 
 # Scheduled tasks in Desktop
 
-Desktop shows the tasks that `namzu schedule` keeps and lets you pause, resume, run and delete them. It starts no
-scheduler: tasks run from the schedule service or an open terminal, as before.
+Desktop shows the tasks that `namzu schedule` keeps and lets you pause, resume, run and delete them.
+Tasks run while Namzu is open, including when the window is closed to the tray. If you enable start at
+sign-in, scheduling starts when Namzu starts. The optional [schedule service](scheduler-service.md)
+also runs tasks while Namzu is closed. Desktop skips starting its scheduler in Safe Start.
+
+Desktop and the service use the same job files, ownership lease and run history. Desktop waits when
+a service for the same Namzu home is answering. Restarting Desktop uses the same catch-up rules
+and preserves the record of which times have already run.
 
 The Windows installer includes the scheduler in its bundled command line. Run `namzu schedule` commands
 from Desktop's terminal even on a machine without a separate Namzu or Node installation. Running
@@ -31,11 +37,13 @@ returns to **Scheduled tasks**.
 ## The list
 
 The page is a serif title, **Scheduled tasks**, then the tabs **Yours** and **Templates**, the search, filter
-and sort buttons and **New task**. Under them one line says whether a schedule service is running (green dot) or
-not (warning dot, with `namzu schedule service install` to copy).
+and sort buttons and **New task**. Under them a line says when tasks run and offers a command to copy if you want
+them to run while Namzu is closed.
 
-- **Search** matches a name or a folder. **Filter**: All tasks, Active, Paused, Needs attention. **Sort**: Next run
-  (the default; tasks with no next run last) or Name.
+- **Search** matches a name or a folder regardless of case or accents. The letters I, İ, ı and i all match
+  each other, so `iş`, `RAPORLARI` and `raporlari` each find `İş Raporları`.
+- **Filter** offers All tasks, Active, Paused and Needs attention. **Sort** offers Next run
+  (the default, with tasks that have no next run last) or Name.
 - A **card** shows a tile (a warning or error colour for a run that waits or a task that failed), the name, a
   status chip (Active, Paused by you, Paused after failures, Held, Waiting for confirmation), Namzu's own chips
   (**Waiting for you**, **Script · 0 tokens**, **Script + agent**, **Gate**), the schedule in words with the folder,
@@ -69,8 +77,7 @@ so the rules are the terminal's:
 - The **switch** pauses an active task and resumes a paused one. It is off and says why for a task that is held,
   waiting for its first confirmation or finished: confirm it in the terminal, where the digest is shown.
 - **Run now** asks a running scheduler to start the task. It is hidden for a held or unconfirmed task and off while
-  a run goes or waits. With no scheduler answering, a notice says so and gives the terminal command; nothing is run
-  in the app.
+  a run goes or waits. Desktop normally handles the request. If neither scheduler is answering, a notice gives the terminal command.
 - **Delete** asks first ("Delete “name”?"; its run history stays in Sessions). A task with a run going or waiting,
   or a result still being delivered, is left to `namzu schedule remove`, which spells out what `--force` discards.
 - A refusal is a notice with one plain line, never a silent failure.

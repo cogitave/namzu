@@ -333,3 +333,25 @@ it('leaves the code index out of a conversation whose settings switched it off',
 	const seen = await optionsSeen({ computerUse: true }, { codeAnalysis: { enabled: false } })
 	expect(seen.codeAnalysis).toEqual({ enabled: false })
 })
+
+it('tells the desktop when the computer helper is starting and when it is done', async () => {
+	const announce = vi.fn()
+	const seen = await optionsSeen({ computerUse: true, announce })
+	const startup = seen.onComputerStartup as (sessionId: string, starting: boolean) => void
+	startup('session-cu', true)
+	startup('session-cu', false)
+	expect(announce.mock.calls).toEqual([
+		['namzu/session/activity', { sessionId: 'session-cu', phase: 'computer-start' }],
+		['namzu/session/activity', { sessionId: 'session-cu', phase: 'preparing' }],
+	])
+})
+
+it('stays quiet about activity when computer use is not offered', async () => {
+	const announce = vi.fn()
+	const seen = await optionsSeen({ announce })
+	const startup = seen.onComputerStartup as
+		| ((sessionId: string, starting: boolean) => void)
+		| undefined
+	startup?.('session-cu', true)
+	expect(announce).not.toHaveBeenCalled()
+})

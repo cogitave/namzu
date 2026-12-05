@@ -15,6 +15,8 @@ function fakeContext() {
 		isClosed: () => false,
 		title: async () => 'Blank',
 		url: () => 'about:blank',
+		goto: vi.fn(),
+		waitForLoadState: vi.fn().mockResolvedValue(undefined),
 		close: vi.fn(),
 		context: () => context,
 	}
@@ -30,6 +32,55 @@ function fakeContext() {
 	}
 	return { context, page }
 }
+
+it.each(['net::ERR_ABORTED', 'net::ERR_BLOCKED_BY_CLIENT', 'Timeout exceeded'])(
+	'reports pane navigation failure (%s) even when the tab exists',
+	async (reason) => {
+		vi.useFakeTimers()
+		const { context, page } = fakeContext()
+		page.goto.mockRejectedValue(new Error(`page.goto: ${reason}`))
+		const host = new PlaywrightBrowserHost({
+			provider: {
+				id: 'pane',
+				open: async () => ({ context: context as unknown as BrowserContext, policy: 'external' }),
+			},
+		})
+		const visit = host.observe({ action: 'navigate', url: 'https://example.test/' })
+		await Promise.all([
+			expect(visit).rejects.toThrow(`Could not open https://example.test/: page.goto: ${reason}`),
+			vi.runAllTimersAsync(),
+		])
+		expect(page.waitForLoadState).not.toHaveBeenCalled()
+	},
+)
+
+it('reads a navigation superseded by a redirect and a download as before', async () => {
+	vi.useFakeTimers()
+	for (const [reason, landed] of [
+		['net::ERR_ABORTED', 'https://example.test/landed'],
+		['Download is starting', 'about:blank'],
+	] as const) {
+		const { context, page } = fakeContext()
+		let current = 'about:blank'
+		page.url = () => current
+		page.goto.mockImplementation(async () => {
+			current = landed
+			throw new Error(`page.goto: ${reason}`)
+		})
+		const host = new PlaywrightBrowserHost({
+			provider: {
+				id: 'pane',
+				open: async () => ({ context: context as unknown as BrowserContext, policy: 'external' }),
+			},
+		})
+		const after = vi
+			.spyOn(host as unknown as { afterNavigation(): Promise<unknown> }, 'afterNavigation')
+			.mockResolvedValue({ output: 'read' })
+		const visit = host.observe({ action: 'navigate', url: 'https://example.test/' })
+		await Promise.all([visit, vi.runAllTimersAsync()])
+		expect(after).toHaveBeenCalledTimes(1)
+	}
+})
 
 it('keeps the fallback note and reason on the first result from its own browser', async () => {
 	vi.useFakeTimers()

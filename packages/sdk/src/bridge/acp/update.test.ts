@@ -755,3 +755,75 @@ it('projects bounded child identity and status on tool updates', () => {
 		),
 	).not.toHaveProperty('childSessionId')
 })
+
+describe('tool result views', () => {
+	const completion = {
+		type: 'tool_completed',
+		sessionId: SID,
+		turnId: TID,
+		toolUseId: 'result-view',
+		toolName: 'fixture',
+		result: 'Finished',
+		isError: false,
+	} satisfies SessionEvent
+
+	it('caps image descriptors and strips embedded bytes, oversized images and computer frames', () => {
+		const attachments = [
+			...Array.from({ length: 6 }, (_, index) => ({
+				index,
+				mediaType: 'image/png' as const,
+				size: index === 0 ? 3 * 1024 * 1024 : 12,
+				data: 'x'.repeat(1024),
+			})),
+		]
+		const event = { ...completion, attachments }
+		const update = toAcpSessionUpdate(event, presenter)
+		expect(update).toMatchObject({
+			attachments: [1, 2, 3].map((index) => ({
+				index,
+				mediaType: 'image/png',
+				size: 12,
+			})),
+		})
+		expect(JSON.stringify(update)).not.toContain('data')
+		expect(Buffer.byteLength(JSON.stringify(update))).toBeLessThan(1024)
+		expect(
+			toAcpSessionUpdate({ ...event, toolName: 'computer_use' }, presenter),
+		).not.toHaveProperty('attachments')
+	})
+
+	it('keeps a search completion under 4 KiB even with long multibyte samples', () => {
+		const update = toAcpSessionUpdate(
+			{
+				...completion,
+				toolName: 'grep',
+				result: 'match result\n'.repeat(500),
+				facts: {
+					kind: 'search',
+					pattern: 'match',
+					matches: 30,
+					sample: [
+						{ path: '../outside.txt' },
+						...Array.from({ length: 20 }, (_, line) => ({
+							path: 'inside.txt',
+							line: line + 1,
+							text: '😀'.repeat(160),
+						})),
+					],
+				},
+			},
+			presenter,
+		)
+		expect(update).toMatchObject({
+			facts: {
+				sample: [
+					{ path: 'inside.txt', line: 1 },
+					{ path: 'inside.txt', line: 2 },
+					{ path: 'inside.txt', line: 3 },
+				],
+			},
+		})
+		const wire = { jsonrpc: '2.0', method: 'session/update', params: { sessionId: SID, update } }
+		expect(Buffer.byteLength(JSON.stringify(wire))).toBeLessThan(4096)
+	})
+})

@@ -454,8 +454,13 @@ function entryOf(record: ScheduleHistoryRecord): ScheduleHistoryEntryAnswer {
 /** The daemon's own heartbeat time, read as a bare file: nothing is called, nothing is started. */
 function heartbeatAt(paths: SchedulePaths): string | undefined {
 	try {
-		const at = (JSON.parse(readFileSync(paths.heartbeat, 'utf8')) as { at?: unknown }).at
-		return typeof at === 'string' && !Number.isNaN(Date.parse(at)) ? at : undefined
+		const beat = JSON.parse(readFileSync(paths.heartbeat, 'utf8')) as {
+			at?: unknown
+			desktop?: boolean
+		}
+		return !beat.desktop && typeof beat.at === 'string' && !Number.isNaN(Date.parse(beat.at))
+			? beat.at
+			: undefined
 	} catch {
 		return undefined
 	}

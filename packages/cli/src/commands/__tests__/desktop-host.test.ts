@@ -1952,6 +1952,150 @@ it('archives owned settled history idempotently while preserving strict messages
 	}
 })
 
+it('searches beyond recents by evidence and title, and pages only owned matching rows', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	host['namzu/project/trust']({ confirmed: true, cwd })
+	const state = await openSessions(cwd)
+	try {
+		const oldest = await startConversation(state)
+		await recordTurn(
+			state,
+			oldest,
+			[createUserMessage('Remembered prompt'), createAssistantMessage('Oldest cobalt answer')],
+			{
+				records: [
+					{
+						type: 'message_completed',
+						iteration: 1,
+						messageId: generateMessageId(),
+						content: 'Oldest cobalt answer',
+						stopReason: 'end_turn',
+					},
+				],
+			},
+		)
+		await sessionStorage.setTitle(state, oldest, 'Remembered lighthouse')
+		for (let i = 0; i < 149; i++) {
+			const id = await startConversation(state)
+			await recordTurn(state, id, [createUserMessage('A filler prompt')])
+		}
+		expect(await host['namzu/conversations/list']()).toHaveLength(100)
+		expect(await host['namzu/conversations/search']({ query: 'cobalt' })).toMatchObject({
+			hits: [{ sessionId: oldest, archived: false, excerpt: expect.stringContaining('cobalt') }],
+		})
+		expect(await host['namzu/conversations/search']({ query: 'lighthouse' })).toEqual({
+			hits: [{ sessionId: oldest, archived: false, excerpt: 'Remembered lighthouse' }],
+		})
+		const other = await startConversation({ ...state, projectId: generateProjectId() })
+		await recordTurn(state, other, [], {
+			records: [
+				{
+					type: 'message_completed',
+					iteration: 1,
+					messageId: generateMessageId(),
+					content: 'Foreign cobalt answer',
+					stopReason: 'end_turn',
+				},
+			],
+		})
+		await archiveConversation(state, oldest)
+		expect(await host['namzu/conversations/search']({ query: 'cobalt' })).toEqual({ hits: [] })
+		const archived = (await host['namzu/conversations/search']({ query: 'cobalt', archived: true }))
+			.hits
+		expect(archived.map(({ sessionId, archived }) => ({ sessionId, archived }))).toEqual([
+			{ sessionId: oldest, archived: true },
+		])
+		expect(
+			await host['namzu/conversations/search']({ query: 'cobalt', archived: 'both', offset: 1 }),
+		).toEqual({ hits: [] })
+		expect(await host['namzu/conversations/archived']({ limit: 1, offset: 0 })).toMatchObject([
+			{ id: oldest },
+		])
+		expect(await host['namzu/conversations/archived']({ limit: 1, offset: 1 })).toEqual([])
+		expect(
+			(await host['namzu/conversations/history']({ sessionId: oldest, archived: true })).messages,
+		).toContainEqual(expect.objectContaining({ text: 'Oldest cobalt answer' }))
+		await expect(
+			host['namzu/conversations/search']({ query: 'cobalt', offset: -1 }),
+		).rejects.toThrow('offset')
+	} finally {
+		closeSessions(state)
+		await owner.close()
+	}
+}, 30_000) // Writes and indexes 150 real journals.
+
+it('permanently deletes only an idle archived conversation and its private files', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	host['namzu/project/trust']({ confirmed: true, cwd })
+	const { state, sessionId } = await seeded()
+	try {
+		const log = state.paths.sessionLog({ sessionId })
+		const dir = state.paths.sessionDir({ sessionId })
+		const attachment = join(dir, 'attachments', 'proof.txt')
+		mkdirSync(dirname(attachment), { recursive: true })
+		writeFileSync(attachment, 'private attachment')
+		const childId = generateSessionId()
+		const child = DiskSessionLog.at(state.paths, { sessionId: childId, ancestors: [sessionId] })
+		const childLease = await child.claim({ holder: 'fixture child', ttlMs: 60_000 })
+		if (!childLease) throw new Error('Could not open the fixture child journal.')
+		await child.append(childLease, {
+			type: 'session_started',
+			projectId: state.projectId,
+			tenantId: state.tenantId,
+			cwd,
+			agent: { id: 'fixture-child', name: 'Fixture child' },
+			parent: {
+				sessionId,
+				turnId: generateTurnId(),
+				toolCallId: 'fixture tool call',
+				rootSessionId: sessionId,
+				depth: 1,
+				kind: 'agent_spawn',
+			},
+		})
+		const childLog = state.paths.subagentLog({ sessionId }, childId)
+		await state.index.sync(state.root)
+		expect(await state.index.getSession(childId)).toBeDefined()
+		const workspaceFile = join(cwd, 'proof.txt')
+		writeFileSync(workspaceFile, 'workspace file')
+		const remove = (id: string, confirmed = true) =>
+			host['namzu/conversations/delete']({ sessionId: id, confirmed })
+		await expect(remove(sessionId)).rejects.toThrow('archived')
+		const foreign = await startConversation({ ...state, tenantId: generateTenantId() })
+		await expect(remove(foreign)).rejects.toThrow('does not belong')
+		await archiveConversation(state, sessionId)
+		await expect(remove(sessionId, false)).rejects.toThrow('Confirm')
+		await expect(remove(sessionId)).rejects.toThrow('child conversation still has a writer')
+		await child.release(childLease)
+		const jobs = vi.spyOn(owner, 'jobs').mockReturnValue([{ status: 'running' }] as never)
+		await expect(remove(sessionId)).rejects.toThrow('background work')
+		jobs.mockRestore()
+		expect(
+			await host['namzu/conversations/search']({ query: 'Stored answer', archived: true }),
+		).toMatchObject({
+			hits: [{ sessionId, archived: true }],
+		})
+		expect(await remove(sessionId)).toEqual({ sessionId, deleted: true })
+		expect(readdirSync(dirname(log))).not.toContain(sessionId)
+		expect(existsSync(log)).toBe(false)
+		expect(existsSync(attachment)).toBe(false)
+		expect(existsSync(childLog)).toBe(false)
+		expect(await state.index.getSession(childId)).toBeUndefined()
+		expect(existsSync(state.paths.sessionLog({ sessionId: foreign }))).toBe(true)
+		expect(readFileSync(workspaceFile, 'utf8')).toBe('workspace file')
+		expect(await state.index.searchEvidence({ sessionId, query: 'Stored answer' })).toEqual([])
+		expect(
+			await host['namzu/conversations/search']({ query: 'Stored answer', archived: 'both' }),
+		).toEqual({ hits: [] })
+		expect(await host['namzu/conversations/archived']()).toEqual([])
+	} finally {
+		closeSessions(state)
+		await owner.close()
+	}
+})
+
 it('lists archived conversations and restores one back into the ordinary list', async () => {
 	const owner = runtime()
 	const host = createDesktopHostExtensions(owner, cwd)
@@ -2511,6 +2655,90 @@ it('pages a cold shell result by owned turn and UTF-8 byte offset', async () => 
 		await expect(read(params)).resolves.toMatchObject({
 			completeness: 'expired',
 			nextByteOffset: null,
+		})
+	} finally {
+		closeSessions(state)
+		await owner.close()
+	}
+})
+
+it('reads a committed tool image from its own project session only', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	const read = host['namzu/tools/image']
+	if (!read) throw new Error('Expected image handler')
+	const state = await openSessions(cwd)
+	const sessionId = await startConversation(state)
+	const png =
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+	const tool = getBuiltinTools().find((tool) => tool.name === 'grep')
+	if (!tool) throw new Error('Expected fixture tool')
+	try {
+		await drainQuery({
+			provider: new MockLLMProvider({
+				turns: [{ toolCalls: [{ name: 'grep', args: { pattern: 'fixture' } }] }, { text: 'Done.' }],
+			}),
+			messages: [createUserMessage('Show the picture')],
+			toolsets: [
+				toolset('fixture', [
+					{
+						...tool,
+						execute: async () => ({
+							success: true,
+							output: 'Picture',
+							content: [
+								{ type: 'image', mediaType: 'image/png', data: png },
+								{ type: 'image', mediaType: 'image/svg+xml', data: 'AA==' },
+							],
+						}),
+					},
+				]),
+			],
+			agentId: 'fixture',
+			agentName: 'Fixture',
+			sessionLog: DiskSessionLog.at(state.paths, { sessionId }),
+			sessionId,
+			tenantId: state.tenantId,
+			projectId: state.projectId,
+			topicId: state.topicId,
+			workingDirectory: cwd,
+			turnConfig: {
+				model: 'mock',
+				maxIterations: 3,
+				tokenBudget: 100_000,
+				timeoutMs: 30_000,
+			},
+		})
+		const journal = await sessionStorage.readConversationRecords(state, sessionId)
+		const completion = journal?.records.find((record) => record.type === 'tool_completed')
+		if (completion?.type !== 'tool_completed') throw new Error('Expected tool completion')
+		expect(completion.attachments).toEqual([
+			{
+				index: 0,
+				mediaType: 'image/png',
+				size: Buffer.from(png, 'base64').length,
+			},
+		])
+		const params = { sessionId, toolCallId: completion.toolUseId, index: 0 }
+		await expect(read(params)).rejects.toThrow(/trust/i)
+		host['namzu/project/trust']({ confirmed: true, cwd })
+		const foreignRoot = join(root, 'foreign-image-project')
+		mkdirSync(foreignRoot)
+		const foreign = await openSessions(foreignRoot)
+		try {
+			const foreignSession = await startConversation(foreign)
+			await expect(read({ ...params, sessionId: foreignSession })).rejects.toThrow(
+				/does not belong|different project/,
+			)
+		} finally {
+			closeSessions(foreign)
+		}
+		await expect(read({ ...params, index: -1 })).rejects.toThrow(/Invalid tool image/)
+		await expect(read({ ...params, index: 1 })).rejects.toThrow(/unavailable/)
+		await expect(read({ ...params, index: 4 })).rejects.toThrow(/unavailable/)
+		await expect(read(params)).resolves.toEqual({
+			mediaType: 'image/png',
+			data: png,
 		})
 	} finally {
 		closeSessions(state)

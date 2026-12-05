@@ -325,10 +325,14 @@ fails, is slow or is unsure is the same as none, and with no advisor the tool ha
   `pick({ intent, candidates, chosen })` about the controls the latest reading of that window showed,
   where `chosen` is the ref the model itself used, and the tool does not wait for the answer or use it.
 - With an advisor whose `acts` is true, the tool also offers `ui_do { target, action, value, window_id }`.
-  It asks `pick({ intent: target, candidates })` over the controls of the latest `ui_snapshot` that offer
-  the action and acts, as `ui_act` on that ref, only when the best control has a confidence of 0.85 or more
-  and leads the next by 0.4 or more. Otherwise nothing is sent and the failure (`Not delivered`, safe to
-  retry) lists the closest controls. The result names the control it chose and how sure the advisor was.
+  It first looks for a unique exact name among the controls in the window's latest `ui_snapshot`
+  that offer the action. It ignores case, surrounding whitespace and accelerator marks such as the
+  ampersand in “Save &As”. When the target includes a role, as in “the Save As button”, the role
+  must agree. The result says “ui_do chose <ref> by exact name”.
+  If no control or several controls match exactly, the tool asks `pick({ intent: target, candidates })`.
+  The advisor's best control must have a confidence of 0.85 or more and lead the next by 0.4 or more.
+  Otherwise nothing is sent and the failure (`Not delivered`, safe to retry) lists the closest controls.
+  Both paths act as `ui_act` on the chosen ref, including its checks for stale or ambiguous controls.
   Refused with no snapshot taken, with no control offering the action, and for `set_value` without `value`.
 
 The advisor sees control refs, kinds and names (cut), never a screenshot. The CLI builds one from its
@@ -451,7 +455,7 @@ How far the tool works in a window depends on the kind of application, by
 
 | Kind | Examples | The tool may |
 | --- | --- | --- |
-| Browser | `chrome`, `msedge`, `firefox`, `brave`, `safari`, `chromium` | look only by default (`browserWindows: 'look'`): screenshots, zoom, tree reads, scroll, `focus_window`. With `browserWindows: 'act'`, or `'ask'` once a person allowed that browser for the conversation through `askBrowserWindow`, a browser is worked like any other application (`ask` with no `askBrowserWindow` stays look only). The tool exposes `browserGrants()` and `revokeBrowserGrant(app)`. Refused, it says the three ways forward: allow it, Namzu's own browser, or the person clicks while the model guides. A click, drag, `ui_act`, `ui_do`, `type_text` or a `key` that is not a page-moving key (`PAGE_UP`, `PAGE_DOWN`, `HOME`, `END`, arrows, `SPACE`) is refused with *only looks at <app>, a browser … Use the browser tool to act on a page*. |
+| Browser | `chrome`, `msedge`, `firefox`, `brave`, `safari`, `chromium` | look only by default (`browserWindows: 'look'`): screenshots, zoom, tree reads, scroll, `focus_window`. With `browserWindows: 'act'`, or `'ask'` once a person allowed that window for the conversation through `askBrowserWindow` (the question carries `windowId`), a browser is worked like any other application (`ask` with no `askBrowserWindow` stays look only). The tool exposes `browserGrants()` and `revokeBrowserGrant(app)`. When `browserAttachedToWindow` reports the browser tool attached to that window, the action is declined with a pointer to the browser tool; otherwise an allowed window is acted in directly. A click, drag, `ui_act`, `ui_do`, `type_text` or a `key` that is not a page-moving key (`PAGE_UP`, `PAGE_DOWN`, `HOME`, `END`, arrows, `SPACE`) is refused until the window is allowed, with *<app> window <id> … No action ran*, and a look-only setting names itself. |
 | Terminal or editor | `WindowsTerminal`, `konsole`, `Code`, `idea64`, `devenv`, `sublime_text` | look and click. `type_text`, `key` and a `set_value` are refused with a pointer to the shell tool (a command) or the edit tools (a file). |
 | Anything else | `notepad`, `gnome-calculator` | everything the host offers. |
 
@@ -465,10 +469,9 @@ listed browser says it is off limits, and an application the table allows is
 still refused when listed.
 
 The description also tells the model to look at the screen before stating an
-application's state, never to click links with computer use, and to prefer a
-connected tool or a command line to the screen when one does the job. The
+application's state and to prefer a connected tool or a command line to the screen when one does the job. The
 terminal session's system prompt says a desktop browser window that is already
-open is looked at only under `computerUse.browserWindows: look`; under `ask` (the default) or `act` it says clicking and typing there needs the person's yes, or has it, and names the three ways forward ([Computer use settings](../cli/computer-use-settings.md#browser-windows)).
+open is looked at only under `computerUse.browserWindows: look`; under `ask` (the default) or `act` it keeps the open window as the target after the browser tools load, acts there by computer use when the browser tool is not attached to that window, and says which route it used ([Computer use settings](../cli/computer-use-settings.md#browser-windows)).
 
 ## Nothing is typed into a terminal
 

@@ -1,3 +1,4 @@
+import type { AcpPermissionAsker } from '@namzu/sdk'
 import type { QuestionAnswer, QuestionFn } from '../tui/agent.js'
 import { browserWindowQuestionApp, screenQuestionApp } from '../tui/computer-use-screen-approval.js'
 
@@ -13,17 +14,6 @@ export const SCREEN_MOMENT_TOOL = 'screen_moment'
  */
 export const BROWSER_WINDOW_TOOL = 'browser_window'
 
-type PermissionAsk = (request: {
-	sessionId: string
-	toolCalls: readonly {
-		id: string
-		name: string
-		input: unknown
-		isDestructive: boolean
-		alwaysAsk?: true
-	}[]
-}) => Promise<{ kind: 'approve' } | { kind: 'approve_all' } | { kind: 'reject' }>
-
 /**
  * A question channel for an ACP conversation. Only the screen and browser-window questions have a card, so any other
  * question is skipped (the tool then tells the model nobody answered), exactly as before. A yes is
@@ -32,14 +22,15 @@ type PermissionAsk = (request: {
  */
 export function questionsOverPermission(
 	sessionId: string,
-	ask: PermissionAsk,
+	ask: AcpPermissionAsker,
 	turnSignal: AbortSignal,
 ): QuestionFn {
 	let counter = 0
 	return async (question, signal): Promise<QuestionAnswer> => {
 		const screen = screenQuestionApp(question)
 		const browser = screen === undefined ? browserWindowQuestionApp(question) : undefined
-		const app = screen ?? browser
+		const window = browser?.match(/^(.+) window (\S+)$/)
+		const app = screen ?? window?.[1] ?? browser
 		if (app === undefined) return { kind: 'skip' }
 		if (turnSignal.aborted) return { kind: 'abort' }
 		counter += 1
@@ -49,16 +40,24 @@ export function questionsOverPermission(
 				{
 					id: `${browser === undefined ? 'screen-moment' : 'browser-window'}-${counter}`,
 					name: browser === undefined ? SCREEN_MOMENT_TOOL : BROWSER_WINDOW_TOOL,
-					input: { app },
+					input: { app, ...(window?.[2] ? { windowId: window[2] } : {}) },
 					isDestructive: false,
 					alwaysAsk: true,
 				},
 			],
 		}).then(
-			(outcome): QuestionAnswer =>
-				outcome.kind === 'reject'
-					? { kind: 'answer', selectedOptionIds: ['deny'] }
-					: { kind: 'answer', selectedOptionIds: ['allow'] },
+			(outcome): QuestionAnswer => {
+				if (outcome.kind !== 'reject') return { kind: 'answer', selectedOptionIds: ['allow'] }
+				// Desktop sends this feedback when it could not present the card.
+				if (
+					!outcome.declined &&
+					outcome.feedback?.startsWith(
+						'[Tool call not completed: the approval request for this call could not be shown,',
+					)
+				)
+					return { kind: 'skip' }
+				return { kind: 'answer', selectedOptionIds: ['deny'] }
+			},
 			(): QuestionAnswer => (turnSignal.aborted ? { kind: 'abort' } : { kind: 'skip' }),
 		)
 		if (!signal) return asked

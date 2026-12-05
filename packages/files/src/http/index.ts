@@ -122,19 +122,32 @@ function findDownloadRecord(
 		if (!byKey.has(key)) byKey.set(key, file)
 	}
 
-	const direct = byKey.get(path) ?? byKey.get(path.slice(1))
+	const relativePath = path.slice(1)
+	const direct = byKey.get(path) ?? byKey.get(relativePath)
 	if (direct) return direct
 
+	const suffixes = [`/${relativePath}`]
 	for (const root of roots) {
 		const prefix = root.endsWith('/') ? root : `${root}/`
 		if (!path.startsWith(prefix) || path === prefix) continue
 
 		const remainder = path.slice(prefix.length)
 		const directoryStart = prefix.lastIndexOf('/', prefix.length - 2) + 1
-		const record = byKey.get(path.slice(directoryStart)) ?? byKey.get(remainder)
+		const fromDirectory = path.slice(directoryStart)
+		const record = byKey.get(fromDirectory) ?? byKey.get(remainder)
 		if (record) return record
+		suffixes.push(`/${fromDirectory}`, `/${remainder}`)
 	}
-	return undefined
+
+	// Stores can prepend a directory to the supplied key. A suffix must
+	// start at a slash boundary and identify a single eligible record.
+	let match: FileRecord | undefined
+	for (const file of files) {
+		if (!suffixes.some((suffix) => file.storage.key.endsWith(suffix))) continue
+		if (match) return undefined
+		match = file
+	}
+	return match
 }
 
 interface ResolvedScope {

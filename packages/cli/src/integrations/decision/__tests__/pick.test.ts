@@ -89,6 +89,18 @@ describe('the pick advisor', () => {
 		})
 	})
 
+	it('returns a single exact option with full confidence without asking the model', async () => {
+		const { points, choice } = pointsWith('on', () => ({}))
+		const advisor = createPickAdvisor(points)
+		const candidates = [{ ref: 'e1', description: 'Button "Save &As"' }]
+		expect(await advisor?.pick({ intent: '  the SAVE AS button  ', candidates })).toEqual({
+			ranked: [{ ref: 'e1', confidence: 1 }],
+		})
+		expect(await advisor?.pick({ intent: 'Save As menuitem', candidates })).toBeUndefined()
+		expect(await advisor?.pick({ intent: 'Cancel', candidates })).toBeUndefined()
+		expect(choice).not.toHaveBeenCalled()
+	})
+
 	it('does not ask about fewer than two controls or about two that read alike', async () => {
 		const { points, choice } = pointsWith('on', () => ({}))
 		const advisor = createPickAdvisor(points)

@@ -172,6 +172,7 @@ export interface PlaywrightBrowserHostOptions {
 interface Tab {
 	readonly id: string
 	readonly page: Page
+	onDialogOpened?: (() => void) | undefined
 	seen: RefSnapshot | undefined
 	/** Main-frame navigation events, including same-document history moves. */
 	mainFrameCommits: number
@@ -673,8 +674,9 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			return
 		}
 		this.pendingDialog = { tab, dialog }
+		tab.onDialogOpened?.()
 		this.notes.push(
-			`A ${dialog.type()} dialog is open on tab ${tab.id}. Take a snapshot to read it, then answer it with browser_act dialog: accept it${dialog.type() === 'prompt' ? ' (with promptText for the answer)' : ''} or dismiss it. The page waits for the answer.`,
+			`A ${dialog.type()} dialog is open on tab ${tab.id}. Answer it with browser_act dialog: accept it${dialog.type() === 'prompt' ? ' (with promptText for the answer)' : ''} or dismiss it. The page waits for the answer.`,
 		)
 	}
 
@@ -843,9 +845,8 @@ export class PlaywrightBrowserHost implements BrowserHost {
 
 	private humanRequired(
 		reason: BrowserHumanRequiredError['reason'],
-		tab: Tab,
+		url: string,
 	): BrowserHumanRequiredError {
-		const url = tab.page.url()
 		const loginCommand = this.loginCommandFor(url)
 		return new BrowserHumanRequiredError(reason, originOf(url), {
 			profile: this.profile,
@@ -917,7 +918,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			...(this.options.signInDetection ? { signInDetection: this.options.signInDetection } : {}),
 		}
 		const reason = classifyHumanRequired(signals, classifier)
-		if (reason) throw this.humanRequired(reason, tab)
+		if (reason) throw this.humanRequired(reason, url)
 		// A page with a password field that did not stop the turn: say so once
 		// per address, so the model reports it instead of trying to type.
 		const notice = signInNotice(
@@ -1122,18 +1123,37 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		}
 		await this.dismissPendingDialog(tab)
 		const checkpoint = await this.beginDocumentResponseChange(tab)
+		const notesBefore = this.notes.length
+		const urlBefore = tab.page.url()
 		try {
 			await tab.page.goto(verdict.url, { waitUntil: 'domcontentloaded' })
 		} catch (error) {
 			await this.finishDocumentResponseChange(tab, checkpoint).catch(() => undefined)
-			if (/ERR_UNEXPECTED_PROXY_AUTH/.test(firstLine(error))) {
+			const reason = firstLine(error)
+			// An origin auth challenge can reject goto before the document commits.
+			if (/^page\.goto: net::ERR_INVALID_AUTH_CREDENTIALS\b/.test(reason)) {
+				await this.settle(tab)
+				throw this.humanRequired('http-auth', verdict.url)
+			}
+			if (reason.includes('ERR_UNEXPECTED_PROXY_AUTH')) {
 				await this.settle(tab)
 				throw new Error(
 					'The browser refused an HTTP 407 proxy response before the page loaded. Proxy access is unavailable or its response is invalid; no usable password prompt was identified. Tell the user the proxy refused this request.',
 				)
 			}
-			if (!/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED|Download is starting/.test(firstLine(error))) {
-				throw new Error(`Could not open ${verdict.url}: ${firstLine(error)}`)
+			// A download is an answer to the navigation, not a failure; its note
+			// says so. An abort or block that was superseded by a redirect has
+			// moved the tab to another page and is read as before. Otherwise the
+			// old document is still in place and its snapshot and sign-in
+			// signals do not describe the requested navigation.
+			const download = reason.includes('Download is starting')
+			const superseded =
+				/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED/.test(reason) &&
+				tab.page.url() !== urlBefore &&
+				tab.page.url() !== 'about:blank'
+			if (!download && !superseded) {
+				const details = this.notes.splice(notesBefore).join(' ')
+				throw new Error(`Could not open ${verdict.url}: ${reason}${details ? `\n${details}` : ''}`)
 			}
 		}
 		await this.finishDocumentResponseChange(tab, checkpoint)
@@ -1844,7 +1864,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		for (const ref of refs) this.requireRef(tab, ref, fresh)
 		const treeBefore = baseline?.whole.text
 		const checkpoint = await this.beginDocumentResponseChange(tab)
-		let settled: SettleOutcome
+		let settled: SettleOutcome | undefined
 		const sent: NonNullable<Tab['sent']> = { count: 0, list: [] }
 		tab.sent = sent
 		const beforeDispatch = () => {
@@ -1857,34 +1877,70 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		try {
 			beforeDispatch()
 			await this.perform(tab, action, beforeDispatch)
-			settled = await this.settle(tab)
-			tab.sent = undefined
-			this.checkLanding(tab)
-			while (this.blanking.size > 0) await Promise.all([...this.blanking])
+			if (this.pendingDialog?.tab !== tab) {
+				settled = await this.untilDialog(tab, () => this.settle(tab)).catch((error) => {
+					if (this.pendingDialog?.tab !== tab) throw error
+					return undefined
+				})
+			}
 		} catch (error) {
-			tab.sent = undefined
 			await this.finishDocumentResponseChange(tab, checkpoint).catch(() => undefined)
 			throw error
+		} finally {
+			tab.sent = undefined
 		}
+		this.checkLanding(tab)
+		while (this.blanking.size > 0) await Promise.all([...this.blanking])
 		await this.finishDocumentResponseChange(tab, checkpoint)
+		const dispatch = {
+			dispatched: true as const,
+			navigationCommitted: tab.mainFrameCommits !== commitsBefore,
+		}
+		const dialog = this.pendingDialog
+		if (dialog?.tab === tab) {
+			const type = dialog.dialog.type()
+			if (type === 'alert' || type === 'confirm' || type === 'prompt') {
+				return this.result({
+					dialog: { type, message: dialog.dialog.message() },
+					effect: {
+						...dispatch,
+						dialogPending: true,
+						added: 0,
+						removed: 0,
+						addedLines: [],
+						removedLines: [],
+					},
+					...(action.snapshot
+						? { snapshot: await this.takeSnapshot(tab) }
+						: { page: await this.pageInfo(tab) }),
+				})
+			}
+		}
 		await this.checkHuman(tab)
 		const after = this.tabs.get(tab.id) ?? tab
-		const effect = await this.effectSince(
-			treeBefore,
-			urlBefore,
-			tabsBefore,
-			after,
-			settled,
-			sent,
-			!action.snapshot,
-		)
+		const observed =
+			settled &&
+			(await this.effectSince(
+				treeBefore,
+				urlBefore,
+				tabsBefore,
+				after,
+				settled,
+				sent,
+				!action.snapshot,
+			))
+		const effect = {
+			...(observed ?? { added: 0, removed: 0, addedLines: [], removedLines: [] }),
+			...dispatch,
+			...(settled ? { settle: settled } : {}),
+		}
 		if (action.snapshot) {
 			return this.result({
 				snapshot: await this.takeSnapshot(after),
-				...(effect ? { effect } : {}),
+				effect,
 			})
 		}
-		return this.result({ page: await this.pageInfo(after), ...(effect ? { effect } : {}) })
+		return this.result({ page: await this.pageInfo(after), effect })
 	}
 
 	private async answerDialog(
@@ -1950,7 +2006,10 @@ export class PlaywrightBrowserHost implements BrowserHost {
 	): Promise<void> {
 		const dispatch = (run: (begun: () => void) => Promise<unknown>) => {
 			beforeDispatch()
-			return this.unknownOnFailure(action.action, run)
+			if (this.pendingDialog?.tab === tab) {
+				throw new BrowserNoEffectError(action.action, 'a dialog opened before the action')
+			}
+			return this.unknownOnFailure(tab, action.action, run)
 		}
 		switch (action.action) {
 			case 'click': {
@@ -2175,29 +2234,34 @@ export class PlaywrightBrowserHost implements BrowserHost {
 	 * dialog is answered, and so is anything Playwright was still waiting for.
 	 */
 	private async unknownOnFailure(
+		tab: Tab,
 		action: BrowserActAction['action'],
 		run: (begun: () => void) => Promise<unknown>,
 	): Promise<void> {
 		let touched = false
-		const running = run(() => {
-			touched = true
-		})
-		let timer: ReturnType<typeof setInterval> | undefined
-		const dialogOpened = new Promise<'dialog'>((resolve) => {
-			timer = setInterval(() => {
-				if (this.pendingDialog) resolve('dialog')
-			}, 50)
-		})
 		try {
-			const outcome = await Promise.race([running, dialogOpened])
-			if (outcome === 'dialog') running.catch(() => undefined)
+			await this.untilDialog(tab, () =>
+				run(() => {
+					touched = true
+				}),
+			)
 		} catch (error) {
+			if (this.pendingDialog?.tab === tab) return
 			// A timeout whose log never reached the input step left the page alone.
 			throw !touched && failedBeforeActing(error)
 				? new BrowserNoEffectError(action, noEffectReason(error))
 				: new BrowserOutcomeUnknownError(action, error)
+		}
+	}
+
+	private async untilDialog<T>(tab: Tab, run: () => Promise<T>): Promise<T | undefined> {
+		const opened = new Promise<undefined>((resolve) => {
+			tab.onDialogOpened = () => resolve(undefined)
+		})
+		try {
+			return await Promise.race([opened, run()])
 		} finally {
-			clearInterval(timer)
+			tab.onDialogOpened = undefined
 		}
 	}
 

@@ -46,6 +46,18 @@ const REFUSED: ReadonlyArray<readonly [string, string]> = [
 	['a program and an argument that expand', `$A $B ${ID} hi`],
 	['a subcommand that expands', `namzu $SUB ${ID} hi`],
 	['a dynamically selected command with no separate argument', '$COMMAND'],
+	['a program that expands, then send after other words', `$CLI --json send ${ID} hi`],
+	['a program that expands, then mcp approve', '"$BIN" mcp approve files'],
+	['a program under ~ that names the CLI, then send', `~/bin/namzu send ${ID} hi`],
+	[
+		'a script the line wrote, run by an interpreter',
+		`echo "namzu send ${ID} hi" > f.sh && bash f.sh`,
+	],
+	[
+		'a script the line wrote, read by node',
+		`printf 'x' > f.py && echo "namzu send a b" >> f.py && python3 f.py`,
+	],
+	['eval of a substitution that names the CLI', `eval "$(command -v namzu) send ${ID} hi"`],
 	['a dynamically selected command under a wrapper', 'timeout 3 "$COMMAND" mcp approve files'],
 	['a dynamic word before a literal command', 'namzu $GLOBAL mcp add files -- node file.js'],
 	['the mcp action selected by a glob', 'namzu mcp app* files'],

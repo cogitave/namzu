@@ -21,6 +21,7 @@ import { displayWidth } from './display-width.js'
 import { registerCompletion } from './commands/completion.js'
 import type { DoctorCommandContext } from './commands/doctor.js'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
+import { execTurnStarted } from './commands/exec-turn.js'
 import { EXEC_VALUE_OPTIONS } from './commands/exec-value-options.js'
 import {
 	acpCommand,
@@ -456,6 +457,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 			// settings or logs: checked first, so a bad value costs nothing else.
 			const launchValues = command.opts<{
 				bare?: boolean
+				profile?: string
 				teams?: boolean
 				settings?: string[]
 				debugFile?: string
@@ -481,6 +483,8 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				})
 			}
 			launchLayers = layers.layers
+			execConfig.launchLayers = launchLayers
+			if (launchValues.profile !== undefined) execConfig.profile = launchValues.profile
 			if (launchValues.debugFile !== undefined) {
 				try {
 					runtime().openDebugFile(launchValues.debugFile)
@@ -608,8 +612,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				}
 			}
 			// `-p` and `exec` with `--worktree [name]`: the worktree is made or reused as the
-			// interactive launch does, and the run happens in it. It is kept; where it stayed is
-			// said on stderr in `runCli`'s `finally`, so stdout stays the reply.
+			// interactive launch does, so paths and project settings resolve in the checkout.
 			if (
 				action.name() === 'exec' &&
 				command.opts().worktree !== undefined &&
@@ -695,7 +698,11 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		// `--plugin-dir` is a launch decision, so it joins the plugin settings here
 		// and never reaches a file. Folders are taken relative to where Namzu was
 		// started.
-		const launchDirs = [...new Set((globalOpts.pluginDir ?? []).map((dir) => resolve(dir)))]
+		const launchDirs = [
+			...new Set(
+				(globalOpts.pluginDir ?? []).map((dir) => resolve(printCwdBefore ?? process.cwd(), dir)),
+			),
+		]
 		// The managed file can close this way of loading a folder around its marketplace lists.
 		if (launchDirs.length > 0 && loadedConfig.plugins?.disableLaunchSources === true)
 			program.error('--plugin-dir is turned off by your organization settings.', {
@@ -750,6 +757,7 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 				config: { ...fileConfig, format, quiet },
 				configDebug,
 				logging,
+				...(printCwdBefore === undefined ? {} : { launchCwd: printCwdBefore }),
 				...(globalOpts.bare === true ? { bare: true } : {}),
 				...(globalOpts.profile !== undefined ? { selectedProfile: globalOpts.profile } : {}),
 			},
@@ -1684,9 +1692,13 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 	} finally {
 		if (printCwdBefore !== undefined) process.chdir(printCwdBefore)
 		if (printWorktree !== undefined) {
-			worktreeNotice(
-				`worktree ${printWorktree.label} (${printWorktree.branch}) is kept at ${printWorktree.path}. Run in it again with: namzu -p --worktree=${printWorktree.label} "<prompt>"`,
-			)
+			const discarded =
+				(bootstrapCtx === null || !execTurnStarted(bootstrapCtx)) &&
+				(await printWorktree.discardIfUnused?.().catch(() => false))
+			if (!discarded)
+				worktreeNotice(
+					`worktree ${printWorktree.label} (${printWorktree.branch}) is kept at ${printWorktree.path}. Run in it again with: namzu -p --worktree=${printWorktree.label} "<prompt>"`,
+				)
 		}
 		if (setAsideHome !== undefined) process.env.NAMZU_HOME = setAsideHome.value
 		catalogueRefresh?.cancel()

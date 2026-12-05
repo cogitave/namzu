@@ -477,6 +477,12 @@ describe('createFilesRouter — downloadByPath', () => {
 		['outputs/report.txt', '/outputs/report.txt', 'thr_1', 200],
 		['outputs/report.txt', '/mnt/user-data/outputs/report.txt', 'thr_1', 200],
 		['report.txt', '/mnt/user-data/outputs/report.txt', 'thr_1', 200],
+		['tenant-1/outputs/report.txt', '/outputs/report.txt', 'thr_1', 200],
+		['tenant-1/outputs/report.txt', '/mnt/user-data/outputs/report.txt', 'thr_1', 200],
+		['tenant-1/report.txt', '/mnt/user-data/outputs/report.txt', 'thr_1', 200],
+		['tenant-1/outputs/xreport.txt', '/outputs/report.txt', 'thr_1', 404],
+		['tenant-1/outputs/xsub/report.txt', '/outputs/sub/report.txt', 'thr_1', 404],
+		['tenant-1/outputs/report.txt', '/outputs/../outputs/report.txt', 'thr_1', 400],
 		['outputs/report.txt', '/mnt/user-data/outputs/report.txt', 'thr_2', 404],
 		['outputs/report.txt', 'outputs/report.txt', 'thr_1', 400],
 		['outputs/report.txt', '/outputs/../outputs/report.txt', 'thr_1', 400],
@@ -509,6 +515,33 @@ describe('createFilesRouter — downloadByPath', () => {
 			await rm(root, { recursive: true, force: true })
 		}
 	})
+
+	it.each([
+		[[], 404, '{"error":"not_found"}'],
+		[['outputs/report.txt'], 200, 'outputs/report.txt'],
+	])(
+		'resolves competing suffixes with additional exact keys %j',
+		async (exactKeys, status, body) => {
+			const harness = await buildHarness()
+			for (const key of ['tenant-1/outputs/report.txt', 'other/outputs/report.txt', ...exactKeys]) {
+				await seedFile(harness, {
+					scope: { type: 'thread', id: 'thr_1' },
+					orgId: 'org_1',
+					role: 'output',
+					storageKey: key,
+					contents: key,
+				})
+			}
+			const router = createFilesRouter({ ...harness, authz: authzAccept('org_1') })
+			const res = await router.handlers.downloadByPath(
+				makeRequest('https://host/x?path=/mnt/user-data/outputs/report.txt'),
+				{ params: { orgId: 'org_1', threadId: 'thr_1' } },
+			)
+
+			expect(res.status).toBe(status)
+			expect(await res.text()).toBe(body)
+		},
+	)
 
 	it('prefers the exact key over a relative key', async () => {
 		const harness = await buildHarness()

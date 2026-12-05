@@ -30,6 +30,35 @@ describe('the browser window question', () => {
 		expect(screenQuestionApp(question as never)).toBeUndefined()
 	})
 
+	it('names the window it asks about, and the host reads it back as app and window id', async () => {
+		const ask = vi.fn<QuestionFn>(async () => ({ kind: 'skip' }))
+		await browserWindowApprover(() => ask)({ ...subject, windowId: '0x32b09ae' })
+		const question = ask.mock.calls[0]?.[0]
+		expect(question?.question).toBe(
+			'Let Namzu click and type in Brave window 0x32b09ae in this conversation?',
+		)
+		expect(question?.questionId).toBe('browser-window-brave-browser-0x32b09ae')
+		expect(browserWindowQuestionApp(question as never)).toBe('Brave window 0x32b09ae')
+	})
+
+	it('carries the window to Desktop, so a yes covers that window and the tool is told allow', async () => {
+		const seen: unknown[] = []
+		const ask = questionsOverPermission(
+			's1',
+			(async (request: unknown) => {
+				seen.push(request)
+				return { kind: 'approve_all' }
+			}) as never,
+			never,
+		)
+		await expect(
+			browserWindowApprover(() => ask)({ ...subject, windowId: '0x32b09ae' }),
+		).resolves.toBe('allow')
+		expect(seen[0]).toMatchObject({
+			toolCalls: [{ name: BROWSER_WINDOW_TOOL, input: { app: 'Brave', windowId: '0x32b09ae' } }],
+		})
+	})
+
 	it('reads the browser from the question whatever the product is called', () => {
 		const question = {
 			questionId: 'browser-window-brave-browser',

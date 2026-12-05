@@ -569,3 +569,82 @@ describe('restored native window bounds', () => {
 		})
 	})
 })
+
+describe('closed conversation tabs', () => {
+	const close = (host: WorkspaceWindows, tabId: string, remember = true) => {
+		const owner = locateWorkspaceTab(host.snapshot(), tabId)
+		if (!owner) throw new Error('Test tab has no owner.')
+		host.action(owner.windowId, {
+			kind: 'close',
+			tabId,
+			groupId: owner.groupId,
+			...(remember ? { remember: true as const } : {}),
+		})
+	}
+
+	it('persists the newest 20 unique entries and skips missing conversations', async () => {
+		const { host } = setup()
+		for (let n = 0; n < 22; n++) {
+			host.open('source', `tab-${n}`)
+			close(host, `tab-${n}`)
+		}
+		host.open('source', 'tab-20')
+		close(host, 'tab-20')
+		host.open('source', 'automatic')
+		close(host, 'automatic', false)
+		host.retireTabs(['tab-21'])
+		const restarted = new WorkspaceWindows(
+			host.persisted(),
+			() => 'fresh',
+			() => {},
+		)
+		const closed = restarted.snapshot().windows[0]?.closedTabs?.map((tab) => tab.conversationId)
+		expect(closed).toEqual(['tab-20', ...Array.from({ length: 18 }, (_, n) => `tab-${19 - n}`)])
+		const admit = vi.fn(async (id: string) => id !== 'tab-20')
+		await expect(restarted.reopen('source', admit)).resolves.toBe('source')
+		expect(admit.mock.calls).toEqual([
+			['tab-20', false],
+			['tab-19', false],
+		])
+		expect(workspaceGroups(restarted.snapshot().windows[0]?.root ?? null)[0]?.tabs).toEqual([
+			'running-session',
+			'draft-session',
+			'tab-19',
+		])
+	})
+
+	it('restores the original pane and position and focuses an existing owner instead of duplicating the tab', async () => {
+		const { host } = setup()
+		host.open('source', 'last')
+		close(host, 'draft-session')
+		await host.reopen('source', async () => true)
+		expect(workspaceGroups(host.snapshot().windows[0]?.root ?? null)[0]?.tabs).toEqual([
+			'running-session',
+			'draft-session',
+			'last',
+		])
+		close(host, 'draft-session')
+		host.addWindow('other')
+		host.open('other', 'draft-session')
+		host.open('other', 'front')
+		await expect(host.reopen('source', async () => true)).resolves.toBe('other')
+		expect(workspaceGroups(host.snapshot().windows[1]?.root ?? null)[0]?.activeTabId).toBe(
+			'draft-session',
+		)
+		expect(workspaceGroups(host.snapshot().windows[0]?.root ?? null)[0]?.tabs).not.toContain(
+			'draft-session',
+		)
+	})
+
+	it('drops malformed history without losing the window layout', () => {
+		const { host } = setup()
+		const value = host.snapshot()
+		const window = value.windows[0]
+		expect(
+			parseWorkspaceLayout({
+				...value,
+				windows: [{ ...window, closedTabs: [{ kind: 'future' }] }],
+			}),
+		).toEqual(value)
+	})
+})

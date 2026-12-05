@@ -12,6 +12,7 @@ import { createImageAccess } from '../integrations/images/image-access.js'
 import { type LimitsKind, rememberLimitsSource } from '../integrations/limits/sources.js'
 import { changeDetectorFor } from '../integrations/outcome/change-detector.js'
 import { createCurrentCredentialReader } from '../integrations/providers/current-credential.js'
+import { endpointDriverConfig } from '../integrations/providers/custom-endpoints.js'
 import { TextOnlyModels } from '../integrations/providers/image-input.js'
 import { promptCacheTtl, setPromptCacheTtl } from '../integrations/providers/prompt-cache-ttl.js'
 import { createOpenUrlTool } from '../integrations/web/open-url.js'
@@ -1993,6 +1994,9 @@ export interface AgentSession {
 	readonly pluginRemoteStatus?: () => PluginRemoteLive
 	/** Start or close the plugin remote servers to match what is on and approved now. */
 	readonly syncPluginServers?: () => void
+	readonly retryPluginMcpServer?: (name: string) => Promise<void>
+	/** Connect a tool server that failed when the session started, so its tools join the next turn. */
+	readonly retryMcpServer?: (name: string, spec: McpServerSpec) => Promise<void>
 	/**
 	 * The skills tool servers offer, for the `/` menu: each as `server:skill`
 	 * with its description. Empty until a server that was opted in answers.
@@ -2591,7 +2595,6 @@ async function probeAgentSessionSteps(
 		readonly env?: NodeJS.ProcessEnv
 	} = {},
 ): Promise<AgentSessionContext> {
-	const read = readPreferences()
 	// Bracketed in the log because this is where a boot has stalled without
 	// a record on either side: it reads credential files, and on WSL it asks
 	// Windows for the paired home. A hang that shows the last line before it
@@ -2616,6 +2619,7 @@ async function probeAgentSessionSteps(
 		'namzu.boot.discovery_ms': Date.now() - discoveryStartedAt,
 		'namzu.boot.detected_count': detected.length,
 	})
+	const read = readPreferences()
 	switch (read.status) {
 		case 'ok':
 			return {
@@ -2849,16 +2853,23 @@ export function deferExceptToolset(ts: Toolset, eager: readonly string[]): reado
 	]
 }
 
-const NAMZU_BROWSER_DESKTOP_ROUTING_HEAD =
-	'When the user means a desktop browser window that is already open (their own, not the Namzu-managed profile), look at it with computer_use list_windows and screenshot {window_id}. The browser tool controls a separate Namzu-managed browser profile, where the person has not signed in yet.'
-
 /** What the model is told about a browser window the person already has open, by the setting. */
-export function browserWindowRouting(setting: 'look' | 'ask' | 'act'): string {
-	if (setting === 'look')
-		return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} Look at it only. Act on pages through the browser tool. If the task needs acting in their own window, say you can only look at it and offer three ways forward in plain words: they can change Browser windows in Settings so Namzu may click and type there; continue in the Namzu browser profile, where they sign in once; or they click while you guide them from screenshots.`
-	if (setting === 'act')
-		return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} The person allowed computer_use to click and type in their own browser windows, so you can work in the open window directly. Ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
-	return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} Clicking and typing in their own window needs their yes: the first action aimed at it asks whether Namzu may click and type in that browser for this conversation, and only their answer allows it. If the answer is not now, or nobody can be asked, offer three ways forward in plain words: allow it for this conversation; continue in the Namzu browser profile, where they sign in once; or they click while you guide them from screenshots. Even once allowed, ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
+export function browserWindowRouting(
+	setting: 'look' | 'ask' | 'act',
+	browserConnectionAvailable = false,
+): string {
+	const target =
+		'Keep the desktop browser window that is already open as the target. Identify it with computer_use list_windows, then take a window screenshot or read its controls. Keep that window ID and its screenshot or control refs if you load browser tools.'
+	const connection = browserConnectionAvailable
+		? 'Check the configured browser connection for that exact window. Prefer the browser tool when the connection is confirmed for that window. A tab list alone does not establish a match.'
+		: 'This session has no browser-tool connection configured for external desktop windows. The managed profile and the Desktop Browser pane are separate targets.'
+	const access =
+		setting === 'look'
+			? 'Computer use can observe the window under the current permission.'
+			: setting === 'act'
+				? 'With no confirmed connection, work in the open window directly when computer_use permits it.'
+				: 'With no confirmed connection, attempt the requested action in the same window using computer_use. Its first action asks once for window access. Ask the person to select Allow for this conversation if the approval card needs their attention. A message in chat does not grant access. Continue in the same window after approval.'
+	return `${target} ${connection} ${access} Say which route you use. Report the permission or connection you actually checked. Ask before sign-in, payment, submitting personal data, sending or posting, deletion, accepting terms, or changing organisation-wide admin settings. The person types passwords themselves.`
 }
 
 /**
@@ -3364,6 +3375,7 @@ export interface AgentSessionOptions {
 	 * model is given.
 	 */
 	readonly readComputerUseTimings?: () => boolean
+	readonly onComputerStartup?: (sessionId: string, starting: boolean) => void
 	readonly onComputerBackend?: (sessionId: string, notice: ComputerUseBackendNotice) => void
 	readonly onComputerObservation?: (observation: ComputerUseObservation) => void
 	/**
@@ -4556,6 +4568,7 @@ export async function createAgentSession(
 				},
 				windows: { onNotice: (notice) => computerUseNotices.push(notice) },
 			})
+			options.onComputerStartup?.(scope.sessionId, true)
 			try {
 				await candidate.initialize()
 				const advisor = createPickAdvisor(decisionPoints)
@@ -4588,6 +4601,9 @@ export async function createAgentSession(
 					// and a run with nobody to ask (`elicitationHost.ask` unset) stays look-only.
 					// Without anyone to ask at the start (no question channel) there is nothing to
 					// grant it, so the tool is told `look` and says so honestly.
+					...(options.browser?.browserAttachedToWindow
+						? { browserAttachedToWindow: options.browser.browserAttachedToWindow }
+						: {}),
 					browserWindows: () =>
 						elicitationHost.ask === undefined
 							? 'look'
@@ -4631,6 +4647,7 @@ export async function createAgentSession(
 				})
 				throw failed
 			} finally {
+				options.onComputerStartup?.(scope.sessionId, false)
 				for (const listener of changeListeners) listener()
 			}
 		}
@@ -5266,6 +5283,9 @@ export async function createAgentSession(
 				onNotice: (line) => pluginRuntime?.hookActivity.notify(line),
 			},
 			...(options.ephemeral ? { ephemeral: true } : {}),
+			// The session's job registry: a delegated child's long command can be
+			// handed to the background, and a message to that child moves it.
+			...(jobRegistry ? { backgroundJobs: jobRegistry } : {}),
 			...(teamsHost ? { teams: teamsHost } : {}),
 			...(teamsHost && !options.askUser && options.teams?.unattended
 				? { unattendedTeams: true }
@@ -5374,9 +5394,10 @@ export async function createAgentSession(
 			// Same argument as the instructions, one step further: a sub-agent that
 			// does not know what day it is dates a changelog entry from a training
 			// cut-off, and the parent reports the delegation as successful.
-			readEnvironment: async (childCwd) =>
+			readEnvironment: async (childCwd, tools) =>
 				composeEnvironmentPrompt({
 					...(await readEnvironmentFacts(childCwd)),
+					tools,
 					// A sub-agent writes into the parent's scratch folder; an ephemeral
 					// session's children are not given one, and a sandbox does not
 					// have the host folder.
@@ -6438,6 +6459,8 @@ export async function createAgentSession(
 	// The same toolsets with the agent and workflow tools loaded, for a turn that
 	// is running or about to run delegated work. Built only when first needed.
 	let busySessionToolsets: readonly Toolset[] | undefined
+	// The environment describes session capabilities, including deferred tools.
+	const environmentTools = sessionToolsets.flatMap((ts) => ts.tools().map((tool) => tool.name))
 	// The memory section is written only for a session that holds the tool
 	// it teaches: a run that withholds `save_memory` would be told to use it.
 	// The answer is fixed at boot, so the prompt prefix stays byte-stable.
@@ -6484,6 +6507,7 @@ export async function createAgentSession(
 					elicitationHost.ask === undefined
 						? 'look'
 						: (options.readBrowserWindows?.() ?? options.browserWindows ?? 'ask'),
+					options.browser?.browserAttachedToWindow !== undefined,
 				)
 			: undefined
 	// How to go about a web task, said only where the browser tools are
@@ -7011,6 +7035,7 @@ export async function createAgentSession(
 			const curatedMemoryPrompt = composeMemoryPrompt(curatedMemory)
 			const environmentPrompt = composeEnvironmentPrompt({
 				...(await readEnvironmentFacts(cwd)),
+				tools: environmentTools,
 				additionalDirectories: [...directories],
 				...scratchpadFact(paths, entry.sessionId),
 				boundary: boundaryFor(false),
@@ -8095,10 +8120,35 @@ export async function createAgentSession(
 			manager = makeManager()
 			previous.dispose()
 		},
+		retryMcpServer: async (name, spec) => {
+			let settled!: () => void
+			const done = new Promise<void>((resolve) => {
+				settled = resolve
+			})
+			const stop = mcp.onSettled((settledName) => {
+				if (settledName === name) settled()
+			})
+			try {
+				const additions = mcp.retryServer?.(name, spec)
+				if (!additions?.length) return
+				toolsets.push(...additions)
+				sessionToolsets = sessionToolsetsWith(
+					eagerToolsWithDelegation(eagerToolNames, delegationOffered),
+				)
+				busySessionToolsets = undefined
+				const previous = manager
+				manager = makeManager()
+				previous.dispose()
+				await done
+			} finally {
+				stop()
+			}
+		},
 		...(pluginRemote
 			? {
 					pluginRemoteStatus: () => pluginRemote.status(),
 					syncPluginServers: () => pluginRemote.sync(),
+					retryPluginMcpServer: (name: string) => pluginRemote.retryFailed(name),
 				}
 			: {}),
 		mcpActions: (review) =>
@@ -8275,16 +8325,11 @@ export async function createAgentSession(
 			const apps = await computerUseTool.appsOf(input)
 			const app = apps[0]
 			const consequence = computerUseTool.consequence(input)
-			// Browsers this call acts in that the engine will put its own question about: a host that
-			// draws an application card asks once, in the browser's words, instead of twice.
-			// Only a call that acts is asked about: looking is free (the tool decides).
-			const browserAsk = computerUseTool.browserAsk(input, apps)
 			return app || consequence
 				? {
 						...(app ? { app } : {}),
 						...(apps.length > 1 ? { apps } : {}),
 						...(consequence ? { consequence } : {}),
-						...(browserAsk.length > 0 ? { browserAsk } : {}),
 					}
 				: undefined
 		},
@@ -8524,6 +8569,7 @@ export async function createAgentSession(
 						const environmentPrompt = composeEnvironmentPrompt(
 							{
 								...environmentFacts,
+								tools: environmentTools,
 								additionalDirectories: [...directories],
 								...scratchpadFact(paths, turnScope.sessionId),
 								boundary: boundaryFor(opts?.onPermission !== undefined, undefined),
@@ -8757,6 +8803,7 @@ export async function createAgentSession(
 							...{
 								environment: () => ({
 									...environmentFacts,
+									tools: environmentTools,
 									// The sandbox does not have the folder (see the environment block).
 									...(sandbox.provider && sandbox.environment
 										? {}
@@ -9334,6 +9381,7 @@ export function constructProvider(
 
 /** How the credential behind a provider was obtained, or undefined where nothing about limits can be said. */
 function limitsKindOf(id: ProviderId, det: DetectedProvider | null): LimitsKind | undefined {
+	if (det?.customEndpoint) return undefined
 	if (id === 'ollama' || id === 'lmstudio') return 'local'
 	if (id === 'codex') return 'sign-in'
 	if (id === 'anthropic') {
@@ -9351,6 +9399,13 @@ function constructBareProvider(
 	model: string,
 	context: { readonly sessionId?: string } = {},
 ): LLMProvider {
+	if (det?.customEndpoint) {
+		return ProviderRegistry.create({
+			type: 'http',
+			...endpointDriverConfig(det.customEndpoint, det.apiKey),
+			model,
+		}).provider
+	}
 	switch (id) {
 		case 'anthropic': {
 			const { endpoint } = resolveAnthropicEndpoint()
@@ -9488,7 +9543,7 @@ function constructBareProvider(
  * `publishedPrices` below is where value becomes presence.
  */
 export type ListedModel = Pick<ModelInfo, 'id' | 'name' | 'inputModalities'> &
-	Partial<Pick<ModelInfo, 'inputPrice' | 'outputPrice'>> & {
+	Partial<Pick<ModelInfo, 'inputPrice' | 'outputPrice' | 'speedTiers'>> & {
 		/** `false` when the driver carries the model with placeholder limits (Zen, until models.dev publishes them). */
 		readonly limitsVerified?: false
 		/** Zen only: the catalogue states a non-zero price, so the model needs an API key. */
@@ -9686,6 +9741,8 @@ export async function describeProviderModels(
 ): Promise<ModelListing> {
 	try {
 		signal?.throwIfAborted()
+		if (det.customEndpoint)
+			return { kind: 'ok', models: det.customEndpoint.models.map((id) => ({ id, name: id })) }
 		// constructProvider calls ProviderRegistry.create, which throws
 		// "Unsupported provider type" until the vendor package has registered
 		// itself. The turn path registers lazily via ensureRegistered; the
@@ -9733,6 +9790,7 @@ export async function describeProviderModels(
 							// entitled to print that as a fact. Collapsing the two at this
 							// projection would put the lie back one layer up.
 							...publishedPrices(m),
+							...(m.speedTiers !== undefined ? { speedTiers: m.speedTiers } : {}),
 							// A model carried with placeholder limits publishes no window.
 							...((m as { limitsVerified?: unknown }).limitsVerified !== false &&
 							Number.isFinite(m.contextWindow) &&

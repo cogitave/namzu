@@ -60,6 +60,7 @@
 		"@namzu/deepseek": "workspace:^",
 		"@namzu/files": "workspace:*",
 		"@namzu/google": "workspace:^",
+		"@namzu/http": "workspace:*",
 		"@namzu/ollama": "workspace:*",
 		"@namzu/openai": "workspace:*",
 		"@namzu/openrouter": "workspace:*",

@@ -3,7 +3,10 @@ import { type PermissionMode, isPermissionMode } from '../../permissions/mode.js
 import { modelReasoningView } from './model-reasoning.js'
 import { runPickerProviderOperation } from './picker-operation.js'
 
+import type { FastTier } from '../../tui/fast-mode.js'
+
 export interface ComposerModelSettings {
+	readonly speedTiers?: readonly { tier: FastTier; cost: string }[]
 	readonly effortLevels?: readonly ReasoningEffort[]
 	readonly effortDefault?: ReasoningEffort
 	readonly notice?: string
@@ -103,6 +106,7 @@ export async function resolveProviderReasoning(
 }
 
 export interface ComposerSendSettings {
+	readonly speed?: FastTier
 	readonly effort?: ReasoningEffort
 	readonly permissionMode: PermissionMode
 	/**
@@ -127,6 +131,7 @@ export function validateComposerSendSettings(
 	const settings = value as
 		| {
 				readonly effort?: unknown
+				readonly speed?: unknown
 				readonly permissionMode?: unknown
 				readonly hypermode?: unknown
 		  }
@@ -136,8 +141,16 @@ export function validateComposerSendSettings(
 	if (settings?.hypermode !== undefined && typeof settings.hypermode !== 'boolean')
 		throw new Error('Invalid message settings.')
 	const hypermode = settings?.hypermode === undefined ? {} : { hypermode: settings.hypermode }
+	const speed = settings?.speed
+	if (speed !== undefined && speed !== 'fast' && speed !== 'ultrafast')
+		throw new Error('Invalid speed choice.')
+	const base: ComposerSendSettings = {
+		permissionMode,
+		...hypermode,
+		...(speed !== undefined ? { speed } : {}),
+	}
 	const effort = settings?.effort
-	if (effort === undefined) return { permissionMode, ...hypermode }
+	if (effort === undefined) return base
 	if (
 		typeof effort !== 'string' ||
 		!session.reasoningEffortLevels?.includes(effort as ReasoningEffort)
@@ -146,7 +159,7 @@ export function validateComposerSendSettings(
 			'This reasoning effort is not available for the selected model. Choose it again.',
 		)
 	}
-	return { effort: effort as ReasoningEffort, permissionMode, ...hypermode }
+	return { ...base, effort: effort as ReasoningEffort }
 }
 
 function describeError(error: unknown): string {

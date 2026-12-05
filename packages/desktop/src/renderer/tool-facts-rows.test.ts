@@ -754,3 +754,39 @@ describe('opening a file from its row', () => {
 		expect(open(thread)).toContain('file not found')
 	})
 })
+
+it('keeps search counts in the headline and puts locations in the disclosure', () => {
+	const facts = {
+		kind: 'search',
+		pattern: 'needle',
+		matches: 3,
+		filesMatched: 2,
+	} satisfies ToolFacts
+	const view = {
+		kind: 'generic',
+		label: 'Search needle',
+	} satisfies ToolCallView
+	const baseline = toolTranscriptPresentation(call('grep', view, view, facts), '1:c')
+	const sample = [{ path: 'nested/hit.txt', line: 7, text: 'needle here' }]
+	const detail = toolTranscriptPresentation(call('grep', view, view, { ...facts, sample }), '1:c')
+	expect(baseline?.label).toContain('3 matches in 2 files')
+	expect(detail?.label).toBe(baseline?.label)
+	expect(detail?.body).toEqual({ kind: 'matches', entries: sample })
+	if (!detail?.body) throw new Error('Expected match list')
+	const html = renderToStaticMarkup(
+		createElement(
+			ActivityActionsContext.Provider,
+			{
+				value: { onOpenChangedFile: () => undefined },
+			},
+			createElement(ToolBodyView, {
+				body: {
+					kind: 'matches',
+					entries: [...sample, { path: '../outside.txt' }],
+				},
+			}),
+		),
+	)
+	expect(html).toContain('>nested/hit.txt:7</button>')
+	expect(html).toContain('<span>../outside.txt</span>')
+})

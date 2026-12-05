@@ -1,5 +1,13 @@
 import type { AcpSessionUpdate } from '@namzu/sdk'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react'
 import type { ThreadState } from '../../shared/projection.js'
 import type {
 	ProjectChangesView,
@@ -9,6 +17,7 @@ import type {
 } from '../../shared/protocol.js'
 import { receiptOf } from '../changes-totals.js'
 import { ListTreeIcon } from '../icons.js'
+import { LineFeedback, comparisonOf, comparisonTarget } from '../line-feedback.js'
 import { plainErrorText } from '../plain-error.js'
 import { BaseMenu, type BranchesReply, type CommitsReply } from './base-menu.js'
 import {
@@ -490,6 +499,15 @@ export function ChangesReview({
 		setOpen(path, true)
 		setJump(path)
 	}
+	const referenceJump = useContext(LineFeedback)?.jump
+	useEffect(() => {
+		const reference = referenceJump?.reference
+		if (!reference?.side) return
+		const { base, turn } = comparisonTarget(reference.comparison)
+		setHistoricalFocus(turn === undefined ? undefined : { path: reference.path, turn })
+		savePosition({ base, openOverrides: { [reference.path]: true }, anchor: reference.path })
+		setJump(reference.path)
+	}, [referenceJump, savePosition])
 	const restoredAnchor = useRef<string | undefined>(undefined)
 	useLayoutEffect(() => {
 		const path = jump ?? selected
@@ -736,6 +754,10 @@ export function ChangesReview({
 												}}
 												dark={dark}
 												fullContext={via.via !== 'receipts'}
+												comparison={comparisonOf(
+													used,
+													target?.path === file.path ? target.turn : undefined,
+												)}
 												actions={actions}
 												onToggle={() => setOpen(file.path, !open)}
 												onToggleViewed={

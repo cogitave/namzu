@@ -31,6 +31,7 @@ import type {
 	BrowserRefDescription,
 	BrowserResult,
 	BrowserSessionInfo,
+	ComputerUseToolOptions,
 } from '@namzu/sdk'
 
 import { closeBrowserLocalPages } from '@namzu/sdk'
@@ -70,6 +71,8 @@ export interface BrowserSessionOptions {
 	 * host falls back with a one-line note.
 	 */
 	readonly pane?: () => PaneChannel | undefined
+	/** A host-provided check that the browser tools can address a specific external window. */
+	readonly browserAttachedToWindow?: ComputerUseToolOptions['browserAttachedToWindow']
 }
 
 /** What `/browser` shows, and what the handoff notice needs. */

@@ -1,6 +1,7 @@
 import { LoaderCircle } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import type { ProviderConnectionView } from '../shared/protocol.js'
+import { CustomEndpoints } from './custom-endpoints.js'
 import {
 	REJECTED_KEY_STATUS,
 	ZEN_KEY_URL,
@@ -51,6 +52,7 @@ export function ModelsSection({ connections }: { connections: ProviderConnection
 					{error}
 				</p>
 			)}
+			<CustomEndpoints />
 			{loading && rows.length === 0 ? (
 				<p className="settings-empty">Looking for your providers…</p>
 			) : (

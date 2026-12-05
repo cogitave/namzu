@@ -120,20 +120,27 @@ it('tells the person which keys answer the card from the buttons, not from a lin
 	expect(html).not.toContain('stops this reply')
 })
 
-it('does not leave Enter on yes for a command or a file that deletes', () => {
-	const risky = draw(bash('rm -rf build'))
-	expect(risky).toMatch(/title="Reject · Enter or Esc"/)
-	expect(risky).toMatch(
-		/title="Accept · Ctrl\+Enter\. This one looks risky, so Enter rejects it\."/,
-	)
-	const removal = draw({
-		id: 'r3',
-		sessionId: 's',
-		projectId: 'p',
-		calls: [{ id: 'c3', name: 'delete_file', input: { path: 'a.ts' }, isDestructive: true }],
-	})
-	expect(removal).toMatch(/title="Reject · Enter or Esc"/)
-})
+it.each([
+	['Linux x86_64', 'Ctrl+Enter'],
+	['MacIntel', 'Cmd+Enter'],
+])(
+	'does not leave Enter on yes for a command or a file that deletes on %s',
+	(platform, shortcut) => {
+		vi.stubGlobal('navigator', { platform })
+		const risky = draw(bash('rm -rf build'))
+		expect(risky).toMatch(/title="Reject · Enter or Esc"/)
+		expect(risky).toContain(
+			`title="Accept · ${shortcut}. This one looks risky, so Enter rejects it."`,
+		)
+		const removal = draw({
+			id: 'r3',
+			sessionId: 's',
+			projectId: 'p',
+			calls: [{ id: 'c3', name: 'delete_file', input: { path: 'a.ts' }, isDestructive: true }],
+		})
+		expect(removal).toMatch(/title="Reject · Enter or Esc"/)
+	},
+)
 
 it('offers the quiet conversation-wide yes only when the engine keeps it and the call is safe', () => {
 	expect(draw(bash('ls'), undefined, undefined, true)).toMatch(
@@ -293,10 +300,14 @@ it('draws a browser application request as one card: allow for this conversation
 	expect(html).not.toContain('Use of an app')
 })
 
-it('keeps a stray Enter from allowing the keyboard to be taken', () => {
+it.each([
+	['Linux x86_64', 'Ctrl+Enter'],
+	['MacIntel', 'Cmd+Enter'],
+])('keeps a stray Enter from allowing the keyboard to be taken on %s', (platform, shortcut) => {
+	vi.stubGlobal('navigator', { platform })
 	const html = draw(screenMoment())
 	expect(html).toMatch(/title="Not now · Enter or Esc"/)
-	expect(html).toMatch(/title="Allow this app · Ctrl\+Enter\. Enter says not now\."/)
+	expect(html).toContain(`title="Allow this app · ${shortcut}. Enter says not now."`)
 	expect(html).not.toContain('Enter accepts')
 })
 

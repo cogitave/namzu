@@ -24,7 +24,7 @@ test("with a terminal in front the chords can return to the conversation", { tim
 		await expect(w.page.getByRole("tablist", { name: "Terminals" }).getByRole("tab")).toHaveCount(1, { timeout: T });
 		await expect(frontTitle(w)).toContainText("Explain the first thing", { timeout: T });
 		// A second shell (Ctrl+Shift+`) opens in front of the conversation with its own title.
-		await w.page.keyboard.press("Control+Shift+`");
+		await w.page.keyboard.press("ControlOrMeta+Shift+`");
 		await expect(frontTitle(w)).not.toContainText("Explain the first thing", { timeout: T });
 		const second = await frontTitle(w).innerText();
 		// Order is conversation, terminal, terminal: next from the last one wraps to the conversation.

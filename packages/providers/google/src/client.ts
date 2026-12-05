@@ -62,7 +62,12 @@ interface RequestSignals {
 	readonly signal: AbortSignal
 	readonly caller?: AbortSignal
 }
+interface GoogleError {
+	code?: number
+	details?: Array<{ '@type'?: string; retryDelay?: string } | null>
+}
 interface ResponseBody {
+	error?: GoogleError
 	response?: ResponseBody
 	candidates?: Array<{
 		content?: { parts?: Part[] }
@@ -81,6 +86,29 @@ interface ResponseBody {
 		cachedContentTokenCount?: number
 	}
 }
+
+function retryInfoSeconds(error: GoogleError | undefined): string | undefined {
+	if (!Array.isArray(error?.details)) return undefined
+	for (const detail of error.details) {
+		if (detail?.['@type'] !== 'type.googleapis.com/google.rpc.RetryInfo') continue
+		const delay = detail.retryDelay
+		if (typeof delay !== 'string' || !/^\d+(\.\d{1,9})?s$/.test(delay)) continue
+		const seconds = delay.slice(0, -1)
+		if (Number.isFinite(Number(seconds) * 1000)) return seconds
+	}
+	return undefined
+}
+
+function httpRetryInfoSeconds(body: string): string | undefined {
+	let envelope: ResponseBody | null
+	try {
+		envelope = JSON.parse(body)
+	} catch {
+		return undefined
+	}
+	return retryInfoSeconds(envelope?.error)
+}
+
 /** Native GenerateContent transport; credential ownership remains with the host. */
 export class GoogleProvider implements LLMProvider {
 	readonly id = 'google'
@@ -121,6 +149,22 @@ export class GoogleProvider implements LLMProvider {
 			})
 		return providerVendorError({ providerId: this.id, error })
 	}
+	private async resolveToken(signals: RequestSignals): Promise<string | undefined> {
+		const { signal } = signals
+		try {
+			return await this.config.getAccessToken?.(signal)
+		} catch (error) {
+			if (signal.aborted) throw this.transportError(signal.reason, signals)
+			if (isProviderRequestError(error)) throw error
+			if (error instanceof Error && error.name === 'TimeoutError')
+				throw this.transportError(error, signals)
+			throw new ProviderRequestError({
+				kind: 'auth',
+				providerId: this.id,
+				detail: providerVendorError({ providerId: this.id, error }).detail,
+			})
+		}
+	}
 	private async request(
 		url: string,
 		signals: RequestSignals,
@@ -134,7 +178,7 @@ export class GoogleProvider implements LLMProvider {
 			'Content-Type': 'application/json',
 		}
 		if (this.config.getAccessToken)
-			headers.Authorization = `Bearer ${accessToken ?? (await this.config.getAccessToken(signal))}`
+			headers.Authorization = `Bearer ${accessToken ?? (await this.resolveToken(signals))}`
 		else headers['x-goog-api-key'] = this.config.apiKey as string
 		const serializedBody = body === undefined ? undefined : JSON.stringify(body)
 		let res: Response
@@ -158,7 +202,7 @@ export class GoogleProvider implements LLMProvider {
 				providerId: this.id,
 				status: res.status,
 				body,
-				retryAfter: res.headers.get('retry-after'),
+				retryAfter: res.headers.get('retry-after') ?? httpRetryInfoSeconds(body),
 				shouldRetry: res.headers.get('x-should-retry'),
 				requestId: res.headers.get('x-request-id') ?? res.headers.get('x-goog-request-id'),
 			})
@@ -266,11 +310,11 @@ export class GoogleProvider implements LLMProvider {
 		try {
 			res = await timeout.run(async (signal) => {
 				const oauth = Boolean(this.config.getAccessToken)
-				const accessToken = await this.config.getAccessToken?.(signal)
+				const op: RequestSignals = { signal, caller: p.signal }
+				const accessToken = oauth ? await this.resolveToken(op) : undefined
 				const url = oauth
 					? `${ASSIST}:streamGenerateContent?alt=sse`
 					: `${API}/models/${encodeURIComponent(p.model)}:streamGenerateContent?alt=sse`
-				const op: RequestSignals = { signal, caller: p.signal }
 				const payload = oauth
 					? {
 							model: p.model,
@@ -335,6 +379,18 @@ export class GoogleProvider implements LLMProvider {
 					const envelope = parse(event)
 					if (!envelope) continue
 					const chunk = envelope.response ?? envelope
+					const error = envelope.error ?? chunk.error
+					if (error && typeof error === 'object' && !Array.isArray(error)) {
+						const code = error.code
+						throw providerHttpError({
+							providerId: this.id,
+							status: code && Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500,
+							body: JSON.stringify({ error }),
+							retryAfter: res.headers.get('retry-after') ?? retryInfoSeconds(error),
+							requestId: res.headers.get('x-request-id') ?? res.headers.get('x-goog-request-id'),
+							shouldRetry: res.headers.get('x-should-retry'),
+						})
+					}
 					if (chunk.promptFeedback?.blockReason) {
 						terminal = true
 						finish = 'content_filter'

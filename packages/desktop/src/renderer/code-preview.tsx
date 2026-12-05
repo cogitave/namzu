@@ -1,6 +1,7 @@
 import { getSharedHighlighter } from '@pierre/diffs'
 import { useEffect, useState } from 'react'
-import { type CodeThemeKey, codeThemeIds } from '../shared/code-themes.js'
+import type { CodeThemeKey } from '../shared/code-themes.js'
+import { codePrefsOf } from './code-prefs.js'
 
 /** A few lines that show comments, strings, numbers, keywords and calls in the colours of a set. */
 export const CODE_SAMPLE = `// Add up what each file changed
@@ -19,8 +20,7 @@ const LANGUAGE = 'typescript'
  * card keeps the set's own background, so the light choice reads as light also in a dark window.
  */
 export function CodePreview({ mode, value }: { mode: 'light' | 'dark'; value: CodeThemeKey }) {
-	const ids = codeThemeIds(value, value)
-	const theme = mode === 'light' ? ids.light : ids.dark
+	const theme = codePrefsOf({ lightCodeTheme: value, darkCodeTheme: value })[mode]
 	const [drawn, setDrawn] = useState<ThemedTokens | undefined>()
 	useEffect(() => {
 		let current = true

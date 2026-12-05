@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import type { CostInfo } from '@namzu/sdk'
 import { describe, expect, it, vi } from 'vitest'
+import { discoverUserCommands, expandHeadlessCommand } from '../user-commands/store.js'
 
 import {
 	CLI_LOCAL_COMMANDS,
@@ -22,6 +23,7 @@ import {
 	renderPermissions,
 	renderStatus,
 	runSlash,
+	slashTiming,
 	statusRows,
 } from './slashCommands.js'
 
@@ -308,8 +310,8 @@ describe('command-specific help', () => {
 		expect(output).not.toContain('Usage:')
 	})
 
-	it('keeps exact name matching and returns guidance for unknown or extra input', () => {
-		expect(helpText('/help PERMISSIONS')).toContain('Unknown command: /PERMISSIONS.')
+	it('folds command names and returns guidance for unknown or extra input', () => {
+		expect(helpText('/help PERMISSIONS')).toContain('/permissions\nChoose which actions')
 		expect(helpText('/help absent')).toContain('Use /help to browse available commands.')
 		expect(helpText('/help permissions auto')).toContain('Usage: /help [command]')
 		expect(helpText('/help /')).toContain('Usage: /help [command]')
@@ -2230,4 +2232,61 @@ it.each([
 it('runs a folded command name and suggests a correction for a folded typo', () => {
 	expect(runSlash('/SKİLLS', ctx)).toEqual({ kind: 'skills-manager' })
 	expect(didYouMean('İNİX', ['init'])).toBe(' Did you mean /init?')
+})
+
+it('prefers exact saved commands over folded built-ins', () => {
+	const root = mkdtempSync(join(tmpdir(), 'namzu-slash-spelling-'))
+	try {
+		const cwd = join(root, 'project')
+		const directory = join(cwd, '.namzu', 'commands')
+		mkdirSync(directory, { recursive: true })
+		writeFileSync(
+			join(directory, 'Review.md'),
+			'---\ndescription: my own review checklist\n---\nRun MY CHECKLIST',
+		)
+		writeFileSync(join(directory, 'plán.md'), 'PLAN NOTE $ARGUMENTS')
+		const builtins = CLI_LOCAL_COMMANDS.map((command) =>
+			command.name === 'review' ? { ...command, immediate: true } : command,
+		)
+		const options = { cwd, home: join(root, 'home') }
+		const names = builtins.map((command) => command.name)
+		const userCommands = discoverUserCommands({ ...options, reserved: names })
+		const commandContext = context({ userCommands })
+
+		for (const [line, prompt] of [
+			['/Review', 'Run MY CHECKLIST'],
+			['/plán yarın', 'PLAN NOTE yarın'],
+		] as const) {
+			expect(runSlash(line, commandContext, builtins)).toMatchObject({
+				kind: 'prompt',
+				text: prompt,
+			})
+			expect(expandHeadlessCommand(line, { ...options, builtins: names })).toMatchObject({
+				kind: 'expanded',
+				prompt,
+			})
+		}
+		expect(runSlash('/review', commandContext, builtins)).toEqual({ kind: 'review' })
+		expect(runSlash('/PLAN', ctx)).toMatchObject({ kind: 'permission-mode', mode: 'plan' })
+		expect(runSlash('/PLAN', commandContext, builtins)).toMatchObject({
+			kind: 'permission-mode',
+			mode: 'plan',
+		})
+		expect(slashTiming('/Review', userCommands, builtins)).toBe('queue')
+		expect(slashTiming('/review', userCommands, builtins)).toBe('now')
+		expect(
+			matchSlashCommands('/Review', userCommands, builtins)
+				.slice(0, 2)
+				.map((command) => command.name),
+		).toEqual(['Review', 'review'])
+		expect(matchSlashCommands('/plán', userCommands, builtins)[0]?.name).toBe('plán')
+		expect(runSlash('/help Review', commandContext, builtins)).toMatchObject({
+			content: expect.stringContaining('my own review checklist'),
+		})
+		expect(runSlash('/help PLAN', commandContext, builtins)).toMatchObject({
+			content: expect.stringContaining('Switch to plan mode'),
+		})
+	} finally {
+		rmSync(root, { recursive: true, force: true })
+	}
 })

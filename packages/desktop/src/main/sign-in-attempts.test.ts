@@ -119,3 +119,23 @@ it('reports success when the provider connected before cancellation reached the 
 	expect(transport.refresh).toHaveBeenCalledOnce()
 	expect(vi.getTimerCount()).toBe(0)
 })
+
+it('opens a callback-only tool server flow and expires it on the shared clock', async () => {
+	const { attempts, transport, open } = fixture()
+	const { complete: _complete, ...callbackTransport } = transport
+	const url = 'http://127.0.0.1:8080/authorize?state=opaque'
+	callbackTransport.start.mockResolvedValueOnce({
+		attemptId: 'tool-server',
+		kind: 'url',
+		url,
+		code: '',
+		expiresAt: Date.now() + 3_000,
+	})
+	const { attemptId } = await attempts.start('tool-server', callbackTransport, open)
+	expect(open).toHaveBeenCalledExactlyOnceWith(url)
+	await expect(attempts.complete(attemptId, 'code')).rejects.toThrow('no longer waiting')
+	await vi.advanceTimersByTimeAsync(3_000)
+	expect(attempts.status(attemptId).state).toBe('expired')
+	expect(callbackTransport.cancel).toHaveBeenCalledExactlyOnceWith(attemptId)
+	expect(vi.getTimerCount()).toBe(0)
+})

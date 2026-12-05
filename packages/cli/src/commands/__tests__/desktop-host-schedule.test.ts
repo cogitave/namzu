@@ -191,6 +191,13 @@ describe('the service', () => {
 		mkdirSync(sb.paths.daemon, { recursive: true })
 		writeFileSync(
 			sb.paths.heartbeat,
+			JSON.stringify({ at: new Date(NOW - 10_000).toISOString(), desktop: true }),
+		)
+		await expect(methods()['namzu/schedule/service']({})).resolves.toMatchObject({
+			status: 'not-installed',
+		})
+		writeFileSync(
+			sb.paths.heartbeat,
 			JSON.stringify({ at: new Date(NOW - 10_000).toISOString(), pid: 1 }),
 		)
 		const running = (await methods()['namzu/schedule/service']({})) as {

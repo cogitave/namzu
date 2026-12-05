@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest'
 
 import type { RecentConversation } from '../../integrations/sessions/store.js'
 import { ResumePicker } from '../ResumePicker.js'
+import { widthOf } from '../fullscreen/cells.js'
+import { renderToScreen } from './support/screen.js'
 
 const base = (over: Partial<RecentConversation>): RecentConversation => ({
 	id: generateSessionId(),
@@ -68,14 +70,22 @@ describe('the resume picker', () => {
 		}
 	})
 
-	it('shows what was typed and says plainly when nothing matches', () => {
-		const picker = render(<ResumePicker conversations={[]} selected={0} query="zzz" />)
+	it.each([40, 100])('shows an empty search result at %i columns', async (cols) => {
+		const screen = await renderToScreen(
+			<ResumePicker conversations={[]} selected={0} query="İ界🙂zzz" />,
+			{ cols, rows: 24 },
+		)
 		try {
-			const frame = picker.lastFrame() ?? ''
-			expect(frame).toContain('Search: zzz')
+			await screen.waitForRender()
+			const frame = screen.viewport().join('\n')
+			expect(frame).toContain('Search: İ界🙂zzz')
 			expect(frame).toContain('No conversation matches.')
+			expect(frame).not.toContain('1/0')
+			const header = screen.row(1)
+			expect(header).toMatch(/^│ Resume a conversation +0\/0 │$/)
+			expect(widthOf(header)).toBe(cols)
 		} finally {
-			picker.unmount()
+			await screen.unmount()
 		}
 	})
 

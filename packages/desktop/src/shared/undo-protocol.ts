@@ -58,6 +58,7 @@ export function readUndoStatus(value: unknown): DesktopTurnUndo[] | undefined {
 		out.push({
 			turnId: item.turnId,
 			status: item.status as DesktopTurnUndo['status'],
+			...(item.redoAvailable === true ? { redoAvailable: true as const } : {}),
 			files: item.files,
 			created,
 			deleted,

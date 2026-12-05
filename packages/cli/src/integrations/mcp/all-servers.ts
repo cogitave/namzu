@@ -23,6 +23,7 @@ export async function listAllMcpServers(options: {
 	readonly live: LiveMcpStatus
 	readonly configOptions?: LoadConfigOptions
 	readonly plugins: PluginConfig | undefined
+	readonly decorate?: Parameters<typeof listMcpServers>[0]['decorate']
 }): Promise<McpServerListing> {
 	const base = listMcpServers(options)
 	const remote = await readFolderRemoteServers({ cwd: options.cwd, plugins: options.plugins })
@@ -36,7 +37,17 @@ export async function listAllMcpServers(options: {
 	const rows = pluginRemoteRows(resolveNamzuHome(), remote.servers, live).filter(
 		(row) => !taken.has(row.name),
 	)
-	return { ...base, servers: [...base.servers, ...rows] }
+	const specs = new Map(remote.servers.map((server) => [server.runtimeName, server.spec]))
+	return {
+		...base,
+		servers: [
+			...base.servers,
+			...rows.map((row) => {
+				const spec = specs.get(row.name)
+				return spec ? (options.decorate?.(row, spec) ?? row) : row
+			}),
+		],
+	}
 }
 
 /**

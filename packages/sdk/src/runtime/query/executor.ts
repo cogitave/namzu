@@ -35,6 +35,7 @@ import {
 	toolRoots,
 } from '../../tools/paths.js'
 import { resolveRetainedOutput } from '../../tools/retained-output.js'
+import { toolImageReferences, toolShowsImages } from '../../tools/tool-images.js'
 import { isTrustedReadOnly } from '../../tools/trusted-read-only.js'
 import type { ToolManager } from '../../toolsets/manager.js'
 import type { ToolSourceRef } from '../../toolsets/types.js'
@@ -3365,12 +3366,14 @@ export class ToolExecutor {
 		// ignored because close() also revokes the publisher.
 		await settleProgress()
 		if (this.config.abortSignal.aborted) structuredResultJson = undefined
+		const attachments = toolShowsImages(toolName) ? toolImageReferences(modelContent) : []
 		await this.emitEvent({
 			type: 'tool_completed',
 			turnId: this.config.turnId,
 			toolUseId: toolCall.id,
 			toolName,
 			result: output,
+			...(attachments.length ? { attachments } : {}),
 			// The result view only describes an output the host will show as is; the
 			// saved label never depended on the output, so it is kept regardless.
 			...this.resultPresentation(

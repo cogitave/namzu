@@ -7,6 +7,7 @@ import {
 	PLACED_NO_UPDATES,
 	UPLOADS_NO_UPDATES,
 	consentSections,
+	filterMarketplacePlugins,
 	groupPlugins,
 	groupTitle,
 	installedFrom,
@@ -44,6 +45,24 @@ const surface = (over: Partial<PluginSurfaceView> = {}): PluginSurfaceView => ({
 	scriptsTotal: 0,
 	unpinnedDownload: false,
 	...over,
+})
+
+describe('marketplace plugin search', () => {
+	it('folds plugin names and descriptions and accepts plugins without descriptions', () => {
+		const reports = {
+			name: 'raporlar',
+			id: 'raporlar@tools',
+			description: 'İş Raporları',
+			installable: true,
+			installedAt: [],
+		}
+		const summary = { name: 'Özet', id: 'ozet@tools', installable: true, installedAt: [] }
+		const plugins = [reports, summary]
+		expect(filterMarketplacePlugins(plugins, '  is RAPORLARI  ')).toEqual([reports])
+		expect(filterMarketplacePlugins(plugins, 'ozet')).toEqual([summary])
+		expect(filterMarketplacePlugins(plugins, '  ')).toEqual(plugins)
+		expect(filterMarketplacePlugins(plugins, 'missing')).toEqual([])
+	})
 })
 
 describe('the address preview line', () => {

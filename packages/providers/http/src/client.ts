@@ -661,6 +661,17 @@ export class HttpProvider implements LLMProvider {
 		return headers
 	}
 
+	private responseError(error: ProviderRequestError): ProviderRequestError {
+		if (this.config.includeErrorDetails !== false) return error
+		return new ProviderRequestError({
+			providerId: 'http',
+			kind: error.kind,
+			...(error.status === undefined ? {} : { status: error.status }),
+			...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
+			...(error.shouldRetry === undefined ? {} : { shouldRetry: error.shouldRetry }),
+		})
+	}
+
 	private endpoint(): string {
 		return this.dialect === 'anthropic'
 			? joinUrl(this.config.baseURL, '/messages')
@@ -695,6 +706,7 @@ export class HttpProvider implements LLMProvider {
 			response = await timeout.run((signal) =>
 				fetch(url, {
 					method: 'POST',
+					...(this.config.allowRedirects === false ? { redirect: 'error' } : {}),
 					headers: this.getHeaders(),
 					body: JSON.stringify(body),
 					signal,
@@ -711,13 +723,14 @@ export class HttpProvider implements LLMProvider {
 			// back — or one embedded in the URL — reached every log that recorded the
 			// failure. Proven with a planted fake token.
 			const errorBody = await timeout.run(() => response.text()).catch(() => '')
-			throw providerHttpError({
+			const error = providerHttpError({
 				providerId: 'http',
 				status: response.status,
 				body: errorBody,
 				retryAfter: response.headers.get('retry-after'),
 				shouldRetry: response.headers.get('x-should-retry'),
 			})
+			throw this.responseError(error)
 		}
 
 		let streamed: Response
@@ -810,10 +823,9 @@ export class HttpProvider implements LLMProvider {
 					}
 
 					if (parsed && typeof parsed === 'object' && 'error' in parsed) {
-						throw providerVendorError({
-							providerId: 'http',
-							error: new Error(data),
-						})
+						throw this.responseError(
+							providerVendorError({ providerId: 'http', error: new Error(data) }),
+						)
 					}
 
 					if (firstFrame) {
@@ -1033,10 +1045,9 @@ export class HttpProvider implements LLMProvider {
 						case 'message_stop':
 							return
 						case 'error': {
-							throw providerVendorError({
-								providerId: 'http',
-								error: new Error(data),
-							})
+							throw this.responseError(
+								providerVendorError({ providerId: 'http', error: new Error(data) }),
+							)
 						}
 						default:
 							// Unknown / ping events — ignore.
@@ -1060,6 +1071,7 @@ export class HttpProvider implements LLMProvider {
 		try {
 			const response = await fetch(this.config.baseURL, {
 				method: 'GET',
+				...(this.config.allowRedirects === false ? { redirect: 'error' } : {}),
 				headers: this.getHeaders(),
 				signal: AbortSignal.timeout(5000),
 			})

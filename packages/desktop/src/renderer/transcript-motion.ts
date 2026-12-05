@@ -38,11 +38,37 @@ function compactionText(compaction: NonNullable<ThreadState['compaction']>): str
 /** What the status says while an approval is open: the turn is stopped on the person, not working. */
 export const WAITING_FOR_YOU = 'Waiting for you'
 
+function engineActivityLabel(thread: ThreadState): string | undefined {
+	if (thread.activity?.phase === 'model')
+		return thread.responding ? 'Writing the reply' : 'Waiting for the model reply'
+	if (thread.activity?.phase === 'computer-start') return 'Starting the computer helper'
+	if (thread.activity?.phase === 'preparing') return 'Preparing the next step'
+}
+
+export function slowStepLabel(label: string, stepMs: number | undefined, action: boolean): string {
+	if (stepMs === undefined || stepMs < 60_000) return label
+	if (action) return `${label} · still running`
+	switch (label) {
+		case 'Waiting for the model reply':
+			return 'Still waiting for the model reply'
+		case 'Writing the reply':
+			return 'Still writing the reply'
+		case 'Starting the computer helper':
+			return 'Still waiting for the computer helper to start'
+		case 'Preparing the next step':
+			return 'Still preparing the next step'
+		default:
+			return 'Still working'
+	}
+}
+
 export function livePhaseLabel(thread: ThreadState): string | undefined {
 	const phase = threadPhase(thread)
 	if (phase === 'idle') return undefined
 	if (phase === 'waiting') return WAITING_FOR_YOU
 	if (thread.compaction) return compactionText(thread.compaction)
+	const activity = engineActivityLabel(thread)
+	if (activity) return activity
 	if (phase === 'thinking') return 'Thinking'
 	// Before anything of this turn has been drawn there is no action to name, so say what is happening.
 	if (phase === 'working' && drawnEntries(thread).length === 0) return 'Reading your message'
@@ -135,6 +161,9 @@ export function liveStatus(thread: ThreadState): LiveStatus {
 				source: thread.compaction.state === 'running' ? 'compaction' : 'compacted',
 			},
 		}
+	if (phase === 'tools') return {}
+	const activity = engineActivityLabel(thread)
+	if (activity) return { stage: { text: activity, source: 'gap' } }
 	const newest = drawnEntries(thread).at(-1)
 	if (newest?.kind === 'reasoning') {
 		const segment = thread.reasoning[newest.id]
@@ -151,7 +180,6 @@ export function liveStatus(thread: ThreadState): LiveStatus {
 		// Narration being written, or the answer itself: the text is the live element.
 		if (message?.phase !== 'commentary' || message.status !== 'completed') return {}
 	}
-	if (phase === 'tools') return {}
 	if (
 		latestPlanTurn(thread) === thread.turn &&
 		thread.tasks.some((task) => task.status === 'in_progress')
@@ -619,6 +647,11 @@ export function liveStepMs(thread: ThreadState, now: number): number | undefined
 		const state = toolTranscriptPresentation(thread, entry.id)?.state
 		if (state === 'running') began = thread.tools[entry.id]?.startedTime?.at
 	}
+	if (began === undefined && thread.activity?.phase === 'model' && thread.responding) {
+		const latest = entries.at(-1)
+		if (latest?.kind === 'message') began = thread.messages[latest.index]?.time?.at
+	}
+	if (began === undefined && thread.activity?.phase !== 'preparing') began = thread.activity?.at
 	if (began === undefined && thread.activeReasoningId)
 		began = thread.reasoning[thread.activeReasoningId]?.startedTime?.at
 	if (began === undefined) {
@@ -635,6 +668,8 @@ export function liveStepMs(thread: ThreadState, now: number): number | undefined
 			began = time?.at
 		}
 	}
+	if (thread.activity?.phase === 'preparing' && !liveStepEntry(thread, entries))
+		began = Math.max(began ?? 0, thread.activity.at)
 	began ??= timing?.startedAt
 	if (began === undefined) return undefined
 	// A step that was open while the person decided counts from the decision.

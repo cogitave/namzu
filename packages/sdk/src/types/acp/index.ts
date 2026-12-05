@@ -203,6 +203,8 @@ export interface AcpFsWriteParams {
 }
 
 export interface AcpPromptOptions {
+	/** An accelerated inference tier for this message when confirmed by the host. */
+	readonly speed?: 'fast' | 'ultrafast'
 	readonly effort?: ReasoningEffort
 	readonly permissionMode?: ReviewMode
 	/** The standing orchestration mode for this turn onward; the host decides whether it may run. */
@@ -301,6 +303,7 @@ export type AcpSessionUpdate =
 	 */
 	| {
 			readonly kind: 'tool_call'
+			readonly attachments?: readonly import('../../tools/tool-images.js').ToolImageReference[]
 			readonly childSessionId?: string
 			readonly childStatus?: import('../agent/task.js').AgentTaskState
 			readonly toolCallId: string

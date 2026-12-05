@@ -533,3 +533,38 @@
 	line-height: var(--leading-caption);
 	color: var(--sidebar-muted-foreground);
 }
+
+.sidebar-attention-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	flex: none;
+}
+.sidebar-attention-button .sidebar-section-attention {
+	margin: 0;
+}
+.sidebar[data-selecting] [data-session-id] > .sidebar-conversation-button {
+	padding-inline-start: 24px;
+}
+.sidebar-selection-checkbox {
+	position: absolute;
+	z-index: 1;
+	inset-inline-start: 6px;
+	top: 50%;
+	transform: translateY(-50%);
+	accent-color: var(--primary);
+}
+.sidebar-selection-bar {
+	min-inline-size: 0;
+	border: 0;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px;
+	flex: none;
+	padding: 4px 8px;
+	border-top: 1px solid var(--sidebar-border);
+	font-size: var(--text-caption);
+}

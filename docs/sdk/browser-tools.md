@@ -74,7 +74,10 @@ const tools = toolset('browser', createBrowserTools(host))
 
 ### Page dialogs
 
-A page's own alert, confirm or prompt pauses the page, and the result of the call that opened it says so. The model reads it in a snapshot, then answers with `browser_act dialog`: `accept: true` goes ahead (a prompt takes `promptText`, an empty answer when omitted), `accept: false` cancels. A prompt that asks for a password, passcode or one-time code is not answered with text; the call is refused, says nothing was typed, and the dialog stays open to be dismissed. A second dialog while one is held is dismissed. The answer is an ordinary `browser_act`, so the site levels apply to it as to any other action.
+A page's own alert, confirm or prompt pauses the page. The action result carries `dialog: { type, message }` as soon as the host observes the dialog, even if the browser is still waiting for the input command to finish. The model sees the message as untrusted page text and answers with `browser_act dialog`: `accept: true` goes ahead (a prompt takes `promptText`, an empty answer when omitted), `accept: false` cancels. A prompt that asks for a password, passcode or one-time code is not answered with text; the call is refused, says nothing was typed, and the dialog stays open to be dismissed. A second dialog while one is held is dismissed. The answer is an ordinary `browser_act`, so the site levels apply to it as to any other action.
+
+The effect reports input dispatch, a committed main-frame navigation when observed, and whether a dialog is pending or the settle window ended with the page quiet or still changing. Answer a pending dialog before continuing. For a page that is still changing, use `wait_for` with `stable` and read a fresh snapshot. An action that already dispatched input is never replayed automatically.
+
 
 ### Reaching the element
 

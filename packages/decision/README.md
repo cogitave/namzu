@@ -47,18 +47,17 @@ const decide = createDecisionTool(model)
 ## Fail-open
 
 `createDecisionTool` never turns a model outage into a tool failure. A network
-error, a rate limit or a 4xx comes back as a successful result that tells the
-agent the model is unavailable and to decide with its own reasoning. The
+error, an invalid answer, a rate limit, or the tool's five-second deadline
+returns a successful result that tells the agent the model is unavailable
+and to decide with its own reasoning. The
 decision model is always advisory; code and the agent remain the authority on
 hard constraints.
 
 ## Status
 
-`yesno` is verified against the live Azure AI Foundry API and is well
-calibrated. The request shapes for `choice` and `score` are **provisional**:
-the live service rejects every field name tried for the options/levels and the
-schema is not yet published, so both are exposed but fail open until the wire
-is confirmed.
+All three question types have been verified against the live service. Choice
+sends the offered labels as keys in `criteria`, and score sends the ordered
+levels as a `criteria` array.
 
 ## Documentation
 

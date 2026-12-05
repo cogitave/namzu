@@ -40,8 +40,17 @@ async function choose(page, name) {
 
 async function compareMenu(page) {
 	await chip(page).click({ timeout: T })
-	await page.getByRole('menuitem', { name: /^Compare against/ }).press('ArrowRight')
-	await expect(page.getByRole('textbox', { name: 'Search branches and commits' })).toBeVisible()
+	// The submenu opens from a highlighted item; on a loaded machine the first ArrowRight can land
+	// before the menu has highlighted it, so the key is sent again until the submenu's search shows.
+	const item = page.getByRole('menuitem', { name: /^Compare against/ })
+	const search = page.getByRole('textbox', { name: 'Search branches and commits' })
+	await expect(item).toBeVisible({ timeout: T })
+	await expect(async () => {
+		if (await search.isVisible()) return
+		await item.focus()
+		await item.press('ArrowRight')
+		await expect(search).toBeVisible({ timeout: 1000 })
+	}).toPass({ timeout: T })
 }
 
 async function resize(world, width) {

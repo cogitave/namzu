@@ -11,9 +11,11 @@ import {
 	type ToolCallView,
 	type ToolFacts,
 	admitToolFacts,
+	admitToolImageReferences,
 	asSessionId,
 	createSessionTextEvidenceSource,
 	isEntityId,
+	toolImageAt,
 } from '@namzu/sdk'
 import { checkSetting, readSettings, writeSetting } from '../config/desktop-settings.js'
 import { loadConfig } from '../config/load.js'
@@ -49,6 +51,7 @@ import {
 	archiveConversation,
 	closeSessions,
 	conversationLogPath,
+	deleteArchivedConversation,
 	displayTitleOf,
 	forkConversation,
 	forkConversationBeforeUser,
@@ -61,6 +64,7 @@ import {
 	openSessions,
 	readConversationFacts,
 	readConversationRecords,
+	readRecentConversation,
 	setTitle,
 	storedAssistantPhase,
 	unarchiveConversation,
@@ -122,7 +126,9 @@ import {
 } from './desktop-commit.js'
 import { readContextRequest } from './desktop-context.js'
 import { createProjectChanges } from './desktop-host-changes.js'
+import { createCustomEndpointMethods } from './desktop-host-custom-endpoints.js'
 import { type ProjectGitState, capMarkdown, createProjectGit } from './desktop-host-header.js'
+import { createDesktopMcpActions } from './desktop-host-mcp.js'
 import { createMemoryHost } from './desktop-host-memory.js'
 import { createDesktopPluginActions } from './desktop-host-plugins.js'
 import { projectPr } from './desktop-host-pr.js'
@@ -146,7 +152,6 @@ const refusedIdleArchives = new Map<string, number>()
 const SEARCH_QUERY_MIN = 2
 const SEARCH_QUERY_MAX = 200
 /** The index returns many parts per conversation; a window this size still finds one hit for each of many. */
-const SEARCH_EVIDENCE_LIMIT = 300
 
 export { searchExcerpt, searchHitExcerpt }
 
@@ -170,6 +175,13 @@ function text(params: Record<string, unknown>, key: string, max = 400): string {
 		throw new Error(`Invalid ${key}.`)
 	return value
 }
+function pageOffset(params: Record<string, unknown>): number {
+	const offset = params.offset === undefined ? 0 : params.offset
+	if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0)
+		throw new Error('Invalid conversation page offset.')
+	return offset
+}
+
 function session(params: Record<string, unknown>): string {
 	const value = text(params, 'sessionId')
 	if (!isEntityId(value, 'session')) throw new Error('Invalid conversation id.')
@@ -444,6 +456,7 @@ interface HistoryToolView {
 	status: 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'skipped'
 	presentation?: ToolCallView
 	facts?: ToolFacts
+	attachments?: Extract<SessionRecord, { type: 'tool_completed' }>['attachments']
 	durationMs?: number
 	detailUnavailable?: true
 	hosted?: true
@@ -876,6 +889,9 @@ function historyWork(
 			status,
 			...(presentation ? { presentation } : { detailUnavailable: true as const }),
 			...(facts ? { facts } : {}),
+			...(latest.type === 'tool_completed' && !latest.skipped && latest.toolName !== 'computer_use'
+				? { attachments: admitToolImageReferences(latest.attachments) }
+				: {}),
 			...(latest.type === 'tool_completed' && latest.toolName === 'bash' && latest.outputTruncated
 				? { outputClipped: true as const }
 				: {}),
@@ -995,6 +1011,12 @@ export function createDesktopHostExtensions(
 ) {
 	const cwd = canonicalProjectPath(directory)
 	const pal = () => palAtWorkspace(cwd)
+	const mcpActions = createDesktopMcpActions(
+		cwd,
+		() => Boolean(pal()),
+		(name) => runtime.retryPluginMcpServer?.(cwd, name),
+		(name, spec) => runtime.retryMcpServer?.(cwd, name, spec),
+	)
 	const scheduleView = createDesktopScheduleMethods({ pal: () => Boolean(pal()) })
 	const scheduleActions = createDesktopScheduleActions({ pal: () => Boolean(pal()) })
 	const pluginActions = createDesktopPluginActions({
@@ -1058,6 +1080,8 @@ export function createDesktopHostExtensions(
 			closeSessions(state)
 		}
 	}
+	const savedHarness = (engine: string | undefined) =>
+		engine === 'codex' ? 'codex-cli' : engine === 'claude' ? 'claude-code' : undefined
 	const conversationRows = (
 		state: Awaited<ReturnType<typeof openSessions>>,
 		rows: Awaited<ReturnType<typeof listRecent>>,
@@ -1065,14 +1089,8 @@ export function createDesktopHostExtensions(
 		Promise.all(
 			rows.map(async (row) => {
 				const engine = (await readConversationFacts(state, row.id))?.started.harness?.engineId
-				return {
-					...row,
-					...(engine === 'codex'
-						? { harness: 'codex-cli' }
-						: engine === 'claude'
-							? { harness: 'claude-code' }
-							: {}),
-				}
+				const harness = savedHarness(engine)
+				return { ...row, ...(harness ? { harness } : {}) }
 			}),
 		)
 	const DIFFERENT_IDENTITY_MESSAGE = 'This conversation was saved by a different Namzu identity.'
@@ -1347,6 +1365,55 @@ export function createDesktopHostExtensions(
 					},
 				}
 			: {}),
+		...(turnUndo?.redoPreview
+			? {
+					'namzu/turns/redo-preview': async (params: Record<string, unknown>) => {
+						if (Object.keys(params).some((key) => !['sessionId', 'turnId'].includes(key)))
+							throw new Error('Redo preview accepts only sessionId and turnId.')
+						const turnId = undoTurnId(params)
+						const preview = turnUndo.redoPreview
+						return withReadScope(async (state) =>
+							preview?.(await ownedSessionIn(params, state), cwd, state, turnId),
+						)
+					},
+					'namzu/turns/redo': async (params: Record<string, unknown>) => {
+						if (
+							Object.keys(params).some((key) => !['sessionId', 'turnId', 'planToken'].includes(key))
+						)
+							throw new Error('Redo accepts only sessionId, turnId and planToken.')
+						const turnId = undoTurnId(params)
+						const planToken = text(params, 'planToken', 200)
+						return withReadScope(async (state) =>
+							turnUndo.undo(await ownedSessionIn(params, state), cwd, state, {
+								turnId,
+								planToken,
+								redo: true,
+							}),
+						)
+					},
+				}
+			: {}),
+		...(turnUndo?.rewind
+			? {
+					'namzu/turns/rewind': async (params: Record<string, unknown>) => {
+						const { userOrdinal, expectedText } = params
+						if (
+							Object.keys(params).some(
+								(key) => !['sessionId', 'userOrdinal', 'expectedText'].includes(key),
+							) ||
+							typeof userOrdinal !== 'number' ||
+							!Number.isSafeInteger(userOrdinal) ||
+							userOrdinal < 0 ||
+							typeof expectedText !== 'string'
+						)
+							throw new Error('Invalid prompt rewind request.')
+						const rewind = turnUndo.rewind
+						return withReadScope(async (state) =>
+							rewind?.(await ownedSessionIn(params, state), cwd, state, userOrdinal, expectedText),
+						)
+					},
+				}
+			: {}),
 		...(retryStatus && retrySession
 			? {
 					'namzu/sessions/retry-status': async (params: Record<string, unknown>) =>
@@ -1598,39 +1665,78 @@ export function createDesktopHostExtensions(
 					...missingDrafts,
 				]
 			}),
-		/**
-		 * Full-text search over what a conversation said and did (replies and tool output), through
-		 * the session index. One hit per conversation, newest index order, a short excerpt each.
-		 * Nothing here is logged: the query and the excerpts are conversation text.
-		 */
+		/** Search titles and indexed evidence. Queries and excerpts never enter logs. */
 		'namzu/conversations/search': async (params: Record<string, unknown> = {}) => {
 			if (
 				!params ||
 				typeof params !== 'object' ||
 				Array.isArray(params) ||
-				Object.keys(params).some((key) => key !== 'query' && key !== 'limit')
+				Object.keys(params).some((key) => !['query', 'limit', 'offset', 'archived'].includes(key))
 			)
 				throw new Error('Invalid conversation search request.')
 			const query = text(params, 'query', SEARCH_QUERY_MAX).trim()
 			const limit = params.limit === undefined ? 20 : params.limit
 			if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50)
 				throw new Error('A search returns between 1 and 50 conversations.')
+			const offset = pageOffset(params)
+			const archived = params.archived === undefined ? false : params.archived
+			if (archived !== true && archived !== false && archived !== 'both')
+				throw new Error('Invalid archive filter.')
 			if (query.length < SEARCH_QUERY_MIN) return { hits: [] }
 			return withState(async (state) => {
 				if (pal()) return { hits: [] }
-				const known = new Set((await listRecent(state, 100)).map((row) => String(row.id)))
-				const found = await state.index.searchEvidence({
-					query,
-					caseSensitive: false,
-					limit: SEARCH_EVIDENCE_LIMIT,
-				})
-				const hits: { sessionId: string; excerpt: string }[] = []
-				const seen = new Set<string>()
-				for (const hit of found) {
-					const id = String(hit.sessionId)
-					if (seen.has(id) || !known.has(id)) continue
-					seen.add(id)
-					hits.push({ sessionId: id, excerpt: searchHitExcerpt(hit, query) })
+				const rows = await state.index.listSessions({ slug: state.slug, rootsOnly: true })
+				rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+				const titleIncludes = (value: string | undefined) =>
+					value?.replace(/\s+/g, ' ').toLowerCase().includes(query.toLowerCase())
+				const hits: { sessionId: string; excerpt: string; archived: boolean }[] = []
+				let skipped = 0
+				for (const row of rows) {
+					if (
+						row.projectId !== state.projectId ||
+						(archived !== 'both' && row.archived !== archived)
+					)
+						continue
+					const [hit] = await state.index.searchEvidence({
+						sessionId: row.id,
+						query,
+						caseSensitive: false,
+						limit: 1,
+					})
+					let title: string | undefined
+					if (!hit) {
+						const preview =
+							!row.title || row.title === 'Conversation'
+								? (await state.index.listTurns(row.id)).find((turn) => turn.userPreview)
+										?.userPreview
+								: undefined
+						if (!titleIncludes(row.title) && !titleIncludes(preview)) continue
+						const journal = await readConversationRecords(state, row.id, 'tolerant').catch(
+							() => null,
+						)
+						if (journal) {
+							const candidate = displayTitleOf(journal)
+							if (titleIncludes(candidate)) title = candidate
+						}
+						if (!title) continue
+					}
+					const facts = await readConversationFacts(state, row.id, 'tolerant').catch(() => null)
+					if (
+						!facts ||
+						facts.started.projectId !== state.projectId ||
+						(facts.started.tenantId !== undefined && facts.started.tenantId !== state.tenantId) ||
+						(archived !== 'both' && facts.archived !== archived)
+					)
+						continue
+					if (skipped < offset) {
+						skipped++
+						continue
+					}
+					hits.push({
+						sessionId: row.id,
+						excerpt: hit ? searchHitExcerpt(hit, query) : (title ?? '').slice(0, 240),
+						archived: facts.archived,
+					})
 					if (hits.length >= limit) break
 				}
 				return { hits }
@@ -1641,13 +1747,52 @@ export function createDesktopHostExtensions(
 				!params ||
 				typeof params !== 'object' ||
 				Array.isArray(params) ||
-				Object.keys(params).length > 0
+				Object.keys(params).some((key) => key !== 'offset' && key !== 'limit')
 			)
 				throw new Error('Invalid archived conversations request.')
+			const offset = pageOffset(params)
+			const limit = params.limit === undefined ? 100 : params.limit
+			if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100)
+				throw new Error('An archive page contains between 1 and 100 conversations.')
 			return withState(async (state) => {
-				// A Pal's conversations are catalogued by the Pal, not by project archive.
 				if (pal()) return []
-				return conversationRows(state, await listArchived(state, 100))
+				return conversationRows(state, await listArchived(state, limit, offset))
+			})
+		},
+		'namzu/conversations/delete': async (params: Record<string, unknown>) => {
+			if (
+				!params ||
+				params.confirmed !== true ||
+				Object.keys(params).some((key) => key !== 'sessionId' && key !== 'confirmed')
+			)
+				throw new Error('Confirm permanent conversation deletion first.')
+			return withState(async (state) => {
+				if (palAtWorkspace(cwd, state.root))
+					throw new Error('A Pal conversation cannot be deleted here.')
+				const id = asSessionId(await ownedSessionIn(params, state))
+				const facts = await readConversationFacts(state, id)
+				if (facts?.started.projectId !== state.projectId)
+					throw new Error('This conversation does not belong to this project.')
+				if (!facts.archived || facts.activeTurn)
+					throw new Error('Only idle archived conversations can be deleted.')
+				const assertJobsIdle = (sessionId: string) => {
+					const jobs = runtime.jobs(sessionId)
+					if (
+						!Array.isArray(jobs) ||
+						jobs.some((job) => job.status === 'running' || job.recoveryRequired)
+					)
+						throw new Error('Stop this conversation’s background work before deleting it.')
+				}
+				const remove = async () => {
+					if (!isTrustedAtStateRoot(cwd, state.root))
+						throw new Error('Trust this folder before deleting its conversations.')
+					await deleteArchivedConversation(state, id, assertJobsIdle)
+					return { sessionId: id, deleted: true as const }
+				}
+				const harness = runtime as Partial<CliHarnessRuntime>
+				return harness.withIdleConversationForArchive
+					? await harness.withIdleConversationForArchive(id, state, remove)
+					: await remove()
 			})
 		},
 		'namzu/conversations/unarchive': async (params: Record<string, unknown>) => {
@@ -1666,12 +1811,41 @@ export function createDesktopHostExtensions(
 				if (!facts.archived) throw new Error('This conversation is not archived.')
 				if (!isTrusted(cwd)) throw new Error('Trust this folder before opening its conversations.')
 				await unarchiveConversation(state, id)
-				const row = (await listRecent(state, 100)).find((entry) => entry.id === id)
-				if (!row)
-					throw new Error(
-						'The conversation was restored but is not in the recent list yet; refresh the list.',
-					)
-				return (await conversationRows(state, [row]))[0]
+				return (await conversationRows(state, [await readRecentConversation(state, id)]))[0]
+			})
+		},
+		'namzu/tools/image': async (params: Record<string, unknown>) => {
+			if (Object.keys(params).some((key) => !['sessionId', 'toolCallId', 'index'].includes(key)))
+				throw new Error('Invalid image parameters.')
+			const toolCallId = text(params, 'toolCallId')
+			const { index } = params
+			if (
+				/[\p{Cc}]/u.test(toolCallId) ||
+				typeof index !== 'number' ||
+				!Number.isSafeInteger(index) ||
+				index < 0
+			)
+				throw new Error('Invalid tool image.')
+			return withReadScope(async (state) => {
+				const id = asSessionId(await ownedSessionIn(params, state))
+				const { records, messages } = await loadConversationSnapshot(state, id)
+				const tool = records.filter(
+					(record) => record.type === 'tool_completed' && record.toolUseId === toolCallId,
+				)
+				const completion = tool.length === 1 ? tool[0] : undefined
+				const ref =
+					completion?.type === 'tool_completed' && !completion.skipped
+						? admitToolImageReferences(completion.attachments)?.find((ref) => ref.index === index)
+						: undefined
+				const results = messages.filter(
+					(message) => message.role === 'tool' && message.toolCallId === toolCallId,
+				)
+				const result = results.length === 1 ? results[0] : undefined
+				const image =
+					result?.role === 'tool' && ref ? toolImageAt(result.content, index) : undefined
+				if (!image || image.mediaType !== ref?.mediaType || image.size !== ref.size)
+					throw new Error('This tool image is unavailable.')
+				return { mediaType: image.mediaType, data: image.data }
 			})
 		},
 		'namzu/tools/output': async (params: Record<string, unknown>) => {
@@ -1759,7 +1933,12 @@ export function createDesktopHostExtensions(
 			return withReadScope(async (state) => {
 				const id = await ownedSessionIn(params, state)
 				const ownedPal = Boolean(palAtWorkspace(cwd, state.root))
+				if (params.archived !== undefined && typeof params.archived !== 'boolean')
+					throw new Error('Invalid archive flag.')
 				const snapshot = await loadConversationSnapshot(state, asSessionId(id))
+				const verifyArchive = params.archived !== undefined
+				if (verifyArchive && (ownedPal || params.archived !== snapshot.facts.archived))
+					throw new Error('This conversation’s archive status changed. Search again.')
 				const messages = snapshot.messages
 				const cancelled = ownedPal ? cancelledPalReplies(snapshot.records) : undefined
 				const messageTime = recordedMessageTimes(snapshot.records)
@@ -1906,6 +2085,15 @@ export function createDesktopHostExtensions(
 				const lastTurn = lastTurnStatus(snapshot.records)
 				const started = snapshot.records.find((record) => record.type === 'session_started')
 				return {
+					...(verifyArchive
+						? {
+								conversation: {
+									title: displayTitleOf(snapshot.facts),
+									updatedAt: snapshot.facts.updatedAt,
+									harness: savedHarness(snapshot.facts.started.harness?.engineId),
+								},
+							}
+						: {}),
 					messages: rows,
 					partial: partial || rows.length < shown.length || remaining <= 0,
 					...(!ownedPal ? { work: historyWork(snapshot.records, retained) } : {}),
@@ -2090,6 +2278,7 @@ export function createDesktopHostExtensions(
 			return projectGit(cwd)
 		},
 		/** The tool servers this project knows and where each stands; reads files, starts nothing. */
+		...(pal() ? {} : mcpActions.methods),
 		'namzu/mcp/servers': async (params: Record<string, unknown> = {}) => {
 			if (
 				!params ||
@@ -2104,6 +2293,7 @@ export function createDesktopHostExtensions(
 				cwd,
 				live: runtime.mcpStatus?.(cwd) ?? { connected: [], failed: [] },
 				plugins: pluginConfigFor(cwd),
+				decorate: mcpActions.row,
 			})
 		},
 		/** Which browser the engine would drive here, for the Connected browsers table; launches nothing. */
@@ -2425,7 +2615,12 @@ export function createDesktopHostExtensions(
 			await runtime.selectAuto(await ownedSession(params))
 			return { selected: true }
 		},
-		...(pal() ? {} : createProviderSignInMethods()),
+		...(pal()
+			? {}
+			: {
+					...createProviderSignInMethods(),
+					...createCustomEndpointMethods(() => runtime.refreshProviders()),
+				}),
 		'namzu/providers/connections': () => runtime.providerConnections(),
 		'namzu/providers/save_key': async (params: Record<string, unknown>) => {
 			if (Object.keys(params).some((key) => !['provider', 'apiKey'].includes(key)))

@@ -422,6 +422,18 @@ function pathIndex(_parent: UiElement, child: UiElement, fallback: number): numb
 	return ORIGINAL_INDEX.get(child) ?? fallback
 }
 
+interface WindowTreeRead {
+	state: Record<string, unknown>
+	tree: ParsedUiTree
+	processStarts: number
+	generation: number
+}
+
+interface VerifiedTreeRead {
+	sequence: number
+	read: WindowTreeRead
+}
+
 /** The elements of a view with the adapter's refs in place of driver handles. */
 function withRefs(
 	element: UiElement,
@@ -473,6 +485,9 @@ export class CuaDriverAdapter implements Adapter {
 	private readonly windowReads = new Map<number, { seq: number; at: number }>()
 	private readonly uiRefNamespace = randomUUID()
 	private nextRead = 0
+	private inputGeneration = 0
+	private activeInputs = 0
+	private verifiedTree: (VerifiedTreeRead & { target: { hwnd: number; pid: number } }) | undefined
 	private nextRef = 0
 	private readonly now: () => number
 	private readonly settle: (ms: number) => Promise<void>
@@ -549,6 +564,11 @@ export class CuaDriverAdapter implements Adapter {
 	}
 
 	async execute(action: ComputerUseAction): Promise<ComputerUseResult> {
+		if (action.type === 'cursor_position') return this.executeDisplay(action)
+		return this.withInput(() => this.executeDisplay(action))
+	}
+
+	private async executeDisplay(action: ComputerUseAction): Promise<ComputerUseResult> {
 		switch (action.type) {
 			case 'screenshot':
 				return { type: 'screenshot', result: await this.capture() }
@@ -726,6 +746,10 @@ export class CuaDriverAdapter implements Adapter {
 	}
 
 	async focusWindow(id: string): Promise<FocusWindowResult> {
+		return this.withInput(() => this.focusWindowInternal(id))
+	}
+
+	private async focusWindowInternal(id: string): Promise<FocusWindowResult> {
 		const hwnd = parseWindowId(id)
 		if (hwnd === undefined)
 			throw new Error(`computer-use: "${id}" is not a window id from list_windows.`)
@@ -749,7 +773,7 @@ export class CuaDriverAdapter implements Adapter {
 	}
 
 	async captureWindow(id: string): Promise<WindowScreenshotResult> {
-		return this.serializeWindowOperation(() => this.captureWindowInternal(id))
+		return this.serializeWindowOperation(() => this.withInput(() => this.captureWindowInternal(id)))
 	}
 
 	/**
@@ -886,7 +910,9 @@ export class CuaDriverAdapter implements Adapter {
 		captureId: string,
 		action: WindowInputAction,
 	): Promise<WindowInputResult | undefined> {
-		return this.serializeWindowOperation(() => this.executeWindowInternal(captureId, action))
+		return this.serializeWindowOperation(() =>
+			this.withInput(() => this.executeWindowInternal(captureId, action)),
+		)
 	}
 
 	/**
@@ -938,11 +964,23 @@ export class CuaDriverAdapter implements Adapter {
 		return { ...again, detail: finalDetail }
 	}
 
+	private async withInput<T>(run: () => Promise<T>): Promise<T> {
+		this.inputGeneration += 1
+		this.verifiedTree = undefined
+		this.activeInputs += 1
+		try {
+			return await run()
+		} finally {
+			this.activeInputs -= 1
+		}
+	}
+
 	private async attemptWindowInput(
 		captureId: string,
 		action: WindowInputAction,
 		route: InputRoute,
 	): Promise<WindowInputResult | undefined> {
+		const inputGeneration = this.activeInputs === 1 ? this.inputGeneration : undefined
 		await this.carryFrameOver(captureId)
 		const frame = this.windowFrame
 		const watched =
@@ -1025,6 +1063,7 @@ export class CuaDriverAdapter implements Adapter {
 					: 'changed'
 		}
 		if (!sent || sent.delivery !== 'delivered_unverified' || !target || !before) return sent
+		let verifiedTree: VerifiedTreeRead | undefined
 		const seen = await this.verifyByReading(target, {
 			typed,
 			before,
@@ -1033,12 +1072,32 @@ export class CuaDriverAdapter implements Adapter {
 			edit,
 			// A command the app was handed by message is delivered; a window that did not change shows no missing effect, so it is never sent again.
 			stillness: byMenu === undefined && canBeJudgedByStillness(action),
+			onRead: (read) => {
+				verifiedTree = read
+			},
 		})
 		if (!seen) return sent
 		// A person at the keyboard or mouse during a burst can change the window: it proves nothing.
 		if (seen.outcome && route.interfered) return sent
 		if (seen.outcome) route.outcome = seen.outcome
+		const reusable =
+			seen.delivery === 'delivered_verified' &&
+			!route.interfered &&
+			(!('delivery_mode' in action) || action.delivery_mode !== 'foreground') &&
+			inputGeneration === this.inputGeneration &&
+			this.activeInputs === 1
+				? verifiedTree
+				: undefined
+		if (reusable) this.verifiedTree = { ...reusable, target }
 		return {
+			...(reusable
+				? {
+						observedTree: {
+							sequence: reusable.sequence,
+							windowId: windowIdOf(target.hwnd),
+						},
+					}
+				: {}),
 			delivery: seen.delivery,
 			retrySafety: seen.retrySafety,
 			detail: seen.outcome ? [seen.detail, sent.detail].filter(Boolean).join(' ') : seen.detail,
@@ -1063,6 +1122,7 @@ export class CuaDriverAdapter implements Adapter {
 			edit?: EditStill | undefined
 			/** Say, when no effect shows, whether the window held still (a window input) or leave it unsaid (a control's own action). */
 			stillness?: boolean
+			onRead?: (read: VerifiedTreeRead) => void
 		},
 	): Promise<ObservedVerdict | undefined> {
 		const afters: Observation[] = []
@@ -1089,7 +1149,11 @@ export class CuaDriverAdapter implements Adapter {
 				const opened = await openedAfter()
 				if (opened) return opened
 			}
-			const after = await timeStage('verify_reads', () => this.observe(target))
+			let lastRead: VerifiedTreeRead | undefined
+			const remember = (read: VerifiedTreeRead) => {
+				lastRead = read
+			}
+			const after = await timeStage('verify_reads', () => this.observe(target, remember))
 			if (!after) return undefined
 			afters.push(after)
 			if (sameObservation(reads.before, after)) continue
@@ -1097,9 +1161,10 @@ export class CuaDriverAdapter implements Adapter {
 				const opened = await openedAfter()
 				if (opened) return opened
 			}
+			if (reads.typed === undefined) lastRead = undefined
 			const later =
 				reads.typed === undefined
-					? await timeStage('verify_reads', () => this.observe(target))
+					? await timeStage('verify_reads', () => this.observe(target, remember))
 					: undefined
 			const verdict = judgeObserved(reads.typed !== undefined ? { typed: reads.typed } : {}, {
 				before: reads.before,
@@ -1107,7 +1172,10 @@ export class CuaDriverAdapter implements Adapter {
 				...(later ? { later } : {}),
 				...(reads.earlier ? { earlier: reads.earlier } : {}),
 			})
-			if (verdict) return verdict
+			if (verdict) {
+				if (lastRead) reads.onRead?.(lastRead)
+				return verdict
+			}
 		}
 		if (!reads.stillness) return undefined
 		return judgeStillness({
@@ -1146,10 +1214,14 @@ export class CuaDriverAdapter implements Adapter {
 	}
 
 	/** A fresh read of a window, as the texts it shows; undefined when the read failed. Refs the model holds are kept pointing at their controls. */
-	private async observe(target: { hwnd: number; pid: number }): Promise<Observation | undefined> {
+	private async observe(
+		target: { hwnd: number; pid: number },
+		onRead?: (read: VerifiedTreeRead) => void,
+	): Promise<Observation | undefined> {
 		try {
 			const read = await this.readWindowTree(target, {})
 			this.bindRead(target, read, { shown: new Set(), regions: new Set() })
+			onRead?.({ read, sequence: this.nextRead })
 			return observationOf(read.tree, {
 				walkCut: read.state.truncated === true || read.tree.count >= UI_WALK_CUT_AT,
 			})
@@ -1433,19 +1505,39 @@ export class CuaDriverAdapter implements Adapter {
 				)
 			windowId = own
 		}
-		const target = await this.resolveWindow(windowId)
+		const cached = this.verifiedTree
+		const sequence = options.observedTreeSequence
+		const latest = cached && this.windowReads.get(cached.target.hwnd)
+		if (
+			sequence !== undefined &&
+			(!cached ||
+				cached.sequence !== sequence ||
+				parseWindowId(requested ?? '') !== cached.target.hwnd ||
+				options.query !== undefined ||
+				this.activeInputs > 0 ||
+				latest?.seq !== sequence ||
+				this.now() - latest.at > IDENTITY_FRESH_MS ||
+				this.windowPids.get(windowIdOf(cached.target.hwnd)) !== cached.target.pid ||
+				cached.read.processStarts !== this.client.starts ||
+				cached.read.generation !== this.sessionGeneration)
+		)
+			throw new Error('computer-use: the input observation is no longer current.')
+		const reuse = sequence === undefined ? undefined : cached
+		const target = reuse?.target ?? (await this.resolveWindow(windowId))
 		if (rootEntry && rootEntry.pid !== target.pid)
 			throw new Error(
 				`STALE_REF: window ${windowIdOf(target.hwnd)} now belongs to a different program than ${options.root} was read from. Take a new ui_snapshot.`,
 			)
 		const query = options.query?.trim() ? options.query.trim() : undefined
-		let read = await this.readWindowTree(target, { query })
+		let read = reuse?.read ?? (await this.readWindowTree(target, { query }))
 		const state0 = read.state
 		const app0 = typeof state0.app_name === 'string' ? state0.app_name : ''
 		// A browser builds its page tree when it is first asked: the first walk can
 		// show only the window frame. One more walk shows the page.
-		if (!query && !rootEntry && BROWSER_APP.test(app0) && read.tree.count < SPARSE_TREE)
+		if (!query && !rootEntry && BROWSER_APP.test(app0) && read.tree.count < SPARSE_TREE) {
+			if (reuse) throw new Error('computer-use: the input observation needs another tree read.')
 			read = await this.readWindowTree(target, { query })
+		}
 		const { state, tree } = read
 
 		let located: UiNode | undefined
@@ -1493,6 +1585,10 @@ export class CuaDriverAdapter implements Adapter {
 		})
 		const refAt = (path: readonly number[]): string => refs.get(pathKey(path)) ?? ''
 		const root = withRefs(view.root, basePath, refAt)
+		if (reuse) {
+			this.verifiedTree = undefined
+			this.settleMarks.delete(target.hwnd)
+		}
 
 		const title = typeof state.window_title === 'string' ? state.window_title : undefined
 		const app =
@@ -1519,12 +1615,7 @@ export class CuaDriverAdapter implements Adapter {
 	private async readWindowTree(
 		target: { hwnd: number; pid: number },
 		options: { query?: string | undefined } = {},
-	): Promise<{
-		state: Record<string, unknown>
-		tree: ParsedUiTree
-		processStarts: number
-		generation: number
-	}> {
+	): Promise<WindowTreeRead> {
 		let processStarts = 0
 		let generation = this.sessionGeneration
 		const state = structured(
@@ -1723,7 +1814,7 @@ export class CuaDriverAdapter implements Adapter {
 	}
 
 	async uiAct(ref: string, action: UiElementAction, value?: string): Promise<UiActResult> {
-		return this.actOn(ref, action, value, true)
+		return this.withInput(() => this.actOn(ref, action, value, true))
 	}
 
 	private async actOn(

@@ -4,6 +4,7 @@ import type { ComputerUseHost, WindowInfo } from '../../../types/computer-use/in
 import type { ToolContext, ToolResult } from '../../../types/tool/index.js'
 import {
 	type BrowserWindowAnswer,
+	type BrowserWindowQuestion,
 	type ComputerUseToolOptions,
 	createComputerUseTool,
 } from '../computer-use.js'
@@ -107,17 +108,15 @@ function build(app: string, options: ComputerUseToolOptions) {
 	return { tool: createComputerUseTool(host, { settleMs: 0, ...options }), touched }
 }
 
-const WAYS = ['for this conversation', "Namzu's own browser", 'while you guide them'] as const
-
 describe('computerUse.browserWindows: the tier decision per setting', () => {
-	it('look refuses a click and says the three ways forward', async () => {
+	it('look refuses a click, names the window and the setting it checked', async () => {
 		const { tool, touched } = build('brave-browser', { browserWindows: 'look' })
 		await run(tool, { type: 'screenshot', window_id: '0x1' })
 		const result = await run(tool, CLICK)
 		expect(result.success).toBe(false)
-		expect(result.error).toContain('only looks at')
+		expect(result.error).toContain('set to Only look')
+		expect(result.error).toContain('only observes Brave window 0x1')
 		expect(result.error).toContain('Settings')
-		expect(result.error).toContain("Namzu's own browser")
 		expect(result.error).toContain('while you guide them')
 		expect(touched).toEqual([])
 	})
@@ -158,15 +157,18 @@ describe('computerUse.browserWindows: the tier decision per setting', () => {
 			browserWindows: 'ask',
 			askBrowserWindow: ask,
 		})
+		await run(tool, { type: 'screenshot', window_id: '0x1' }, 'turn-1')
 		const first = await run(tool, CLICK, 'turn-1')
 		expect(first.success).toBe(false)
-		for (const text of WAYS) expect(first.error).toContain(text)
+		expect(first.error).toContain('The person said not now to acting in Brave window 0x1')
 		expect((await run(tool, CLICK, 'turn-1')).success).toBe(false)
 		expect(ask).toHaveBeenCalledTimes(1)
 		expect(touched).toEqual([])
-		await run(tool, CLICK, 'turn-2')
-		expect(ask).toHaveBeenCalledTimes(2)
 		expect(tool.browserGrants()).toEqual([])
+		ask.mockResolvedValueOnce('allow')
+		expect(await run(tool, CLICK, 'turn-2')).toMatchObject({ success: true })
+		expect(ask).toHaveBeenCalledTimes(2)
+		expect(tool.browserGrants()).toEqual(['Brave'])
 	})
 })
 
@@ -210,13 +212,22 @@ describe('the browser grant', () => {
 		expect(touched).toEqual([])
 	})
 
-	it('an unanswered question is not a yes', async () => {
-		const { tool, touched } = build('brave-browser', {
-			browserWindows: 'ask',
-			askBrowserWindow: async () => 'unavailable',
-		})
-		expect((await run(tool, CLICK)).success).toBe(false)
+	it('reports an unanswered question and allows retry on the next turn', async () => {
+		const ask = vi.fn(async (): Promise<BrowserWindowAnswer> => 'allow')
+		ask.mockResolvedValueOnce('unavailable')
+		const { tool, touched } = build('chrome', { browserWindows: 'ask', askBrowserWindow: ask })
+		await run(tool, { type: 'screenshot', window_id: '0x1' }, 'turn-1')
+		const result = await run(tool, CLICK, 'turn-1')
+		expect(result.success).toBe(false)
+		expect(result.error).toContain('was not answered')
+		expect(result.error).toContain('Try again on the next turn')
+		expect(result.error).not.toContain('said not now')
 		expect(touched).toEqual([])
+		expect(await run(tool, CLICK, 'turn-2')).toMatchObject({ success: true })
+		expect(ask).toHaveBeenCalledTimes(2)
+	})
+
+	it('does not act when asking throws', async () => {
 		const thrown = build('brave-browser', {
 			browserWindows: 'ask',
 			askBrowserWindow: async () => {
@@ -283,13 +294,15 @@ describe('the tool texts', () => {
 			expect(text, setting).not.toMatch(/reload/i)
 		}
 		const ask = build('chrome', { browserWindows: 'ask' }).tool.description
-		for (const text of WAYS) expect(ask).toContain(text)
-		expect(ask).toContain('password field')
+		expect(ask).toContain('first action asks for access to that window')
+		expect(ask).toContain('A message in chat does not grant access')
+		expect(ask).not.toContain('Never click links')
+		expect(ask).toContain('passwords themselves')
 		expect(ask).toContain('organisation-wide admin settings')
-		expect(build('chrome', { browserWindows: 'look' }).tool.description).toContain(
-			'act on a page with the browser tool',
+		expect(build('chrome', { browserWindows: 'look' }).tool.description).toContain('Only look')
+		expect(build('chrome', { browserWindows: 'act' }).tool.description).toContain(
+			'passwords themselves',
 		)
-		expect(build('chrome', { browserWindows: 'act' }).tool.description).toContain('password field')
 	})
 
 	it('refusals never say reloading helps', async () => {
@@ -400,5 +413,254 @@ describe('browserAsk', () => {
 				'brave-browser',
 			]),
 		).toEqual(['brave-browser'])
+	})
+})
+
+describe('routing in a browser window the person allowed', () => {
+	it('acts by computer use in the allowed window when the browser tool is not attached to it', async () => {
+		const ask = vi.fn(async (_q: BrowserWindowQuestion): Promise<BrowserWindowAnswer> => 'allow')
+		const { tool, touched } = build('brave-browser', {
+			browserWindows: 'ask',
+			askBrowserWindow: ask,
+			browserAttachedToWindow: async () => false,
+		})
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		expect(await run(tool, CLICK)).toMatchObject({ success: true })
+		expect(ask).toHaveBeenCalledTimes(1)
+		expect(ask.mock.calls[0]?.[0]).toMatchObject({ app: 'brave-browser', windowId: '0x1' })
+		expect(touched.length).toBeGreaterThan(0)
+	})
+
+	it('hands the action to the browser tool when it is attached to that same window', async () => {
+		const ask = vi.fn(async (_q: BrowserWindowQuestion): Promise<BrowserWindowAnswer> => 'allow')
+		const { tool, touched } = build('brave-browser', {
+			browserWindows: 'ask',
+			askBrowserWindow: ask,
+			browserAttachedToWindow: async (window) => window.id === '0x1',
+		})
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		const result = await run(tool, CLICK)
+		expect(result.success).toBe(false)
+		expect(result.error).toContain(
+			'browser tool is attached to brave window 0x1'.replace('brave', 'Brave'),
+		)
+		expect(result.error).toContain('No computer input ran')
+		expect(ask).not.toHaveBeenCalled()
+		expect(touched).toEqual([])
+	})
+
+	it('treats a failing attachment check as not attached, and still acts within the grant', async () => {
+		const { tool, touched } = build('brave-browser', {
+			browserWindows: 'ask',
+			askBrowserWindow: async () => 'allow',
+			browserAttachedToWindow: async () => {
+				throw new Error('no endpoint')
+			},
+		})
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		expect(await run(tool, CLICK)).toMatchObject({ success: true })
+		expect(touched.length).toBeGreaterThan(0)
+	})
+
+	it('asks once when nothing was granted, in the window own words, and never refuses a granted action', async () => {
+		const ask = vi.fn(async (_q: BrowserWindowQuestion): Promise<BrowserWindowAnswer> => 'allow')
+		const { tool } = build('brave-browser', { browserWindows: 'ask', askBrowserWindow: ask })
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		expect((await run(tool, CLICK)).success).toBe(true)
+		expect((await run(tool, CLICK)).success).toBe(true)
+		expect((await run(tool, { type: 'type_text', text: 'x' })).success).toBe(true)
+		expect(ask).toHaveBeenCalledTimes(1)
+	})
+
+	it('keeps a grant to the window it was given for: another window of the browser is asked on its own', async () => {
+		const ask = vi.fn(async (_q: BrowserWindowQuestion): Promise<BrowserWindowAnswer> => 'allow')
+		const { host } = makeHost('brave-browser')
+		const second: WindowInfo = {
+			id: '0x2',
+			title: 'Other',
+			app: 'brave-browser',
+			pid: 5,
+			bounds: { x: 0, y: 0, width: 640, height: 400 },
+			focused: false,
+			minimized: false,
+		}
+		const first = (await host.listWindows?.()) ?? []
+		host.listWindows = async () => [...first, second]
+		const original = host.captureWindow
+		host.captureWindow = async (id, ...rest) => {
+			const shot = await original?.call(host, id, ...rest)
+			return shot && String(id) === '0x2' ? { ...shot, window: second } : (shot as never)
+		}
+		const tool = createComputerUseTool(host, {
+			settleMs: 0,
+			browserWindows: 'ask',
+			askBrowserWindow: ask,
+		})
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		await run(tool, CLICK)
+		expect(ask).toHaveBeenCalledTimes(1)
+		await run(tool, { type: 'screenshot', window_id: '0x2' })
+		await run(tool, CLICK)
+		expect(ask).toHaveBeenCalledTimes(2)
+		expect(ask.mock.calls[1]?.[0]).toMatchObject({ windowId: '0x2' })
+	})
+
+	it('does not tell the person to change a setting in an Ask refusal, and never says to refuse a granted action', async () => {
+		const { tool } = build('chrome', {
+			browserWindows: 'ask',
+			askBrowserWindow: async () => 'deny',
+		})
+		const denied = await run(tool, CLICK)
+		expect(denied.error).not.toContain('Settings')
+		for (const text of [tool.description, denied.error ?? '']) {
+			expect(text).not.toContain('Never click links')
+			expect(text).not.toContain('must not click')
+		}
+	})
+})
+
+describe('attacks on the per-window grant', () => {
+	function two(options: ComputerUseToolOptions, pid2 = 5) {
+		const { host, touched } = makeHost('brave-browser')
+		const first: WindowInfo = {
+			id: '0x1',
+			title: 'SharePoint admin center',
+			app: 'brave-browser',
+			pid: 5,
+			bounds: { x: 0, y: 0, width: 640, height: 400 },
+			focused: true,
+			minimized: false,
+		}
+		const second: WindowInfo = {
+			id: '0x2',
+			title: 'Bank',
+			app: 'brave-browser',
+			pid: pid2,
+			bounds: { x: 0, y: 0, width: 640, height: 400 },
+			focused: false,
+			minimized: false,
+		}
+		let listed: WindowInfo[] = [first, second]
+		host.listWindows = async () => listed
+		const original = host.captureWindow
+		host.captureWindow = async (id, ...rest) => {
+			const shot = await original?.call(host, id, ...rest)
+			return shot && String(id) === '0x2' ? { ...shot, window: second } : (shot as never)
+		}
+		const setCapture = (win: WindowInfo) => {
+			host.captureWindow = async (_id, ...rest) => {
+				const shot = await original?.call(host, '0x1' as never, ...rest)
+				return { ...(shot as NonNullable<typeof shot>), window: win }
+			}
+		}
+		return {
+			tool: createComputerUseTool(host, { settleMs: 0, ...options }),
+			touched,
+			setCapture,
+			setListed: (next: WindowInfo[]) => {
+				listed = next
+			},
+			second,
+		}
+	}
+	it('a click that names a window by id without any earlier list is still asked', async () => {
+		const ask = vi.fn(async (): Promise<BrowserWindowAnswer> => 'deny')
+		const { tool, touched } = build('brave-browser', {
+			browserWindows: 'ask',
+			askBrowserWindow: ask,
+		})
+		const result = await run(tool, { ...CLICK, window_id: '0x1' })
+		expect(touched).toEqual([])
+		expect(result.success).toBe(false)
+	})
+
+	it('a batch click in an unlisted window id does not run without a grant', async () => {
+		const ask = vi.fn(async (): Promise<BrowserWindowAnswer> => 'deny')
+		const { tool, touched } = build('brave-browser', {
+			browserWindows: 'ask',
+			askBrowserWindow: ask,
+		})
+		const result = await run(tool, { type: 'batch', actions: [{ ...CLICK, window_id: '0x1' }] })
+		expect(touched).toEqual([])
+		expect(result.success).toBe(false)
+	})
+
+	it('a grant for 0x1 is not reused for 0x2 addressed by window_id', async () => {
+		const ask = vi.fn(async (): Promise<BrowserWindowAnswer> => 'allow')
+		const { tool } = two({ browserWindows: 'ask', askBrowserWindow: ask })
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		await run(tool, CLICK)
+		const snap = await run(tool, { type: 'ui_snapshot', window_id: '0x2' })
+		const ref = /\b(h:\d+|e\d+)\b/.exec(snap.output)?.[1] ?? 'e1'
+		await run(tool, { type: 'ui_act', ref, action: 'invoke' })
+		expect(ask).toHaveBeenCalledTimes(2)
+		expect(ask.mock.calls[1]).toBeDefined()
+	})
+
+	it('a window id reused by another process is a new window', async () => {
+		const ask = vi.fn(async (): Promise<BrowserWindowAnswer> => 'allow')
+		const { tool, setListed, setCapture, second } = two({
+			browserWindows: 'ask',
+			askBrowserWindow: ask,
+		})
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		await run(tool, CLICK)
+		const reused = { ...second, id: '0x1', pid: 99, focused: true }
+		setListed([reused])
+		setCapture(reused)
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		await run(tool, CLICK)
+		expect(ask).toHaveBeenCalledTimes(2)
+	})
+
+	it('a grant does not outlive the tool (conversation)', async () => {
+		const ask = vi.fn(async (): Promise<BrowserWindowAnswer> => 'deny')
+		const a = build('brave-browser', {
+			browserWindows: 'ask',
+			askBrowserWindow: async () => 'allow',
+		})
+		await run(a.tool, { type: 'screenshot', window_id: '0x1' })
+		await run(a.tool, CLICK)
+		const b = build('brave-browser', { browserWindows: 'ask', askBrowserWindow: ask })
+		await run(b.tool, { type: 'screenshot', window_id: '0x1' })
+		const r = await run(b.tool, CLICK)
+		expect(r.success).toBe(false)
+		expect(b.touched).toEqual([])
+	})
+
+	it('a look-only setting never acts, even after a grant under ask', async () => {
+		let setting: 'ask' | 'look' = 'ask'
+		const { tool, touched } = build('brave-browser', {
+			browserWindows: () => setting,
+			askBrowserWindow: async () => 'allow',
+		})
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		await run(tool, CLICK)
+		setting = 'look'
+		touched.length = 0
+		expect((await run(tool, CLICK)).success).toBe(false)
+		expect(touched).toEqual([])
+	})
+
+	it('an allow that arrives after the turn was aborted grants nothing', async () => {
+		const ctl = new AbortController()
+		const { tool, touched } = build('brave-browser', {
+			browserWindows: 'ask',
+			askBrowserWindow: async () => {
+				ctl.abort()
+				return 'allow'
+			},
+		})
+		await run(tool, { type: 'screenshot', window_id: '0x1' })
+		const c = { ...context(), abortSignal: ctl.signal }
+		const r = await tool.execute(tool.inputSchema.parse(CLICK), c)
+		expect(r.success).toBe(false)
+		expect(touched).toEqual([])
+	})
+
+	it('tells the model the person types passwords and confirms consequential steps', () => {
+		const { tool } = build('brave-browser', { browserWindows: 'act' })
+		expect(tool.description).toContain('passwords themselves')
+		expect(tool.description).toContain('Ask before sign-in, payment')
 	})
 })

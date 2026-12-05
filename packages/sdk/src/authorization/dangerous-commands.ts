@@ -34,6 +34,15 @@ import { posix } from 'node:path'
 
 import { DANGEROUS_PATTERNS, DANGEROUS_REASONS, FORK_BOMB } from '../constants/tools/index.js'
 
+import {
+	downloadThenRunReason,
+	installReason,
+	isDownload,
+	noteDownloadText,
+	noteDownloads,
+	runsDownloadedReason,
+	textInstallReason,
+} from './install-commands.js'
 import { skipOneReexecWrapper } from './reexec-wrapper.js'
 import {
 	BARE_HOME,
@@ -55,11 +64,19 @@ export type DangerousTier = 'stop' | 'ask'
 
 export interface DangerousFinding {
 	readonly tier: DangerousTier
+	/**
+	 * `install` when the command brings software onto the machine and runs it (a package
+	 * install, an installer, a download that is run). The review layer asks about such a
+	 * call every time in the modes that ask: no standing answer covers it.
+	 */
+	readonly kind?: 'install'
 	/** What the command does, as a clause that starts with "it": "it removes the file system root". */
 	readonly reason: string
 }
 
 export interface FindDangerousOptions {
+	/** How deep a here-document body is being read inside another; callers leave it out. */
+	readonly depth?: number
 	/** The shell that runs the line; `sh` when unknown, which holds for every POSIX shell. */
 	readonly dialect?: ShellDialect
 	/** Every entry of the raw-text list is a `stop`. */
@@ -73,6 +90,8 @@ export interface FindDangerousOptions {
 /** One program a command runs: the command's own head, or what a wrapper (`sudo`, `env`, `nice`) runs. */
 interface Layer {
 	readonly program: string
+	/** The head word as written, directory and extension included (`program` is its last path segment). */
+	readonly path?: string
 	readonly args: readonly ShellWord[]
 }
 
@@ -183,7 +202,7 @@ function layersOfWords(start: readonly ShellWord[], vars: Variables, used: { n: 
 		}
 		const program = basename(head.value)
 		const args = words.slice(1)
-		layers.push({ program, args })
+		layers.push({ program, path: head.value, args })
 		if (program === 'xargs') {
 			const inner = xargsCommand(args)
 			if (inner !== undefined) layers.push(...layersOfWords(inner, vars, used))
@@ -483,6 +502,7 @@ export function findDangerousCommand(
 ): DangerousFinding | undefined {
 	if (options.strict === true || options.serialized === true) return findInRawText(command, options)
 
+	const depth = options.depth ?? 0
 	const lexed = lexShellCommandLine(command, { dialect: options.dialect ?? 'sh' })
 	let asked: DangerousFinding | undefined
 
@@ -491,13 +511,23 @@ export function findDangerousCommand(
 
 	const cursors = { at: 0 }
 	const vars = variablesOf(lexed.commands)
+	let install: string | undefined
+	const everyLayer: Layer[] = []
 	for (const [index, each] of lexed.commands.entries()) {
 		const layers = layersOf(each, vars)
+		everyLayer.push(...layers)
 		const written = deviceWrite(each)
 		if (written !== undefined) return { tier: 'stop', reason: written }
 		for (const layer of layers) {
 			const stop = hardStop(layer, options)
 			if (stop !== undefined) return { tier: 'stop', reason: stop }
+		}
+		install ??= heredocInstall(each, layers, options, depth)
+		if (install === undefined) {
+			for (const layer of layers) {
+				install = installReason(layer) ?? scriptInstallReason(layer)
+				if (install !== undefined) break
+			}
 		}
 		if (asked === undefined) {
 			for (const layer of layers) {
@@ -513,6 +543,7 @@ export function findDangerousCommand(
 			pipesDownloadIntoShell(command, lexed.commands, index, cursors, vars)
 		) {
 			asked = { tier: 'ask', reason: 'it pipes a download into a shell' }
+			install ??= 'it pipes a download into a shell'
 		}
 	}
 
@@ -525,7 +556,91 @@ export function findDangerousCommand(
 			return rawFound
 		}
 	}
+	// Installing software, and a download that is run: read from the commands the line runs, in the
+	// same pass, and from this session's earlier downloads. A line the lexer could not read (every
+	// `cmd` line, a heredoc it gave up on) is read as text: such a line is asked about anyway, so a
+	// quoted mention costs nothing it was not already costing.
+	install ??=
+		downloadedScriptRun(lexed.commands, vars, everyLayer) ??
+		downloadThenRunReason(everyLayer) ??
+		runsDownloadedReason(everyLayer) ??
+		(lexed.complete && !lexed.opaque ? undefined : textInstallReason(command))
+	noteDownloads(everyLayer, redirectedDownloads(lexed.commands, vars))
+	noteDownloadText(command)
+	if (install !== undefined) return { tier: 'ask', kind: 'install', reason: install }
 	return asked
+}
+
+const HEREDOC_HOSTS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh'])
+
+/** What a here-document handed to a shell or an interpreter installs: its body is a script of its own. */
+function heredocInstall(
+	command: ShellCommand,
+	layers: readonly Layer[],
+	options: FindDangerousOptions,
+	depth: number,
+): string | undefined {
+	for (const redirection of command.redirections) {
+		if (!redirection.operator.startsWith('<<') || redirection.body === undefined) continue
+		const host = layers.find(
+			(layer) => HEREDOC_HOSTS.has(layer.program) || SCRIPT_HOSTS.test(layer.program.toLowerCase()),
+		)
+		if (host === undefined) continue
+		const found =
+			depth < 2 && HEREDOC_HOSTS.has(host.program)
+				? findDangerousCommand(redirection.body, { ...options, depth: depth + 1 })
+				: undefined
+		if (found?.kind === 'install') return found.reason
+		const text = textInstallReason(redirection.body)
+		if (text !== undefined) return text
+	}
+	return undefined
+}
+
+/** A shell or `eval` handed what a download printed: `sh -c "$(curl URL)"`. */
+function downloadedScriptRun(
+	commands: readonly ShellCommand[],
+	vars: Variables,
+	layers: readonly Layer[],
+): string | undefined {
+	const fetched = commands.some(
+		(each) =>
+			each.origin === 'substitution' && layersOf(each, vars).some((layer) => isDownload(layer)),
+	)
+	if (!fetched) return undefined
+	const runs = layers.some(
+		(layer) =>
+			HEREDOC_HOSTS.has(layer.program) ||
+			['eval', 'source', '.', 'exec'].includes(layer.program) ||
+			SCRIPT_HOSTS.test(layer.program.toLowerCase()),
+	)
+	return runs ? 'it runs a script that a download printed' : undefined
+}
+
+/** Where a download is sent with a redirection: `curl URL > tools/jq`. */
+function redirectedDownloads(commands: readonly ShellCommand[], vars: Variables): string[] {
+	const out: string[] = []
+	for (const each of commands) {
+		if (!layersOf(each, vars).some((layer) => isDownload(layer))) continue
+		for (const redirection of each.redirections) {
+			if (!['>', '>>', '>|', '&>'].includes(redirection.operator)) continue
+			const target = redirection.target.value
+			if (target !== '' && !target.startsWith('/dev/'))
+				out.push(target.slice(target.lastIndexOf('/') + 1))
+		}
+	}
+	return out
+}
+
+/** Programs that take a script as one argument: what an inline script installs or downloads and runs. */
+const SCRIPT_HOSTS =
+	/^(?:eval|powershell|pwsh|cmd|python[\d.]*|py|node|nodejs|perl|ruby|php|deno|bun|osascript|wscript|cscript)$/
+
+function scriptInstallReason(layer: Layer): string | undefined {
+	const key = layer.program.toLowerCase().replace(/\.(?:exe|cmd|bat)$/, '')
+	if (!SCRIPT_HOSTS.test(key)) return undefined
+	const text = layer.args.map((arg) => arg.value).join(' ')
+	return text === '' ? undefined : textInstallReason(text)
 }
 
 /**

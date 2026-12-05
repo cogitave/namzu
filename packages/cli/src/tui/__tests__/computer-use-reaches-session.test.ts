@@ -280,12 +280,13 @@ describe('computer use session reachability', () => {
 			// drain into the mocked query boundary
 		}
 		expect(queryToolNames).toEqual(expect.arrayContaining(['browser', 'computer_use']))
-		expect(querySystemPrompt).toContain('desktop browser window that is already open')
-		expect(querySystemPrompt).toContain('separate Namzu-managed browser profile')
-		expect(querySystemPrompt).toContain('needs their yes')
-		expect(querySystemPrompt).toContain('allow it for this conversation')
-		expect(querySystemPrompt).toContain('continue in the Namzu browser profile')
-		expect(querySystemPrompt).toContain('they click while you guide them from screenshots')
+		expect(querySystemPrompt).toContain('Keep the desktop browser window that is already open')
+		expect(querySystemPrompt).toContain('Keep that window ID')
+		expect(querySystemPrompt).toContain(
+			'attempt the requested action in the same window using computer_use',
+		)
+		expect(querySystemPrompt).toContain('Say which route you use')
+		expect(querySystemPrompt).not.toContain('Never click links')
 		expect(querySystemPrompt).not.toMatch(/reload/i)
 
 		querySystemPrompt = ''
@@ -296,7 +297,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
+		expect(querySystemPrompt).not.toContain('Keep the desktop browser window that is already open')
 
 		querySystemPrompt = ''
 		desktop.failInitialize = false
@@ -308,7 +309,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
+		expect(querySystemPrompt).not.toContain('Keep the desktop browser window that is already open')
 
 		querySystemPrompt = ''
 		desktop.failInitialize = false
@@ -319,7 +320,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
+		expect(querySystemPrompt).not.toContain('Keep the desktop browser window that is already open')
 
 		querySystemPrompt = ''
 		const browserOnly = await createSession(false, 'anthropic', true)
@@ -328,7 +329,7 @@ describe('computer use session reachability', () => {
 		])) {
 			// drain into the mocked query boundary
 		}
-		expect(querySystemPrompt).not.toContain('desktop browser window that is already open')
+		expect(querySystemPrompt).not.toContain('Keep the desktop browser window that is already open')
 	})
 	it('mounts the initialized host into the registry used by a real send and owns its cleanup', async () => {
 		const session = await createSession(true)

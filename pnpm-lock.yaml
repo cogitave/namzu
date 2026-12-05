@@ -163,6 +163,9 @@ importers:
       '@namzu/google':
         specifier: workspace:^
         version: link:../providers/google
+      '@namzu/http':
+        specifier: workspace:*
+        version: link:../providers/http
       '@namzu/ollama':
         specifier: workspace:*
         version: link:../providers/ollama

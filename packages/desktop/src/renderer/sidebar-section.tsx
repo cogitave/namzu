@@ -1,6 +1,11 @@
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { DesktopApi } from '../shared/protocol.js'
-import { type SidebarSectionId, collapsedSectionsFrom } from '../shared/sidebar-sections.js'
+import {
+	type SidebarFilter,
+	type SidebarSectionId,
+	collapsedSectionsFrom,
+	sidebarFilterFrom,
+} from '../shared/sidebar-sections.js'
 import { ChevronDownIcon } from './icons.js'
 import { rememberSidebar, sidebarSeed } from './startup-restore.js'
 import './sidebar-section.css'
@@ -16,6 +21,7 @@ export function SidebarSection({
 	collapsed,
 	onCollapsedChange,
 	attention,
+	onAttention,
 	actions,
 	className,
 	headingClassName,
@@ -28,6 +34,7 @@ export function SidebarSection({
 	collapsed?: boolean
 	onCollapsedChange?: (collapsed: boolean) => void
 	attention?: string
+	onAttention?: () => void
 	actions?: ReactNode
 	className?: string
 	headingClassName?: string
@@ -58,13 +65,24 @@ export function SidebarSection({
 					>
 						<span>{label}</span>
 						<ChevronDownIcon className="sidebar-section-chevron" aria-hidden="true" />
-						{folded && attention && (
+						{folded && attention && !onAttention && (
 							<i className="sidebar-section-attention" title={attention} data-attention>
 								<span className="sr-only">{attention}</span>
 							</i>
 						)}
 					</button>
 				</h2>
+				{folded && attention && onAttention && (
+					<button
+						type="button"
+						className="sidebar-attention-button"
+						title={attention}
+						aria-label="Show conversations that need you"
+						onClick={onAttention}
+					>
+						<i className="sidebar-section-attention" data-attention />
+					</button>
+				)}
 				{actions}
 			</div>
 			<div id={bodyId} className="sidebar-section-body" hidden={folded}>
@@ -81,7 +99,7 @@ export function SidebarSection({
  * and a failed save keeps the choice for this window.
  */
 export function useSidebarSections(
-	api: Pick<DesktopApi, 'sidebarCollapsed' | 'setSidebarSectionCollapsed'>,
+	api: Pick<DesktopApi, 'sidebarCollapsed' | 'setSidebarSectionCollapsed' | 'setSidebarFilter'>,
 ) {
 	const [collapsed, setCollapsed] = useState<ReadonlySet<SidebarSectionId>>(
 		() => new Set(collapsedSectionsFrom(sidebarSeed()?.collapsedSections)),
@@ -118,5 +136,11 @@ export function useSidebarSections(
 		},
 		[api],
 	)
-	return { collapsed, setSectionCollapsed }
+	const [filter, setFilter] = useState(() => sidebarFilterFrom(sidebarSeed()?.sidebarFilter))
+	const setRecentsFilter = (next: SidebarFilter) => {
+		setFilter(next)
+		rememberSidebar({ sidebarFilter: next })
+		void api.setSidebarFilter?.(next).catch(() => {})
+	}
+	return { collapsed, setSectionCollapsed, filter, setRecentsFilter }
 }

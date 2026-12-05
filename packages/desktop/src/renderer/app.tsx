@@ -1,5 +1,6 @@
+import { Dialog } from '@base-ui/react/dialog'
 import { ArrowDown, MessageSquare, Minus } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import {
 	type BackgroundWorkStatus,
@@ -108,7 +109,10 @@ import {
 	type ConversationActionEntry,
 	type ConversationActionId,
 	type ConversationActionInput,
+	type ConversationBatchAction,
+	archiveBlockedReason,
 	conversationActionGroups,
+	conversationBatchMessage,
 	conversationShortcut,
 	conversationSources,
 	forkBlockedReason,
@@ -138,6 +142,7 @@ import { signInHelpFor } from './engine-setup.js'
 import { setEngineSignedOut } from './engine-sign-in.js'
 import { ExtensionsLayer } from './extensions-layer.js'
 import { createFailingPoll } from './failing-poll.js'
+import { useFileEdits } from './file-panel/file-editor.js'
 import { FolderTreeIcon } from './file-panel/file-icons.js'
 import { FilePanelBody } from './file-panel/file-panel.js'
 import {
@@ -185,10 +190,17 @@ import {
 	XIcon,
 } from './icons.js'
 import { KeepAwakeItem } from './keep-awake.js'
+import { LineFeedback, type ReferenceJump } from './line-feedback.js'
+import {
+	type LineReference,
+	formatReferenceDraft,
+	readReferenceDraft,
+	referenceKey,
+} from './line-reference.js'
 import { LinkRoutedToasts } from './link-route.js'
 import { LocalSpeechReadAloud } from './local-speech-settings.js'
 import { requestAddConnector } from './mcp-servers-model.js'
-import { ForkMessageAction, MessageActions } from './message-actions.js'
+import { ForkMessageAction, MessageActions, RewindMessageAction } from './message-actions.js'
 import {
 	invalidateModelCatalogueDisplayCache,
 	modelCatalogueDisplayCacheForApi,
@@ -448,6 +460,7 @@ export function App({
 	onDetach,
 	onSplit,
 }: WorkspacePaneProps) {
+	const macPlatform = /Mac/.test(navigator.platform)
 	const [localFrozen, setLocalFrozen] = useState(false)
 	const frozen = externalFrozen || localFrozen
 	const mounted = useRef(true)
@@ -617,6 +630,11 @@ export function App({
 		pending?: { name: string; path: string }
 	}>()
 	const [removingConversation, setRemovingConversation] = useState<ConversationView>()
+	const [deletingArchived, setDeletingArchived] = useState<ConversationView>()
+	const [archivedPreview, setArchivedPreview] = useState<{
+		view: ConversationView
+		thread: ThreadState
+	}>()
 	// A draft pane being closed while it holds words or attachments: the person is asked first.
 	const [discardingDraft, setDiscardingDraft] = useState<ConversationView>()
 	// Stop is a request; the reply goes on until the host reports it ended.
@@ -1118,7 +1136,21 @@ export function App({
 		[updatePaneLayout],
 	)
 	const [renamingConversation, setRenamingConversation] = useState<ConversationView>()
-	const [undoingTurn, setUndoingTurn] = useState<{ sessionId: string; turnId: string }>()
+	const [undoingTurn, setUndoingTurn] = useState<{
+		sessionId: string
+		turnId: string
+		redo?: boolean
+	}>()
+	const [rewinding, setRewinding] = useState<{
+		view: ConversationView
+		before: ForkPrompt
+		both: boolean
+	}>()
+	const [restoreSupport, setRestoreSupport] = useState<{
+		owner: string
+		redo: boolean
+		rewind: boolean
+	}>()
 	// The sidebar's Recents section shows its archived conversations for this window only.
 	const [archiveView, setArchiveView] = useState<ArchiveView>('recents')
 	const [restoringArchived, setRestoringArchived] = useState('')
@@ -1132,6 +1164,7 @@ export function App({
 		[projects],
 	)
 	const archived = useArchivedConversations(api, archivedProjects, archiveView)
+	const removeArchiveRow = archived.remove
 	const renameTrigger = useRef<HTMLElement | null>(null)
 	const announce = useCallback((text: string) => void notify(text), [])
 	const [git, setGit] = useState<{ projectId: string; value: ProjectGitView | null }>()
@@ -1270,7 +1303,12 @@ export function App({
 	)
 	const pal = pals.find((item) => item.id === project?.palId)
 	// A Pal row shows a marker from the moment the person messages it until they open it.
-	const { collapsed: collapsedSections, setSectionCollapsed } = useSidebarSections(api)
+	const {
+		collapsed: collapsedSections,
+		setSectionCollapsed,
+		filter,
+		setRecentsFilter,
+	} = useSidebarSections(api)
 	const { ids: unreadConversations, set: setConversationUnread } = useConversationUnread(api)
 	const [unreadPals, setUnreadPals] = useState<ReadonlySet<string>>(() => new Set())
 	const countedPalSends = useRef(new Set<string>())
@@ -1424,6 +1462,9 @@ export function App({
 		[filesEnabled, panelTabs],
 	)
 	const activePath = filesEnabled ? activeFilePath(panelTabs) : undefined
+	const fileEdits = useFileEdits(api)
+	const guardFile = fileEdits.guard
+	const projectIdForEdits = project?.id
 	// What the conversation wrote, from the receipts the Changes panel reads.
 	const outputsEnabled = Boolean(api.readSessionOutput && !palConversation && sessionId)
 	// Result files a command or a tool made, found by the host when a turn ends.
@@ -1523,10 +1564,13 @@ export function App({
 				root && unified.toLowerCase().startsWith(`${root.toLowerCase()}/`)
 					? unified.slice(root.length + 1)
 					: path
-			updatePanelTabs((state) => openFileTab(state, inside))
-			openPaneRef.current('files')
+			const open = () => {
+				updatePanelTabs((state) => openFileTab(state, inside))
+				openPaneRef.current('files')
+			}
+			guardFile(projectIdForEdits, inside === activePath ? undefined : activePath, open)
 		},
-		[updatePanelTabs, project?.path],
+		[updatePanelTabs, project?.path, guardFile, projectIdForEdits, activePath],
 	)
 	// A page or a picture opens in the Browser pane; a document or code opens in Files.
 	const openOutput = useCallback(
@@ -1580,13 +1624,26 @@ export function App({
 		[updatePaneLayout],
 	)
 	openPaneRef.current = openPane
+	const [referenceJump, setReferenceJump] = useState<ReferenceJump & { owner?: string }>()
+	const referenceJumpSequence = useRef(0)
 	/** Opens one file in the Files pane, as a tab. */
 	const openProjectFile = useCallback(
-		(path: string, line?: number) => {
-			updatePanelTabs((state) => openFileTab(state, path, line))
-			openPane('files')
+		(path: string, line?: number, reference?: LineReference) => {
+			guardFile(
+				projectIdForEdits,
+				reference || path !== activePath ? activePath : undefined,
+				() => {
+					setReferenceJump(
+						reference
+							? { reference, owner: sessionId, sequence: ++referenceJumpSequence.current }
+							: undefined,
+					)
+					updatePanelTabs((state) => openFileTab(state, path, line))
+					openPane('files')
+				},
+			)
 		},
-		[updatePanelTabs, openPane],
+		[updatePanelTabs, openPane, guardFile, projectIdForEdits, activePath, sessionId],
 	)
 	// Opens the Session pane: its list holds what the work in this conversation is doing.
 	const openSessionPane = useCallback(() => setSessionPanelOpen(true), [setSessionPanelOpen])
@@ -1953,6 +2010,25 @@ export function App({
 		running: thread.running,
 	})
 	const turnRunning = thread.running
+	const readyToRestore = !frozen && project?.status === 'ready'
+	useEffect(() => {
+		if (!sessionId || !readyToRestore) return
+		let current = true
+		void api
+			.turnRestoreSupport?.(sessionId)
+			.then((support) => {
+				if (current) setRestoreSupport({ owner: sessionId, ...support })
+			})
+			.catch(() => {
+				if (current) setRestoreSupport(undefined)
+			})
+		return () => {
+			current = false
+		}
+	}, [api, readyToRestore, sessionId])
+	const canRedo = readyToRestore && restoreSupport?.owner === sessionId && restoreSupport.redo
+	const canRewind =
+		readyToRestore && restoreSupport?.owner === sessionId && restoreSupport.rewind && api.rewindCode
 	const undoKept = useUndoKept(api.undoPreview, sessionId, thread.undo)
 	// A settled turn may have written files; the open file and the tree read the disk again.
 	const [{ tree: filesRefresh, preview: previewRefresh }, setFilesRefresh] = useState({
@@ -2060,6 +2136,18 @@ export function App({
 	const composerHistory = useMemo(() => historyEntries(thread.messages), [thread.messages])
 	const draftOwner = sessionId || `project:${projectId}:workspace:${windowId}:${group.id}`
 	const draft = drafts[draftOwner] ?? ''
+	const [lineSelection, setLineSelection] = useState<{ id: string; reference: LineReference }>()
+	const selectLine = useCallback((id: string, reference?: LineReference) => {
+		setLineSelection((current) =>
+			reference ? { id, reference } : current?.id === id ? undefined : current,
+		)
+	}, [])
+	const openReference = (reference: LineReference) => {
+		if (reference.side) {
+			setReferenceJump({ reference, owner: sessionId, sequence: ++referenceJumpSequence.current })
+			openPane('changes')
+		} else openProjectFile(reference.path, reference.start, reference)
+	}
 	// Main answers a draft only for a project it has registered. A project the window is told about
 	// before main has reached it (the start opens them one at a time) is still `connecting`, and the
 	// pane shows the connecting stage instead of a composer: the draft is read once it has connected,
@@ -2122,10 +2210,13 @@ export function App({
 		engine: permissionEngine,
 	})
 	/** The settings to save with a change: the person's Auto choice rides along unless it is being set. */
-	const keepAuto = (value: DraftSettings): DraftSettings =>
-		value.autoRouting === undefined && savedSettings.value.autoRouting !== undefined
-			? { ...value, autoRouting: savedSettings.value.autoRouting }
-			: value
+	const keepAuto = (value: DraftSettings): DraftSettings => ({
+		...(savedSettings.value.autoRouting !== undefined
+			? { autoRouting: savedSettings.value.autoRouting }
+			: {}),
+		...(savedSettings.value.modelPending ? { modelPending: true as const } : {}),
+		...value,
+	})
 	/** Applies the conversation's model the way a send does: Auto when it is on, else the picked model. */
 	const applyRoute = (
 		target: string,
@@ -2277,8 +2368,12 @@ export function App({
 			return
 		}
 		if (detailsOpen && hasPane(paneLayout, kind)) {
-			updatePaneLayout((value) => closePane(value, kind))
-			focusPaneButton(kind)
+			const close = () => {
+				updatePaneLayout((value) => closePane(value, kind))
+				focusPaneButton(kind)
+			}
+			if (kind === 'files') guardFile(projectIdForEdits, activePath, close)
+			else close()
 			return
 		}
 		openPane(kind)
@@ -2788,6 +2883,10 @@ export function App({
 			}
 			if (event.kind === 'conversation-removed') {
 				const id = event.sessionId
+				if (!event.archived) {
+					removeArchiveRow(id)
+					setArchivedPreview((current) => (current?.view.id === id ? undefined : current))
+				}
 				const ids = new Set([id])
 				removedConversations.current.add(id)
 				setRemovedCatalogue({
@@ -3027,6 +3126,7 @@ export function App({
 				)
 		})
 	}, [
+		removeArchiveRow,
 		updateProject,
 		upsertConversation,
 		attached.reload,
@@ -4361,10 +4461,13 @@ export function App({
 	// Archives and offers Undo through the same host path whether a menu, a shortcut or a row button asked.
 	const archiveBatch = useRef<ArchiveBatch | undefined>(undefined)
 	const archiveNoticeId = useRef('')
-	const showArchiveNotice = (batch: ArchiveBatch) => {
+	const showArchiveNotice = (
+		batch: ArchiveBatch,
+		message = archiveNoticeText(batch.ids.length),
+	) => {
 		archiveBatch.current = batch
 		const mine = { id: '' }
-		mine.id = notify(archiveNoticeText(batch.ids.length), {
+		mine.id = notify(message, {
 			tone: 'success',
 			// A notice rebuilt after a restore keeps the time that was left, not a fresh window.
 			timeoutMs: Math.max(batch.until - Date.now(), 1000),
@@ -4417,16 +4520,30 @@ export function App({
 		else if (!after && archiveNoticeId.current) dismissNotice(archiveNoticeId.current)
 		if (!after) archiveNoticeId.current = ''
 	}
-	const archiveConversation = async (value: ConversationView) => {
+	const archiveConversation = async (value: ConversationView, report = true) => {
 		if (!api.removeConversation) throw new Error('Conversation removal is unavailable.')
 		const result = await api.removeConversation(value.id)
 		if (result.sessionId !== value.id || result.removed !== true)
 			throw new Error('Conversation removal was not confirmed. Try again.')
+		if (!result.archived) return false
 		archived.add(value)
+		// The row added here does not say whether this engine can delete it; the host's answer does.
+		if (api.deleteConversation) archived.refresh()
 		// Archiving again while the notice is up merges into it: one notice, one Undo for all.
-		showArchiveNotice(
-			addToArchiveBatch(archiveBatch.current, value.id, Date.now(), ARCHIVE_UNDO_MS),
-		)
+		if (report)
+			showArchiveNotice(
+				addToArchiveBatch(archiveBatch.current, value.id, Date.now(), ARCHIVE_UNDO_MS),
+			)
+		return true
+	}
+	const restoreConversation = async (value: ConversationView) => {
+		const restored = await api.restoreConversation?.(value.id)
+		if (!restored) return false
+		unblockRestoredConversation(restored.id)
+		upsertConversation(restored)
+		archived.remove(restored.id)
+		withdrawFromArchiveNotice(restored.id)
+		return true
 	}
 	// A row's Restore in the archived view: the conversation returns to Recents and its project.
 	const restoreArchivedConversation = (value: ConversationView) => {
@@ -4434,12 +4551,10 @@ export function App({
 		setRestoringArchived(value.id)
 		void act(async () => {
 			try {
-				const restored = await api.restoreConversation?.(value.id)
-				if (!restored) return
-				unblockRestoredConversation(restored.id)
-				upsertConversation(restored)
-				archived.remove(restored.id)
-				withdrawFromArchiveNotice(restored.id)
+				const restored = await restoreConversation(value)
+				if (restored) {
+					setArchivedPreview((current) => (current?.view.id === value.id ? undefined : current))
+				}
 			} finally {
 				setRestoringArchived('')
 			}
@@ -4503,7 +4618,6 @@ export function App({
 			operations.current.delete(pending)
 		}
 	}
-	const macPlatform = /Mac/.test(navigator.platform)
 	const conversationActionInput = (view: ConversationView): ConversationActionInput => {
 		const owner = projects.find((item) => item.id === view.projectId)
 		const isPal = Boolean(view.palId || owner?.palId)
@@ -4549,6 +4663,64 @@ export function App({
 				unread: Boolean(api.setConversationUnread),
 			},
 		}
+	}
+	const runSidebarBatch = async (action: ConversationBatchAction, rows: ConversationView[]) => {
+		await act(() =>
+			confirmedRemoval(async () => {
+				const archivedIds: string[] = []
+				let succeeded = 0
+				let running = 0
+				let other = 0
+				for (const view of rows) {
+					const input = conversationActionInput(view)
+					const live = threadsRef.current[view.id]
+					const activity = live
+						? {
+								...input,
+								running: live.running,
+								queued: live.queued.length,
+								permissions: live.permissions.length,
+							}
+						: input
+					if (action === 'archive' && archiveBlockedReason(activity)) {
+						if (activity.running && activity.permissions === 0) running += 1
+						else other += 1
+						continue
+					}
+					try {
+						if (input.isPal || context.current.frozen) throw new Error('Conversation unavailable.')
+						if (action === 'archive' && api.restoreConversation) {
+							if (!(await archiveConversation(view, false))) {
+								other += 1
+								continue
+							}
+							archivedIds.push(view.id)
+						} else if (action === 'restore') {
+							if (!(await restoreConversation(view))) {
+								other += 1
+								continue
+							}
+						} else if (action === 'pin' || action === 'unpin') {
+							const next = await api.setConversationPinned?.(view.id, action === 'pin')
+							if (!next) throw new Error('Pin change was not confirmed.')
+							upsertConversation(next)
+						} else {
+							throw new Error('Conversation action was not confirmed.')
+						}
+						succeeded += 1
+					} catch {
+						other += 1
+					}
+				}
+				const message = conversationBatchMessage(action, succeeded, running, other)
+				if (archivedIds.length > 0) {
+					let batch = archiveBatch.current
+					const now = Date.now()
+					for (const id of archivedIds) batch = addToArchiveBatch(batch, id, now, ARCHIVE_UNDO_MS)
+					if (batch) showArchiveNotice(batch, message)
+				} else notify(message, { tone: running || other ? 'warning' : 'success' })
+			}),
+		)
 	}
 	// An edit card names the path the tool wrote; the host maps it to the project's own path.
 	const openChangedFile = (path: string) => {
@@ -6157,13 +6329,25 @@ export function App({
 		!promptForkInput.isPal &&
 		(!conversation.harness || conversation.harness === 'namzu')
 			? ({ messageId }: ChatMessage, userOrdinal: number) => (
-					<ForkMessageAction
-						key={`${userOrdinal}:${messageId}`}
-						reason={promptForkReason ?? (!messageId ? 'Open the conversation again.' : undefined)}
-						onFork={() => {
-							if (messageId) void act(() => openFork(conversation, { userOrdinal, messageId }))
-						}}
-					/>
+					<Fragment key={`${userOrdinal}:${messageId}`}>
+						<ForkMessageAction
+							reason={promptForkReason ?? (!messageId ? 'Open the conversation again.' : undefined)}
+							onFork={() => {
+								if (messageId) void act(() => openFork(conversation, { userOrdinal, messageId }))
+							}}
+						/>
+						{canRewind && (
+							<RewindMessageAction
+								disabled={Boolean(promptForkReason || !messageId)}
+								onRestore={(choice) => {
+									if (!messageId) return
+									const before = { userOrdinal, messageId }
+									if (choice === 'conversation') void act(() => openFork(conversation, before))
+									else setRewinding({ view: conversation, before, both: choice === 'both' })
+								}}
+							/>
+						)}
+					</Fragment>
 				)
 			: undefined
 	const putMessageBack = (text: string) => {
@@ -6212,13 +6396,24 @@ export function App({
 		const prompt = draft
 		const attachmentIds = attached.get(owner).map((file) => file.id)
 		const pastedRanges = confirmedRanges(pasteRanges.current.get(owner), prompt)
+		const speedTiers = capabilities?.speedTiers
+		if (
+			settings.speed &&
+			(!capabilities || (speedTiers && !speedTiers.some(({ tier }) => tier === settings.speed)))
+		)
+			throw new Error(
+				'This speed is unavailable for the selected model. Choose Standard speed or wait for model settings.',
+			)
 		const options = {
 			...settings,
+			speed: speedTiers ? settings.speed : undefined,
 			effort: effortToSend(capabilities, settings.effort),
 			attachmentIds,
 			...(pastedRanges.length ? { pasted: pastedRanges } : {}),
 		}
 		const originalSettings = savedSettings.get(owner)
+		if (thread.running && originalSettings.modelPending)
+			throw new Error('Wait for the reply to finish to send with your selected model.')
 		const route = { ...choice }
 		const autoNow = autoRouting.active
 		const generation = navigation.current
@@ -6292,7 +6487,10 @@ export function App({
 				!palConversation &&
 				!!currentSender
 			if (!thread.running || usingCurrent) draftAdmissions.current.set(target, admission)
-			if (!thread.running) await applyRoute(target, route, autoNow)
+			if (!thread.running) {
+				const destination = target
+				await savedSettings.applyModel(destination, () => applyRoute(destination, route, autoNow))
+			}
 			if (usingCurrent && currentSender) {
 				const result = await currentSender(target, prompt, options)
 				if (result === 'queued') draftAdmissions.current.delete(target)
@@ -6446,7 +6644,11 @@ export function App({
 	useEffect(() => {
 		if (dictationChoice === 'off') return
 		const onKey = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.isComposing || !dictationPressed(dictationChoice, event))
+			if (
+				event.defaultPrevented ||
+				event.isComposing ||
+				!dictationPressed(dictationChoice, event, macPlatform)
+			)
 				return
 			if (!(event.target instanceof Element) || !event.target.closest('.composer-input')) return
 			event.preventDefault()
@@ -6456,7 +6658,7 @@ export function App({
 		}
 		window.addEventListener('keydown', onKey)
 		return () => window.removeEventListener('keydown', onKey)
-	}, [dictationChoice])
+	}, [dictationChoice, macPlatform])
 
 	/** Asks the newest reply's question again, exactly as it was typed. */
 	const retryable = retryableReply(thread)
@@ -6518,7 +6720,7 @@ export function App({
 			setDiscardingDraft(view)
 			return Promise.resolve()
 		}
-		return onAction({ kind: 'close', groupId: group.id, tabId })
+		return onAction({ kind: 'close', groupId: group.id, tabId, remember: true })
 	}
 	// With the strip hidden the chords step through the conversation in front (and the one behind a
 	// terminal), the terminals, and blank conversations kept for unsent work, which have no sidebar
@@ -6545,6 +6747,9 @@ export function App({
 		const stripIds = chordIds()
 		const at = stripIds.indexOf(frontTabId)
 		switch (chord.kind) {
+			case 'reopen':
+				void onAction({ kind: 'reopen' }).catch((failure) => showError(failure, 'reopen the tab'))
+				return true
 			case 'close':
 				if (!frontTabId) return false
 				void closeConversationTab(frontTabId).catch((failure) =>
@@ -6792,6 +6997,45 @@ export function App({
 				.map((view) => [view.id, view] as const),
 		).values(),
 	].sort(compareConversationRecency)
+	const indexedSearchItems = (conversationSearch.matches?.hits ?? []).flatMap(
+		(hit): CommandPaletteItem[] => {
+			const owner = projects.find((item) => item.id === hit.projectId)
+			if (!owner || !owner.trusted || owner.status !== 'ready') return []
+			if (!hit.archived && paletteConversations.some((view) => view.id === hit.conversationId))
+				return []
+			const view =
+				archived.load.status === 'ready' && hit.archived
+					? archived.load.rows.find((row) => row.id === hit.conversationId)
+					: undefined
+			const target: ConversationView = view ?? {
+				id: hit.conversationId,
+				projectId: owner.id,
+				title: 'Conversation',
+				updatedAt: '',
+			}
+			return [
+				{
+					id: `${hit.archived ? 'archived' : 'conversation'}:${target.id}`,
+					label: view?.title ?? hit.excerpt,
+					meta: owner.name,
+					group: hit.archived ? 'Archived' : 'Conversations',
+					onAction: () =>
+						void act(async () => {
+							if (!hit.archived) {
+								await openConversation(target)
+								return
+							}
+							const preview = await api.openArchivedConversation?.(target.id)
+							if (preview)
+								setArchivedPreview({
+									view: { ...target, title: preview.title },
+									thread: preview.thread,
+								})
+						}),
+				},
+			]
+		},
+	)
 	const frontConversation = conversations.find((item) => item.id === sessionId)
 	const conversationChordReady =
 		Boolean(frontConversation) && !palConversation && !loading && !restoringTabs
@@ -6799,7 +7043,45 @@ export function App({
 		!palConversation && Boolean(sessionId && conversation && !activeTerminal)
 	headerActionsVisibleRef.current = headerActionsVisible
 	const canCyclePanes = detailsOpen && openKinds(paneLayout).length > 0
+	const addLineReference = () => {
+		if (
+			!draftReadable ||
+			cliSurface ||
+			!lineSelection ||
+			sendingRef.current.has(draftOwner) ||
+			editingQueue.current.has(draftOwner)
+		)
+			return
+		const { text, references } = readReferenceDraft(draftsRef.current[draftOwner] ?? '')
+		const key = referenceKey(lineSelection.reference)
+		const value = formatReferenceDraft(text, [
+			...references.filter((reference) => referenceKey(reference) !== key),
+			lineSelection.reference,
+		])
+		if (value.length > 50_000) {
+			announce('Keep this draft under 50,000 characters.')
+			return
+		}
+		changeDraft(draftOwner, value)
+		selectLine(lineSelection.id)
+	}
+	const lineFeedback =
+		draftReadable && !cliSurface && !loading && !restoringTabs && !replacingTabs && !frozen
+			? {
+					selection: lineSelection,
+					select: selectLine,
+					add: addLineReference,
+					jump: referenceJump?.owner === sessionId ? referenceJump : undefined,
+				}
+			: null
 	const commandItems: CommandPaletteItem[] = [
+		{
+			id: 'add-line-selection',
+			label: 'Add selected lines to message',
+			group: 'Actions',
+			disabled: !lineSelection || !lineFeedback,
+			onAction: addLineReference,
+		},
 		...PANE_FOCUS_ACTIONS.map(({ id, label, key }) => ({
 			id,
 			label,
@@ -6823,6 +7105,7 @@ export function App({
 				onAction: () => void act(() => openConversation(view)),
 			}
 		}),
+		...indexedSearchItems,
 		{
 			id: 'new-conversation',
 			label: 'New conversation',
@@ -6945,6 +7228,14 @@ export function App({
 			keywords: ['tab', 'close'],
 			disabled: !frontTabId,
 			onAction: () => void runTabChord({ kind: 'close' }),
+		},
+		{
+			id: 'reopen-closed-tab',
+			label: 'Reopen closed tab',
+			group: 'Tabs',
+			shortcut: paletteKeys('reopen-closed-tab'),
+			keywords: ['tab', 'restore'],
+			onAction: () => void runTabChord({ kind: 'reopen' }),
 		},
 		{
 			id: 'toggle-conversation-tabs',
@@ -7395,34 +7686,36 @@ export function App({
 				actions: <ChangesHeaderSlot part="actions" />,
 				ownMenu: true,
 				body: (
-					<ChangesPanel
-						key={sessionId}
-						tools={thread.tools}
-						timeline={thread.timeline}
-						focus={changesFocus}
-						onFocusHandled={clearChangesFocus}
-						scopeKey={sessionId}
-						projectRoot={project?.path}
-						source={workingTree}
-						refreshToken={filesRefresh}
-						onOpenFile={projectFiles ? openChangedFile : undefined}
-						onOpenInEditor={
-							projectFiles && api.openProjectPath ? openChangedFileInEditor : undefined
-						}
-						onOpenWorkingFile={projectFiles ? openWorkingTreeFile : undefined}
-						onOpenWorkingInEditor={
-							projectFiles && api.openProjectPath ? openWorkingTreeFileInEditor : undefined
-						}
-						onShowInFolder={
-							filesProjectId && api.openProjectPath ? showWorkingTreeFileInFolder : undefined
-						}
-						onCopy={(text, done) =>
-							void copyToClipboard(text, done).catch(() =>
-								notify('Copy is unavailable.', { tone: 'error' }),
-							)
-						}
-						dark={darkTheme}
-					/>
+					<LineFeedback.Provider value={lineFeedback}>
+						<ChangesPanel
+							key={sessionId}
+							tools={thread.tools}
+							timeline={thread.timeline}
+							focus={changesFocus}
+							onFocusHandled={clearChangesFocus}
+							scopeKey={sessionId}
+							projectRoot={project?.path}
+							source={workingTree}
+							refreshToken={filesRefresh}
+							onOpenFile={projectFiles ? openChangedFile : undefined}
+							onOpenInEditor={
+								projectFiles && api.openProjectPath ? openChangedFileInEditor : undefined
+							}
+							onOpenWorkingFile={projectFiles ? openWorkingTreeFile : undefined}
+							onOpenWorkingInEditor={
+								projectFiles && api.openProjectPath ? openWorkingTreeFileInEditor : undefined
+							}
+							onShowInFolder={
+								filesProjectId && api.openProjectPath ? showWorkingTreeFileInFolder : undefined
+							}
+							onCopy={(text, done) =>
+								void copyToClipboard(text, done).catch(() =>
+									notify('Copy is unavailable.', { tone: 'error' }),
+								)
+							}
+							dark={darkTheme}
+						/>
+					</LineFeedback.Provider>
 				),
 			}
 		if (kind === 'browser')
@@ -7445,40 +7738,49 @@ export function App({
 						...filesTabs.map(fileTabItem),
 					]}
 					active={activePath ? `file:${activePath}` : homeId}
-					onSelect={(id) =>
-						updatePanelTabs((state) =>
-							id === homeId
-								? { ...state, active: undefined, browsing: false, line: undefined }
-								: activatePanelTab(state, fileTab(id.slice('file:'.length))),
+					onSelect={(id) => {
+						const path = id === homeId ? undefined : id.slice('file:'.length)
+						guardFile(projectIdForEdits, path === activePath ? undefined : activePath, () =>
+							updatePanelTabs((state) =>
+								path === undefined
+									? { ...state, active: undefined, browsing: false, line: undefined }
+									: activatePanelTab(state, fileTab(path)),
+							),
 						)
-					}
-					onClose={(id) =>
-						updatePanelTabs((state) => closePanelTab(state, fileTab(id.slice('file:'.length))))
-					}
+					}}
+					onClose={(id) => {
+						const path = id.slice('file:'.length)
+						guardFile(projectIdForEdits, path, () =>
+							updatePanelTabs((state) => closePanelTab(state, fileTab(path))),
+						)
+					}}
 				/>
 			),
 			body:
 				project && filesEnabled ? (
 					activePath ? (
-						<FilePanelBody
-							key={sessionId}
-							api={api}
-							projectId={project.id}
-							projectName={project.name}
-							activePath={activePath}
-							line={panelTabs.line}
-							editors={editors}
-							dark={darkTheme}
-							wide={false}
-							browsing={false}
-							onOpenPath={openProjectFile}
-							onOpenInBrowser={canOpenFileInBrowser ? openFileInBrowser : undefined}
-							onNotice={announce}
-							refreshToken={filesRefresh}
-							previewRefreshToken={previewRefresh}
-							onExpandedFolders={setExpandedFileFolders}
-							marks={fileMarks?.projectId === project.id ? fileMarks.marks : undefined}
-						/>
+						<LineFeedback.Provider value={lineFeedback}>
+							<FilePanelBody
+								edits={fileEdits}
+								key={sessionId}
+								api={api}
+								projectId={project.id}
+								projectName={project.name}
+								activePath={activePath}
+								line={panelTabs.line}
+								editors={editors}
+								dark={darkTheme}
+								wide={false}
+								browsing={false}
+								onOpenPath={openProjectFile}
+								onOpenInBrowser={canOpenFileInBrowser ? openFileInBrowser : undefined}
+								onNotice={announce}
+								refreshToken={filesRefresh}
+								previewRefreshToken={previewRefresh}
+								onExpandedFolders={setExpandedFileFolders}
+								marks={fileMarks?.projectId === project.id ? fileMarks.marks : undefined}
+							/>
+						</LineFeedback.Provider>
 					) : (
 						<div className="file-panel" data-wide data-files-home>
 							<FileTree
@@ -7890,9 +8192,42 @@ export function App({
 								}
 							/>
 						)}
+						{rewinding && (
+							<ConfirmRemovalDialog
+								title={
+									rewinding.both ? 'Restore code and conversation?' : 'Restore code to this prompt?'
+								}
+								description={
+									rewinding.both
+										? 'Restore covered file changes from this prompt onward and open a new conversation from before it. Files changed outside those replies are left alone.'
+										: 'Restore covered file changes from this prompt onward. Files changed outside those replies are left alone.'
+								}
+								actionLabel={rewinding.both ? 'Restore both' : 'Restore code'}
+								pendingLabel="Restoring…"
+								tone="default"
+								returnFocus={() => input.current}
+								onClose={() => setRewinding(undefined)}
+								onConfirm={async () => {
+									if (!api.rewindCode || context.current.frozen)
+										throw new Error('Wait for this conversation to finish moving.')
+									const report = await api.rewindCode(rewinding.view.id, rewinding.before)
+									setFilesRefresh(refreshAllFiles)
+									const incomplete = report.kept > 0 || report.uncovered
+									const files = `${report.changed} ${report.changed === 1 ? 'file' : 'files'}`
+									notify(
+										incomplete
+											? `Restored ${files}. Some changes could not be restored.`
+											: `Restored ${files}.`,
+										{ tone: incomplete ? 'warning' : 'success' },
+									)
+									if (rewinding.both) await openFork(rewinding.view, rewinding.before)
+								}}
+							/>
+						)}
 						{undoingTurn && api.undoPreview && api.undoTurn && (
 							<UndoDialog
-								key={`undo:${undoingTurn.sessionId}:${undoingTurn.turnId}`}
+								key={`undo:${undoingTurn.sessionId}:${undoingTurn.turnId}:${undoingTurn.redo}`}
+								redo={undoingTurn.redo}
 								queued={threads[undoingTurn.sessionId]?.queued.length ?? 0}
 								onClose={() => setUndoingTurn(undefined)}
 								returnFocus={() => input.current}
@@ -7900,7 +8235,7 @@ export function App({
 									(api.undoPreview as NonNullable<typeof api.undoPreview>)(
 										undoingTurn.sessionId,
 										undoingTurn.turnId,
-										options,
+										undoingTurn.redo ? { redo: true } : options,
 									)
 								}
 								apply={async (planToken, options) => {
@@ -7910,12 +8245,16 @@ export function App({
 										undoingTurn.sessionId,
 										undoingTurn.turnId,
 										planToken,
-										options,
+										undoingTurn.redo ? { redo: true } : options,
 									)
 									// The files moved: the open file, the tree and the Changes view read the disk again.
 									if (result.status !== 'plan-changed') {
 										setFilesRefresh(refreshAllFiles)
-										const summary = undoNotice(result)
+										const summary = undoingTurn.redo
+											? result.status === 'applied'
+												? { text: 'Reply changes redone.', tone: 'success' as const }
+												: { text: 'Some files could not be redone.', tone: 'warning' as const }
+											: undoNotice(result)
 										notify(summary.text, {
 											tone: summary.tone,
 											action: {
@@ -7955,6 +8294,7 @@ export function App({
 								}}
 							/>
 						)}
+						{fileEdits.dialog}
 						{renamingConversation && (
 							<RenameConversationDialog
 								key={`rename-conversation:${renamingConversation.id}`}
@@ -7984,6 +8324,63 @@ export function App({
 							/>
 						)}
 
+						{deletingArchived && (
+							<ConfirmRemovalDialog
+								title="Permanently delete this conversation?"
+								description="This cannot be undone. Project files and worktrees are untouched."
+								actionLabel="Delete permanently"
+								pendingLabel="Deleting…"
+								onClose={() => setDeletingArchived(undefined)}
+								returnFocus={removalReturnFocus}
+								onConfirm={async () => {
+									const id = deletingArchived.id
+									if (!api.deleteConversation) throw new Error('Permanent deletion is unavailable.')
+									await api.deleteConversation(id)
+									withdrawFromArchiveNotice(id)
+								}}
+							/>
+						)}
+						{archivedPreview && (
+							<Dialog.Root
+								open
+								onOpenChange={(open) => {
+									if (!open) setArchivedPreview(undefined)
+								}}
+							>
+								<Dialog.Portal>
+									<Dialog.Backdrop className="dialog-scrim" />
+									<Dialog.Viewport className="dialog-viewport">
+										<Dialog.Popup className="dialog-popup max-w-2xl">
+											<Dialog.Title className="dialog-title">
+												{archivedPreview.view.title}
+											</Dialog.Title>
+											<Dialog.Description className="dialog-body">
+												Restore this conversation to reply.
+											</Dialog.Description>
+											<div className="max-h-[55vh] overflow-y-auto">
+												<Transcript thread={archivedPreview.thread} />
+											</div>
+											<textarea
+												className="w-full"
+												aria-label="Message"
+												placeholder="Archived conversation"
+												disabled
+											/>
+											<div className="dialog-actions">
+												<Dialog.Close render={<Button variant="ghost-muted" />}>Close</Dialog.Close>
+												<Button
+													disabled={Boolean(restoringArchived)}
+													onClick={() => restoreArchivedConversation(archivedPreview.view)}
+												>
+													Restore
+												</Button>
+											</div>
+										</Dialog.Popup>
+									</Dialog.Viewport>
+								</Dialog.Portal>
+							</Dialog.Root>
+						)}
+
 						{discardingDraft && (
 							<ConfirmRemovalDialog
 								key={`discard-draft:${discardingDraft.id}`}
@@ -8009,7 +8406,12 @@ export function App({
 										for (const file of files) await api.removeAttachment(target.id, file.id)
 										if (files.length > 0) await attached.reload(target.id)
 									})
-									await onAction({ kind: 'close', groupId: group.id, tabId: target.id })
+									await onAction({
+										kind: 'close',
+										groupId: group.id,
+										tabId: target.id,
+										remember: true,
+									})
 								}}
 							/>
 						)}
@@ -8079,6 +8481,9 @@ export function App({
 							projectsLoaded={projectsLoaded}
 							activeProject={project}
 							collapsedSections={collapsedSections}
+							filter={filter}
+							onFilterChange={setRecentsFilter}
+							onBatch={runSidebarBatch}
 							onSectionCollapsedChange={setSectionCollapsed}
 							initialExpandedProjects={initialExpanded}
 							onExpandedProjectsChange={reportExpanded}
@@ -8140,6 +8545,19 @@ export function App({
 											onRetry: archived.refresh,
 											restoringId: restoringArchived,
 											onRestore: restoreArchivedConversation,
+											onMore: archived.showMore
+												? () =>
+														void act(async () => {
+															await archived.showMore?.()
+														})
+												: undefined,
+											loadingMore: archived.loadingMore,
+											onDelete: api.deleteConversation
+												? (view, trigger) => {
+														removalTrigger.current = trigger
+														setDeletingArchived(view)
+													}
+												: undefined,
 										}
 									: undefined
 							}
@@ -8830,6 +9248,12 @@ export function App({
 																			? (turnId) => setUndoingTurn({ sessionId, turnId })
 																			: undefined
 																	}
+																	onRedoTurn={
+																		canRedo && api.undoPreview && api.undoTurn
+																			? (turnId) =>
+																					setUndoingTurn({ sessionId, turnId, redo: true })
+																			: undefined
+																	}
 																	undoKept={undoKept}
 																	projectRoot={project?.path}
 																	closedWhileRunning={conversation?.closedWhileRunning === true}
@@ -9031,6 +9455,7 @@ export function App({
 								onCreateProject={() => void act(createProject)}
 								empty={!pal && !historyPending && thread.messages.length === 0}
 								draft={draft}
+								onOpenReference={openReference}
 								onDraftChange={(value) => changeDraft(draftOwner, value)}
 								onMaterialPaste={(paste) => {
 									pendingPaste.current = { owner: draftOwner, ...paste }
@@ -9079,6 +9504,8 @@ export function App({
 										restoringTabs)
 								}
 								choice={choice}
+								allowRunningModelPick={!palConversation}
+								deferredModel={savedSettings.value.modelPending}
 								choiceUnchosen={choiceUnchosen}
 								onChoiceChange={(value, source) => {
 									// A Pal has one model, the Pal's own: choosing here changes the Pal (the same
@@ -9097,9 +9524,16 @@ export function App({
 									void act(() =>
 										savedSettings.save(draftOwner, {
 											choice: value,
+											modelPending:
+												(source === 'person' && thread.running) || savedSettings.value.modelPending
+													? true
+													: undefined,
 											// The saved effort stays while the new model offers it; the effect below
 											// clears it once that model's levels are known and it does not.
-											options: settings,
+											options:
+												value.provider === choice.provider && value.model === choice.model
+													? settings
+													: { ...settings, speed: undefined },
 											// A model picked by hand ends Auto; the picker settling or refreshing a label does not.
 											...(source === 'person' && autoRouting.available
 												? { autoRouting: false }
@@ -9117,8 +9551,11 @@ export function App({
 													void act(() =>
 														savedSettings.save(draftOwner, {
 															choice,
-															options: settings,
+															options: { ...settings, speed: undefined },
 															autoRouting: true,
+															modelPending: thread.running
+																? true
+																: savedSettings.value.modelPending,
 														}),
 													),
 											}
@@ -9132,10 +9569,11 @@ export function App({
 											onDiscard={() => void act(recording.discard)}
 											onSend={async (note) => {
 												const sent = await recording.send(draftOwner, note)
-												changeDraft(
-													draftOwner,
-													draft.trim() ? `${draft}\n\n${sent.text}` : sent.text,
+												const { text, references } = readReferenceDraft(
+													draftsRef.current[draftOwner] ?? '',
 												)
+												const next = text.trim() ? `${text}\n\n${sent.text}` : sent.text
+												changeDraft(draftOwner, formatReferenceDraft(next, references))
 												await attached.reload(draftOwner)
 											}}
 										/>

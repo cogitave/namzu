@@ -685,7 +685,11 @@ function isBypassImmune(tc: ToolCallSummary): boolean {
 export interface MustAskCall {
 	readonly escalation?: unknown
 	readonly requiresApproval?: boolean
-	readonly authorization?: { readonly explicitReview?: boolean; readonly askRule?: boolean }
+	readonly authorization?: {
+		readonly explicitReview?: boolean
+		readonly askRule?: boolean
+		readonly installs?: boolean
+	}
 	readonly hookPermission?: { readonly decision?: string }
 }
 
@@ -710,6 +714,7 @@ export function mustAskPerson(call: MustAskCall): boolean {
 		call.requiresApproval === true ||
 		call.authorization?.explicitReview === true ||
 		call.authorization?.askRule === true ||
+		call.authorization?.installs === true ||
 		call.hookPermission?.decision === 'ask'
 	)
 }
@@ -1015,6 +1020,8 @@ function isSkillGranted(tc: ToolCallSummary): boolean {
 	return (
 		tc.skillGrant !== undefined &&
 		!tc.authorization?.explicitReview &&
+		// Repository content never installs software on its own say-so.
+		tc.authorization?.installs !== true &&
 		tc.authorization?.decision !== 'deny' &&
 		!tc.isDestructive &&
 		tc.escalation === undefined &&

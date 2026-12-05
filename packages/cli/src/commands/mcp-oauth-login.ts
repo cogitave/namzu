@@ -25,6 +25,10 @@ export interface McpOAuthLoginOptions {
 	readonly name: string
 	readonly endpoint: string
 	readonly headers?: Readonly<Record<string, string>>
+	readonly signal?: AbortSignal
+	readonly openAuthorization?: (url: string) => void
+	readonly beforeExchange?: () => Promise<void>
+	readonly onConnected?: () => void
 	readonly noBrowser: boolean
 	readonly timeoutMs: number
 	readonly print: (value: { readonly text: string; readonly [key: string]: unknown }) => void
@@ -63,12 +67,20 @@ function remaining(deadline: number): number {
 	return Math.max(1, deadline - Date.now())
 }
 
-async function beforeDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
+async function beforeDeadline<T>(
+	work: Promise<T>,
+	deadline: number,
+	signal?: AbortSignal,
+): Promise<T> {
 	let timer: NodeJS.Timeout | undefined
+	let abort: (() => void) | undefined
 	try {
 		return await Promise.race([
 			work,
 			new Promise<never>((_, reject) => {
+				abort = () => reject(signal?.reason)
+				if (signal?.aborted) abort()
+				else signal?.addEventListener('abort', abort, { once: true })
 				timer = setTimeout(
 					() => reject(new Error('Timed out waiting for MCP sign-in.')),
 					remaining(deadline),
@@ -77,6 +89,7 @@ async function beforeDeadline<T>(work: Promise<T>, deadline: number): Promise<T>
 		])
 	} finally {
 		if (timer) clearTimeout(timer)
+		if (abort) signal?.removeEventListener('abort', abort)
 	}
 }
 
@@ -92,6 +105,7 @@ async function closeListener(server: Server): Promise<void> {
  * the code; Namzu validates the callback's one-shot state before calling it.
  */
 export async function loginMcpServer(options: McpOAuthLoginOptions): Promise<void> {
+	options.signal?.throwIfAborted()
 	if (Object.keys(options.headers ?? {}).some((name) => name.toLowerCase() === 'authorization')) {
 		throw new Error('Remove the configured Authorization header before MCP OAuth sign-in.')
 	}
@@ -145,6 +159,7 @@ export async function loginMcpServer(options: McpOAuthLoginOptions): Promise<voi
 	try {
 		const provider = createMcpOAuthProvider({
 			endpoint: options.endpoint,
+			...(options.signal ? { signal: options.signal } : {}),
 			redirectUrl,
 			onRedirect: (url) => {
 				if (!isSecureMcpOAuthUrl(url)) {
@@ -181,7 +196,16 @@ export async function loginMcpServer(options: McpOAuthLoginOptions): Promise<voi
 						for (const [name, value] of Object.entries(options.headers ?? {}))
 							headers.set(name, value)
 					}
-					return fetch(input, { ...init, headers, redirect: 'manual' }).then((response) => {
+					const signal =
+						options.signal && init?.signal
+							? AbortSignal.any([options.signal, init.signal])
+							: (options.signal ?? init?.signal)
+					return fetch(input, {
+						...init,
+						headers,
+						...(signal ? { signal } : {}),
+						redirect: 'manual',
+					}).then((response) => {
 						if (response.status >= 300 && response.status < 400) {
 							void response.body?.cancel().catch(() => undefined)
 							throw new Error(
@@ -194,7 +218,8 @@ export async function loginMcpServer(options: McpOAuthLoginOptions): Promise<voi
 			})
 		firstTransport = transport()
 		try {
-			await beforeDeadline(client.connect(firstTransport), deadline)
+			await beforeDeadline(client.connect(firstTransport), deadline, options.signal)
+			options.onConnected?.()
 			options.print({
 				name: options.name,
 				text: `MCP server ${options.name} is already signed in.`,
@@ -204,41 +229,56 @@ export async function loginMcpServer(options: McpOAuthLoginOptions): Promise<voi
 			if (!(error instanceof UnauthorizedError) || !authorizationUrl) throw error
 		}
 		const url = authorizationUrl.href
-		const opened = options.noBrowser ? false : openInBrowser(url)
-		options.print({
-			name: options.name,
-			url,
-			text: [
-				`Authorize MCP server ${options.name} in your browser:`,
+		let answer = callback
+		if (options.openAuthorization) {
+			options.openAuthorization(url)
+		} else {
+			const opened = options.noBrowser ? false : openInBrowser(url)
+			options.print({
+				name: options.name,
 				url,
-				opened
-					? 'Waiting for the browser callback.'
-					: 'Paste the complete callback URL here, or open the URL on this machine.',
-			].join('\n'),
-		})
-		// A remote/headless terminal can paste the complete callback URL instead
-		// of forwarding the loopback port. A closed stdin simply leaves the live
-		// loopback listener waiting; it must not end sign-in early.
-		const pasted = firstStdinLine(abortInput.signal).then((line): Promise<Callback> => {
-			if (line === null) return new Promise<Callback>(() => {})
-			const parsed = new URL(line.trim())
-			const params = callbackParams(parsed, callbackOrigin)
-			consumeMcpOAuthCallbackState(options.endpoint, params.get('state'))
-			return Promise.resolve({ params })
-		})
-		const result = await beforeDeadline(Promise.race([callback, pasted]), deadline)
+				text: [
+					`Authorize MCP server ${options.name} in your browser:`,
+					url,
+					opened
+						? 'Waiting for the browser callback.'
+						: 'Paste the complete callback URL here, or open the URL on this machine.',
+				].join('\n'),
+			})
+			// A remote/headless terminal can paste the complete callback URL instead
+			// of forwarding the loopback port. A closed stdin simply leaves the live
+			// loopback listener waiting; it must not end sign-in early.
+			const pasted = firstStdinLine(abortInput.signal).then((line): Promise<Callback> => {
+				if (line === null) return new Promise<Callback>(() => {})
+				const parsed = new URL(line.trim())
+				const params = callbackParams(parsed, callbackOrigin)
+				consumeMcpOAuthCallbackState(options.endpoint, params.get('state'))
+				return Promise.resolve({ params })
+			})
+			answer = Promise.race([callback, pasted])
+		}
+		const result = await beforeDeadline(answer, deadline, options.signal)
 		browserResponse = result.response
+		if (options.beforeExchange)
+			await beforeDeadline(options.beforeExchange(), deadline, options.signal)
 		// Pass the complete query. The official SDK checks the RFC 9207 `iss`
 		// value before it redeems the code; the host checked `state` above.
-		await beforeDeadline(firstTransport.finishAuth(result.params), deadline)
-		await beforeDeadline(client.connect(transport()), deadline)
+		await beforeDeadline(firstTransport.finishAuth(result.params), deadline, options.signal)
+		await beforeDeadline(client.connect(transport()), deadline, options.signal)
+		options.onConnected?.()
 		if (browserResponse)
 			callbackPage(browserResponse, 200, 'MCP sign-in complete. You may close this tab.\n')
 		browserResponse = undefined
 		options.print({ name: options.name, text: `Signed in to MCP server ${options.name}.` })
 	} catch (error) {
 		if (browserResponse)
-			callbackPage(browserResponse, 400, 'MCP sign-in failed. Return to the terminal.\n')
+			callbackPage(
+				browserResponse,
+				400,
+				options.openAuthorization
+					? 'MCP sign-in failed. Return to Namzu.\n'
+					: 'MCP sign-in failed. Return to the terminal.\n',
+			)
 		// Never render callback-supplied error_description or a server's OAuth
 		// error text. It may be attacker controlled in an AS mix-up.
 		if (error instanceof Error && error.message === 'Timed out waiting for MCP sign-in.')

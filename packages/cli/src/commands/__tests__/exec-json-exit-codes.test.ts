@@ -177,6 +177,29 @@ describe('one terminal event per streamed run', () => {
 		})
 	})
 
+	it('includes a failed turn’s explanation in its final result', async () => {
+		const message = 'Stopped after 4 identical validation failures for "edit" in this turn.'
+		vi.mocked(createAgentSession).mockResolvedValue(
+			fakeAgentSession({
+				send: async function* () {
+					yield { kind: 'error', message }
+				},
+			}),
+		)
+
+		const { code, out } = await run(['add a line'])
+		const events = out
+			.trim()
+			.split('\n')
+			.map((line) => JSON.parse(line))
+		expect(code).toBe(0)
+		expect(events.filter((event) => event.kind === 'done')).toEqual([
+			{ kind: 'done', stopReason: 'error', text: message },
+		])
+		expect(events.at(-2)).toEqual({ kind: 'error', message })
+		expect(events.at(-1)?.kind).toBe('done')
+	})
+
 	it('runs a stateless turn in an in-memory log, writing nothing', async () => {
 		vi.mocked(createAgentSession).mockClear()
 		const { code } = await run(['hello'])
@@ -522,5 +545,5 @@ it('keeps own usage separate and carries the latest tree snapshot into a synthes
 		.split('\n')
 		.map((line) => JSON.parse(line))
 	expect(events.find((event) => event.kind === 'usage')).toMatchObject({ totalTokens: 90, budget })
-	expect(events.at(-1)).toEqual({ kind: 'done', budget })
+	expect(events.at(-1)).toEqual({ kind: 'done', stopReason: 'error', text: 'stopped', budget })
 })

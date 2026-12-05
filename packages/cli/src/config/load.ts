@@ -51,6 +51,7 @@ import { compilePermissions } from '../permissions/rules.js'
 import { parsePrefix } from '../workspaces/prefix.js'
 
 import { parse as yamlParse } from 'yaml'
+import { parseCustomEndpoints } from './custom-endpoints.js'
 import { configFilePolicy } from './file-policy.js'
 
 import { REASONING_EFFORT_LEVELS } from '../commands/effort-levels.js'
@@ -1236,6 +1237,13 @@ function proseSetting(v: unknown, context: ConfigReaderContext): string {
 }
 
 const CONFIG_READERS: ConfigReaders = {
+	customEndpoints: (value, context) => {
+		try {
+			return parseCustomEndpoints(value)
+		} catch (error) {
+			return invalidConfigValue(context, [], (error as Error).message)
+		}
+	},
 	format: (v, context) => {
 		if (typeof v === 'string' && isFormatName(v)) return v
 		return invalidConfigValue(context, [], 'must be one of "text", "json", or "yaml"')
@@ -3497,6 +3505,7 @@ type EnvVariableNames = {
 }
 
 export const ENV_VARIABLE_NAMES: EnvVariableNames = {
+	customEndpoints: undefined,
 	format: 'NAMZU_FORMAT',
 	quiet: 'NAMZU_QUIET',
 	permissions: undefined,
@@ -4558,6 +4567,7 @@ function mergeConfigs(
 				provenance[key] = layer.sourceFor(key)
 				continue
 			}
+			if (key === 'customEndpoints' && isProjectSource(layer.sourceFor(key))) continue
 			// Same widened-view assignment as `sanitize`: a cast on the target,
 			// not the value, is what lets a generic key write onto a
 			// heterogeneous mapped type without silently dropping a field this
@@ -4830,6 +4840,8 @@ export const PROJECT_DROPPED_TUI_KEYS: readonly string[] = [
 export function projectLayerHolds(path: string, value: unknown): boolean {
 	const [head, tail] = path.split('.')
 	switch (head) {
+		case 'customEndpoints':
+			return false
 		case 'tui':
 			return tail === undefined || !PROJECT_DROPPED_TUI_KEYS.includes(tail)
 		case 'updates':

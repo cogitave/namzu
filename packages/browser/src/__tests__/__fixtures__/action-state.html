@@ -1,0 +1,5 @@
+<!doctype html>
+<title>Action state</title>
+<button onclick="alert('Order ready'); document.querySelector('#status').textContent = 'Alert answered'">Open alert</button>
+<button onclick="fetch('/action-fetch').then(() => document.querySelector('#status').textContent = 'Fetch finished')">Start fetch</button>
+<p id="status">Waiting</p>

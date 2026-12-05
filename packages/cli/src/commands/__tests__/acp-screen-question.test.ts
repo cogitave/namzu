@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import type { AgentSession, SendOptions } from '../../tui/agent.js'
-import { screenApprover } from '../../tui/computer-use-screen-approval.js'
+import { browserWindowApprover, screenApprover } from '../../tui/computer-use-screen-approval.js'
 import { SCREEN_MOMENT_TOOL, questionsOverPermission } from '../acp-screen-question.js'
 import { type AcpRuntimeDependencies, createCliAcpRuntime } from '../acp.js'
 
@@ -84,6 +84,23 @@ describe('the screen question over the permission request', () => {
 		).resolves.toEqual({ kind: 'skip' })
 		expect(request).not.toHaveBeenCalled()
 	})
+})
+
+it('distinguishes a browser question the host could not show from a person’s refusal', async () => {
+	const feedback =
+		"[Tool call not completed: the approval request for this call could not be shown, so the call did not run. Nobody refused it, so this is not the user's decision. Ask again if the action is still needed.]"
+	const ask = vi
+		.fn()
+		.mockResolvedValueOnce({ kind: 'reject', feedback })
+		.mockResolvedValueOnce({ kind: 'reject', feedback: 'Please leave it alone.', declined: {} })
+		.mockResolvedValueOnce({ kind: 'reject' })
+		.mockResolvedValueOnce({ kind: 'approve' })
+	const approve = browserWindowApprover(() => questionsOverPermission('s1', ask, never))
+	const chrome = { app: 'chrome', name: 'Chrome' }
+	await expect(approve(chrome)).resolves.toBe('unavailable')
+	await expect(approve(chrome)).resolves.toBe('deny')
+	await expect(approve(chrome)).resolves.toBe('deny')
+	await expect(approve(chrome)).resolves.toBe('allow')
 })
 
 describe('the runtime wiring', () => {

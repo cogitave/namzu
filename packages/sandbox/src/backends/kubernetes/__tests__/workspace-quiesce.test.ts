@@ -681,38 +681,43 @@ describe.skipIf(IS_WINDOWS)('an agent that is not the init of its own PID namesp
 		bystander = undefined
 	})
 
-	it('narrows itself to the sessions it owns, and leaves everything else running', async () => {
-		await startAgent()
-		// A process this agent did not start, in a session of its own, under
-		// the same uid — exactly what a general scan would sweep up. On a
-		// developer's machine that is the test runner's neighbours; in a pod
-		// there is nothing else to sweep. The agent must not touch it.
-		bystander = spawn('/bin/sh', ['-c', 'while :; do sleep 1; done'], {
-			detached: true,
-			stdio: 'ignore',
-		})
-		expect(bystander.pid).toBeDefined()
+	// The real agent enumerates Linux /proc to identify its owned kernel sessions (#1479).
+	it.skipIf(process.platform !== 'linux')(
+		'narrows itself to the sessions it owns, and leaves everything else running',
+		async () => {
+			await startAgent()
+			// A process this agent did not start, in a session of its own, under
+			// the same uid — exactly what a general scan would sweep up. On a
+			// developer's machine that is the test runner's neighbours; in a pod
+			// there is nothing else to sweep. The agent must not touch it.
+			bystander = spawn('/bin/sh', ['-c', 'while :; do sleep 1; done'], {
+				detached: true,
+				stdio: 'ignore',
+			})
+			expect(bystander.pid).toBeDefined()
 
-		const started = await sendFramedRequest(agentPort, {
-			op: 'start-detached',
-			token: POD_UID,
-			body: { sessionId: 'owned', command: '/bin/sh', args: ['-c', 'while :; do sleep 1; done'] },
-		})
-		expect(started.reply.ok).toBe(true)
+			const started = await sendFramedRequest(agentPort, {
+				op: 'start-detached',
+				token: POD_UID,
+				body: { sessionId: 'owned', command: '/bin/sh', args: ['-c', 'while :; do sleep 1; done'] },
+			})
+			expect(started.reply.ok).toBe(true)
 
-		const report = await sendFramedRequest(agentPort, { op: 'quiesce', token: POD_UID, body: {} })
-		expect(report.reply.ok).toBe(true)
-		// Reported, never silent: a host can tell a narrowed scan from a
-		// complete one.
-		expect(report.reply.scope).toBe('owned-sessions')
-		const stopped = report.reply.stopped as { pid: number }[]
-		expect(stopped.length).toBeGreaterThan(0)
-		expect(stopped.some((row) => row.pid === bystander?.pid)).toBe(false)
-		expect(agent.sessions.get('owned')?.state).toBe('exited')
+			const report = await sendFramedRequest(agentPort, { op: 'quiesce', token: POD_UID, body: {} })
+			expect(report.reply.ok).toBe(true)
+			// Reported, never silent: a host can tell a narrowed scan from a
+			// complete one.
+			expect(report.reply.scope).toBe('owned-sessions')
+			const stopped = report.reply.stopped as { pid: number }[]
+			expect(stopped.length).toBeGreaterThan(0)
+			expect(stopped.some((row) => row.pid === bystander?.pid)).toBe(false)
+			expect(agent.sessions.get('owned')?.state).toBe('exited')
 
-		// And the bystander is still there, which is the whole assertion.
-		expect(() => process.kill(bystander?.pid ?? 0, 0)).not.toThrow()
-	}, 30_000)
+			// And the bystander is still there, which is the whole assertion.
+			expect(() => process.kill(bystander?.pid ?? 0, 0)).not.toThrow()
+		},
+		30_000,
+	)
 })
 
 describe.skipIf(IS_WINDOWS)('a guest whose image cannot quiesce, and one that refuses', () => {

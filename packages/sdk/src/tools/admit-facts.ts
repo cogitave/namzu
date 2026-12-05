@@ -1,5 +1,6 @@
 import type { ToolDiffHunk, ToolFacts, ToolFailureReason } from '../types/tool/presentation.js'
 import { isEntityId } from '../utils/id.js'
+import { admitSearchSample } from './search-sample.js'
 
 const FAILURE_REASONS: readonly ToolFailureReason[] = [
 	'not_found',
@@ -193,6 +194,7 @@ export function admitToolFacts(value: unknown): ToolFacts | undefined {
 				matches: count(value.matches),
 				filesMatched: count(value.filesMatched),
 				filesSearched: count(value.filesSearched),
+				sample: admitSearchSample(value.sample),
 				truncated: flag(value.truncated),
 			})
 		}
@@ -204,6 +206,7 @@ export function admitToolFacts(value: unknown): ToolFacts | undefined {
 				pattern,
 				path: text(value.path),
 				count: count(value.count),
+				sample: admitSearchSample(value.sample),
 				truncated: flag(value.truncated),
 			})
 		}

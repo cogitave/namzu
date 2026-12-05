@@ -61,6 +61,10 @@ does not overwrite Gemini CLI's file or copy the Google sign-in into its own
 credential store. Concurrent requests share a refresh within one resolver; an
 individual cancelled waiter does not cancel a sibling's refresh.
 
+If an expired sign-in cannot be renewed, the turn stops with an authentication
+error and tells you how to refresh the sign-in or configure the renewal
+variables. Namzu does not retry the turn for this credential failure.
+
 The Google refresh request is bounded by a 15-second deadline. Failures report
 HTTP status and sign-in guidance without including Google's response body. Owner
 files are read with a size limit and nonblocking file access.
@@ -74,6 +78,14 @@ contract; its bundled choices are model candidates and Google may refuse one
 that the account cannot use. The model-specific effort menu advertises only
 controls mapped by the driver; no generic effort scale is inferred for unknown
 model IDs. See `packages/providers/google/README.md` for the SDK configuration.
+
+## Request errors and retry delays
+
+The driver reports errors sent in a streaming response even after partial text
+has arrived. A quota error with code 429 is classified as throttling and carries
+the provider's message. When the response has no `Retry-After` header, a valid
+`google.rpc.RetryInfo` detail supplies the retry delay in milliseconds through
+`ProviderRequestError.retryAfterMs`.
 
 ## Protocol sources
 

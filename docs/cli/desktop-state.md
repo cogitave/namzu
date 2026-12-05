@@ -68,7 +68,7 @@ the time it was written.
   `legacyImported`, and the page deletes the keys main took. It is idempotent: a second window
   repeating it changes nothing. A file written by a newer Namzu is read-only here and never
   overwritten; an unreadable file is moved to `view-state.json.unreadable`.
-- **Removing a conversation** drops its per-conversation keys, including review position.
+- **Removing a conversation** drops its per-conversation keys, including review position and Browser tabs.
 - **Window mode.** A window's maximized and full-screen flags are written by the main process
   (`window.mode:<window id>`) and applied when the window is created; the saved bounds are clamped
   to a connected display as before.
@@ -76,18 +76,23 @@ the time it was written.
 | Key | Scope | Contents | Bounds | Restore |
 |---|---|---|---|---|
 | `namzu.changes.position.<conversationId>` | Conversation | Diff scope (branch name or commit hash for a comparison), file expansion choices, and the selected file | 200 expansion choices, 64 KiB per conversation, 500 conversations | Soft |
+| `browser.tabs.<conversationId>` | Conversation | Titles and addresses of tabs the person opened, and the selected tab | 8 tabs, 128 KiB per conversation, 500 conversations | Always |
 
 ## How it was closed
 
-`cleanShutdown` is written false when the app starts and true as the last step of a quit, after
-everything is flushed. A window that is still alive may write after that (a resize, a late
+`cleanShutdown` is written false when the app starts and true after a clean quit. On a Windows session-end event or a shutdown signal on Linux
+or macOS, Namzu saves the sidebar snapshot, view state and window bounds synchronously. It marks
+the run clean only after all three saves succeed. A window that is still alive may write after that (a resize, a late
 renderer message): the write is kept, but the file keeps saying the run ended cleanly, so the next
 start is not mistaken for a crash.
 
-| Kind of key | Quit, update restart, reboot | Close to the tray | Crash or kill |
+| Kind of key | Quit, update restart, or a completed session-end save | Close to the tray | Crash or kill |
 |---|---|---|---|
 | `always` (layout, panes, sidebar, appearance, panel open, panel tabs, window mode) | restored | untouched, the process is alive | restored from the last checkpoint (at most the last 500 ms is lost) |
 | `soft` (a conversation's presentation, such as which panel tab was in front) | restored | untouched | reset to its default |
+
+The automated test emits the session-end signal and ends the process. A real Windows logoff was
+not exercised.
 
 After a crash nothing reopens a dialog or resumes a half-done action: no message is sent again and
 no tool runs again. A conversation whose last turn is `interrupted` in the log says so honestly,
@@ -98,10 +103,11 @@ whatever the close state, so a crash needs no flag.
 Secrets, tokens and cookies (they have their own stores); the contents of a page in the browser pane
 or an extension view; the clipboard; a live shell (only a terminal's ended screen, as before);
 full transcripts (they are in the log); transient dialogs, popovers and menus; and any value over
-its key's cap.
+its key's cap. The Browser pane keeps titles and addresses for the person's tabs. Addresses omit
+userinfo, query strings and fragments. Restored pages wait for activation before loading.
 
 ## Not yet moved
 
 Drafts, send options and folded sidebar sections (kept by the main process already) and the pane
 layout across windows (the workspace file) stay where they are. Per-conversation scroll, terminal
-app prompt history, browser pane tab addresses and the last Settings section are later steps.
+app prompt history and the last Settings section are later steps.

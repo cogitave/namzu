@@ -226,6 +226,32 @@ export interface MCPRequestOptions {
 	 * configured `Authorization` header is left exactly as configured.
 	 */
 	readonly bearerToken?: string
+	/**
+	 * Hand a `tools/call` the server turned into a task to this callback
+	 * instead of waiting for it, and send the callback's return value as the
+	 * call's result. The callback can keep the task's `follow()` running once
+	 * the tool call has returned, which is what a host that registers it as a
+	 * background job does. Absent, the call waits inside itself as before.
+	 */
+	readonly onTask?: (task: MCPIssuedTask) => unknown
+}
+
+/**
+ * A task a `tools/call` was answered with, handed to
+ * {@link MCPRequestOptions.onTask} instead of being awaited inside the call.
+ */
+export interface MCPIssuedTask {
+	readonly taskId: string
+	readonly status: string
+	readonly statusMessage?: string
+	/**
+	 * Poll `tasks/get` to the task's end and resolve with what the call would
+	 * have returned. No deadline of its own: `signal` is what ends it, and a
+	 * task stopped through it is cancelled with `tasks/cancel`.
+	 */
+	follow(options?: { readonly signal?: AbortSignal }): Promise<unknown>
+	/** `tasks/cancel`, best effort and not awaited: the caller is already leaving. */
+	cancel(): void
 }
 
 /** Authority for one transport write and any response body it consumes. */
@@ -519,12 +545,17 @@ export interface MCPClientConfig {
 	 * Take part in the tasks extension (2026-07-28). Default `true`.
 	 *
 	 * When the server advertises `io.modelcontextprotocol/tasks`, the client
-	 * declares it on each request, and a `tools/call` the server turns into a
-	 * task is waited on until it ends: `callTool()` resolves with the task's
-	 * result exactly as if the server had answered at once. `false` declares
-	 * nothing, so a server never returns a task to this client.
+	 * declares it on each request. A `tools/call` the server turns into a task
+	 * is then handed to {@link MCPRequestOptions.onTask} when the host gives
+	 * one — a tool run inside a turn registers it as a background job, so the
+	 * turn is not held open and the server's work is not cancelled at a
+	 * deadline — and otherwise waited on inside the call: `callTool()`
+	 * resolves with the task's result exactly as if the server had answered at
+	 * once. Set it to `"inline"` to keep that in-call wait even when the host
+	 * could keep the task elsewhere, and to `false` to declare nothing, so a
+	 * server never returns a task to this client.
 	 */
-	tasks?: boolean
+	tasks?: boolean | 'inline'
 	/**
 	 * Take part in the skills extension (2026-07-28). Default `false`.
 	 *

@@ -43,6 +43,7 @@
  * - **A turn that started and failed → `0`.** Unchanged: that is an outcome to
  *   render, and possibly to retry.
  * - **A requested skill is unavailable → `64`.** The host reads the skill error.
+ * - **The preferences file could not be loaded → `78`.** The host reads the file diagnostic.
  * - **Not now → `75`.** The conversation already has an active turn — a
  *   paused one waiting on a decision or a drain, or one another process is
  *   running — so this turn was not begun. The event is
@@ -88,9 +89,10 @@ const EXIT_TURN_IN_PROGRESS = 75
 
 import { pendingProjectMcpServers } from '../config/load.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
-import { EXIT_FAIL, EXIT_OK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
+import { EXIT_BAD_CONFIG, EXIT_FAIL, EXIT_OK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
 import { pendingServersMessage } from '../integrations/mcp/project-approval.js'
 import type { DetectedProvider, Preferences } from '../integrations/providers/index.js'
+import { PreferencesError } from '../integrations/providers/preferences.js'
 import {
 	closeSessions,
 	loadConversation,
@@ -207,6 +209,7 @@ export async function execJson(
 	flags: ExecFlags,
 	structuredOutput: StructuredOutputConfig | { readonly error: string } | undefined,
 	turnAbort: AbortController,
+	onTurnStart: () => void,
 ): Promise<number> {
 	let ctx = bootstrapCtx
 	const write = writeJsonLine
@@ -325,7 +328,7 @@ export async function execJson(
 		return EXIT_UNTRUSTED
 	}
 	const cwd = trust.cwd
-	const addDirs = resolveAddDirs(flags.addDirs, cwd)
+	const addDirs = resolveAddDirs(flags.addDirs, cwd, bootstrapCtx.launchCwd)
 	if ('error' in addDirs) return fail(addDirs.error)
 	ctx = resolveTrustedProjectContext(bootstrapCtx, cwd)
 	const mcpServers = launchMcpServers(
@@ -334,6 +337,7 @@ export async function execJson(
 		flags.strictMcpConfig,
 		ctx.config.plugins?.disableLaunchSources === true,
 		flags.strictConfig,
+		bootstrapCtx.launchCwd,
 	)
 	if ('error' in mcpServers) return fail(mcpServers.error)
 	// See exec.ts: nobody can be asked here, so say once that project servers are waiting.
@@ -444,7 +448,16 @@ export async function execJson(
 		'exec_setup.agent_import',
 		() => import('../tui/agent.js'),
 	)
-	const probe = await probeAgentSession()
+	let probe: Awaited<ReturnType<typeof probeAgentSession>>
+	try {
+		probe = await probeAgentSession()
+	} catch (error) {
+		if (!(error instanceof PreferencesError)) throw error
+		if (cli) closeSessions(cli)
+		write({ kind: 'error', message: error.message })
+		write({ kind: 'done' })
+		return EXIT_BAD_CONFIG
+	}
 	let prefs = probe.preferences ?? defaultPrefs(probe.detected)
 	if (!prefs) {
 		// Nothing detected and nothing configured. `--provider` cannot conjure a
@@ -460,7 +473,7 @@ export async function execJson(
 	prefs = launched
 	// The appended instructions, the tool lists and the fallback chain, as the
 	// printing mode reads them.
-	const run = resolveRunFlags(flags, prefs)
+	const run = resolveRunFlags(flags, prefs, bootstrapCtx.launchCwd)
 	if ('error' in run) return fail(run.error)
 	prefs = run.prefs
 
@@ -756,6 +769,9 @@ export async function execJson(
 		// this turn starts in its place (see `closeUncheckpointedTurn`).
 		for (let closedDead = false; ; ) {
 			let retry = false
+			let failed: string | undefined
+			let done: Extract<AgentEvent, { kind: 'done' }> | undefined
+			onTurnStart()
 			for await (const event of session.send(turn, {
 				...turnOptions,
 				...(typedInput !== undefined ? { typedInput } : {}),
@@ -784,10 +800,24 @@ export async function execJson(
 					}
 					busy = dead
 					writeRun({ ...event, code: 'turn_in_progress' })
-				} else if (event.kind === 'done') terminalEvent = event
-				else writeRun(event)
+				} else if (event.kind === 'done') done = event
+				else {
+					if (event.kind === 'error') failed = event.message
+					writeRun(event)
+				}
 			}
-			if (!retry) return
+			if (!retry) {
+				if (done) terminalEvent = done
+				else if (failed !== undefined && !paused && !busy) {
+					terminalEvent = {
+						kind: 'done',
+						stopReason: 'error',
+						...(!structuredOutput ? { text: failed } : {}),
+						...(conversationId ? { sessionId: conversationId } : {}),
+					}
+				}
+				return
+			}
 		}
 	}
 	try {

@@ -107,15 +107,69 @@ async function* decodeJsonEventStream<T>(
 	}
 }
 
+/** The vendor client's own default request timeout, applied when the driver sets none. */
+const DEFAULT_IDLE_MS = 600_000
+
+/**
+ * Bound the silence between events. The vendor timeout clears once headers arrive, so a body
+ * that stalls after the first delta would otherwise wait on the turn watchdog alone. On expiry
+ * the request is aborted and a `network` error names the idle time.
+ */
+export async function* withStreamIdleTimeout<T>(
+	source: AsyncIterable<T>,
+	idleMs: number,
+	abort: () => void,
+	providerId: string,
+): AsyncGenerator<T> {
+	if (!Number.isFinite(idleMs) || idleMs <= 0) {
+		yield* source
+		return
+	}
+	const iter = source[Symbol.asyncIterator]()
+	try {
+		for (;;) {
+			let timer: ReturnType<typeof setTimeout> | undefined
+			const idle = new Promise<never>((_, reject) => {
+				timer = setTimeout(() => {
+					abort()
+					reject(
+						new ProviderRequestError({
+							kind: 'network',
+							providerId,
+							detail: `the stream was idle for ${Math.round(idleMs / 1000)}s, so the request was aborted`,
+						}),
+					)
+				}, idleMs)
+			})
+			let result: IteratorResult<T>
+			try {
+				result = await Promise.race([iter.next(), idle])
+			} finally {
+				clearTimeout(timer)
+			}
+			if (result.done) return
+			yield result.value
+		}
+	} finally {
+		void iter.return?.()?.catch?.(() => undefined)
+	}
+}
+
 export async function openAIEventStream<T>(
 	pending: Promise<AsyncIterable<T>> & {
 		withResponse?: () => Promise<{ data: { controller: AbortController }; response: Response }>
 	},
 	providerId: string,
+	idleMs: number = DEFAULT_IDLE_MS,
 ): Promise<AsyncIterable<T>> {
 	if (typeof pending.withResponse !== 'function') return pending
 	const { data, response } = await pending.withResponse()
 	const stream = await eventStreamResponse(response, providerId)
 	// Use the vendor's SSE framing without its JSON parser, which can log raw frames.
-	return decodeJsonEventStream(_iterSSEMessages(stream, data.controller), providerId)
+	return withStreamIdleTimeout(
+		decodeJsonEventStream<T>(_iterSSEMessages(stream, data.controller), providerId),
+		idleMs,
+		() => data.controller.abort(),
+		providerId,
+	)
 }

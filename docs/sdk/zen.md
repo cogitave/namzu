@@ -305,29 +305,26 @@ result to the Zen models priced at zero; the live `/models` answer
 can make the actual selectable list smaller. Only Space Bunny has verified
 direct anonymous access.
 
-That intersection is why the catalogue has to keep up: the service's own
-`/models` answer carries `id`, `object`, `created` and `owned_by` and nothing
-else — no wire, no limits, no price — so live discovery can confirm that a
-model EXISTS and nothing about how to call it. A model whose route is unknown
-cannot be routed, and a wrong route is a request to the wrong endpoint rather
-than a clean failure.
+The service's `/models` answer identifies which models are currently served.
+The catalogue also needs a validated route for each model it carries. Zen reads
+routes from its documentation table. When Go's Endpoints section links to the
+console, Namzu reads each model's native protocol and base URL from the Go
+`/models` response. Go mirrors that still publish a route table can use that
+table. The refresh reports a source error if it cannot read usable Go routes.
 
-Routes and prices come from Zen's and Go's own documentation pages; limits,
-tool support, modalities and effort options come from `models.dev`; and the two
-services' own `/models` answers say which ids are actually served. Each answers
-a question the others cannot: a page is the only place a wire is stated, and the
-service's own answer is the only place a model that no page documents appears at
-all. The rules that read them live in `src/catalogue/derive.ts`, and the same
-code produces two things: the bundled snapshot in `src/models.ts`, and a
-catalogue derived at run time when a host asks for one.
+Namzu uses the documentation's base-tier token prices where available.
+For Go routes from `/models`, the response also provides the display name and
+base text rates when the page links to the console for prices. Limits, tool
+support, modalities and effort options still come from `models.dev`. The rules
+in `src/catalogue/derive.ts` serve both the runtime refresh and the bundled
+snapshot generator.
 
-For Go, the client's route override still sends `minimax-m3` through Chat
-Completions even while its page row states Anthropic Messages. The current Page
-also omits route and price rows for `glm-5.1`, `qwen3.6-plus`, `qwen3.7-max`,
+For older Go tables, the client's route override sends `minimax-m3` through Chat
+Completions when the page row states the Messages protocol. The page used for
+the bundled snapshot omitted route and price rows for `glm-5.1`, `qwen3.6-plus`, `qwen3.7-max`,
 `kimi-k2.6`, `minimax-m2.7` and `grok-4.6` although `/models` still serves them,
-and no longer routes `deepseek-v4-flash` at all. The refreshed bundled snapshot
-therefore removes these IDs and runtime discovery treats them as reviewed
-omissions. A host that has separately verified a wire can still supply
+and omitted the route for `deepseek-v4-flash`. The bundled snapshot records
+these IDs as reviewed omissions. A host that has separately verified a wire can still supply
 `ZenGoProvider({ apiKey, model, protocol })` for one of them; the CLI does not
 offer these IDs.
 
@@ -572,7 +569,9 @@ without replaying native reasoning metadata.
 Native cancellation reaches the request and stream body, and iterator
 cleanup cancels the remaining reader. HTTP and streamed errors use Namzu's
 provider error classification without retaining credentials or raw provider
-response text. Retry and fallback remain kernel policy.
+response text. Malformed JSON in a streaming frame is a `server` failure
+with a fixed diagnostic that omits the frame. Retry and fallback remain
+kernel policy.
 
 ## Evidence and source snapshot
 

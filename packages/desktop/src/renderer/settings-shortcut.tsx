@@ -9,7 +9,7 @@ import {
 	commandKeyAllowed,
 	shortcutConflict,
 } from '../shared/commands.js'
-import { acceleratorFromPress, commandAccelerator } from '../shared/shortcuts.js'
+import { acceleratorFromPress, commandAccelerator, shortcutLabel } from '../shared/shortcuts.js'
 import { foldSearchText } from './text-fold.js'
 import { Button } from './ui/button.js'
 import type { DesktopSettingsControls } from './use-desktop-settings.js'
@@ -38,7 +38,8 @@ export function ShortcutBox({
 }) {
 	const [recording, setRecording] = useState(false)
 	const box = useRef<HTMLButtonElement>(null)
-	const shown = hint || value || emptyText
+	const shown =
+		hint || shortcutLabel(value, /Mac/.test(globalThis.navigator?.platform ?? '')) || emptyText
 	useEffect(() => {
 		if (!recording) return
 		const onKey = (event: KeyboardEvent) => {

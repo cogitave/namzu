@@ -57,6 +57,9 @@ export interface StdioCodeNavigationOptions {
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000
 
+const FIRST_PROGRESS_GRACE_MS = 1_000
+const FIRST_PROGRESS_TIMEOUT_MS = 5_000
+
 const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024
 
 const LANGUAGE_IDS = new Map([
@@ -162,6 +165,10 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 	private seq = 0
 	private readonly pending = new Map<number, Pending>()
 	private starting: Promise<void> | undefined
+	private firstNavigation: Promise<void> | undefined
+	private finishFirstNavigation: (() => void) | undefined
+	private readonly progressTokens = new Set<string | number>()
+	private startupProgressFinished = false
 	private readonly documents = new Map<string, { stats: BigIntStats; version: number }>()
 	private readonly syncing = new Map<string, Promise<void>>()
 	/**
@@ -232,6 +239,7 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 		}
 		try {
 			const textDocument = await this.syncDocument(file, options?.signal)
+			await this.waitForFirstNavigation(options?.signal)
 			const result = await this.request(
 				'textDocument/hover',
 				{
@@ -317,6 +325,7 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 
 		try {
 			const textDocument = await this.syncDocument(file, options?.signal)
+			await this.waitForFirstNavigation(options?.signal)
 			const result = await this.request(
 				method,
 				{
@@ -428,29 +437,58 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 				`The call was cancelled before the language server "${this.options.command}" was asked.`,
 			)
 		}
-		const starting = this.start()
-		if (!signal) return await starting
+		await this.waitUnlessAborted(this.start(), signal, 'starting')
+	}
 
-		starting.catch(() => {})
-		await new Promise<void>((resolve, reject) => {
-			const onAbort = () =>
-				reject(
-					interrupted(
-						`The call was cancelled while the language server "${this.options.command}" was starting.`,
-					),
-				)
-			signal.addEventListener('abort', onAbort, { once: true })
-			starting.then(
-				() => {
-					signal.removeEventListener('abort', onAbort)
-					resolve()
-				},
-				(err: unknown) => {
-					signal.removeEventListener('abort', onAbort)
-					reject(err)
-				},
-			)
+	private waitForFirstNavigation(signal?: AbortSignal): Promise<void> {
+		this.firstNavigation ??= new Promise<void>((resolve) => {
+			// Some servers only start loading when the first document opens.
+			// Give them time to announce work, then wait for active tokens to end.
+			if (this.startupProgressFinished || this.terminalError || this.disposed) {
+				resolve()
+				return
+			}
+			const grace = setTimeout(() => {
+				if (this.progressTokens.size === 0) finish()
+			}, FIRST_PROGRESS_GRACE_MS)
+			const deadline = setTimeout(() => finish(), FIRST_PROGRESS_TIMEOUT_MS)
+			grace.unref?.()
+			deadline.unref?.()
+			const finish = () => {
+				clearTimeout(grace)
+				clearTimeout(deadline)
+				this.progressTokens.clear()
+				this.finishFirstNavigation = undefined
+				resolve()
+			}
+			this.finishFirstNavigation = finish
 		})
+		return this.waitUnlessAborted(this.firstNavigation, signal, 'loading the project')
+	}
+
+	private async waitUnlessAborted(
+		waiting: Promise<void>,
+		signal: AbortSignal | undefined,
+		phase: string,
+	): Promise<void> {
+		if (!signal) return await waiting
+		const cancelled = () =>
+			interrupted(
+				`The call was cancelled while the language server "${this.options.command}" was ${phase}.`,
+			)
+		if (signal.aborted) throw cancelled()
+		let onAbort: (() => void) | undefined
+		try {
+			await Promise.race([
+				waiting,
+				new Promise<never>((_resolve, reject) => {
+					onAbort = () => reject(cancelled())
+					signal.addEventListener('abort', onAbort, { once: true })
+				}),
+			])
+		} finally {
+			if (onAbort) signal.removeEventListener('abort', onAbort)
+		}
 	}
 
 	/** Spawn and handshake, once, and remember a failure so it is not retried per call. */
@@ -496,7 +534,7 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 					processId: process.pid,
 					rootUri: pathToFileURL(this.options.rootDir).href,
 					workspaceFolders: [{ uri: pathToFileURL(this.options.rootDir).href, name: 'workspace' }],
-					capabilities: {},
+					capabilities: { window: { workDoneProgress: true } },
 				}),
 				timeout,
 			])
@@ -675,6 +713,7 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 	private retireTransport(error: Error): void {
 		if (this.disposed) return
 		this.terminalError ??= error.message
+		this.finishFirstNavigation?.()
 		for (const id of [...this.pending.keys()]) {
 			this.forget(id)?.reject(new Error(this.terminalError))
 		}
@@ -712,7 +751,13 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 	}
 
 	private deliver(body: string): void {
-		let message: { id?: number; result?: unknown; error?: { message?: string; code?: number } }
+		let message: {
+			id?: number | string
+			method?: string
+			params?: { token?: unknown; value?: { kind?: string } }
+			result?: unknown
+			error?: { message?: string; code?: number }
+		}
 		try {
 			message = JSON.parse(body) as typeof message
 		} catch {
@@ -721,7 +766,38 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 			// step and the next frame is readable.
 			return
 		}
-		if (message.id === undefined) return
+		if (!message || this.disposed || this.terminalError) return
+		if (message.method === 'window/workDoneProgress/create' && message.id !== undefined) {
+			const token = message.params?.token
+			if (
+				(!this.firstNavigation || this.finishFirstNavigation) &&
+				(typeof token === 'string' || typeof token === 'number')
+			) {
+				this.progressTokens.add(token)
+				this.startupProgressFinished = false
+			}
+			try {
+				this.write({ jsonrpc: '2.0', id: message.id, result: null })
+			} catch (err) {
+				this.retireTransport(toError(err))
+			}
+			return
+		}
+		if (message.method === '$/progress' && message.params?.value?.kind === 'end') {
+			const token = message.params.token
+			if (
+				(typeof token === 'string' || typeof token === 'number') &&
+				this.progressTokens.delete(token) &&
+				this.progressTokens.size === 0
+			) {
+				this.startupProgressFinished = true
+				this.finishFirstNavigation?.()
+			}
+			return
+		}
+		// Server requests have their own ID space, independent of client requests.
+		if (message.method !== undefined || typeof message.id !== 'number') return
+		if (!('result' in message || 'error' in message)) return
 		const waiting = this.forget(message.id)
 		if (!waiting) return
 		if (message.error) {
@@ -734,6 +810,7 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 	async dispose(): Promise<void> {
 		if (this.disposed) return
 		this.disposed = true
+		this.finishFirstNavigation?.()
 		const child = this.child
 		this.child = undefined
 		for (const id of [...this.pending.keys()]) {

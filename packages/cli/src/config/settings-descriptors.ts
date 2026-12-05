@@ -589,6 +589,14 @@ function d(
 const DECLARED: readonly SettingDescriptor[] = [
 	// Models
 	d(
+		'customEndpoints',
+		'models',
+		'Custom model endpoints',
+		'Name a model server and its models. In Desktop, use Add endpoint to manage connections.',
+		fileOnly,
+		{ group: 'choosing-models' },
+	),
+	d(
 		'model',
 		'models',
 		'Choose model automatically',
@@ -2371,7 +2379,7 @@ const DECLARED: readonly SettingDescriptor[] = [
 			[
 				'ask',
 				'Ask me',
-				'The first time in a conversation Namzu asks whether it may click and type in that browser. Your answer covers every window of that browser until the conversation ends; switching this to Only look takes it back.',
+				'Namzu asks the first time it needs to act in each browser window. Your answer covers that window for the conversation. Switching to Only look takes it back.',
 			],
 			[
 				'act',

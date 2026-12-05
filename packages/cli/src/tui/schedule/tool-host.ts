@@ -592,12 +592,17 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 				? {}
 				: {
 						model: `${job.model.provider}${job.model.model ? `/${job.model.model}` : ''}`,
-						credentialSource: await credentialText(job.model.provider),
+						credentialSource:
+							ui.surface === 'desktop'
+								? 'The scheduler looks up the credential when the task runs.'
+								: await credentialText(job.model.provider),
 					}),
 			warnings,
 		}
 		return { preview, policy }
 	}
+	const DESKTOP_NOTE =
+		'Tasks run while Namzu is open, including in the tray. The optional schedule service can run them when Namzu is closed.'
 	const NOT_INSTALLED_NOTE =
 		'No scheduler is installed on this machine, so the job does not run until the operator runs `namzu schedule service install`. Tell them; do not say it will run.'
 	const paths = () => schedulePaths(ui.home())
@@ -761,13 +766,17 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 			history(job, 'created')
 			// A job with no scheduler to run it does nothing, and the model's
 			// "done" said nothing about that.
-			const installed = readManifest(paths()) !== undefined
+			const schedulerAvailable = ui.surface === 'desktop' || readManifest(paths()) !== undefined
 			ui.say(
-				`Scheduled job ${job.name} created${options.paused ? ' (paused)' : ''}. /schedule lists it.${installed ? '' : ' The scheduler is not installed, so it does not run until you install it: namzu schedule service install.'}`,
+				`Scheduled job ${job.name} created${options.paused ? ' (paused)' : ''}. /schedule lists it.${schedulerAvailable ? '' : ' The scheduler is not installed, so it does not run until you install it: namzu schedule service install.'}`,
 			)
 			return {
 				name: job.name,
-				...(installed ? {} : { note: NOT_INSTALLED_NOTE }),
+				...(ui.surface === 'desktop'
+					? { note: DESKTOP_NOTE }
+					: schedulerAvailable
+						? {}
+						: { note: NOT_INSTALLED_NOTE }),
 			}
 		},
 
@@ -888,13 +897,17 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 				by: 'tool',
 				changes: entry.changes,
 			})
-			const installed = readManifest(paths()) !== undefined
+			const schedulerAvailable = ui.surface === 'desktop' || readManifest(paths()) !== undefined
 			ui.say(
-				`Scheduled job ${next.name} changed (${next.state}); it keeps its history. /schedule shows it.${installed ? '' : ' The scheduler is not installed, so it does not run until you install it: namzu schedule service install.'}`,
+				`Scheduled job ${next.name} changed (${next.state}); it keeps its history. /schedule shows it.${schedulerAvailable ? '' : ' The scheduler is not installed, so it does not run until you install it: namzu schedule service install.'}`,
 			)
 			return {
 				name: next.name,
-				...(installed ? {} : { note: NOT_INSTALLED_NOTE }),
+				...(ui.surface === 'desktop'
+					? { note: DESKTOP_NOTE }
+					: schedulerAvailable
+						? {}
+						: { note: NOT_INSTALLED_NOTE }),
 			}
 		},
 

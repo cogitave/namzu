@@ -23,6 +23,7 @@ export interface EndpointRecord {
 	readonly token: string
 	readonly epoch: string
 	readonly pid: number
+	readonly desktop?: boolean
 }
 
 export interface EndpointHandlers {
@@ -43,6 +44,7 @@ export async function startEndpoint(
 	path: string,
 	epoch: string,
 	handlers: EndpointHandlers,
+	desktop = false,
 ): Promise<EndpointServer> {
 	const token = randomBytes(32).toString('hex')
 	const expected = Buffer.from(token)
@@ -127,8 +129,15 @@ export async function startEndpoint(
 		token,
 		epoch,
 		pid: process.pid,
+		...(desktop ? { desktop: true } : {}),
 	}
-	writeJsonAtomic(path, record)
+	try {
+		writeJsonAtomic(path, record)
+	} catch (error) {
+		for (const socket of sockets) socket.destroy()
+		server.close()
+		throw error
+	}
 	return {
 		port: address.port,
 		close: () =>

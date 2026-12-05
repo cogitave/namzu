@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +12,7 @@ afterEach(async () => {
 	await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
-async function setup() {
+async function setup(untrusted = false) {
 	const base = await realpath(await mkdtemp(join(tmpdir(), 'namzu-operator-files-')))
 	directories.push(base)
 	const project = join(base, 'project')
@@ -20,6 +20,8 @@ async function setup() {
 	await writeFile(join(project, 'src', 'a.ts'), 'export {}\n')
 	await writeFile(join(base, 'secret.txt'), 'secret')
 	await symlink(join(base, 'secret.txt'), join(project, 'leak.txt'))
+	const marker = join(base, 'untrusted')
+	if (untrusted) await writeFile(marker, '')
 	const openIn = {
 		editors: vi.fn().mockResolvedValue([{ id: 'vscode', label: 'VS Code', executable: '/x/code' }]),
 		open: vi.fn().mockResolvedValue(undefined),
@@ -28,7 +30,7 @@ async function setup() {
 		{
 			program: process.execPath,
 			args: [fileURLToPath(new URL('./__fixtures__/rpc-process.mjs', import.meta.url))],
-			env: { ...process.env },
+			env: { ...process.env, FIXTURE_UNTRUSTED_FILE: marker },
 		},
 		() => {},
 		base,
@@ -70,4 +72,13 @@ it('refuses an unknown project id and hands confined absolute paths to the opene
 		'not supported',
 	)
 	expect(await owner.projectEditors()).toEqual([{ id: 'vscode', label: 'VS Code' }])
+})
+
+it('refuses to write in a connected but untrusted project', async () => {
+	const { owner, view, project } = await setup(true)
+	expect(view).toMatchObject({ status: 'ready', trusted: false })
+	await expect(owner.writeProjectFile(view.id, 'src/a.ts', 'changed', 'revision')).rejects.toThrow(
+		'Trust this folder first.',
+	)
+	expect(await readFile(join(project, 'src', 'a.ts'), 'utf8')).toBe('export {}\n')
 })

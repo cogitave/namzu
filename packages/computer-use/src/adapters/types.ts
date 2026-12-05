@@ -42,7 +42,7 @@ export interface Adapter {
 	focusWindow?(id: string): Promise<FocusWindowResult>
 	/** With `capabilities.windowCapture`. */
 	captureWindow?(id: string): Promise<WindowScreenshotResult>
-	/** With `capabilities.windowCapture`. */
+	/** With `capabilities.windowCapture`. Forward any observed tree through `uiSnapshot`. */
 	executeWindow?(
 		captureId: string,
 		action: WindowInputAction,

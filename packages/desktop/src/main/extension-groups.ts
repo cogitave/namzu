@@ -20,6 +20,7 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 		'namzu/conversations/markdown',
 	],
 	archivedConversations: ['namzu/conversations/archived', 'namzu/conversations/unarchive'],
+	archiveManagement: ['namzu/conversations/delete'],
 	terminals: Object.values(TERMINAL_METHODS),
 	providerSetup: [
 		'namzu/providers/connections',
@@ -27,6 +28,13 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 		'namzu/providers/remove_key',
 		'namzu/providers/test',
 		'namzu/providers/refresh',
+	],
+	customEndpoints: [
+		'namzu/providers/custom/list',
+		'namzu/providers/custom/add',
+		'namzu/providers/custom/change',
+		'namzu/providers/custom/remove',
+		'namzu/providers/custom/check',
 	],
 	providerSignIn: [
 		'namzu/providers/signin/available',
@@ -39,6 +47,13 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 	limits: ['namzu/limits/refresh'],
 	projectCommit: ['namzu/project/commit-preview', 'namzu/project/commit'],
 	projectPr: ['namzu/project/pr'],
+	mcpActions: [
+		'namzu/mcp/login',
+		'namzu/mcp/login/status',
+		'namzu/mcp/login/cancel',
+		'namzu/mcp/logout',
+		'namzu/mcp/test',
+	],
 	mcpServers: ['namzu/mcp/servers', 'namzu/mcp/approve'],
 	userMcpServers: [
 		'namzu/mcp/user-servers',
@@ -96,6 +111,9 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 	turnRetry: ['namzu/sessions/retry-status', 'namzu/sessions/retry'],
 	abandonPaused: ['namzu/sessions/abandon-paused'],
 	toolOutput: ['namzu/tools/output'],
+	toolImage: ['namzu/tools/image'],
+	turnRedo: ['namzu/turns/redo-preview', 'namzu/turns/redo'],
+	turnRewind: ['namzu/turns/rewind'],
 	turnUndo: ['namzu/turns/undo-status', 'namzu/turns/undo-preview', 'namzu/turns/undo'],
 	liveInput: ['namzu/conversations/input/status', 'namzu/conversations/input'],
 	livePermissionMode: ['namzu/session/set-permission-mode'],

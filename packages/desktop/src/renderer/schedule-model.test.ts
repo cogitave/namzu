@@ -173,15 +173,21 @@ describe('lines', () => {
 		).toBe('Last run skipped just now, gate was silent')
 	})
 
-	it('says what the schedule service is doing and never offers to start one', () => {
+	it('explains tray scheduling and when the service is useful', () => {
 		expect(serviceLine(undefined)).toBeUndefined()
 		expect(serviceLine({ v: 1, status: 'running', installed: true })).toMatchObject({
 			tone: 'good',
+			text: expect.stringContaining('with Namzu open or closed'),
 		})
-		expect(serviceLine({ v: 1, status: 'installed', installed: true })?.tone).toBe('warn')
-		expect(serviceLine({ v: 1, status: 'not-installed', installed: false })?.command).toBe(
-			'namzu schedule service install',
-		)
+		expect(serviceLine({ v: 1, status: 'installed', installed: true })).toMatchObject({
+			tone: 'warn',
+			text: expect.stringContaining('including in the tray'),
+		})
+		expect(serviceLine({ v: 1, status: 'not-installed', installed: false })).toEqual({
+			tone: 'plain',
+			text: 'Tasks run while Namzu is open, including in the tray. To also run tasks when Namzu is closed, you can set up the optional schedule service.',
+			command: 'namzu schedule service install',
+		})
 	})
 })
 
@@ -240,6 +246,16 @@ describe('the list', () => {
 		const shown = listView(all, { ...options, showCompleted: true })
 		expect(shown.hidden).toBe(0)
 		expect(shown.rows.map((j) => j.name)).toContain('gamma')
+	})
+
+	it.each(['iş', 'RAPORLARI', 'raporlari'])('finds a Turkish folder with %s', (query) => {
+		const task = job({ folder: '/home/me/İş Raporları' })
+		expect(listView([...all, task], { ...options, query }).rows).toEqual([task])
+	})
+
+	it('finds a Turkish task name without accents', () => {
+		const task = job({ name: 'Günlük Özet', folder: undefined })
+		expect(listView([...all, task], { ...options, query: '  gunluk ozet  ' }).rows).toEqual([task])
 	})
 
 	it('searches name and folder, and filters by state', () => {

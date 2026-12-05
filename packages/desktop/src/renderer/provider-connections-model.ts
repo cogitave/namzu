@@ -1,3 +1,4 @@
+import type { CustomEndpointCheck } from '../shared/custom-endpoint-protocol.js'
 import type { ProviderConnectionView, ProviderTestResult } from '../shared/protocol.js'
 
 /** Plain words for how a provider is connected. Never carries a key. */
@@ -120,4 +121,12 @@ export const ZEN_KEY_URL = 'https://opencode.ai/zen'
 /** How many providers can answer a message right now. */
 export function connectedCount(rows: readonly ProviderConnectionView[]): number {
 	return rows.filter((row) => row.state === 'connected').length
+}
+
+export const customEndpointOutcome: Record<CustomEndpointCheck, string> = {
+	ok: 'The endpoint answered.',
+	'invalid-configuration': 'The endpoint configuration is invalid.',
+	'endpoint-unreachable': 'The endpoint could not be reached.',
+	'key-rejected': 'The endpoint rejected the credential.',
+	'model-unavailable': 'The configured model is unavailable.',
 }

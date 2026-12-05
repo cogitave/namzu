@@ -1,6 +1,9 @@
 import { defineTool } from '@namzu/sdk'
 import { z } from 'zod'
 import { DecisionError, type DecisionModel } from './contract.js'
+import { isProbability } from './drivers/wire.js'
+
+const DECISION_DEADLINE_MS = 5_000
 
 export const DECIDE_TOOL_NAME = 'decide' as const
 
@@ -75,11 +78,24 @@ export function createDecisionTool(model: DecisionModel, options: DecisionToolOp
 		concurrencySafe: true,
 
 		async execute(input, context) {
-			const opts = context.abortSignal ? { signal: context.abortSignal } : undefined
+			const controller = new AbortController()
+			const { signal } = controller
+			const parentSignal = context.abortSignal
+			const forwardAbort = () => controller.abort(parentSignal?.reason)
+			if (parentSignal?.aborted) forwardAbort()
+			else parentSignal?.addEventListener('abort', forwardAbort, { once: true })
+			const opts = { signal }
 			const yesnoOpts = input.criteria ? { ...opts, criteria: input.criteria } : opts
-			try {
+			const timer = setTimeout(() => {
+				controller.abort(
+					new DecisionError(`Decision model timed out after ${DECISION_DEADLINE_MS} ms`),
+				)
+			}, DECISION_DEADLINE_MS)
+			let onAbort: (() => void) | undefined
+			async function decide() {
 				if (input.kind === 'yesno') {
 					const { p } = await model.yesno(input.context, input.question, yesnoOpts)
+					if (!isProbability(p)) throw new DecisionError('Invalid yes/no probability')
 					return {
 						success: true,
 						output: `P(true) = ${round(p)}. ${ADVISORY}`,
@@ -101,6 +117,13 @@ export function createDecisionTool(model: DecisionModel, options: DecisionToolOp
 						choices,
 						opts,
 					)
+					if (
+						!choices.includes(option) ||
+						Object.entries(probabilities).some(
+							([key, p]) => !choices.includes(key) || !isProbability(p),
+						)
+					)
+						throw new DecisionError('Invalid choice decision')
 					return {
 						success: true,
 						output: `Pick: ${option}  (${distribution(probabilities)}). ${ADVISORY}`,
@@ -121,12 +144,26 @@ export function createDecisionTool(model: DecisionModel, options: DecisionToolOp
 					levels,
 					opts,
 				)
-				const name = levels[level] ?? `level ${level}`
+				const name = levels[level]
+				if (
+					name === undefined ||
+					probabilities.length > levels.length ||
+					!probabilities.every(isProbability)
+				)
+					throw new DecisionError('Invalid score decision')
 				return {
 					success: true,
 					output: `Score: ${name} (index ${level})  [${probabilities.map(round).join(', ')}]. ${ADVISORY}`,
 					data: { kind: 'score', level, name, probabilities },
 				}
+			}
+			try {
+				signal.throwIfAborted()
+				const aborted = new Promise<never>((_, reject) => {
+					onAbort = () => reject(signal.reason)
+					signal.addEventListener('abort', onAbort, { once: true })
+				})
+				return await Promise.race([decide(), aborted])
 			} catch (error) {
 				// FAIL-OPEN: the decision model is optional. Never turn its outage
 				// into a tool failure — report it as a successful "unavailable" so
@@ -137,6 +174,10 @@ export function createDecisionTool(model: DecisionModel, options: DecisionToolOp
 					output: `The decision model is unavailable (${why}). Decide using your own reasoning; this tool is advisory only.`,
 					data: { kind: 'unavailable', reason: why },
 				}
+			} finally {
+				clearTimeout(timer)
+				parentSignal?.removeEventListener('abort', forwardAbort)
+				if (onAbort) signal.removeEventListener('abort', onAbort)
 			}
 		},
 	})

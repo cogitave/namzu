@@ -184,7 +184,7 @@ describe.each([
 		const replacement = windowStub('hidden')
 		const windows: [string, typeof window][] = state === 'absent' ? [] : [['saved', window]]
 		const create = vi.fn(() => windows.splice(0, windows.length, ['saved', replacement]))
-		const open = () => openMainWindow({ windows, pending: [], create })
+		const open = () => openMainWindow({ windows, pending: [], focusOrder: new Map(), create })
 
 		await trigger(open)
 		if (state === 'destroyed' || state === 'absent') {
@@ -212,10 +212,17 @@ it('uses the last focused window and skips a pending transfer destination', () =
 		['pending', pending],
 	]
 	const create = vi.fn()
-	expect(openMainWindow({ windows, pending: ['pending'], preferred: 'last', create })).toBe(last)
-	expect(openMainWindow({ windows, pending: ['pending'], preferred: 'pending', create })).toBe(
-		first,
-	)
+	expect(
+		openMainWindow({ windows, pending: ['pending'], focusOrder: new Map([['last', 1]]), create }),
+	).toBe(last)
+	expect(
+		openMainWindow({
+			windows,
+			pending: ['pending'],
+			focusOrder: new Map([['pending', 1]]),
+			create,
+		}),
+	).toBe(first)
 	expect(pending.show).not.toHaveBeenCalled()
 })
 

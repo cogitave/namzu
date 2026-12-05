@@ -966,6 +966,97 @@ describe('computer_use advisor', () => {
 		expect(watcher.asked).toEqual([])
 	})
 
+	it.each([true, false])('lists all ui_act actions with screenshot capability %s', (screenshot) => {
+		const tool = createComputerUseTool(makeUiHost({ capabilities: { screenshot } }).host)
+		const actions = schemaOf(tool).properties.action?.enum
+		expect(actions).toContain('focus')
+		expect(actions).toContain('scroll_into_view')
+		expect(tool.description).toContain(`acts on one control: ${actions?.join(', ')}.`)
+	})
+
+	function controls(...entries: [name: string, role: string][]) {
+		return (generation: number): UiSnapshot => {
+			const base = calculator(generation)
+			return {
+				...base,
+				root: {
+					...base.root,
+					children: entries.map(([name, role], index) => ({
+						ref: `h${generation}:${index}`,
+						name,
+						role,
+						actions: ['invoke'],
+					})),
+				},
+			}
+		}
+	}
+
+	it('ui_do chooses a unique exact name locally, ignoring case, whitespace and accelerators', async () => {
+		const { host, acts } = makeUiHost({
+			snapshot: controls(['Save &As', 'Button'], ['Save As', 'MenuItem']),
+		})
+		const chooser = advisor(async () => undefined, true)
+		const tool = createComputerUseTool(host, { settleMs: 0, advisor: chooser })
+		await run(tool, { type: 'ui_snapshot', window_id: '0x261206' })
+		const result = await run(tool, {
+			type: 'ui_do',
+			target: '  the SAVE AS button  ',
+			action: 'invoke',
+		})
+		expect(result.success).toBe(true)
+		expect(text(result)).toContain('ui_do chose e1 by exact name')
+		expect(chooser.asked).toHaveLength(0)
+		expect(acts).toEqual([{ ref: 'h1:0', action: 'invoke' }])
+	})
+
+	it.each([
+		{ labels: ['Save As', 'Save &As'], target: 'Save As' },
+		{ labels: ['Save As'], target: 'Cancel' },
+		{ labels: ['Save As'], target: 'the Save As menuitem' },
+	])(
+		'ui_do asks the advisor when $target has no unique exact match',
+		async ({ labels, target }) => {
+			const { host, acts } = makeUiHost({
+				snapshot: controls(...labels.map((name): [string, string] => [name, 'Button'])),
+			})
+			const chooser = advisor(async () => undefined, true)
+			const tool = createComputerUseTool(host, { settleMs: 0, advisor: chooser })
+			await run(tool, { type: 'ui_snapshot', window_id: '0x261206' })
+			const result = await run(tool, { type: 'ui_do', target, action: 'invoke' })
+			expect(result.success).toBe(false)
+			expect(result.error).toContain('was not sure')
+			expect(chooser.asked).toHaveLength(1)
+			expect(chooser.asked[0]?.candidates).toHaveLength(labels.length)
+			expect(acts).toEqual([])
+		},
+	)
+
+	it.each(['STALE_REF', 'AMBIGUOUS_TARGET'] as const)(
+		'ui_do returns %s from the usual ref resolver without delivering input',
+		async (code) => {
+			const { host, actions, acts } = makeUiHost({
+				snapshot: controls(['Apply', 'Button']),
+				act: () => ({
+					ok: false,
+					code,
+					delivery: 'not_delivered',
+					retrySafety: 'safe',
+					detail: 'The control changed. Nothing was sent.',
+				}),
+			})
+			const chooser = advisor(async () => undefined, true)
+			const tool = createComputerUseTool(host, { settleMs: 0, advisor: chooser })
+			await run(tool, { type: 'ui_snapshot', window_id: '0x261206' })
+			const result = await run(tool, { type: 'ui_do', target: 'Apply', action: 'invoke' })
+			expect(result.success).toBe(false)
+			expect(result.error).toContain(`${code}: The control changed. Nothing was sent.`)
+			expect(chooser.asked).toHaveLength(0)
+			expect(acts).toEqual([{ ref: 'h1:0', action: 'invoke' }])
+			expect(actions).toEqual([])
+		},
+	)
+
 	it('ui_do acts on the control a sure advisor picks and says which it chose', async () => {
 		const { host, acts } = makeUiHost()
 		const chooser = advisor(async () => ranked(['e2', 0.95], ['e3', 0.02]), true)

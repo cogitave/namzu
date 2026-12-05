@@ -15,6 +15,7 @@ import {
 	toolRoots,
 } from '../paths.js'
 import { refuseSandboxHomePath, relativePosix, resolveWithinPosix } from '../posix-path.js'
+import { searchSample } from '../search-sample.js'
 import {
 	CAN_REFUSE_LINKS,
 	REFUSE_LINK_FLAG,
@@ -438,6 +439,7 @@ export const GrepTool = defineTool({
 		let results: string[] = []
 		const contentFiles: { relPath: string; lines: string[] }[] = []
 		const matchedFiles: { relPath: string; host?: string; count: number }[] = []
+		const sample = searchSample()
 		let totalMatches = 0
 		let filesSearched = 0
 		let filesMatched = 0
@@ -528,6 +530,7 @@ export const GrepTool = defineTool({
 						signal?.throwIfAborted()
 						if (fileMatches++ === 0) filesMatched++
 						totalMatches++
+						if (!sandbox) sample.add(relPath, fragment.line, fragment.text)
 						results.push(`${relPath}:${fragment.line}:${clipLine(fragment.text, 'matching')}`)
 						if (headLimit > 0 && results.length >= offset + headLimit) {
 							pageHasMore = true
@@ -551,6 +554,7 @@ export const GrepTool = defineTool({
 					if (fileMatches === 0) filesMatched++
 					fileMatches++
 					totalMatches++
+					if (!sandbox) sample.add(relPath, first + 1, lines[first]?.replace(/\r$/, ''))
 					// A file list only needs to know that the file matches.
 					if (mode === 'files_with_matches') break
 					if (mode === 'count') {
@@ -709,6 +713,7 @@ export const GrepTool = defineTool({
 				pattern: input.pattern,
 				...(input.path !== undefined ? { path: input.path } : {}),
 				matches: totalMatches,
+				...(sample.entries.length ? { sample: sample.entries } : {}),
 				filesMatched,
 				filesSearched,
 				truncated,

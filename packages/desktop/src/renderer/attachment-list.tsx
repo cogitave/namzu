@@ -21,12 +21,14 @@ export function neighbourAfterRemoval(
 
 function AttachmentItem({
 	attachment,
+	onOpen,
 	onRemove,
 	disabled,
 	card,
 	delivering,
 }: {
 	attachment: AttachmentView
+	onOpen?: () => void
 	onRemove?: (id: string) => void
 	disabled: boolean
 	/** A sent image shows as a thumbnail card rather than a chip. */
@@ -102,13 +104,25 @@ function AttachmentItem({
 					<FileTextIcon aria-hidden="true" />
 				</span>
 			)}
-			<span className="attachment-name" title={attachment.name}>
-				<span>{attachment.name}</span>
-				<small>
-					{attachment.kind === 'image' ? 'Image' : 'Text file'} · {formatSize(attachment.size)}
-					{unavailable && ' · Preview unavailable'}
-				</small>
-			</span>
+			{onOpen ? (
+				<button
+					type="button"
+					className="attachment-name text-left"
+					onClick={onOpen}
+					title={attachment.name}
+				>
+					<span>{attachment.name}</span>
+					<small>Selected lines</small>
+				</button>
+			) : (
+				<span className="attachment-name" title={attachment.name}>
+					<span>{attachment.name}</span>
+					<small>
+						{attachment.kind === 'image' ? 'Image' : 'Text file'} · {formatSize(attachment.size)}
+						{unavailable && ' · Preview unavailable'}
+					</small>
+				</span>
+			)}
 			{onRemove && (
 				<Button
 					variant="ghost-muted"
@@ -127,6 +141,7 @@ function AttachmentItem({
 
 export function AttachmentList({
 	attachments,
+	onOpen,
 	onRemove,
 	disabled = false,
 	fallbackFocus,
@@ -134,6 +149,7 @@ export function AttachmentList({
 	delivering = false,
 }: {
 	attachments: AttachmentView[]
+	onOpen?: (id: string) => void
 	onRemove?: (id: string) => void
 	disabled?: boolean
 	/** Where focus goes when the last chip is removed. */
@@ -179,6 +195,7 @@ export function AttachmentList({
 		<AttachmentItem
 			key={attachment.id}
 			attachment={attachment}
+			onOpen={onOpen && (() => onOpen(attachment.id))}
 			onRemove={
 				onRemove &&
 				((id) => {
@@ -199,7 +216,7 @@ export function AttachmentList({
 			delivering={delivering}
 		/>
 	)
-	const label = onRemove ? 'Attached files' : 'Message attachments'
+	const label = onOpen ? 'Line references' : onRemove ? 'Attached files' : 'Message attachments'
 	if (layout !== 'cards')
 		return (
 			<ul ref={list} className="attachment-list" aria-label={label}>

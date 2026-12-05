@@ -101,7 +101,16 @@ describe('Pal conversational system context', () => {
 		expect(prompt).toContain('graphics, documents, spreadsheets, browsers, code')
 		expect(prompt).toContain('ordinary conversation natural')
 		expect(prompt).toContain('application API or script')
-		expect(prompt).toContain('after human control returns')
+		expect(prompt).toContain('live computer viewer is not your own observation')
+		expect(prompt).toContain(
+			'take a fresh observation before GUI input and after human control returns',
+		)
+		expect(prompt).toContain('controls with ui_snapshot when the tool offers it')
+		expect(prompt).toContain(
+			'screenshot when you will use coordinates or the controls do not name the target',
+		)
+		expect(prompt).not.toContain('take a fresh computer_use screenshot before GUI input')
+		expect(prompt).toContain('do not replay input across a control change')
 		expect(buildPalSystemPrompt(definition)).not.toContain('observe, act, compare')
 		expect(buildPalSystemPrompt(definition, { computer, workGuidance: 'basic' })).not.toContain(
 			'observe, act, compare',

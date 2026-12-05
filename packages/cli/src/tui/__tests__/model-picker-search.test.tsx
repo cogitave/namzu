@@ -155,11 +155,11 @@ it('fits search, selection markers and controls into a 40-column terminal', asyn
 
 it('counts models hidden above and below the visible window', async () => {
 	const { screen } = await open({ currentModel: 'vendor/model-0' })
-	expect(screen.viewport().join('\n')).toContain('1/500 · ↓493 more')
+	expect(screen.viewport().join('\n')).toContain('1/500 · ↓495 more')
 
 	screen.press('\x1b[6~')
 	await screen.waitForRender()
 	const output = screen.viewport().join('\n')
-	expect(output).toContain('8/500 · ↑4 more · ↓489 more')
+	expect(output).toContain('8/500 · ↑5 more · ↓490 more')
 	expect(selected(screen)).toContain('Catalogue Model 7')
 })

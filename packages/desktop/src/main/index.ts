@@ -171,6 +171,7 @@ import {
 	desktopRuntimeNodeFlags,
 } from './runtime-node-args.js'
 import { readRuntimeVersions } from './runtime-versions.js'
+import { createSessionEndFlush } from './session-end.js'
 import { SettingsConfirmation } from './settings-confirmation.js'
 import { ShortcutController } from './shortcut-controller.js'
 import { runShutdown } from './shutdown-sequence.js'
@@ -1261,7 +1262,8 @@ function syncShortcuts(): void {
 	shortcuts.sync({ quickEntry: settings.quickEntryShortcut, voice: settings.voiceShortcut })
 }
 let canOpenMainWindow = false
-let lastFocusedWindowId: string | undefined
+const windowFocusOrder = new Map<string, number>()
+let windowFocusSequence = 0
 
 /** Bring the last focused workspace forward, or reopen the saved workspace after close. */
 function showMainWindow(): BrowserWindow | undefined {
@@ -1269,7 +1271,7 @@ function showMainWindow(): BrowserWindow | undefined {
 	return openMainWindow({
 		windows: windows.entries(),
 		pending: workspace.pendingNativeWindows(),
-		...(lastFocusedWindowId ? { preferred: lastFocusedWindowId } : {}),
+		focusOrder: windowFocusOrder,
 		create: () => {
 			const saved = workspace.persisted().windows[0]
 			void createWindow(saved?.id, saved?.bounds).catch((error) =>
@@ -1482,7 +1484,9 @@ function register(): void {
 		['conversationMarkdown', 0],
 		['undoStatus', 0],
 		['undoPreview', 0],
+		['turnRestoreSupport', 0],
 		['toolOutput', 0],
+		['readToolImage', 0],
 		['toolOutputSupported', 0],
 		['models', 2],
 		['modelSettings', 3],
@@ -1509,6 +1513,7 @@ function register(): void {
 		['continueWithoutReply', 0],
 		['reopenLastMessage', 0],
 		['undoTurn', 0],
+		['rewindCode', 0],
 		['saveDraft', 0],
 		['saveDraftSettings', 0],
 		['voiceInputStart', 0],
@@ -1537,6 +1542,7 @@ function register(): void {
 		'conversationMarkdown',
 	])
 	const globalWrites = new Set([
+		'customEndpointAction',
 		'startProviderSignIn',
 		'cancelProviderSignIn',
 		'completeProviderSignIn',
@@ -1571,6 +1577,7 @@ function register(): void {
 		'newConversation',
 		'forkConversation',
 		'restoreConversation',
+		'deleteConversation',
 		'startPalInbox',
 	])
 	const registerHandler = (
@@ -1651,6 +1658,18 @@ function register(): void {
 	})
 	handleWindow('workspaceAction', async ({ id, window }, action: WorkspaceAction) => {
 		if (!action || typeof action !== 'object') throw new Error('Invalid workspace action.')
+		if (action.kind === 'reopen') {
+			const owner = await workspace.reopen(id, (tabId, alreadyOpen) =>
+				operator.admitClosedConversation(tabId, alreadyOpen),
+			)
+			const target = windows.entries().find(([windowId]) => windowId === owner)?.[1]
+			if (target && !target.isDestroyed()) {
+				if (target.isMinimized()) target.restore()
+				if (!target.isVisible()) target.show()
+				target.focus()
+			}
+			return workspace.view(id)
+		}
 		if (action.kind === 'detach') {
 			const bounds = clampWorkspaceBounds(
 				action.bounds ?? {
@@ -1720,6 +1739,7 @@ function register(): void {
 				launch,
 				sidebar: sidebarSnapshot.get(),
 				collapsedSections: operator.sidebarCollapsed(),
+				sidebarFilter: operator.sidebarFilter(),
 				notice,
 			} satisfies DesktopBoot
 		} catch (error) {
@@ -1757,8 +1777,9 @@ function register(): void {
 	ipcMain.on('namzu:viewStateSet', (event, key: unknown, value: unknown) => {
 		const id = viewStateOwner(event)
 		if (!id || typeof key !== 'string' || typeof value !== 'string') return
-		// The window's own mode is written by the main process alone.
-		if (defineOf(key)?.id === 'window.mode') return
+		// These keys are written by the main process alone.
+		const idOfKey = defineOf(key)?.id
+		if (idOfKey === 'window.mode' || idOfKey === 'browser.tabs') return
 		viewStateOrigin = id
 		try {
 			viewState.set(key, value)
@@ -1768,7 +1789,7 @@ function register(): void {
 	})
 	ipcMain.on('namzu:viewStateRemove', (event, key: unknown) => {
 		const id = viewStateOwner(event)
-		if (!id || typeof key !== 'string') return
+		if (!id || typeof key !== 'string' || defineOf(key)?.id === 'browser.tabs') return
 		viewStateOrigin = id
 		try {
 			viewState.remove(key)
@@ -2188,6 +2209,7 @@ function register(): void {
 	})
 	handle('projects', () => operator.projectsForWindow())
 	handle('pals', () => operator.listPals())
+	handle('setSidebarFilter', (value: unknown) => operator.setSidebarFilter(value))
 	handle('sidebarCollapsed', () => operator.sidebarCollapsed())
 	handle('acknowledgeNotice', (id: unknown) => {
 		const damagedAcknowledged = damagedNotices.acknowledge(id)
@@ -2231,6 +2253,10 @@ function register(): void {
 	handle('completeProviderSignIn', (attemptId: unknown, code: unknown) =>
 		operator.completeProviderSignIn(attemptId, code),
 	)
+	handle('customEndpoints', () => operator.customEndpoints())
+	handle('customEndpointAction', (input: Parameters<typeof operator.customEndpointAction>[0]) =>
+		operator.customEndpointAction(input),
+	)
 	handle('providerConnections', () => operator.providerConnections())
 	handle('saveProviderKey', (provider: unknown, apiKey: unknown) =>
 		operator.saveProviderKey(provider, apiKey),
@@ -2247,7 +2273,10 @@ function register(): void {
 		releaseAwake((sessionId) => sessionId === id)
 		const result = await operator.removeConversation(id)
 		// What the window kept about it (panel tabs, presentation) goes with it.
-		if (typeof id === 'string') viewState.forgetConversation(id)
+		if (typeof id === 'string') {
+			for (const pane of browserPanes.values()) pane.forgetConversation(id)
+			viewState.forgetConversation(id)
+		}
 		return result
 	})
 	// A removal can be taken back for a few minutes. The proof is main's own, bound to this
@@ -2297,6 +2326,14 @@ function register(): void {
 	handle('refreshLimits', (id: string) => operator.refreshLimits(id))
 	handle('commitPreview', (id: string, paths: string[]) => operator.commitPreview(id, paths))
 	handle('commit', (id: string, request: CommitRequestView) => operator.commit(id, request))
+	handle('startMcpSignIn', (projectId: string, name: unknown) =>
+		operator.startMcpSignIn(projectId, name, openExternal),
+	)
+	handle('mcpSignInStatus', (attemptId: unknown) => operator.providerSignInStatus(attemptId))
+	handle('cancelMcpSignIn', (attemptId: unknown) => operator.cancelProviderSignIn(attemptId))
+	handle('mcpServerAction', (projectId: string, name: unknown, action: unknown) =>
+		operator.mcpServerAction(projectId, name, action),
+	)
 	handle('mcpServers', (id: string) => operator.mcpServers(id))
 	handle('hooksView', (id?: string) => operator.hooksView(id))
 	// Scheduled jobs, read only: the renderer names a job by id and never a path.
@@ -2406,6 +2443,9 @@ function register(): void {
 	)
 	handle('projectFileIndex', (id: string) => operator.projectFileIndex(id))
 	handle('readProjectFile', (id: string, path: string) => operator.readProjectFile(id, path))
+	handle('writeProjectFile', (id: string, path: string, contents: string, revision: string) =>
+		operator.writeProjectFile(id, path, contents, revision),
+	)
 	handle('readSessionOutput', (id: string, path: string) => operator.readSessionOutput(id, path))
 	handleWindow('browserPane', ({ id }, sessionId: string, request: BrowserPaneRequest) => {
 		const host = browserPanes.get(id)
@@ -2457,7 +2497,11 @@ function register(): void {
 			operator.openProjectPath(id, path, target, line),
 	)
 	handle('projectEditors', () => operator.projectEditors())
-	handle('archivedConversations', (id: string) => operator.archivedConversations(id))
+	handle('archivedConversations', (id: string, offset?: number) =>
+		operator.archivedConversations(id, offset),
+	)
+	handle('openArchivedConversation', (id: string) => operator.openArchivedConversation(id))
+	handle('deleteConversation', (id: string) => operator.deleteConversation(id))
 	handle('restoreConversation', (sessionId: string) => operator.restoreConversation(sessionId))
 	handle('openPal', (id: string) => operator.openPal(id))
 	handle('palComputer', async (id: string) => {
@@ -2773,12 +2817,21 @@ function register(): void {
 	handle('undoStatus', (id: string, turnIds?: string[]) =>
 		operator.rereadCurrent(id, () => operator.undoStatus(id, turnIds)),
 	)
+	handle('readToolImage', (id: string, call: string, index: number) =>
+		operator.readToolImage(id, call, index),
+	)
 	handle('toolOutputSupported', (id: string) => operator.toolOutputSupported(id))
 	handle('toolOutput', (id: string, turn: string, call: string, offset?: number) =>
 		operator.toolOutput(id, turn, call, offset),
 	)
-	handle('undoPreview', (id: string, turnId: string, options?: { alsoUndoLater?: boolean }) =>
-		operator.undoPreview(id, turnId, options),
+	handle('turnRestoreSupport', (id: string) => operator.turnRestoreSupport(id))
+	handle('rewindCode', (id: string, before: Parameters<typeof operator.rewindCode>[1]) =>
+		operator.rewindCode(id, before),
+	)
+	handle(
+		'undoPreview',
+		(id: string, turnId: string, options?: { alsoUndoLater?: boolean; redo?: boolean }) =>
+			operator.undoPreview(id, turnId, options),
 	)
 	handle(
 		'undoTurn',
@@ -2897,6 +2950,7 @@ async function createWindow(
 		workFolder: (sessionId) => operator.browserWorkFolder(sessionId),
 		caseless: process.platform === 'win32',
 		cookieScope: () => settingsStore.get().browserCookies,
+		tabState: viewState,
 		send: (state) => {
 			if (!window.isDestroyed()) window.webContents.send('namzu:browser-event', state)
 		},
@@ -3012,7 +3066,7 @@ async function createWindow(
 	window.on('restore', reconcileViewed)
 	// A focused window is the person looking; losing focus with something waiting signals again.
 	window.on('focus', () => {
-		lastFocusedWindowId = windowId
+		windowFocusOrder.set(windowId, ++windowFocusSequence)
 		projectWatches.get(windowId)?.focused()
 		attention.refresh()
 		notices.focused()
@@ -3076,7 +3130,9 @@ async function createWindow(
 		timer.unref()
 		closeTimers.set(windowId, timer)
 	})
+	if (process.platform === 'win32') window.on('session-end', flushForSessionEnd)
 	window.on('closed', () => {
+		windowFocusOrder.delete(windowId)
 		projectWatches.get(windowId)?.close()
 		projectWatches.delete(windowId)
 		recovery.dispose()
@@ -3286,6 +3342,19 @@ function confirmStoppingWork() {
 	return replyGuard.confirm({ replies, jobs: backgroundJobs })
 }
 const recordingGuard = new RecordingQuitGuard(dialog, () => recording.holdsRecording)
+const flushForSessionEnd = createSessionEndFlush({
+	flushSidebar: () => sidebarSnapshot.flush(true),
+	flushViewState: () => viewState.flush(true),
+	saveWindowBounds: () => {
+		const pending = workspace.pendingNativeWindows()
+		for (const [id, window] of windows.entries()) {
+			if (!window.isDestroyed() && !pending.includes(id))
+				workspace.setBounds(id, window.getNormalBounds())
+		}
+	},
+	markCleanShutdown: () => viewState.markCleanShutdown(true),
+	onError: (error) => diagnostics.record('shutdown_failed', { error }),
+})
 let shutdownRun: Promise<void> | undefined
 /** Our graceful stop, shared by every way out: a normal quit and an app update. */
 function shutdown(): Promise<void> {
@@ -3407,6 +3476,8 @@ void app
 		sleepGuard.start()
 		meteredWatch.start()
 		syncShortcuts()
+		if (process.platform === 'linux' || process.platform === 'darwin')
+			powerMonitor.on('shutdown', flushForSessionEnd)
 		// Listening never survives the computer going to sleep or being locked.
 		powerMonitor.on('suspend', () => void voiceInput.stopAll('sleep'))
 		powerMonitor.on('lock-screen', () => void voiceInput.stopAll('sleep'))
@@ -3546,6 +3617,9 @@ void app
 		updates.start()
 		engineUpdates.start()
 		engineDelivery?.start()
+		void operator.startSchedulerHost().catch((error: unknown) => {
+			diagnostics.record('ipc_failed', { operation: 'startSchedulerHost', error })
+		})
 		const layoutTabs = (): string[] =>
 			workspace
 				.snapshot()
@@ -3577,7 +3651,10 @@ void app
 		const restorePaths = [
 			...new Set([
 				...operator.restoredProjectPaths(
-					tabs,
+					[
+						...tabs,
+						...saved.flatMap((item) => item.closedTabs?.map((tab) => tab.conversationId) ?? []),
+					],
 					terminals.list().map((tab) => tab.projectId),
 				),
 				...priorPaths,

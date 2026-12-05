@@ -112,3 +112,32 @@ and is the simpler route.
 | an auto-compact window variable | `NAMZU_AUTO_COMPACT_WINDOW` |
 | a switch that disables the 1M suffix | `NAMZU_DISABLE_1M_CONTEXT` |
 | a base-URL and an auth-token variable | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the vendor SDK's own) |
+
+## Named custom endpoints
+
+In Desktop, open **Settings → Models → Add endpoint**. The terminal and Desktop
+both discover endpoints declared in `customEndpoints`. Each entry has a
+`name`, `baseUrl`, `wireKind` and a non-empty list of `models`. Use
+`chat-completions` for servers that stream from `/chat/completions` or
+`messages` for servers that stream from `/messages`. The driver appends the
+route to the base URL. For example:
+
+```yaml
+customEndpoints:
+  - name: Local model server
+    baseUrl: http://127.0.0.1:8000/v1
+    wireKind: chat-completions
+    models:
+      - local-model
+```
+
+An endpoint can specify optional `headerNames`, one per header that should
+carry the saved credential. With no header names, the driver uses the wire
+format’s standard authentication header. Enter a credential in Desktop to
+save it in the private credential store. The credential is bound to the
+endpoint name, URL, wire format and header names. Enter it again after
+changing any of those fields. URLs with user information, queries or fragments
+are refused.
+The HTTP driver uses `allowRedirects: false` to keep these requests at the
+configured destination and `includeErrorDetails: false` to omit remote error
+details from diagnostics.

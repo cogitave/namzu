@@ -1,6 +1,7 @@
 import type { ToolCallView, ToolFacts } from '@namzu/sdk'
 import { type TurnOutcomeSummary, readOutcomeSummary } from './outcome-protocol.js'
 import {
+	type ProjectedToolCall,
 	type ThreadState,
 	type ThreadUsage,
 	type TimelineEntry,
@@ -43,6 +44,7 @@ export interface HistoryTool {
 	presentation?: ToolCallView
 	/** What the call did, as fields; a command's output text is not kept. */
 	facts?: ToolFacts
+	attachments?: ProjectedToolCall['attachments']
 	durationMs?: number
 	detailUnavailable?: true
 	hosted?: true
@@ -404,6 +406,9 @@ export function restoreHistoryWork(
 						: 'completed',
 			view,
 			...(facts ? { facts } : {}),
+			...(Array.isArray(tool.attachments) && tool.attachments.length
+				? { attachments: tool.attachments.slice(0, 4) }
+				: {}),
 			...(tool.outputClipped === true ? { outputClipped: true as const } : {}),
 			...(unsaved ? { detailUnavailable: true as const } : {}),
 			...(count(tool.durationMs) ? { durationMs: tool.durationMs } : {}),

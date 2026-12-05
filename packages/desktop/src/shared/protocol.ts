@@ -30,6 +30,11 @@ import type {
 } from './config-settings-protocol.js'
 import type { ContextReport } from './context-protocol.js'
 import type {
+	CustomEndpointAction,
+	CustomEndpointCheck,
+	CustomEndpointsView,
+} from './custom-endpoint-protocol.js'
+import type {
 	MarketplaceAddView,
 	MarketplaceAvailableView,
 	MarketplaceListView,
@@ -108,7 +113,7 @@ import type {
 	SettingsChangeResult,
 	SettingsSection,
 } from './settings-protocol.js'
-import type { SidebarSectionId } from './sidebar-sections.js'
+import type { SidebarFilter, SidebarSectionId } from './sidebar-sections.js'
 import type { SidebarSnapshot } from './sidebar-snapshot.js'
 import type { SignInStart, SignInStatus } from './sign-in-protocol.js'
 import type { TerminalTabView } from './terminal-tabs.js'
@@ -165,7 +170,9 @@ export type WorkspaceAction =
 	| { kind: 'cancel-transfer'; transferId: string }
 	| { kind: 'cancel-close'; closeId: string }
 	| { kind: 'focus'; groupId: string }
-	| { kind: 'close' | 'activate'; groupId: string; tabId: string }
+	| { kind: 'close'; groupId: string; tabId: string; remember?: true }
+	| { kind: 'activate'; groupId: string; tabId: string }
+	| { kind: 'reopen' }
 	| {
 			kind: 'move'
 			tabId: string
@@ -205,6 +212,7 @@ export interface DesktopSendOptions {
 	 */
 	pasted?: { start: number; end: number }[]
 	effort?: ReasoningEffort
+	speed?: 'fast' | 'ultrafast'
 	permissionMode?: ReviewMode
 	/**
 	 * Hypermode for this conversation, from the effort panel: `true`/`false` is the person's choice,
@@ -223,6 +231,8 @@ export interface DraftSaveResult {
 export type DraftSaveAnswer = DraftSaveResult | void
 
 export interface DraftSettings {
+	/** The selected route still needs to be applied at the next idle send. */
+	modelPending?: true
 	/** `preset: 'default'` follows the engine's own default model as its catalogue changes. */
 	choice?: {
 		provider: string
@@ -241,6 +251,7 @@ export interface DraftSettings {
 	autoRouting?: boolean
 }
 export interface ComposerModelSettings {
+	speedTiers?: readonly { tier: 'fast' | 'ultrafast'; cost: string }[]
 	effortLevels?: readonly ReasoningEffort[]
 	effortDefault?: ReasoningEffort
 	/** Dynamic workflows are off in Settings, so the effort panel cannot turn hypermode on. */
@@ -369,6 +380,7 @@ export interface ConversationUnreadView {
 	sequence: number
 }
 export interface ConversationView {
+	canDeleteArchived?: boolean
 	id: string
 	projectId: string
 	title: string
@@ -403,6 +415,8 @@ export type McpServerOrigin = 'your-config' | 'this-project' | 'project-file' | 
  */
 export type McpServerState = 'connected' | 'waiting' | 'failed' | 'idle' | 'needs-setup'
 export interface McpServerView {
+	needsAuthorization?: boolean
+	hasSignIn?: boolean
 	name: string
 	origin: McpServerOrigin
 	state: McpServerState
@@ -418,6 +432,7 @@ export interface McpServerView {
 	sends?: string[]
 }
 export interface McpServersView {
+	actionsSupported?: boolean
 	servers: McpServerView[]
 	/** Set when the project's settings could not be read. */
 	error?: string
@@ -432,6 +447,8 @@ export interface HooksView {
 }
 /** A conversation whose replies or tool output contain the search text. */
 export interface ConversationSearchHit {
+	projectId?: string
+	archived?: boolean
 	conversationId: string
 	excerpt: string
 }
@@ -803,6 +820,7 @@ export interface DesktopUndoSkipped {
 	reason: DesktopUndoSkipReason
 }
 export interface DesktopTurnUndo {
+	redoAvailable?: true
 	turnId: string
 	status: DesktopUndoState
 	files: number
@@ -844,6 +862,7 @@ export interface DesktopUndoPreview {
 }
 export type DesktopUndoFileResult = 'restored' | 'removed' | 'skipped' | 'failed' | 'noop'
 export interface DesktopUndoOptions {
+	redo?: boolean
 	/** Per path: skip (the default) or keep a copy of the file as it is now, then restore. */
 	resolutions?: Record<string, 'skip' | 'keep_copy'>
 	alsoUndoLater?: boolean
@@ -906,6 +925,13 @@ export type DesktopEvent = (
 	| ({ kind: 'op-progress' } & OpProgressView)
 	/** What a finished turn changed and what checked it; see `OutcomeNotice`. */
 	| ({ kind: 'outcome' } & OutcomeNotice)
+	/** What the engine is waiting on between steps. */
+	| {
+			kind: 'activity'
+			sessionId: string
+			phase: 'model' | 'computer-start' | 'preparing'
+			at: number
+	  }
 	/** What the model saw after a computer action, small, with where a click landed. */
 	| { kind: 'computer-backend'; sessionId: string; backend: ComputerBackendView }
 	| { kind: 'computer-frame'; sessionId: string; frame: ComputerFrameView }
@@ -1068,6 +1094,8 @@ export interface ProjectFileContent {
 	kind: 'text' | 'image' | 'binary' | 'too-large'
 	/** Text up to 2 MiB, strict UTF-8. */
 	text?: string
+	/** Revision of editable project text. */
+	revision?: string
 	/** Sniffed raster image up to 4 MiB as a data: URL. */
 	image?: string
 	/** Markdown only, parsed with yaml in main. */
@@ -1075,6 +1103,8 @@ export interface ProjectFileContent {
 	/** Markdown body without the frontmatter block. */
 	markdown?: string
 }
+export type ProjectFileWriteResult = { kind: 'saved' } | { kind: 'conflict'; revision: string }
+
 export interface ProjectLinkResolution {
 	ref: string
 	path?: string
@@ -1098,6 +1128,7 @@ export interface DesktopBoot {
 	sidebar?: SidebarSnapshot
 	/** The sections the person folded, so the first frame already shows them folded. */
 	collapsedSections?: SidebarSectionId[]
+	sidebarFilter?: SidebarFilter
 	/**
 	 * One plain sentence about files this start set aside because they were damaged. It is handed
 	 * to every window, including one reloaded after a crash, until a window acknowledges it.
@@ -1149,6 +1180,12 @@ export interface DesktopApi {
 	projectFileIndex?(projectId: string): Promise<{ paths: string[]; truncated: boolean }>
 	/** A project file as text, image or a size/binary verdict. */
 	readProjectFile?(projectId: string, path: string): Promise<ProjectFileContent>
+	writeProjectFile?(
+		projectId: string,
+		path: string,
+		contents: string,
+		expectedRevision: string,
+	): Promise<ProjectFileWriteResult>
 	/**
 	 * A file this conversation's turns wrote, or one inside its work folder, for the preview pane.
 	 * The host decides what may be read; any other path is refused in plain words.
@@ -1199,7 +1236,12 @@ export interface DesktopApi {
 	/** Editors found on this machine. */
 	projectEditors?(): Promise<{ id: 'vscode' | 'cursor'; label: string }[]>
 	/** Archived conversations of a project. */
-	archivedConversations?(projectId: string): Promise<ConversationView[]>
+	archivedConversations?(projectId: string, offset?: number): Promise<ConversationView[]>
+	openArchivedConversation?(sessionId: string): Promise<{
+		title: string
+		thread: import('./projection.js').ThreadState
+	}>
+	deleteConversation?(sessionId: string): Promise<void>
 	/** Bring an archived conversation back into the catalogue. */
 	restoreConversation?(sessionId: string): Promise<ConversationView>
 	/**
@@ -1450,6 +1492,8 @@ export interface DesktopApi {
 	runWindowMenuItem(id: string): Promise<void>
 	projects(): Promise<ProjectView[]>
 	pals(): Promise<PalView[]>
+	/** The Recents filter the person chose; kept by main across restarts. */
+	setSidebarFilter?(filter: SidebarFilter): Promise<void>
 	/** Sidebar sections the person folded away; kept by main across restarts. */
 	sidebarCollapsed?(): Promise<SidebarSectionId[]>
 	setSidebarSectionCollapsed?(id: SidebarSectionId, collapsed: boolean): Promise<SidebarSectionId[]>
@@ -1470,6 +1514,10 @@ export interface DesktopApi {
 	providerSignInStatus?(attemptId: string): Promise<SignInStatus>
 	cancelProviderSignIn?(attemptId: string): Promise<SignInStatus>
 	completeProviderSignIn?(attemptId: string, code: string): Promise<void>
+	customEndpoints?(): Promise<CustomEndpointsView | undefined>
+	customEndpointAction?(
+		input: CustomEndpointAction,
+	): Promise<CustomEndpointsView | { status: CustomEndpointCheck }>
 	providerConnections?(): Promise<ProviderConnectionView[]>
 	/** Saves a pasted key in the CLI's private store. The key is never returned or logged. */
 	saveProviderKey?(provider: string, apiKey: string): Promise<ProviderConnectionView[]>
@@ -1597,6 +1645,17 @@ export interface DesktopApi {
 	/** Commits the confirmed files of one conversation. Never pushes; a refusal carries git's own words. */
 	commit?(sessionId: string, request: CommitRequestView): Promise<CommitOutcomeView>
 	/** The project's tool servers and where each stands; null where the engine cannot say. */
+	startMcpSignIn?(
+		projectId: string,
+		name: string,
+	): Promise<Pick<SignInStart, 'attemptId' | 'expiresAt'>>
+	mcpSignInStatus?(attemptId: string): Promise<SignInStatus>
+	cancelMcpSignIn?(attemptId: string): Promise<SignInStatus>
+	mcpServerAction?(
+		projectId: string,
+		name: string,
+		action: 'test' | 'logout',
+	): Promise<McpServersView | null>
 	mcpServers?(projectId: string): Promise<McpServersView | null>
 	/**
 	 * What runs by itself in the project's folder (or, with no project, in the person's own settings);
@@ -1702,6 +1761,7 @@ export interface DesktopApi {
 	reopenLastMessage?(sessionId: string): Promise<{ text: string; attachments: AttachmentView[] }>
 	/** Per-reply file undo; absent when the CLI keeps no file history. State arrives as `undo-status` events. */
 	undoStatus?(sessionId: string, turnIds?: string[]): Promise<void>
+	readToolImage?(sessionId: string, toolCallId: string, index: number): Promise<string>
 	toolOutputSupported?(sessionId: string): Promise<boolean>
 	toolOutput?(
 		sessionId: string,
@@ -1709,10 +1769,19 @@ export interface DesktopApi {
 		toolCallId: string,
 		byteOffset?: number,
 	): Promise<SavedToolOutput>
+	turnRestoreSupport?(sessionId: string): Promise<{ redo: boolean; rewind: boolean }>
+	rewindCode?(
+		sessionId: string,
+		before: ForkPrompt,
+	): Promise<{
+		changed: number
+		kept: number
+		uncovered: boolean
+	}>
 	undoPreview?(
 		sessionId: string,
 		turnId: string,
-		options?: { alsoUndoLater?: boolean },
+		options?: { alsoUndoLater?: boolean; redo?: boolean },
 	): Promise<DesktopUndoPreview>
 	undoTurn?(
 		sessionId: string,

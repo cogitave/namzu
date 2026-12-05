@@ -37,7 +37,10 @@ import {
 	desktopServerExtensions,
 	parseAcpArgs,
 } from './commands/acp.js'
-import { COMPUTER_FRAME_NOTIFICATION } from './commands/desktop-computer-feed.js'
+import {
+	ACTIVITY_NOTIFICATION,
+	COMPUTER_FRAME_NOTIFICATION,
+} from './commands/desktop-computer-feed.js'
 import { EXTENSIONS_METHODS, EXTENSIONS_STATE_NOTIFICATION } from './commands/desktop-extensions.js'
 import { LIMITS_NOTIFICATION } from './commands/desktop-limits-feed.js'
 import { OUTCOME_NOTIFICATION } from './commands/desktop-outcome-feed.js'
@@ -297,6 +300,7 @@ describe('every recorded name still exists in what the host offers', () => {
 			'sdk ACP_CLIENT_NOTIFICATIONS.CANCEL_REQUEST': ACP_CLIENT_NOTIFICATIONS.CANCEL_REQUEST,
 			'cli USAGE_NOTIFICATION': USAGE_NOTIFICATION,
 			'cli COMPUTER_FRAME_NOTIFICATION': COMPUTER_FRAME_NOTIFICATION,
+			'cli ACTIVITY_NOTIFICATION': ACTIVITY_NOTIFICATION,
 			'cli OUTCOME_NOTIFICATION': OUTCOME_NOTIFICATION,
 			'cli TITLE_NOTIFICATION': TITLE_NOTIFICATION,
 			'cli QUESTION_NOTIFICATION': QUESTION_NOTIFICATION,

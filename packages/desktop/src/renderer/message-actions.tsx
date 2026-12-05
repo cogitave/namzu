@@ -1,7 +1,10 @@
+import { Menu } from '@base-ui/react/menu'
 import type { ReactNode } from 'react'
 import { CopyButton } from './copy-button.js'
 import { GitForkIcon, RefreshIcon } from './icons.js'
 import './message-actions.css'
+import './conversation-actions-menu.css'
+import { MENU_OFFSET } from './menu-metrics.js'
 import { Button } from './ui/button.js'
 import { Tooltip, TooltipPopup, TooltipTrigger } from './ui/tooltip.js'
 
@@ -25,6 +28,40 @@ export function ForkMessageAction({ onFork, reason }: { onFork: () => void; reas
 			</TooltipTrigger>
 			<TooltipPopup>{reason ?? 'Fork from here'}</TooltipPopup>
 		</Tooltip>
+	)
+}
+
+export function RewindMessageAction({
+	onRestore,
+	disabled,
+}: {
+	onRestore: (choice: 'code' | 'conversation' | 'both') => void
+	disabled: boolean
+}) {
+	return (
+		<Menu.Root>
+			<Menu.Trigger render={<Button size="xs" variant="ghost-muted" disabled={disabled} />}>
+				Rewind
+			</Menu.Trigger>
+			<Menu.Portal>
+				<Menu.Positioner sideOffset={MENU_OFFSET} align="start">
+					<Menu.Popup className="conversation-actions-popup" aria-label="Rewind to this prompt">
+						<Menu.Item className="conversation-actions-item" onClick={() => onRestore('code')}>
+							Restore code
+						</Menu.Item>
+						<Menu.Item
+							className="conversation-actions-item"
+							onClick={() => onRestore('conversation')}
+						>
+							Restore conversation
+						</Menu.Item>
+						<Menu.Item className="conversation-actions-item" onClick={() => onRestore('both')}>
+							Both
+						</Menu.Item>
+					</Menu.Popup>
+				</Menu.Positioner>
+			</Menu.Portal>
+		</Menu.Root>
 	)
 }
 

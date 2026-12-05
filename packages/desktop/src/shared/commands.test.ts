@@ -72,6 +72,7 @@ describe('command shortcut registry', () => {
 			'toggle-browser',
 			'toggle-files',
 			'close-tab',
+			'reopen-closed-tab',
 			'next-tab',
 			'previous-tab',
 			'move-tab-left',

@@ -1,7 +1,7 @@
 import { type ReactNode, useContext, useState } from 'react'
 import type { ThreadState } from '../shared/projection.js'
 import { ActivityActionsContext, fullPath, openAction, openTarget } from './activity-actions.js'
-import { ComputerFrameThumb } from './computer-frame-thumb.js'
+import { ComputerFrameThumb, ToolImageAttachment } from './computer-frame-thumb.js'
 import { CopyButton } from './copy-button.js'
 import {
 	ChevronRightIcon,
@@ -117,7 +117,20 @@ export function ToolTranscriptRow({
 	if (created) return <ScheduleCreatedCard name={created.name} paused={created.paused} />
 	// What the model saw after this call, when the host sent it and it is among the newest few.
 	const frame = thread.computerFrames?.find((item) => item.toolCallId === tool.toolCallId)
-	const thumb = frame ? <ComputerFrameThumb frame={frame} /> : null
+	const sessionId = actions?.sessionId
+	const readImage = typeof window === 'undefined' ? undefined : window.namzu?.readToolImage
+	const thumb = frame ? (
+		<ComputerFrameThumb frame={frame} />
+	) : sessionId && readImage && Array.isArray(tool.attachments) ? (
+		tool.attachments
+			.slice(0, 4)
+			.map(({ index }) => (
+				<ToolImageAttachment
+					key={`${sessionId}:${id}:${index}`}
+					read={() => readImage(sessionId, tool.toolCallId, index)}
+				/>
+			))
+	) : null
 	const {
 		label,
 		state,
@@ -270,6 +283,7 @@ export function ToolTranscriptRow({
 					{liveAgent?.status === 'cancelled' ? <span className="tool-label">Stopped</span> : text}
 					{trailing}
 				</div>
+				{thumb}
 				{liveProgress && (
 					<output className="tool-progress">{plainTerminalText(liveProgress)}</output>
 				)}

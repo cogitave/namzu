@@ -33,7 +33,7 @@ session logs. Nothing is collected for it and nothing leaves the machine.
 | Model | Spend on each model, with the route the record names beside it. |
 | Project | Spend in each folder's conversations. |
 | Kind of work | Your replies, sub-agents, compaction, other internal calls. |
-| Largest conversations | The ten conversations that cost most in the window, each named by its folder and the last eight characters of its id (the start of an id is its creation time, the same for conversations made in the same minute). The JSON carries the whole id. |
+| Largest conversations | The ten conversations that cost most in the window, each named by its whole id (what `namzu exec -r` and `namzu archive add` take) and its folder's name. |
 
 Every row carries the same columns: tokens, fresh input, cache reads, cache
 writes, output and the estimated cost. Cache reads and writes are shown apart
