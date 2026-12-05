@@ -27,6 +27,12 @@ terminal finish reason for Google, and a stop reason for LM Studio (a reply that
 ends with none, or because the model failed or was unloaded, is cut). A certificate that fails verification (expired, self-signed, wrong host)
 is a network failure that is not retried. An abort is never retried.
 
+For the `openai` dialect, `@namzu/http` sends
+`stream_options: { include_usage: true }` on streaming requests. It records
+token usage from the finish frame or from a separate frame with
+`choices: []` before the stream ends. A usage-only frame does not replace the
+finish reason required to complete the stream.
+
 Two failures on the way to the provider are classified as `network` but are not
 retried, because the same request meets the same obstacle again: a proxy that
 answered the tunnel request with a refusal (a 407 asks for credentials) and a

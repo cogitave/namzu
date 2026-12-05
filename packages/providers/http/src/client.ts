@@ -341,6 +341,8 @@ function buildOpenAIBody(
 		stream,
 	}
 
+	if (stream) body.stream_options = { include_usage: true }
+
 	if (params.tools && params.tools.length > 0) body.tools = params.tools
 	const toolChoice = formatToolChoice(params.toolChoice)
 	if (toolChoice !== undefined) body.tool_choice = toolChoice
@@ -827,7 +829,11 @@ export class HttpProvider implements LLMProvider {
 					}
 
 					const choice = obj.choices[0]
-					if (!choice) continue
+					const usage = obj.usage ? parseOpenAIUsage(obj.usage) : undefined
+					if (!choice) {
+						if (usage) yield { id: obj.id ?? '', delta: {}, usage }
+						continue
+					}
 					if (choice.finish_reason) finished = true
 
 					yield {
@@ -842,7 +848,7 @@ export class HttpProvider implements LLMProvider {
 							})),
 						},
 						...mapOpenAIFinish(choice.finish_reason),
-						usage: obj.usage ? parseOpenAIUsage(obj.usage) : undefined,
+						usage,
 					}
 				}
 			}
