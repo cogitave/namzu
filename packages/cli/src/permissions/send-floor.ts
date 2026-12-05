@@ -180,6 +180,7 @@ const BENIGN_HEADS = new Set([
 	'hash',
 	'command',
 	'type',
+	'mktemp',
 ])
 
 /** The CLI named anywhere in text, then `send` after it. For a line the reader cannot account for. */
@@ -322,6 +323,65 @@ export const ROOT_FLAG_SETS = { values: ROOT_VALUES, booleans: ROOT_BOOLEANS } a
 const ROOT_OPTIONAL_VALUES = new Set(['-w', '--worktree', '-r', '--resume', '--from-pr'])
 const DYNAMIC_COMMAND = 'its program or subcommand is selected at runtime'
 
+/** The operation words a runtime-chosen program must not be handed: `send`, `mcp approve`, `acp --desktop`. */
+function handsGuardedVerb(rest: readonly ShellWord[]): boolean {
+	return rest.some((word, index) => {
+		if (word.expands) return false
+		const value = lower(word.value)
+		if (value === 'send') return true
+		const after = rest[index + 1]
+		if (value === 'mcp') return !after || after.expands || lower(after.value) === 'approve'
+		if (value === 'acp')
+			return rest
+				.slice(index + 1)
+				.some((arg) => arg.expands || /^--desktop(?:=|$)/.test(lower(arg.value)))
+		return false
+	})
+}
+
+/**
+ * A program word that expands (`~/bin/uv`, `$PYTHON`, `"$HOME/.cargo/bin/x"`) is refused only when what
+ * follows it could name a guarded verb: a literal one, or a second word that expands where the
+ * subcommand goes. `$(ssh-agent -s)` alone is text another tool prints, not the CLI. A bare variable
+ * with nothing after it is a command chosen wholly at runtime. The runtime marker and ancestry check
+ * in `send` is the boundary for a send the text cannot show.
+ */
+function dynamicProgram(words: readonly ShellWord[], at: number): string | null {
+	const word = words[at]
+	if (!word?.expands) return null
+	if (/namzu/i.test(word.value) && handsGuardedVerb(words.slice(at + 1))) return DYNAMIC_COMMAND
+	const rest = words.slice(at + 1)
+	if (rest.length === 0) {
+		// A path (`~/.local/bin/hello`, `"$HOME/x/y"`), a substitution (`$(ssh-agent -s)`) or a file sourced.
+		const named = /namzu/i.test(word.value)
+		const placed = /^(?:\$\(|`)/.test(word.value) || /[\\/]/.test(word.value)
+		const sourced = ['source', '.'].includes(words[0]?.value ?? '') && at > 0
+		return !named && (placed || sourced) ? null : DYNAMIC_COMMAND
+	}
+	if (handsGuardedVerb(rest)) return DYNAMIC_COMMAND
+	const subcommand = rest.find((arg) => !arg.value.startsWith('-'))
+	return subcommand?.expands ? DYNAMIC_COMMAND : null
+}
+
+/**
+ * `bash ~/scripts/x.sh`, `bash "$f" arg`: a shell whose first word that expands is a script to run, with
+ * no `-c` option before or after it that could make it the command text.
+ */
+function runsScriptOperand(words: readonly ShellWord[]): boolean {
+	const head = words[0]
+	if (!head || head.expands || !/^(?:sh|bash|dash|zsh|ksh|ash)$/.test(commandName(head.value)))
+		return false
+	const at = words.findIndex((word, index) => index > 0 && word.expands)
+	if (at < 0) return false
+	const clustered = (word: ShellWord) =>
+		/^-[a-zA-Z]*c/.test(word.value) || word.value === '--command'
+	const before = words.slice(1, at)
+	const after = words.slice(at + 1)
+	if (before.some((word) => word.expands || clustered(word) || word.value === '--')) return false
+	if (after.some(clustered) || handsGuardedVerb(after)) return false
+	return !/namzu/i.test(words[at]?.value ?? '')
+}
+
 function cliArguments(words: readonly ShellWord[], extraArguments = false): string | null {
 	for (let index = 0; index < words.length; index++) {
 		const word = words[index]
@@ -421,18 +481,28 @@ function runsSend(command: ShellCommand, dialect: 'sh' | 'bash', depth = 0): str
 	const words = command.words.slice(command.assignments)
 	const head = words[0]
 	if (!head) return null
-	if (head.expands) return DYNAMIC_COMMAND
-	const headName = commandName(head.value)
+	if (head.expands) {
+		const dynamic = dynamicProgram(words, 0)
+		if (dynamic) return dynamic
+	}
+	const headName = head.expands ? '' : commandName(head.value)
 	if (TEXT_ONLY_HEADS.has(headName)) return null
 
 	const positions = programPositions(command, dialect)
-	if (positions.some(({ word }) => word?.expands)) return DYNAMIC_COMMAND
+	for (const { word } of positions) {
+		if (!word?.expands) continue
+		const at = words.findIndex((own) => own === word || own.text === word.text)
+		// A program word the reader found inside a nested string cannot be placed among these words.
+		const dynamic = at < 0 ? DYNAMIC_COMMAND : dynamicProgram(words, at)
+		if (dynamic) return dynamic
+	}
 	const nested = nestedShellCommand(words)
 	if (
 		nested &&
 		'opaque' in nested &&
 		(nested.opaque === 'nested shell option' ||
-			nested.opaque === 'nested shell command is expanded at runtime')
+			nested.opaque === 'nested shell command is expanded at runtime') &&
+		!runsScriptOperand(words)
 	)
 		return DYNAMIC_COMMAND
 	if (
@@ -506,7 +576,8 @@ function runsSend(command: ShellCommand, dialect: 'sh' | 'bash', depth = 0): str
 				if (
 					word.expands &&
 					!word.value.includes('=') &&
-					(index === words.length - 1 || cliArguments(words.slice(index + 1)))
+					(index === words.length - 1 || cliArguments(words.slice(index + 1))) &&
+					dynamicProgram(words, index)
 				)
 					return DYNAMIC_COMMAND
 			}
@@ -630,6 +701,22 @@ function runsUnreadText(
 		const filter =
 			PURE_FILTERS.has(name) &&
 			!words.some((word) => /^--(?:compress-program|files0-from|pre)/.test(word.value))
+		const interpreter =
+			INTERPRETER_HEADS.test(name) &&
+			!readsProgramFromStdin(command) &&
+			!command.redirections.some((r) => r.operator.startsWith('<'))
+		if (interpreter) {
+			// `echo x > f && node build.js`: an interpreter runs what a written file holds only when a
+			// word it is handed names that file; literal code and an unrelated script are what they say.
+			const handed = command.words.some((word) =>
+				lower(word.value)
+					.split(/[=/:\s,'"()]+/)
+					.some((part) => part !== '' && written.has(part)),
+			)
+			if (handed) return true
+			// Nothing a written file holds reaches it; the code it is handed is read by `inlineCodeBuildsCommand`.
+			return false
+		}
 		if (!BENIGN_HEADS.has(name) && !filter) return true
 		if (TEXT_HEADS_THAT_RUN.has(name)) {
 			const handed = command.words.some((word) =>
@@ -1005,8 +1092,7 @@ export function findSendInLine(line: string, dialect: ShellDialect = 'sh'): stri
 				)
 				if (handed !== null) return handed
 			}
-			if (command.words[command.assignments]?.expands || runsUnreadText(command, shell, written))
-				unaccounted = true
+			if (runsUnreadText(command, shell, written)) unaccounted = true
 		}
 		if (reading.opaque) unaccounted = true
 		const runner = (command: ShellCommand) =>
