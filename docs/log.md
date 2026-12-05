@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Drain output and exit codes](cli/drain.md#output-and-exit-codes) documents exit 75 and the `pausedAgain` summary entries for resumed turns that remain unsettled. `.changeset/cli-drain-paused-again.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
