@@ -308,6 +308,7 @@ import {
 	TurnLedger,
 } from './turn-ledger.js'
 import { readUnreadFile, writeUnreadFile } from './unread-file.js'
+import { mcpServerActionName } from './user-mcp-servers.js'
 
 /** The engine's answer to a load of a conversation it already holds on this connection. */
 const ENGINE_ALREADY_OPEN = 'is already open or being loaded on this connection'
@@ -554,6 +555,8 @@ function readMcpServers(value: unknown): McpServersView | null {
 		const fingerprint = text(row.fingerprint, 128)
 		rows.push({
 			name: row.name,
+			...(row.needsAuthorization === true ? { needsAuthorization: true } : {}),
+			...(row.hasSignIn === true ? { hasSignIn: true } : {}),
 			origin: row.origin as McpServersView['servers'][number]['origin'],
 			state: row.state as McpServersView['servers'][number]['state'],
 			...(reason ? { reason } : {}),
@@ -4494,7 +4497,39 @@ export class Operator {
 			return null
 		}
 		if (this.projects.get(projectId) !== project || project.client !== client) return null
-		return readMcpServers(result)
+		const view = readMcpServers(result)
+		return view && client.supportsMcpActions() ? { ...view, actionsSupported: true } : view
+	}
+
+	private mcpActionClient(projectId: string) {
+		const project = this.project(projectId)
+		if (!project.view.trusted || project.view.palId || !project.client.supportsMcpActions())
+			throw new ExpectedHostAnswer('This engine does not offer tool server actions here.')
+		return project.client
+	}
+
+	async startMcpSignIn(projectId: string, raw: unknown, open: (url: string) => Promise<void>) {
+		const client = this.mcpActionClient(projectId)
+		const name = mcpServerActionName(raw)
+		const { attemptId, expiresAt } = await this.signInAttempts.start(
+			JSON.stringify(['mcp', projectId, name]),
+			{
+				start: () => client.request('namzu/mcp/login', { name }, 25_000),
+				status: (attemptId) => client.request('namzu/mcp/login/status', { attemptId }),
+				cancel: (attemptId) => client.request('namzu/mcp/login/cancel', { attemptId }, 5_000),
+				browserRequired: true,
+			},
+			open,
+		)
+		return { attemptId, expiresAt }
+	}
+
+	async mcpServerAction(projectId: string, raw: unknown, action: unknown) {
+		const client = this.mcpActionClient(projectId)
+		if (action !== 'test' && action !== 'logout')
+			throw new ExpectedHostAnswer('Choose a tool server action.')
+		await client.request(`namzu/mcp/${action}`, { name: mcpServerActionName(raw) }, 120_000)
+		return this.mcpServers(projectId)
 	}
 	/**
 	 * What runs by itself in the project's folder, from the engine that serves it, or in the person's

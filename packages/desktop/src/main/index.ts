@@ -2309,6 +2309,14 @@ function register(): void {
 	handle('refreshLimits', (id: string) => operator.refreshLimits(id))
 	handle('commitPreview', (id: string, paths: string[]) => operator.commitPreview(id, paths))
 	handle('commit', (id: string, request: CommitRequestView) => operator.commit(id, request))
+	handle('startMcpSignIn', (projectId: string, name: unknown) =>
+		operator.startMcpSignIn(projectId, name, openExternal),
+	)
+	handle('mcpSignInStatus', (attemptId: unknown) => operator.providerSignInStatus(attemptId))
+	handle('cancelMcpSignIn', (attemptId: unknown) => operator.cancelProviderSignIn(attemptId))
+	handle('mcpServerAction', (projectId: string, name: unknown, action: unknown) =>
+		operator.mcpServerAction(projectId, name, action),
+	)
 	handle('mcpServers', (id: string) => operator.mcpServers(id))
 	handle('hooksView', (id?: string) => operator.hooksView(id))
 	// Scheduled jobs, read only: the renderer names a job by id and never a path.

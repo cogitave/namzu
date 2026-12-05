@@ -332,6 +332,8 @@ export interface McpSkillsView {
 export interface McpConnection {
 	/** Start a newly approved server and return its live roster entries. */
 	addServer?(name: string, spec: McpServerSpec): readonly Toolset[]
+	/** Connect again a server that failed at startup; returns its new roster entries, or none when it is not a failed one. */
+	retryServer?(name: string, spec: McpServerSpec): readonly Toolset[]
 	/** Current definitions from every connected server, read from its live toolsets. */
 	readonly tools: readonly ToolDefinition[]
 	/**
@@ -1573,6 +1575,18 @@ export function startMcpServers(
 		addServer(name, spec) {
 			if (closed || names.has(name)) return []
 			names.add(name)
+			const index = live.push(undefined) - 1
+			const previous = slots.length
+			const job = prepare(name, spec, index)
+			if (job) void job.run()
+			else finish(name)
+			return slots.slice(previous)
+		},
+		retryServer(name, spec) {
+			if (closed || pending.has(name) || !startupFailed.some((entry) => entry.name === name))
+				return []
+			for (let at = startupFailed.length - 1; at >= 0; at--)
+				if (startupFailed[at]?.name === name) startupFailed.splice(at, 1)
 			const index = live.push(undefined) - 1
 			const previous = slots.length
 			const job = prepare(name, spec, index)

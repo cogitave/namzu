@@ -141,6 +141,10 @@ export class RuntimeClient extends EventEmitter {
 	supportsProjectGit(): boolean {
 		return this.projectGit
 	}
+	private mcpActions = false
+	supportsMcpActions(): boolean {
+		return this.mcpActions
+	}
 	private mcpServers = false
 	/** A host that predates the tool server list answers neither of its methods. */
 	supportsMcpServers(): boolean {
@@ -483,6 +487,7 @@ export class RuntimeClient extends EventEmitter {
 		this.limits = offers('limits')
 		this.projectCommit = offers('projectCommit')
 		this.projectPr = offers('projectPr')
+		this.mcpActions = offers('mcpActions')
 		this.mcpServers = offers('mcpServers')
 		this.userMcpServers = offers('userMcpServers')
 		this.skillsList = offers('skillsList')

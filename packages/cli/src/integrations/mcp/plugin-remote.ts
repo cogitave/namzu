@@ -327,6 +327,7 @@ export interface PluginRemoteHost {
 	 * an approval. Never throws.
 	 */
 	sync(): void
+	retryFailed(name: string): Promise<void>
 	status(): PluginRemoteLive
 	/** The servers the host knows, for listings. */
 	servers(): readonly PluginRemoteServer[]
@@ -419,6 +420,13 @@ export function createPluginRemoteHost(options: {
 		toolsets,
 		servers: () => options.servers,
 		sync: () => reconcile(false),
+		async retryFailed(name) {
+			const slot = slots.find(({ server }) => server.runtimeName === name)
+			if (!slot || !wanted(slot) || !slot.connection?.current().failed.length) return
+			await stop(slot)
+			reconcile(false)
+			await slot.connection?.ready
+		},
 		status() {
 			// A plugin removed or an approval changed on disk since the last sync stops showing as live.
 			reconcile(true)
