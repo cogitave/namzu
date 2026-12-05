@@ -1,5 +1,18 @@
 /** Reading one typed slash line, with no screen code behind it. */
 
+import { foldForSearch } from './triggers/fold.js'
+
+/** Resolve a typed name while preferring the original spelling. */
+export function findSlashCommand<T extends { readonly name: string }>(
+	commands: readonly T[],
+	name: string,
+): T | undefined {
+	const exact = commands.find((command) => command.name === name)
+	if (exact) return exact
+	const folded = foldForSearch(name)
+	return commands.find((command) => foldForSearch(command.name) === folded)
+}
+
 export interface ParsedSlash {
 	readonly name: string
 	readonly args: readonly string[]
@@ -21,8 +34,9 @@ export function parseSlash(line: string): ParsedSlash | null {
 	if (!trimmed.startsWith('/')) return null
 	const [word, ...rest] = trimmed.slice(1).split(/\s+/)
 	if (!word) return null
+	const foldedWord = foldForSearch(word)
 	for (const { first, second } of KEYWORD_COMMANDS) {
-		if (word === first && rest[0] === second) {
+		if (foldedWord === first && foldForSearch(rest[0] ?? '') === second) {
 			return { name: `${first} ${second}`, args: rest.slice(1) }
 		}
 	}

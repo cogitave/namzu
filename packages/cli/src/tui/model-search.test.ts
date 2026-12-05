@@ -113,3 +113,8 @@ describe('filterModelChoices', () => {
 		expect(filterModelChoices(choices, 'api key').map((c) => c.id)).toEqual([])
 	})
 })
+
+it.each(['HAİKU', 'HAIKU', 'haiku', 'haıku'])('finds the Haiku model with %s', (query) => {
+	const choice = { id: 'vendor/small', label: 'Haiku' }
+	expect(filterModelChoices([choice], query)[0]).toBe(choice)
+})

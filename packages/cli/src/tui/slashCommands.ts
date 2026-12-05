@@ -43,6 +43,7 @@ import { displayPath, homePath, plural } from './person-terms.js'
 import { statusCard } from './status-card.js'
 import { scriptText, terminalDisplayText } from './terminal-display.js'
 import { isToolServerTimeout } from './tool-server-rows.js'
+import { foldForSearch } from './triggers/fold.js'
 import {
 	TURN_LIMIT_FIELDS,
 	type TurnLimitsAction,
@@ -120,7 +121,7 @@ import { isCompletionArgument } from './login-prompt.js'
 import { type ModelRunDeclaration, byForm, declarationOf } from './model-run.js'
 import { terminalSetupText, tuiCommandText } from './screen-command.js'
 import type { SlashArgumentSpec } from './slash-argument-completion.js'
-import { KEYWORD_COMMANDS, type ParsedSlash, parseSlash } from './slash-parse.js'
+import { KEYWORD_COMMANDS, type ParsedSlash, findSlashCommand, parseSlash } from './slash-parse.js'
 import { THEME_USAGE, parseThemeArgument } from './theme-command.js'
 import { THEME_NAMES, type ThemeSetting } from './theme-palettes.js'
 
@@ -692,9 +693,10 @@ export function matchSlashCommands(
 	/** The session state `listedWhen` reads; without it every command is listed. */
 	listing?: SlashContext,
 ): SlashCommand[] {
-	const m = /^\/([\w:-]*(?: [\w-]*)?)$/.exec(value)
+	const m = /^\/([\p{L}\p{M}\w:-]*(?: [\p{L}\p{M}\w-]*)?)$/u.exec(value)
 	if (!m) return []
-	const prefix = (m[1] ?? '').toLowerCase()
+	const typed = m[1] ?? ''
+	const prefix = foldForSearch(typed)
 
 	// A command the dropdown does not offer is one nobody discovers. Refused
 	// ones are offered too, carrying their reason as the description — running
@@ -712,12 +714,12 @@ export function matchSlashCommands(
 	const matches = [
 		...listedCommands(builtins, listing).filter((command) => command.discoverable !== false),
 		...own,
-	].filter((command) => command.name.startsWith(prefix))
+	].filter((command) => foldForSearch(command.name).startsWith(prefix))
 	if (prefix.length === 0) return matches
-	const exact = matches.findIndex((command) => command.name === prefix)
-	if (exact <= 0) return matches
-	const exactMatch = matches[exact]
+	const exactMatch = findSlashCommand(matches, typed)
 	if (!exactMatch) return matches
+	const exact = matches.indexOf(exactMatch)
+	if (exact === 0) return matches
 	return [exactMatch, ...matches.slice(0, exact), ...matches.slice(exact + 1)]
 }
 
@@ -868,13 +870,13 @@ export function slashTiming(
 ): 'now' | 'queue' | null {
 	const parsed = parseSlash(line)
 	if (!parsed) return null
-	const command = builtins.find((c) => c.name === parsed.name)
+	const command = findSlashCommand(builtins, parsed.name)
 	if (command) {
 		const { immediate } = command
 		const now = typeof immediate === 'function' ? immediate(parsed.args) : immediate === true
 		return now ? 'now' : 'queue'
 	}
-	return userCommands.some((c) => c.name === parsed.name) ? 'queue' : 'now'
+	return findSlashCommand(userCommands, parsed.name) ? 'queue' : 'now'
 }
 
 /** Old hyphenated spellings. They run nothing; each names the one new spelling. */
@@ -3741,14 +3743,14 @@ function editDistance(a: string, b: string): number {
  * or fewer); a tie between two names suggests nothing.
  */
 export function didYouMean(name: string, known: readonly string[]): string {
-	const typed = name.toLowerCase()
+	const typed = foldForSearch(name)
 	if (typed.length === 0) return ''
 	const limit = typed.length <= 4 ? 1 : 2
 	let best: string | undefined
 	let bestDistance = Number.POSITIVE_INFINITY
 	let tied = false
 	for (const candidate of new Set(known)) {
-		const distance = editDistance(typed, candidate.toLowerCase())
+		const distance = editDistance(typed, foldForSearch(candidate))
 		if (distance > limit) continue
 		if (distance < bestDistance) {
 			best = candidate
@@ -3771,7 +3773,7 @@ export function runSlash(
 	// the TUI already answers to — `discoverUserCommands` marks those files with
 	// a `problem` so their author is told, rather than leaving them to wonder
 	// why the file never ran.
-	const cmd = builtins.find((c) => c.name === parsed.name)
+	const cmd = findSlashCommand(builtins, parsed.name)
 	if (cmd) {
 		const commandContext = { ...ctx, builtins }
 		const reason = cmd.unavailable?.(commandContext)
@@ -3780,7 +3782,9 @@ export function runSlash(
 			: cmd.action(commandContext, parsed.args)
 	}
 
-	const user = findUserCommand(ctx.userCommands, parsed.name)
+	const user =
+		findUserCommand(ctx.userCommands, parsed.name) ??
+		findSlashCommand(ctx.userCommands, parsed.name)
 	if (!user) {
 		const renamed = RENAMED_SLASH[parsed.name]
 		if (renamed) {
