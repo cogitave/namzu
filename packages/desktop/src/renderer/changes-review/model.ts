@@ -169,7 +169,14 @@ export function conversationFiles(input: {
 		: receipts
 	return mergeReceipts(scoped).map((file) => {
 		if (!file.edits || !file.content) return file
-		const { edits: _edits, ...net } = file
+		const { edits, ...net } = file
+		// The net patch is the file's own change only when each edit starts where the last one
+		// ended. Edits that carry separate fragments of a file share no such line, so their
+		// own counts stay summed (every edit counts) and each keeps its own sides.
+		const chained = edits.every(
+			(edit, index) => index === 0 || edits[index - 1]?.after === edit.before,
+		)
+		if (!chained) return file
 		return file.partial || file.cut ? net : { ...net, ...receiptCounts(file.content) }
 	})
 }
