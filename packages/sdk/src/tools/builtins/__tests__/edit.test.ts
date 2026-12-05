@@ -16,9 +16,10 @@ import { fixtureId } from '../../../test-support/ids.js'
 import { testToolset } from '../../../test-support/toolset.js'
 import { ToolManager } from '../../../toolsets/manager.js'
 import type { Sandbox } from '../../../types/sandbox/index.js'
-import type { ToolContext } from '../../../types/tool/index.js'
+import type { FileReadTracker, ToolContext } from '../../../types/tool/index.js'
 import { NOOP_LOGGER } from '../../../utils/log/create-logger.js'
 import { atomicWriteFile } from '../atomic-write-file.js'
+import { fingerprintContent } from '../content-fingerprint.js'
 import { EditTool } from '../edit.js'
 
 function makeContext(workingDirectory: string): ToolContext {
@@ -513,6 +514,33 @@ describe('EditTool', () => {
 
 		expect(result.success).toBe(true)
 		expect(readFileSync(file).equals(Buffer.from('\uFEFFgamma\n', 'utf8'))).toBe(true)
+	})
+
+	// A NUL is valid UTF-8 and round-trips, so a file that holds one is still a
+	// text file this tool may edit: an exact replacement next to the byte leaves
+	// it where it was, as it did before the UTF-8 check existed.
+	it('edits an already-read file that contains a NUL byte without moving that byte', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'nul.txt')
+		const original = Buffer.from('alpha\u0000beta\n', 'utf8')
+		writeFileSync(file, original)
+		const store = new Map<string, string>()
+		const tracker: FileReadTracker = {
+			recordRead: (key, content) => {
+				if (content !== undefined) store.set(key, fingerprintContent(content))
+			},
+			hasRead: (key) => store.has(key),
+			fingerprint: (key) => store.get(key),
+		}
+		tracker.recordRead(file, original.toString('utf-8'))
+
+		const result = await EditTool.execute(
+			{ path: 'nul.txt', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			{ ...makeContext(dir), fileReadTracker: tracker },
+		)
+
+		expect(result.success).toBe(true)
+		expect(readFileSync(file).equals(Buffer.from('gamma\u0000beta\n', 'utf8'))).toBe(true)
 	})
 })
 

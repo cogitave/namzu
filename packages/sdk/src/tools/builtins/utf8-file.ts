@@ -20,7 +20,9 @@ export type Utf8Text =
 /**
  * A byte-order mark for UTF-16 or UTF-32. The UTF-8 mark (EF BB BF) is not
  * here on purpose: it is valid UTF-8, decodes to U+FEFF and round-trips, so a
- * file that has one is edited and saved with it intact.
+ * file that has one is accepted with the mark in its text. An edit below the
+ * mark keeps it where it is; only an insertion before the first line puts new
+ * text ahead of it.
  */
 function startsWithWideBom(bytes: Buffer): boolean {
 	return (
@@ -29,20 +31,32 @@ function startsWithWideBom(bytes: Buffer): boolean {
 	)
 }
 
-/** The same refusal, so a tool's wording is identical wherever the check runs. */
+/**
+ * The same refusal, so a tool's wording is identical wherever the check runs.
+ *
+ * The conversion example is static on purpose: the file name is not spliced
+ * into it, because a name such as `my notes.txt` would be split into two
+ * arguments when the example is copied as written. Output goes to a separate
+ * file, so a conversion that half-succeeds never replaces the original.
+ */
 export function undecodableTextError(path: string, why: string): string {
-	return `${path} is not UTF-8 text (${why}), so rewriting it would change bytes that were never edited. The file was not changed. Convert it with the \`bash\` tool first (for example \`iconv -f UTF-16 -t UTF-8 ${path}\`) and edit the converted file.`
+	return `${path} is not UTF-8 text (${why}), so rewriting it would change bytes that were never edited. The file was not changed. Identify the source encoding, then convert it with the \`bash\` tool (for example \`iconv -f UTF-16 -t UTF-8 source.txt > converted.txt\`) and edit the converted file.`
 }
 
 /**
  * `bytes` as text, or the reason this tool must not rewrite them.
  *
- * Three things make a body unsafe to rewrite: it begins with a UTF-16/UTF-32
- * byte-order mark, it contains a byte that is not part of a valid UTF-8
- * sequence, or it holds a NUL, which is what an unmarked UTF-16 file looks
- * like and what no text file contains. The re-encode comparison is the final
- * check: valid-looking bytes that still do not reproduce the file exactly are
- * refused rather than written back in a different spelling.
+ * Two things make a body unsafe to rewrite: it begins with a UTF-16/UTF-32
+ * byte-order mark, or it contains a byte that is not part of a valid UTF-8
+ * sequence. The re-encode comparison is the final check: valid-looking bytes
+ * that still do not reproduce the file exactly are refused rather than written
+ * back in a different spelling.
+ *
+ * A NUL is deliberately NOT refused: it is valid UTF-8 and round-trips
+ * unchanged, so an exact replacement next to one leaves it where it was, as it
+ * did before this check existed. Nor can an unmarked UTF-16 body be told apart
+ * when it happens to be valid UTF-8 throughout; the byte-order mark is the only
+ * signal there.
  */
 export function decodeUtf8ForEdit(bytes: Buffer, path: string): Utf8Text {
 	if (startsWithWideBom(bytes)) {
@@ -50,9 +64,6 @@ export function decodeUtf8ForEdit(bytes: Buffer, path: string): Utf8Text {
 			ok: false,
 			error: undecodableTextError(path, 'it begins with a UTF-16 or UTF-32 byte-order mark'),
 		}
-	}
-	if (bytes.includes(0)) {
-		return { ok: false, error: undecodableTextError(path, 'it contains a NUL byte') }
 	}
 	let text: string
 	try {
