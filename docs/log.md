@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Composer prefixes](cli/composer-prefixes.md#path--attach-a-file) describes how resumed and restored conversations show file mentions and attachment counts. `.changeset/cli-replay-file-attachments.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

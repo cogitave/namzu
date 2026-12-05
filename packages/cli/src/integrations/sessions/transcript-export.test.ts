@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { recordTurn } from '../../__fixtures__/session-log.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { fileAttachmentSource } from '../../context/runtime-message.js'
 import {
 	conversationLogPath,
 	forkConversation,
@@ -296,6 +297,25 @@ describe('exporting a conversation from its session log', () => {
 		expect(markdown).toContain('## User\n\nhello')
 		expect(markdown).not.toContain('KEEP A TASK LIST')
 		expect(markdown).not.toContain('Runtime context')
+	})
+
+	it('exports readable prompts and Pal activity without inlined file bodies', async () => {
+		const s = await project()
+		const id = await startConversation(s)
+		await recordTurn(s, id, [
+			createUserMessage('@notes.txt What changed?'),
+			createUserMessage(
+				'<file path="notes.txt">\nPRIVATE CONTENT\n</file>',
+				undefined,
+				fileAttachmentSource(1),
+			),
+			createRuntimeContextMessage('A Pal finished its task.', 'host-observation'),
+			assistant('Done.'),
+		])
+		const { markdown } = await conversationMarkdown(s, id)
+		expect(markdown).toContain('## User\n\n@notes.txt What changed?')
+		expect(markdown).toContain('## Runtime context — Pal activity\n\nA Pal finished its task.')
+		expect(markdown).not.toMatch(/<file|PRIVATE CONTENT/)
 	})
 
 	it('refuses a log whose hash chain is broken', async () => {

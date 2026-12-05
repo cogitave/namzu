@@ -128,6 +128,8 @@ import {
 import { visibleProjectInstructionPath } from '../context/project-path.js'
 import {
 	OPERATOR_SHELL_SOURCE,
+	fileAttachmentCount,
+	fileAttachmentSource,
 	isModelOnlyContext,
 	isOperatorShellMessage,
 	runtimeContextRowLabel,
@@ -1704,10 +1706,10 @@ export function projectConversation(
 			: {}),
 	})
 	const out: TranscriptMessage[] = []
-	for (const message of messages) {
+	for (const [index, message] of messages.entries()) {
 		out.push(...writer.enter(message))
 		if (message.role === 'assistant') out.push(...writer.memoryRows(message))
-		const rows = projectMessage(message)
+		const rows = projectMessage(message, messages[index + 1])
 		out.push(...rows)
 		if (message.role === 'assistant') {
 			const tools = writer.toolRows(message)
@@ -1719,7 +1721,10 @@ export function projectConversation(
 	out.push(...writer.finish())
 	return numberDetailRows(mergeGroupRows(out))
 
-	function projectMessage(message: Message): readonly TranscriptMessage[] {
+	function projectMessage(
+		message: Message,
+		following: Message | undefined,
+	): readonly TranscriptMessage[] {
 		if (message.role === 'user') {
 			if (message.source?.type === 'project-instructions') {
 				return [
@@ -1803,6 +1808,11 @@ export function projectConversation(
 					},
 				]
 			}
+			// Inline mention context is recorded immediately after its prompt.
+			const meta =
+				!message.source && following
+					? humanPromptMeta(fileAttachmentCount(following) ?? 0)
+					: undefined
 			const readable = readableUserTexts[userOrdinal]
 			userOrdinal += 1
 			const attachments = message.attachments?.length
@@ -1820,6 +1830,7 @@ export function projectConversation(
 					id: nextId(),
 					role: 'user',
 					content: readable ?? chipPastedRanges(message.content, message.pasted),
+					...(meta ? { meta } : {}),
 					...(attachments ? { attachments } : {}),
 				},
 			]
@@ -12862,10 +12873,13 @@ function AppBody({
 			// the person's instruction.
 			const fileMessage =
 				inlined !== undefined
-					? createUserMessage(inlined, undefined, {
-							type: 'runtime-context',
-							kind: 'host-observation',
-						})
+					? createUserMessage(
+							inlined,
+							undefined,
+							prompt.kind === 'human' && prompt.mcpContext !== undefined
+								? { type: 'runtime-context', kind: 'host-observation' }
+								: fileAttachmentSource(attached.length),
+						)
 					: undefined
 			const plainUserMessage = createUserMessage(
 				fileMessage ? text : sendText,
