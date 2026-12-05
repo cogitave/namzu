@@ -51,7 +51,10 @@ does not apply; the token rule does.
   follows the last line.
 - A file whose bytes are not text (a NUL, or a share of control or replacement characters) is not numbered.
   The failed read reports the size. It suggests `file` or `xxd` when `bash` is available to call.
-  Reads of `.docx`, `.pptx` and `.xlsx` identify the document format and suggest shell extraction when `bash` is available.
+- For `.docx`, `.pptx`, `.xlsx`, `.xlsm` and `.odt`, the failed read identifies the document format. When `bash`
+  is available to call, it also names a format-specific Python extractor and suggests checking its import where
+  the read ran, on the host or in the sandbox. If the import fails because the module is missing, the message
+  gives the package that may need installing. For `.docm`, it points to the document XML inside the archive.
 
 ### Pictures, PDFs and notebooks
 
@@ -85,6 +88,8 @@ calls it (`dispatchTool`) and to model text that differs from the host text. A t
 bound by its own `maxOutputChars`.
 
 ## edit and write
+
+`read`, `edit` (including batches), and `notebook_edit` refuse invalid UTF-8 in text files and notebooks on the host and in a sandbox. A refused edit leaves the original bytes untouched. Editing a UTF-8 file preserves its leading byte-order mark.
 
 Results that name the next move: a successful `edit` or `write` ends with `The file on disk is now exactly this; no need to read it back.`, and a `read` or `edit` of a path that does not exist adds the following hint when `glob` is available to call: `Nothing exists at that path. Find the file with \`glob\` instead of trying another guess.` A `write` refused over an existing file adds `Calling \`write\` again without reading it fails the same way.`, and `grep` refuses an inline flag such as `(?i)` with the parameter to use (`case_sensitive: false`). These five come from counting wrong next moves in 168 benchmark runs on the two small models, the commonest first (a read-back after a write, 16; a re-read of a file the refusal had just handed over, 10; a guessed second path, 9; a write over an unread file, 6; a re-asked search, 5). Tool descriptions did not change. Other candidates (a refused fetch repeated, a search for a tool already loaded, a polled background job, an edit after a command changed the file) never occurred in those runs and were left alone.
 
@@ -160,6 +165,10 @@ different top-level edit beside a batch, a longer list beside one, or an `insert
 the message shows both accepted shapes, one per line, as `Single edit: {...}` and `Several edits: {...}`, and the required-fields hint follows on a line of its own so the last JSON line stays pure. An empty
 `edits` with nothing beside it is refused the same way. The `edit` description tells the model to read the file with `read` first (a shell read does not count) and not to read it back after a successful edit, since the result is the confirmation. The read-before-edit rule, the uniqueness of `old_string`,
 path containment and the notebook check apply to the canonical edit exactly as before.
+
+`insertLine` uses CRLF when the file contains any CRLF line break and LF otherwise. It normalizes
+existing and inserted line breaks to that ending, including in mixed-ending files. It preserves the
+file's final line break if present. Inserting into an empty file adds no leading blank line.
 
 `edit` matches `old_string` exactly, but recovers a few differences that are not the model being wrong about
 the text, only about one interchangeable detail — the cases below, tried in this
@@ -240,7 +249,7 @@ means `head_limit` when that is absent.
 
 `multiline` (default false) lets a pattern span lines: `.` also matches a newline, `^` and `$` match at line
 starts and ends, and `content` mode prints every line a match covers (a match counts once, on the line it
-starts). `count` mode then counts the distinct lines covered. `type` limits the search to one kind of file
+starts). A zero-width match covers the line at its position. `count` mode then counts the distinct lines covered. `type` limits the search to one kind of file
 (`js`, `ts`, `py`, `rust`, `go`, `java`, `md`, `json`, `yaml` and others, with long aliases such as
 `typescript`); it narrows `include` and an unknown kind is refused with the list of known ones.
 

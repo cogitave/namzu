@@ -704,6 +704,29 @@ describe('namzu plugin install: consent', () => {
 })
 
 describe('namzu plugin install: sources', () => {
+	it.each([
+		['skill without frontmatter', { skills: ['skills/nofm'] }, 'has no YAML frontmatter'],
+		['missing skill folder', { skills: ['skills/missing'] }, 'SKILL.md'],
+		['escaping skill folder', { skills: ['../../dışarı-🧪-外'] }, 'Path escapes'],
+		['escaping hook module', { hooks: ['../dışarı-🧪-外.js'] }, 'Path escapes'],
+		['missing tool module', { tools: ['missing.js'] }, '"missing.js" does not exist'],
+	] as const)('refuses a plugin before installing it (%s)', async (_, fields, reason) => {
+		const dir = join(root, 'refused')
+		write(dir, {
+			'plugin.json': { name: 'refused', version: '1.0.0', description: 'Test.', ...fields },
+			'skills/nofm/SKILL.md': 'No frontmatter.',
+		})
+
+		const result = await plugin('install', [dir, '--yes'])
+		expect(result.code).toBe(65)
+		expect(result.err).toContain(reason)
+		expect(result.out).toBe('')
+		expect(existsSync(installedPluginsPath(home))).toBe(false)
+		expect(existsSync(pluginCacheFolder(home))).toBe(false)
+		expect(existsSync(recordLayerPath('user', { home, cwd }))).toBe(false)
+		expect(readdirSync(join(home, 'plugins', '.staging'))).toEqual([])
+	})
+
 	it('installs a folder as name@local-uploads', async () => {
 		const dir = makePlugin(join(root, 'mine'), 'mine')
 		const result = await plugin('install', [dir, '--yes', '--json'])

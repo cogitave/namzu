@@ -12,6 +12,7 @@ import {
 } from '../../../utils/id.js'
 import type { SessionRecordDraft } from '../core.js'
 import { DiskLogMedium, DiskSessionLog } from '../disk.js'
+import { InMemorySessionLog } from '../memory.js'
 import {
 	DiskSpillStore,
 	InMemorySpillStore,
@@ -148,6 +149,58 @@ describe('a spill', () => {
 		} finally {
 			spy.mockRestore()
 		}
+	})
+
+	it.each([
+		{ type: 'message_replaced', reason: 'guardrail_rewritten' },
+		{ type: 'message_edited', reason: 'compaction', ignorable: true },
+	] as const)('keeps a spilled tool result and its $type body separately', async (revision) => {
+		const log = new InMemorySessionLog({ sessionId: generateSessionId(), spillAboveBytes: 4096 })
+		const lease = await log.claim({ holder: 'a', ttlMs: 60_000 })
+		if (lease === null) throw new Error('claim failed')
+		await log.append(lease, {
+			type: 'session_started',
+			projectId: generateProjectId(),
+			cwd: '/w',
+			agent: { id: 'a', name: 'A' },
+		})
+		const turnId = generateTurnId()
+		await log.beginTurn(lease, {
+			turnId,
+			userMessageId: generateMessageId(),
+			config: { model: 'm', tokenBudget: 1, timeoutMs: 1 },
+		})
+		const messageId = generateMessageId()
+		const content = { role: 'tool', toolCallId: 'tc-1', content: 'A'.repeat(8000) } as const
+		const original = {
+			type: 'message',
+			turnId,
+			messageId,
+			role: 'tool',
+			content,
+		} as const
+		const { record: first } = await log.append(lease, original)
+		const { record: duplicate } = await log.append(lease, original)
+		if (first.type !== 'message' || duplicate.type !== 'message' || !first.spill) {
+			throw new Error('expected a spilled tool message')
+		}
+		expect(first.spill.path).toBe(`tool-results/${spillFileName('tc-1')}`)
+		expect(duplicate.spill).toEqual(first.spill)
+
+		const revised = { ...content, content: 'B'.repeat(8000) }
+		const { record } = await log.append(lease, {
+			...revision,
+			turnId,
+			targetMessageId: messageId,
+			content: revised,
+		})
+		if ((record.type !== 'message_replaced' && record.type !== 'message_edited') || !record.spill) {
+			throw new Error('expected a spilled revision')
+		}
+		expect(record.spill.path).toBe(`tool-results/${spillFileName(`record:${record.id}`)}`)
+		expect(await log.readSpill(record.spill)).toBe(JSON.stringify(revised))
+		expect(await log.readSpill(first.spill)).toBe(JSON.stringify(content))
+		expect((await log.messages()).at(-1)).toEqual({ ...revised, id: messageId })
 	})
 
 	it('spills a large settled answer and a large replacement, each under its own record', async () => {

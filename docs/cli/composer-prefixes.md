@@ -54,7 +54,7 @@ Bounds: a command that has not ended after 60 seconds is stopped with its owned 
 
 ## `@path` — attach a file
 
-`@src/auth.ts` anywhere in a message sends that file's text with it as a `<file>` block; the message you see keeps the readable `@path`. Only regular files resolving inside the working directory are read. Reads use chunks of at most 16 KiB, not a whole-file allocation, and stop at the file size observed when opened even if it grows. Missing, replaced or unreadable paths stay plain text.
+`@src/auth.ts` anywhere in a message sends that file's text with it as a `<file>` block; the message you see keeps the readable `@path`. Only regular files resolving inside the working directory are read. Reads use chunks of at most 16 KiB, not a whole-file allocation, and stop at the file size observed when opened even if it grows. Missing, replaced or unreadable paths stay plain text. Resuming or restoring a conversation with `/rewind` shows the attachment count beside the prompt, just as when it was sent. The file contents stay available to the model and are omitted from the transcript, Markdown export, and Desktop history.
 
 File expansion attempts at most 32 distinct file/range mentions per message. Each file contributes at most 60,000 characters; the message has a 240,000-character file-content budget (plus truncation markers and block labels). Scanning stops at 8 MiB per file and 16 MiB across the message, including bytes skipped to reach a line range. Later mentions beyond those budgets stay plain text. These limits do not change the working-directory boundary or grant access outside it.
 

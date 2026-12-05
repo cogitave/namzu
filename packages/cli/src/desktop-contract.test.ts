@@ -192,6 +192,7 @@ beforeAll(async () => {
 							cwd,
 							{
 								getSessionCwd: (id) => server.getSessionCwd(id),
+								runHostPrompt: (id, options, run) => server.runHostPrompt(id, options, run),
 								retrySession: (id, turnId, checkpointId, options) =>
 									server.retrySession(id, turnId, checkpointId, options),
 							},

@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import stringWidth from 'string-width'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
@@ -44,11 +45,11 @@ describe('namzu debug startup arguments', () => {
 			spans: true,
 			json: true,
 		})
-		expect(parseDebugStartupArgs(['--last=20'])?.last).toBe(20)
-		expect(parseDebugStartupArgs(['--last', '21'])).toBeUndefined()
-		expect(parseDebugStartupArgs(['--last', '0'])).toBeUndefined()
-		expect(parseDebugStartupArgs(['--last'])).toBeUndefined()
-		expect(parseDebugStartupArgs(['--bogus'])).toBeUndefined()
+		expect(parseDebugStartupArgs(['--last=20'])).toMatchObject({ last: 20 })
+		expect(parseDebugStartupArgs(['--last', '21'])).toMatchObject({ error: expect.any(String) })
+		expect(parseDebugStartupArgs(['--last', '0'])).toMatchObject({ error: expect.any(String) })
+		expect(parseDebugStartupArgs(['--last'])).toMatchObject({ error: expect.any(String) })
+		expect(parseDebugStartupArgs(['--bogus'])).toMatchObject({ error: expect.any(String) })
 	})
 })
 
@@ -153,11 +154,35 @@ describe('namzu debug startup, run as the command', () => {
 		expect(parsed.starts.map((s) => s.readyMs)).toEqual([1002, 1001])
 	})
 
+	it.each([
+		[['--last', '21'], 'got 21'],
+		[['--last', 'abc'], 'got abc'],
+		[['--frob'], '--frob'],
+	])('explains invalid startup arguments %j', async (args, problem) => {
+		vi.stubEnv('NAMZU_HOME', homeWithStarts(1))
+		const out = capture()
+		expect(await runCli({ argv: ['node', 'namzu', 'debug', 'startup', ...args] })).toBe(64)
+		expect(out.stderr).toContain(problem)
+	})
+
 	it('refuses an area it does not know with a usage error', async () => {
 		vi.stubEnv('NAMZU_HOME', homeWithStarts(1))
 		const out = capture()
 		const code = await runCli({ argv: ['node', 'namzu', 'debug', 'nothing'] })
-		expect(code).not.toBe(0)
-		expect(out.stderr + out.stdout).toContain('namzu debug startup')
+		expect(code).toBe(64)
+		expect(out.stderr).toContain('Unknown debug command: nothing')
 	})
+})
+
+it.each([46, 120])('aligns the startup columns at %i cells', (columns) => {
+	const mode = 'Türkçe 界 🐈'
+	const rows = renderStartups(
+		[record({ readyMs: 1234 }), record({ mode: mode as StartRecord['mode'], readyMs: 2345 })],
+		false,
+		columns,
+	).split('\n')
+	const first = rows.find((row) => row.includes('1234')) ?? ''
+	const second = rows.find((row) => row.includes('2345')) ?? ''
+	expect(second).toContain(mode)
+	expect(stringWidth(first.split('1234')[0] ?? '')).toBe(stringWidth(second.split('2345')[0] ?? ''))
 })

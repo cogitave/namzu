@@ -76,6 +76,7 @@ import type { SchedulePaths } from '../paths.js'
 import { compileJobPolicy, compileScriptCheckPolicy, withheldTools } from '../policy.js'
 import { verifyScheduledScript } from '../script-check.js'
 import { scriptShellUnavailableReason } from '../script-shell.js'
+import { storedScheduleTimeZone } from '../time-zone.js'
 
 const POWERSHELL_TOO_LONG = `the powershell script is longer than ${POWERSHELL_MAX_SCRIPT_CHARS} characters, which one PowerShell process cannot be given; edit the job and confirm it again`
 import { notesBlock } from '../notes-block.js'
@@ -639,7 +640,7 @@ export async function runFire(
 			origin: { protocol: 'cli', kind: 'prompt' } as never,
 		})
 		const when = args.scheduledFor ?? startedAt
-		const tz = job.schedule.kind === 'cron' ? job.schedule.tz : undefined
+		const tz = storedScheduleTimeZone(job.schedule)
 		await setTitle(
 			sessions,
 			asSessionId(sessionId),
@@ -903,7 +904,7 @@ export async function runFire(
 				systemNote: unattendedNote(job.name, {
 					browser: grant !== undefined,
 					now: now(),
-					tz: job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone(),
+					tz: storedScheduleTimeZone(job.schedule) ?? hostTimeZone(),
 					...(wakeGateContext !== undefined ? { wakeGateContext } : {}),
 					...(gateOutput !== undefined ? { gateOutput } : {}),
 					...(watchEvent !== undefined ? { watchEvent } : {}),

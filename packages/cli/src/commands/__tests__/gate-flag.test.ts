@@ -98,10 +98,9 @@ describe('building the reviewer', () => {
 		expect(typeof built?.reviewAnswer).toBe('function')
 	})
 
-	it('ignores a retry count that cannot mean what it says', () => {
-		expect(buildGate({ gates: ['x'], gateRetries: 0 }, '/w')?.maxAnswerReviews).toBe(3)
-		expect(buildGate({ gates: ['x'], gateRetries: -1 }, '/w')?.maxAnswerReviews).toBe(3)
-		expect(buildGate({ gates: ['x'], gateRetries: Number.NaN }, '/w')?.maxAnswerReviews).toBe(3)
+	it('uses the default only when the retry count is omitted', () => {
+		expect(buildGate({ gates: ['x'], gateRetries: 0 }, '/w')?.maxAnswerReviews).toBe(0)
+		expect(buildGate({ gates: ['x'], gateRetries: null }, '/w')?.maxAnswerReviews).toBe(3)
 	})
 })
 

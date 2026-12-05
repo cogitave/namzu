@@ -692,6 +692,8 @@ export interface ToolContext {
 	 * directory; an absolute path inside any of these is accepted.
 	 */
 	additionalDirectories?: readonly string[]
+	/** Host-owned absolute file paths available to read, write and edit, including in a sandbox. */
+	allowedFiles?: readonly string[]
 	/**
 	 * Whether the session's read rules deny an absolute path. The search tools
 	 * (`grep`, `glob`) call it for every file they would list or open and skip

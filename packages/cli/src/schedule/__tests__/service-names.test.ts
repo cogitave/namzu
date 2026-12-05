@@ -72,6 +72,26 @@ async function install(name: string | undefined, home: string, extra: string[] =
 	return { code: await r.code, out: r.out }
 }
 
+it.each(
+	[
+		['note', 'list', 'nightly'],
+		['note', 'remove', 'nightly', 'note-id'],
+		['pending', 'show', 'nightly'],
+		['proposal', 'list', 'nightly'],
+		['proposal', 'show', 'nightly', 'proposal-id'],
+		['service', 'list'],
+		['service', 'install', 'first'],
+		['service', 'move', 'first'],
+		['service', 'daemon'],
+		['daemon'],
+		['__fire'],
+	].map((args) => ({ args, command: args.join(' ') })),
+)('rejects surplus arguments for $command', async ({ args }) => {
+	const result = run([...args, 'extra', 'another'])
+	expect(await result.code).toBe(64)
+	expect(result.out.errors).toEqual(['unexpected argument extra'])
+})
+
 describe('the service index', () => {
 	it('is written on install, in the default home, with the home each name serves', async () => {
 		expect((await install('autodev', homeB)).code).toBe(0)

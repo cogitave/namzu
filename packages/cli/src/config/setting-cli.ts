@@ -8,6 +8,14 @@
  */
 
 import {
+	choiceDisplayText,
+	choiceDisplayWidth,
+	truncateChoiceText,
+	wrapChoiceText,
+} from '../tui/terminal-choice-text.js'
+
+import {
+	type ReadSettingsOptions,
 	type SettingState,
 	checkSetting,
 	describeChange,
@@ -243,7 +251,7 @@ function asksWhenWords(entry: SettingDescriptor): string {
 }
 
 export function listSettings(
-	opts: UserConfigWriteOptions = {},
+	opts: ReadSettingsOptions = {},
 	section?: SettingSection,
 ): { readonly file: string; readonly rows: readonly SettingRow[] } {
 	const snapshot = readSettings(opts)
@@ -258,7 +266,7 @@ export function listSettings(
 	return { file: snapshot.file, rows }
 }
 
-export function readSettingRow(key: string, opts: UserConfigWriteOptions = {}): SettingRow {
+export function readSettingRow(key: string, opts: ReadSettingsOptions = {}): SettingRow {
 	const entry = findSetting(key)
 	if (!entry) throw new Error(unknownSettingMessage(key))
 	const snapshot = readSettings(opts)
@@ -292,21 +300,49 @@ export function rowData(row: SettingRow): Record<string, unknown> {
 
 function shortDefault(row: SettingRow): string {
 	const text = row.defaultText.replace(/\.\s.*$/, '').replace(/\.$/, '')
-	return text.length > 40 ? `${text.slice(0, 37)}...` : text
+	return truncateChoiceText(text, 40)
 }
 
 function shortApplies(row: SettingRow): string {
 	return APPLIES_SHORT[row.appliesWhen]
 }
 
-/** Every row on one line: key, label, value, default and when a change applies. */
-export function renderSettingList(rows: readonly SettingRow[], file: string): string {
-	const keyWidth = Math.max(...rows.map((row) => row.key.length), 3)
-	const labelWidth = Math.max(...rows.map((row) => row.label.length), 5)
-	const valueWidth = Math.min(Math.max(...rows.map((row) => row.valueText.length), 5), 40)
-	const lines = [`Settings in ${file}`, '']
+/** List the key, label, value, default and when each change applies. */
+export function renderSettingList(
+	rows: readonly SettingRow[],
+	file: string,
+	{
+		effective = false,
+		columns = process.stdout.columns,
+	}: {
+		readonly effective?: boolean
+		readonly columns?: number
+	} = {},
+): string {
+	const value = (row: SettingRow) => (effective ? row.effectiveText : undefined) ?? row.valueText
+	const width = columns ?? Number.POSITIVE_INFINITY
+	const natural = (pick: (row: SettingRow) => string) =>
+		Math.max(1, ...rows.map((row) => choiceDisplayWidth(pick(row))))
+	const cellLimit = Math.floor((width - 8) / 4)
+	const keyWidth = Math.min(
+		natural((row) => row.key),
+		cellLimit,
+	)
+	const labelWidth = Math.min(
+		natural((row) => row.label),
+		cellLimit,
+	)
+	const valueWidth = Math.min(natural(value), cellLimit, 40)
+	const detailsWidth = width - keyWidth - labelWidth - valueWidth - 8
+	const cell = (text: string, size: number) =>
+		text + ' '.repeat(Math.max(0, size - choiceDisplayWidth(text)))
+	const fit = (text: string, size: number) =>
+		choiceDisplayWidth(text) > size ? wrapChoiceText(text, size) : [choiceDisplayText(text)]
+	const lines = [...fit(`Settings in ${file}`, width), '']
 	if (rows.length === 0)
-		lines.push('No settings in this section. Its settings moved: run namzu config list.')
+		lines.push(
+			...fit('No settings in this section. Its settings moved: run namzu config list.', width),
+		)
 	let section: SettingSection | undefined
 	let group: SettingGroup | undefined
 	for (const row of rows) {
@@ -319,13 +355,25 @@ export function renderSettingList(rows: readonly SettingRow[], file: string): st
 		if (row.group !== group) {
 			group = row.group
 			// The descriptors keep a section's rows together, ungrouped first, then each group in turn.
-			if (group) lines.push(`  ${SETTING_GROUP_LABELS[group]}`)
+			if (group) lines.push(...fit(`  ${SETTING_GROUP_LABELS[group]}`, width))
 		}
-		lines.push(
-			`  ${row.key.padEnd(keyWidth)}  ${row.label.padEnd(labelWidth)}  ${row.valueText.padEnd(valueWidth)}  default ${shortDefault(row)}; applies ${shortApplies(row)}`,
-		)
+		const detail = `default ${shortDefault(row)}; applies ${shortApplies(row)}`
+		if (width < 24) {
+			lines.push(...wrapChoiceText(`${row.key}: ${value(row)}`, width))
+			continue
+		}
+		const keys = fit(row.key, keyWidth)
+		const labels = fit(row.label, labelWidth)
+		const values = fit(value(row), valueWidth)
+		const details = fit(detail, detailsWidth)
+		const height = Math.max(keys.length, labels.length, values.length, details.length)
+		for (let line = 0; line < height; line++) {
+			lines.push(
+				`  ${cell(keys[line] ?? '', keyWidth)}  ${cell(labels[line] ?? '', labelWidth)}  ${cell(values[line] ?? '', valueWidth)}  ${details[line] ?? ''}`.trimEnd(),
+			)
+		}
 	}
-	lines.push('', `${rows.length} settings. Show one: namzu config get <key>`)
+	lines.push('', ...fit(`${rows.length} settings. Show one: namzu config get <key>`, width))
 	return lines.join('\n')
 }
 

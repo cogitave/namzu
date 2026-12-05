@@ -40,9 +40,9 @@ Without `-p` the prompt is the first message of the interactive session, sent on
 | `--append-system-prompt`, `--system-prompt`, `--tools`, `--max-output-tokens`, `--no-session-persistence` | per-run settings ([Launch flags](launch-flags.md#shaping-one-launch)) |
 | `-n`, `--name`; `--mcp-config`, `--strict-mcp-config` | name the conversation; choose tool servers |
 | `--browser` | offer the browser tools for this run only (off otherwise; nobody is at the window, see [The browser](browser.md#in-a-one-command-run)) |
-| `--bare`, `--settings`, `--debug-file` | minimal run, one more settings layer, a debug log file (read by the root, so they work before or after the prompt) |
+| `--bare`, `--settings`, `--debug-file` | minimal run, repeatable settings layers, a debug log file (read by the root, so they work before or after the prompt) |
 
-Every other option `namzu exec` reads works the same after `-p`. `-f/--format`, `-q`, `-v`, `--debug` and `--log-format` stay root options. The options that only shape an interactive session are not read by `namzu exec`, so `-p` refuses them as unknown options: `--profile`, `--plugin-dir`, `--fast`, `--no-done-gate`, `--from-pr` and `--allow-dangerously-skip-permissions`. `namzu exec` is unchanged and is what scheduled jobs, workflow files and Desktop call.
+Every other option `namzu exec` reads works the same after `-p`. `-f/--format`, `-q`, `-v`, `--debug` and `--log-format` stay root options. The options that only shape an interactive session are not read by `namzu exec`, so `-p` refuses them as unknown options: `--profile`, `--plugin-dir`, `--fast`, `--no-done-gate`, `--from-pr` and `--allow-dangerously-skip-permissions`. Before `exec`, launch-only options such as `--fast`, `--from-pr`, and `--no-done-gate` are refused with exit 64. Put `--dangerously-skip-permissions` after `exec` when requesting bypass for that run.
 
 ### Background work after the last turn
 

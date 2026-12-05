@@ -84,6 +84,7 @@ import {
 	removeNote,
 } from '../../schedule/store/notes.js'
 import { nextFireOf, readState, restartFailureStreak } from '../../schedule/store/state.js'
+import { storedScheduleTimeZone } from '../../schedule/time-zone.js'
 import type { ScheduleJob, SourceConversationDelivery } from '../../schedule/types.js'
 import { visibleScheduleMessage } from '../../schedule/visible-source.js'
 import { CLI_VERSION } from '../../version.js'
@@ -141,7 +142,7 @@ function jobPermissionLayers(job: ScheduleJob, home: string) {
 
 /** A job as the tool reports it; `here` when it runs in the session's folder, which alone shows its prompt. */
 function summary(job: ScheduleJob, here: boolean, home: string): ScheduleJobSummary {
-	const tz = job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone()
+	const tz = storedScheduleTimeZone(job.schedule) ?? hostTimeZone()
 	const paths = schedulePaths(home)
 	const state = readState(paths, job.id)
 	// A run's words belong to its folder: another folder's output stays out of this session's context.
@@ -309,7 +310,7 @@ export function updateRequest(
 				`a time zone changes only a cron schedule, and "${current.name}" is not one; give when as well.`,
 			)
 	}
-	const tz = changes.tz ?? cron?.tz
+	const tz = changes.tz ?? storedScheduleTimeZone(current.schedule)
 	const dirs = current.permissions.additionalDirectories
 	const kept = dirs && dirs.length > 0 ? { additionalDirectories: [...dirs] } : {}
 	const proposed = changes.permissions
@@ -562,7 +563,7 @@ export function createScheduleToolHost(ui: ScheduleUi): ScheduleToolHost {
 			...(job.script ? { script: job.script } : {}),
 			...(job.gate ? { gate: job.gate } : {}),
 			schedule: describeSchedule(job.schedule, {
-				tz: job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone(),
+				tz: storedScheduleTimeZone(job.schedule) ?? hostTimeZone(),
 			}),
 			...(job.expiresAt ? { expiresAt: job.expiresAt } : {}),
 			nextFireTimes: upcomingFireTimes(job.schedule, now, 3).map((t) => t.toISOString()),

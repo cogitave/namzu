@@ -39,8 +39,9 @@ export function recoveryKey(conversationId: string, failures: readonly FriendlyF
 
 /**
  * What a stopped reply says and what can be done: plain words first, then the same quiet action
- * row a settled reply ends with (Retry and Copy as icons, other ways on as small text, Details as
- * a text toggle, the time). Retry appears only when the runtime holds a target it can repeat.
+ * row a settled reply ends with. Network failures give the retry button a visible label.
+ * Retry appears only when the runtime holds a target it can repeat. A failed reply can also try
+ * its saved message again. A paused reply can resume from the checkpoint the runtime supplies.
  */
 export function TurnRecovery({
 	retry,
@@ -49,6 +50,8 @@ export function TurnRecovery({
 	model,
 	time,
 	onRetry,
+	retrySavedMessage,
+	retryUnavailable,
 	onAction,
 }: {
 	retry?: DesktopTurnRetry
@@ -59,26 +62,43 @@ export function TurnRecovery({
 	/** When the stop was observed; absent when the time is unknown. */
 	time?: ChatMessage['time']
 	onRetry?: () => void
+	retrySavedMessage?: boolean
+	retryUnavailable?: string
 	onAction?: (action: OtherAction) => void
 }) {
 	const [open, setOpen] = useState(false)
 	const detailsId = useId()
 	const canRetry = Boolean(retry && onRetry)
 	if (failures.length === 0 && !canRetry) return null
-	const actions = recoveryActions(failures, canRetry)
+	const actions = recoveryActions(failures, canRetry || !!retrySavedMessage)
 	const others = actions.filter((action): action is OtherAction => action !== 'try-again')
 	const details = failures.map((failure) => failure.details).filter(Boolean)
 	const copyText = [failures.map((failure) => failure.text).join('\n'), ...details]
 		.filter(Boolean)
 		.join('\n\n')
-	const retryLabel = model ? `Retry with ${model}` : 'Retry'
+	const networkFailure = failures.some(
+		(failure) =>
+			(failure.kind === 'connection' || failure.kind === 'timeout') &&
+			failure.actions.includes('try-again'),
+	)
+	const retryText = networkFailure ? 'Try again' : 'Retry'
+	const retryLabel = model ? `${retryText} with ${model}` : retryText
 	return (
 		<div className="turn-recovery" role={failures.length ? 'alert' : undefined} aria-live="polite">
 			{failures.map((failure) => (
 				<p key={failure.text} className="turn-recovery-text">
-					{failure.text}
+					{failure.kind === 'timeout' ? failure.text.replace(/ Try again\.$/, '') : failure.text}
 				</p>
 			))}
+			{networkFailure && !canRetry && !(retrySavedMessage && !retryUnavailable) && (
+				<p className="turn-recovery-text">
+					{retry
+						? 'This window can’t retry the saved reply.'
+						: 'The engine has no saved retry point for this reply.'}{' '}
+					When your connection is back, review any work already done before you send your message
+					again.
+				</p>
+			)}
 			<MessageActions
 				className="message-actions-wrap"
 				text={copyText}
@@ -90,8 +110,11 @@ export function TurnRecovery({
 						</span>
 					) : undefined
 				}
-				onRetry={canRetry ? onRetry : undefined}
+				onRetry={canRetry || retrySavedMessage ? onRetry : undefined}
+				retryText={retrySavedMessage && actions.includes('try-again') ? 'Try again' : undefined}
+				retryUnavailable={retrySavedMessage ? retryUnavailable : undefined}
 				retryLabel={retryLabel}
+				showRetryLabel={networkFailure}
 				retryTooltip={retryLabel}
 				retryDisabled={disabled}
 				after={

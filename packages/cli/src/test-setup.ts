@@ -164,7 +164,7 @@ if (process.env.NAMZU_NO_SOUND === undefined) {
 // production entry point. Preserve an explicit value for tests that launch
 // this suite under a deliberately chosen state root.
 if (process.env.NAMZU_HOME === undefined) {
-	const ownedHome = mkdtempSync(join(inject('namzuTestHomeRoot'), 'home-'))
+	const ownedHome = mkdtempSync(join(inject('namzuTestHomeRoot'), 'h-'))
 	process.env.NAMZU_HOME = ownedHome
 	afterAll(() => {
 		// Capture ownership: a test may replace NAMZU_HOME with caller-owned state.
@@ -332,7 +332,7 @@ afterAll(() => {
 // biome-ignore lint/performance/noDelete: assigning undefined creates the string "undefined" in process.env.
 delete process.env.NAMZU_DEBUG
 {
-	const ownedUserHome = mkdtempSync(join(inject('namzuTestHomeRoot'), 'user-'))
+	const ownedUserHome = mkdtempSync(join(inject('namzuTestHomeRoot'), 'u-'))
 	process.env.HOME = ownedUserHome
 	process.env.USERPROFILE = ownedUserHome
 	afterAll(() => {

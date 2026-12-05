@@ -1,5 +1,21 @@
 # Changelog
 
+## 5.0.0
+
+### Major Changes
+
+- 02b9fd6: A call that sets `stop` on a model routed to the Responses API with an API key (for example `gpt-5.6*`, `gpt-6*`, `*-pro`) used to send the request with `stop` silently dropped. It now throws a `bad_request` provider error before any request is sent, because that route cannot carry stop sequences. To keep the old behaviour, remove `stop` from the call for those models; Chat Completions models still send `stop`.
+
+  A named `toolChoice` on the same route is now sent as `{ type: 'function', name }`, the shape the Responses API accepts, instead of the nested Chat Completions shape it used to reject.
+
+### Patch Changes
+
+- daf0a0a: Streaming drivers preserve caller cancellation and report unexpected response media types without retrying. Rate-limit frames are classified as throttling, and malformed JSON fails without exposing frame contents. The OpenAI and DeepSeek timeout covers response start, and callers can pass an abort signal to stop an open stream.
+
+  The Google driver accepts the documented thinking levels for Gemini 3.1 Pro and the newer Flash models. The LM Studio driver reports listing connection failures and its setup example registers the local driver. The Zen install command uses Zod 4.
+
+- 340f5f2: Preserve streamed Chat Completions refusal text and report a declined `exec` run with exit code 1. Text output prints the refusal, and JSON includes it in `text` with `subtype: "refused"`.
+
 ## 4.9.0
 
 ### Minor Changes

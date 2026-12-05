@@ -98,11 +98,13 @@ import { expandHeadlessCommand } from '../user-commands/store.js'
 import { CLI_VERSION } from '../version.js'
 import { headlessBrowser } from './exec-browser.js'
 import {
+	ExecFlagUsageError,
 	type ExecFlags,
 	applyLaunchFlags,
 	buildGate,
 	launchMcpServers,
 	loadSkillsContext,
+	missingSkillMessage,
 	parseExecFlags,
 	resolveAddDirs,
 	resolveWorkingDirectory,
@@ -327,6 +329,15 @@ async function execPrint(
 	})
 	if (expansion.kind === 'refused') {
 		ctx.formatter.error({ message: expansion.reason })
+		return EXIT_USAGE
+	}
+	const { prompt: extraSystem, missing } = await loadSkillsContext(
+		cwd,
+		flags.skills,
+		ctx.config.skills,
+	)
+	if (missing.length > 0) {
+		for (const skill of missing) ctx.formatter.error({ message: missingSkillMessage(skill) })
 		return EXIT_USAGE
 	}
 	const promptUntilPiped = expansion.kind === 'expanded' ? expansion.prompt : prompt
@@ -632,6 +643,7 @@ async function execPrint(
 	}
 	for (const s of session.mcpConnected) {
 		ctx.formatter.info(`tool server ${s.name} · ${s.toolCount} tools`)
+		for (const warning of s.nameWarnings ?? []) ctx.formatter.info(warning)
 	}
 	ctx.formatter.info(
 		`namzu · ${session.providerSummary}${session.modelSummary ? ` · ${session.modelSummary}` : ''}`,
@@ -671,8 +683,6 @@ async function execPrint(
 		[...flags.skills, ...(expansion.kind === 'expanded' ? [expansion.name] : [])],
 		(line) => ctx.formatter.info(line),
 	)
-
-	const extraSystem = await loadSkillsContext(cwd, flags.skills, ctx.config.skills)
 
 	if (resume.kind === 'resumed') {
 		const copied =
@@ -790,6 +800,7 @@ async function execPrint(
 	const consume = async (stream: AsyncIterable<AgentEvent>): Promise<void> => {
 		stop.failed = null
 		stop.paused = null
+		let refusalExplanation: string | undefined
 		for await (const event of stream) {
 			const treeCost = 'budget' in event ? event.budget?.treeCost : undefined
 			if (treeCost) openTurnUsd = treeCost.totalCost
@@ -808,6 +819,8 @@ async function execPrint(
 				pendingFallbackLine = describeModelRefusal(event)
 			else if (event.kind === 'model-refusal' && event.outcome === 'retry')
 				ctx.formatter.info(describeModelRefusal(event))
+			else if (event.kind === 'model-refusal' && event.outcome === 'declined')
+				refusalExplanation = event.explanation
 			else if (event.kind === 'error' || event.kind === 'paused') {
 				if (event.budget) measured.budget = event.budget
 				measured.providerFailure = event.providerError !== undefined
@@ -827,6 +840,7 @@ async function execPrint(
 				// supplies the final result after review and output guardrails;
 				// an explicit empty result must also replace earlier text.
 				if (event.text !== undefined) text = event.text
+				if (event.stopReason === 'refused' && refusalExplanation?.trim()) text = refusalExplanation
 				stopReason = event.stopReason
 				if (event.iterations !== undefined)
 					measured.iterations = (measured.iterations ?? 0) + event.iterations
@@ -1061,12 +1075,13 @@ async function execPrint(
 	}
 
 	if (failed) {
-		// A provider can pause or fail after producing useful text. The TUI
-		// keeps that partial answer and a shell caller deserves the same bytes;
-		// the non-zero verdict is what prevents it being mistaken for complete.
+		// Keep any partial answer. Structured callers also need the session ID
+		// and subtype when the turn produced no text.
 		const partial = text.trim()
-		if (partial) {
-			ctx.formatter.print(ctx.formatter.name === 'text' ? partial : jsonResult(partial))
+		if (ctx.formatter.name !== 'text') {
+			ctx.formatter.print(jsonResult(partial))
+		} else if (partial) {
+			ctx.formatter.print(partial)
 		}
 		ctx.formatter.error({
 			message: `${failed}${partial ? ' — the output above is partial' : ''}`,
@@ -1120,6 +1135,38 @@ async function execPrint(
 export const AUTO_MODE_STOPPED_HEADLESS_NOTICE =
 	'auto mode could not get a safety decision three times in a row, so nothing more was run and the turn stopped'
 
+function withExecStdout(
+	run: (
+		args: CommandHandlerArgs,
+		termination: TerminationHandling,
+		turnAbort: AbortController,
+	) => Promise<number>,
+): CommandDef['handler'] {
+	return withTerminationHandling<CommandHandlerArgs>(async (args, termination) => {
+		const stdout = process.stdout
+		const turnAbort = new AbortController()
+		let readerClosed = false
+		const onError = (error: NodeJS.ErrnoException): void => {
+			if (error.code !== 'EPIPE') throw error
+			readerClosed = true
+			turnAbort.abort(new TurnCancelled('user'))
+		}
+		stdout.on('error', onError)
+		try {
+			const code = await run(args, termination, turnAbort)
+			// A final write may still be queued, especially the buffered text reply.
+			// Keep the listener until pending writes and their error events settle.
+			if (stdout.writable && stdout.writableLength > 0) {
+				await new Promise<void>((resolve) => stdout.write('', () => resolve()))
+			}
+			await new Promise<void>((resolve) => process.nextTick(resolve))
+			return readerClosed ? 0 : code
+		} finally {
+			stdout.off('error', onError)
+		}
+	})
+}
+
 function renderExecHelp(): string {
 	return [
 		'Usage: namzu exec [options] <prompt...>',
@@ -1133,10 +1180,12 @@ function renderExecHelp(): string {
 		'By default the reply is printed on stdout and status lines go to stderr.',
 		'Piped input is used too, not discarded: with no prompt argument it IS',
 		'the prompt, and alongside one it is appended as material the question',
-		'is about. `namzu exec -` reads the prompt from stdin explicitly.',
+		'is about. In text and final-result modes, `namzu exec -` reads the prompt',
+		'from stdin explicitly. For --json, use --input-format text without a prompt.',
 		'',
 		'Options:',
 		...renderHelpRows([
+			['-w, --worktree [name]', 'Run in a managed Git worktree (name generated if omitted)'],
 			['--json', 'Stream one JSON event per line instead of the reply'],
 			[
 				'--print, -p',
@@ -1168,7 +1217,7 @@ function renderExecHelp(): string {
 				'--bare',
 				'Minimal run: no hooks, plugins, project instruction files,\nsaved memory notes, learning, code index or update check',
 			],
-			['--settings <f|json>', 'One more settings layer for this run, above your files'],
+			['--settings <f|json>', 'Add a settings layer above your files (repeatable)'],
 			['--debug-file <path>', 'Write every log record, debug level included, to this file'],
 			['--cwd <path>', 'Directory the agent works in (default: this one)'],
 			[
@@ -1199,7 +1248,7 @@ function renderExecHelp(): string {
 			],
 			['--session <id>', 'With --json: bind the turn to the host conversation\nkeyed by this id'],
 			['--gate <command>', 'Verify proposed answers with this command; repeatable'],
-			['--gate-retries <n>', 'Fix attempts a failing gate allows (default 3)'],
+			['--gate-retries <n>', 'Retries after a failed gate (default 3, 0 disables retries)'],
 			['--max-iterations <n>', 'Main-loop iteration limit (default 50; 0 unlimited)'],
 			['--token-budget <n>', 'Tree token limit (default unlimited; 0 removes a configured cap)'],
 			[
@@ -1310,6 +1359,7 @@ function renderExecHelp(): string {
 		'--session <id>`; one interrupted before its first checkpoint is closed for',
 		'you and the new turn starts), and the error event carries code "turn_in_progress"; 77',
 		'when the folder has not been trusted, which only a person can change.',
+		'Missing flag values, invalid --gate-retries and a lone - exit 64.',
 	].join('\n')
 }
 
@@ -1320,7 +1370,7 @@ export const execCommand: CommandDef = {
 	get help() {
 		return renderExecHelp()
 	},
-	handler: withTerminationHandling(async (args, termination) => {
+	handler: withExecStdout(async (args, termination, turnAbort) => {
 		let flags: ExecFlags
 		try {
 			flags = withModelLaunchEnvironment(parseExecFlags(args.rawArgs))
@@ -1338,9 +1388,18 @@ export const execCommand: CommandDef = {
 			) {
 				writeJsonLine({ kind: 'error', message })
 				writeJsonLine({ kind: 'done' })
-				return 0
+				return error instanceof ExecFlagUsageError ? EXIT_USAGE : 0
 			}
 			args.ctx.formatter.error({ message })
+			return EXIT_USAGE
+		}
+		if (flags.json && flags.rest.length === 1 && flags.rest[0] === '-') {
+			writeJsonLine({
+				kind: 'error',
+				message:
+					'exec --json does not take a lone -; use --input-format text without a prompt to read stdin.',
+			})
+			writeJsonLine({ kind: 'done' })
 			return EXIT_USAGE
 		}
 		const structuredOutput = loadExecOutputSchema(flags.outputSchema)
@@ -1383,7 +1442,7 @@ export const execCommand: CommandDef = {
 		// it for as long as the run lasts.
 		try {
 			return flags.json
-				? await execJson(formatted, termination, flags, structuredOutput)
+				? await execJson(formatted, termination, flags, structuredOutput, turnAbort)
 				: await execPrint(formatted, termination, flags, structuredOutput)
 		} finally {
 			if (heldCheckout) await heldCheckout().catch(() => undefined)

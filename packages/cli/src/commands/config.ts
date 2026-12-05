@@ -1,4 +1,6 @@
 import { createInterface } from 'node:readline'
+import { commandConfigOptions } from '../config/command-config-options.js'
+import { loadConfigWithProvenance } from '../config/load.js'
 
 import { stringify as yamlStringify } from 'yaml'
 
@@ -65,6 +67,10 @@ export function parseConfigArgs(rawArgs: readonly string[]): Parsed {
 	let section: string | undefined
 	for (let index = 0; index < rawArgs.length; index++) {
 		const arg = rawArgs[index] as string
+		if (arg === '--') {
+			positional.push(...rawArgs.slice(index + 1))
+			break
+		}
 		if (arg === '--json') json = true
 		else if (arg === '--yes' || arg === '-y') yes = true
 		else if (arg === '--section') {
@@ -163,6 +169,16 @@ export const configCommand: CommandDef = {
 		}
 		if (flags.error) return usage(flags.error)
 		const [action, ...rest] = flags.positional
+		if (ctx.selectedProfile !== undefined && (action === 'set' || action === 'unset'))
+			return usage(
+				'Config writes do not accept --profile. Edit profiles.<name> in the file that declares it.',
+			)
+		const readOptions = () =>
+			ctx.selectedProfile === undefined
+				? {}
+				: {
+						resolvedProfile: loadConfigWithProvenance(commandConfigOptions(ctx)),
+					}
 		try {
 			switch (action) {
 				case 'list': {
@@ -170,14 +186,14 @@ export const configCommand: CommandDef = {
 					if (flags.section !== undefined && !isSettingSection(flags.section))
 						return usage(`unknown section ${flags.section}; one of ${SETTING_SECTIONS.join(', ')}`)
 					const { file, rows } = listSettings(
-						{},
+						readOptions(),
 						flags.section as (typeof SETTING_SECTIONS)[number] | undefined,
 					)
 					emit(
 						format,
 						flags.json,
 						{ file, settings: rows.map(rowData) },
-						renderSettingList(rows, file),
+						renderSettingList(rows, file, { effective: ctx.selectedProfile !== undefined }),
 					)
 					return 0
 				}
@@ -188,7 +204,7 @@ export const configCommand: CommandDef = {
 						complain(unknownSettingMessage(key))
 						return EXIT_REFUSED
 					}
-					const row = readSettingRow(key)
+					const row = readSettingRow(key, readOptions())
 					emit(
 						format,
 						flags.json,

@@ -84,7 +84,7 @@ vi.mock('../../tui/agent.js', () => ({
  * actually honouring the flag that was advertised.
  */
 
-const ctx = { config: {} } as unknown as CommandContext
+const ctx = { config: {}, formatter: { error: vi.fn() } } as unknown as CommandContext
 
 function capture(): { lines: string[]; restore: () => void } {
 	const lines: string[] = []
@@ -241,6 +241,48 @@ describe('skills list --json lists the directory it was pointed at', () => {
 			`---\nname: ${name}\ndescription: only in this checkout\n---\n\nbody\n`,
 		)
 	}
+
+	it.each([false, true])('refuses a missing working directory (JSON %s)', async (json) => {
+		const root = mkdtempSync(join(tmpdir(), 'namzu-skills-cwd-'))
+		const error = vi.fn()
+		const { lines, restore } = capture()
+		try {
+			const code = await skillsCommand.handler({
+				rawArgs: ['list', ...(json ? ['--json'] : []), '--cwd', join(root, 'missing'), '--trust'],
+				ctx: { ...ctx, formatter: { error } },
+			} as never)
+			expect(code).toBe(64)
+			expect(error).toHaveBeenCalledWith({
+				message: `--cwd does not exist: ${join(root, 'missing')}`,
+			})
+			expect(lines).toEqual([])
+		} finally {
+			restore()
+			removeTempDir(root)
+		}
+	})
+
+	it('reports audit findings through the formatter with the documented list verb', async () => {
+		const root = mkdtempSync(join(tmpdir(), 'namzu-skills-audit-'))
+		const print = vi.fn()
+		skillIn(root, 'audited-skill')
+		try {
+			const code = await skillsCommand.handler({
+				rawArgs: ['list', '--audit', '--cwd', root, '--trust'],
+				ctx: { ...ctx, formatter: { print } },
+			} as never)
+			expect(code).toBe(0)
+			expect(print).toHaveBeenCalledWith(
+				expect.objectContaining({
+					findings: expect.arrayContaining([
+						expect.objectContaining({ name: 'audited-skill', status: 'ready' }),
+					]),
+				}),
+			)
+		} finally {
+			removeTempDir(root)
+		}
+	})
 
 	it('discovers the project skills under --cwd', async () => {
 		const elsewhere = mkdtempSync(join(tmpdir(), 'namzu-skills-'))

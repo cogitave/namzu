@@ -1,3 +1,4 @@
+import { foldForSearch } from './triggers/fold.js'
 /**
  * The pure rules of the `/resume` picker: what typing narrows the list to,
  * what the folder switch shows, and how a keystroke edits the search or the
@@ -31,19 +32,20 @@ export function filterConversations(
 	conversations: readonly RecentConversation[],
 	query: string,
 ): readonly RecentConversation[] {
-	const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+	const words = foldForSearch(query).split(/\s+/).filter(Boolean)
 	if (words.length === 0) return conversations
 	return conversations.filter((conversation) => {
-		const haystack = [
-			conversation.title,
-			conversation.firstPrompt,
-			conversation.preview,
-			conversation.pr ? `pr #${conversation.pr.number} ${conversation.pr.repository}` : undefined,
-		]
-			.filter((part): part is string => typeof part === 'string')
-			.join('\n')
-			.toLowerCase()
-		const id = conversation.id.toLowerCase()
+		const haystack = foldForSearch(
+			[
+				conversation.title,
+				conversation.firstPrompt,
+				conversation.preview,
+				conversation.pr ? `pr #${conversation.pr.number} ${conversation.pr.repository}` : undefined,
+			]
+				.filter((part): part is string => typeof part === 'string')
+				.join('\n'),
+		)
+		const id = foldForSearch(conversation.id)
 		// The id matches only from its start, and only for a word long enough to
 		// name it, so a short hex-looking word never pulls in unrelated rows.
 		return words.every(

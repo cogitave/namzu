@@ -11,12 +11,15 @@ vi.mock('../tui/index.js', () => ({ launchTui }))
 const { runCli } = await import('../cli.js')
 const roots: string[] = []
 const originalIsTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+const originalInputTTY = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
 afterEach(() => {
 	launchTui.mockClear()
 	vi.restoreAllMocks()
 	vi.unstubAllEnvs()
 	if (originalIsTTY) Object.defineProperty(process.stdout, 'isTTY', originalIsTTY)
 	else Reflect.deleteProperty(process.stdout, 'isTTY')
+	if (originalInputTTY) Object.defineProperty(process.stdin, 'isTTY', originalInputTTY)
+	else Reflect.deleteProperty(process.stdin, 'isTTY')
 	for (const root of roots.splice(0)) removeTempDir(root)
 })
 
@@ -41,6 +44,7 @@ it.each([
 		mkdirSync(cwd)
 		vi.stubEnv('NAMZU_HOME', home)
 		vi.spyOn(process, 'cwd').mockReturnValue(cwd)
+		Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true })
 		Object.defineProperty(process.stdout, 'isTTY', {
 			configurable: true,
 			value: true,

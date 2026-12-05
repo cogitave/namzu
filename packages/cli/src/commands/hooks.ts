@@ -1,3 +1,4 @@
+import { commandConfigOptions } from '../config/command-config-options.js'
 import { customisationLockNote, customisationLocked } from '../config/customisation-lock.js'
 import { type HookRow, type HooksReport, describeFolderHooks } from '../config/hooks-report.js'
 import { EXIT_USAGE } from '../exit-codes.js'
@@ -173,7 +174,7 @@ export const hooksCommand: CommandDef = {
 			ctx.formatter.error({ message: resolved.error })
 			return EXIT_USAGE
 		}
-		const report = await describeFolderHooks({ cwd: resolved.cwd })
+		const report = await describeFolderHooks({ ...commandConfigOptions(ctx), cwd: resolved.cwd })
 		if (flags.json) {
 			process.stdout.write(`${JSON.stringify(report)}\n`)
 			return 0

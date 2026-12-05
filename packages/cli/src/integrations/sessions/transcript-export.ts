@@ -314,7 +314,7 @@ function renderProducedMessages(messages: readonly Message[]): string[] {
 				} else if (message.source?.type === 'goal-round') {
 					lines.push(...renderUser(message), '')
 				} else if (message.source?.type === 'runtime-context') {
-					// Reminders and recorded context are for the model; the transcript never showed them.
+					// Omit model-only context, including inlined file bodies.
 					if (isModelOnlyContext(message)) break
 					lines.push(
 						`## Runtime context — ${isOperatorShellMessage(message) ? 'Shell command you ran' : runtimeContextLabel(message.source.kind)}`,

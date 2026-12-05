@@ -86,7 +86,12 @@ const findLiteralOp = z.object({
 		.string()
 		.optional()
 		.describe('File or directory to search; defaults to the working directory.'),
-	case_sensitive: z.boolean().optional().describe('Default true.'),
+	case_sensitive: z
+		.boolean()
+		.optional()
+		.describe(
+			'Default true. False matches using Unicode simple case folding without locale tailoring.',
+		),
 	...paging,
 })
 

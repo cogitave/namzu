@@ -24,7 +24,7 @@ import {
 import { readState } from '../store/state.js'
 import type { ScheduleJob } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
-import { type ParsedArgs, interactive, parseArgs, pathsFor } from './args.js'
+import { type ParsedArgs, interactive, parseArgs, pathsFor, rejectExtraArguments } from './args.js'
 
 /** Flags whose value is a file or folder: made absolute when staged, so they mean the same later. */
 const PATH_FLAGS = new Set(['prompt-file', 'script-file', 'gate-file', 'folder', 'add-dir'])
@@ -179,13 +179,9 @@ export async function pendingCommand(
 	deps: PendingDeps = {},
 ): Promise<number> {
 	const args = parseArgs(argv, ['home', 'wait!'])
+	if (rejectExtraArguments(ctx, args, 2)) return EXIT_USAGE
 	const [verb, ref] = args.positionals
-	if (
-		args.unknown.length > 0 ||
-		!ref ||
-		args.positionals.length > 2 ||
-		!['show', 'apply', 'drop'].includes(verb ?? '')
-	) {
+	if (args.unknown.length > 0 || !ref || !['show', 'apply', 'drop'].includes(verb ?? '')) {
 		ctx.formatter.error({
 			message: 'usage: namzu schedule pending show|apply|drop <job> [--wait]',
 		})

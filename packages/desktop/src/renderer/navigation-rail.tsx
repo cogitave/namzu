@@ -8,11 +8,11 @@ import {
 	ClockIcon,
 	CustomizeIcon,
 	DownloadIcon,
-	HomeFilledIcon,
 	HomeIcon,
 	PuzzleIcon,
 	SearchIcon,
 	SettingsIcon,
+	SquarePenIcon,
 } from './icons.js'
 import { scheduleMark, useSchedule } from './schedule-store.js'
 import { Button } from './ui/button.js'
@@ -51,8 +51,8 @@ export function NavigationRail({
 	return (
 		<nav className="navigation-rail" aria-label="Main navigation">
 			<div className="rail-band">
-				<RailButton control="home" label="Home" active={section === 'home'} onClick={onHome}>
-					{section === 'home' ? <HomeFilledIcon /> : <HomeIcon />}
+				<RailButton control="home" label="New conversation" onClick={onHome}>
+					<SquarePenIcon />
 				</RailButton>
 			</div>
 			{onSearch && (

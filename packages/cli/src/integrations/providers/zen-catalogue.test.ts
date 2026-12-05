@@ -192,6 +192,21 @@ describe('startZenCatalogueRefresh', () => {
 		})
 	})
 
+	it('keeps parser internals out of the bundled fallback warning', async () => {
+		const { log, warnings } = capturing()
+		await expect(
+			startZenCatalogueRefresh({
+				home: home(),
+				log,
+				fetchCatalogue: async () => {
+					throw new Error('Parser failed\n| raw row |')
+				},
+			}).done,
+		).resolves.toMatchObject({ kind: 'failed', using: 'bundled' })
+		expect(warnings()).toHaveLength(1)
+		expect(JSON.stringify(warnings())).not.toContain('raw row')
+	})
+
 	it('falls back to the bundled snapshot with no last-good copy', async () => {
 		const { log, warnings } = capturing()
 		const refresh = startZenCatalogueRefresh({

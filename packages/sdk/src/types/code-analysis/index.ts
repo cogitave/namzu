@@ -206,7 +206,7 @@ export interface FindLiteralRequest extends AnalysisPaging {
 	readonly text: string
 	/** Absolute file or directory to restrict the search to. */
 	readonly path?: string
-	/** Default `true`. */
+	/** Default `true`. Set to `false` for Unicode simple case folding without locale tailoring. */
 	readonly caseSensitive?: boolean
 }
 

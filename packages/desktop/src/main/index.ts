@@ -24,6 +24,7 @@ import {
 	session,
 	shell,
 } from 'electron'
+import { ATTACHMENT_PICKER_HINT } from '../shared/attachment-limits.js'
 import { type BrowserPaneRequest, readBrowserRequest } from '../shared/browser-pane.js'
 import type { CommitRequestView } from '../shared/commit-protocol.js'
 import { UNAVAILABLE_ENGINE_VIEW } from '../shared/engine-delivery-protocol.js'
@@ -1467,6 +1468,7 @@ function register(): void {
 		['send', 0],
 		['sendCurrent', 0],
 		['retryTurn', 0],
+		['retryLastTurn', 0],
 		['stopHandoff', 0],
 		['continueWithoutReply', 0],
 		['reopenLastMessage', 0],
@@ -2596,7 +2598,8 @@ function register(): void {
 		choosingFiles.add(windowId)
 		try {
 			const picked = await dialog.showOpenDialog(window, {
-				title: 'Attach files',
+				title: `Attach files (${ATTACHMENT_PICKER_HINT})`,
+				message: ATTACHMENT_PICKER_HINT,
 				properties: ['openFile', 'multiSelections'],
 				filters: [
 					{
@@ -2632,9 +2635,7 @@ function register(): void {
 			const projectOwner = projectDraftOwner(owner)
 			if (projectOwner?.workspace)
 				workspace.assertProjectDraft(windowId, projectOwner.workspace.groupId, true)
-			return picked.canceled
-				? operator.attachments(owner)
-				: await operator.addChosenFiles(owner, picked.filePaths)
+			return picked.canceled ? [] : await operator.readChosenFiles(owner, picked.filePaths)
 		} finally {
 			choosingFiles.delete(windowId)
 		}
@@ -2662,6 +2663,7 @@ function register(): void {
 			options?: Omit<DesktopSendOptions, 'attachmentIds'>,
 		) => operator.retryTurn(id, turnId, checkpointId, options),
 	)
+	handle('retryLastTurn', (id: string) => operator.retryLastTurn(id))
 	handle('stopHandoff', (id: string) => operator.stopHandoff(id))
 	handle('continueWithoutReply', (id: string) => operator.continueWithoutReply(id))
 	handle('reopenLastMessage', (id: string) => operator.reopenLastMessage(id))

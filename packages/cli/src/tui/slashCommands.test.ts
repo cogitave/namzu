@@ -2217,3 +2217,17 @@ it('/keybindings asks the screen to open the shortcuts file and refuses argument
 		content: 'Usage: /keybindings',
 	})
 })
+
+it.each([
+	['/SKİ', 'skills'],
+	['/SKI', 'skills'],
+	['/İNİT', 'init'],
+	['/INIT', 'init'],
+])('matches %s in the slash palette', (query, name) => {
+	expect(matchSlashCommands(query, []).map((command) => command.name)).toContain(name)
+})
+
+it('runs a folded command name and suggests a correction for a folded typo', () => {
+	expect(runSlash('/SKİLLS', ctx)).toEqual({ kind: 'skills-manager' })
+	expect(didYouMean('İNİX', ['init'])).toBe(' Did you mean /init?')
+})

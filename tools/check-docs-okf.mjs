@@ -18,7 +18,7 @@
 //
 // Usage: node tools/check-docs-okf.mjs [bundleDir]
 
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -86,7 +86,11 @@ export function checkBundle(root) {
 	return { errors, files }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === here) {
+if (
+	process.argv[1] &&
+	existsSync(process.argv[1]) &&
+	realpathSync(process.argv[1]) === realpathSync(here)
+) {
 	const root = resolve(process.argv[2] ?? join(dirname(here), '..', 'docs'))
 	const { errors, files } = checkBundle(root)
 	if (errors.length) {

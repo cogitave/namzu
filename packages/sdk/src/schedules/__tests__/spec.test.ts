@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { describeSchedule } from '../describe.js'
 import { ScheduleValidationError } from '../errors.js'
+import { nextFireTime } from '../next-fire.js'
 import { parseDuration, parseScheduleSpec, upcomingFireTimes } from '../spec.js'
 import { validateTimeZone } from '../tz.js'
 
@@ -28,6 +29,26 @@ describe('parseScheduleSpec', () => {
 		expect(parseScheduleSpec('at 09:00', { now, tz: 'UTC' })).toEqual({
 			kind: 'at',
 			at: '2026-09-24T09:00:00.000Z',
+		})
+	})
+
+	it.each([
+		'2027-02-29T09:00:00Z',
+		'2027-04-31T09:00:00Z',
+		'2027-04-30T25:00Z',
+		'2027-04-30T24:00Z',
+		'2027-04-30T09:00:60+03:00',
+		'2027-02-29 09:00',
+	])('rejects the invalid date or time %s', (token) => {
+		expect(() => parseScheduleSpec(`at ${token}`, { now, tz: 'UTC' })).toThrow(
+			new ScheduleValidationError(`"${token}" is not a real date and time`, token),
+		)
+	})
+
+	it('accepts a leap day with an explicit offset', () => {
+		expect(parseScheduleSpec('2028-02-29T09:00:00+03:00', { now, tz: 'UTC' })).toEqual({
+			kind: 'at',
+			at: '2028-02-29T06:00:00.000Z',
 		})
 	})
 
@@ -99,4 +120,22 @@ describe('describeSchedule and upcoming times', () => {
 			'2026-09-26T03:00:00.000Z',
 		])
 	})
+})
+
+it('rejects an interval outside the supported date range', () => {
+	expect(() =>
+		parseScheduleSpec('every 150000000000m', {
+			now: new Date('2026-01-01T00:00:00Z'),
+			tz: 'UTC',
+		}),
+	).toThrow(/supported date range/)
+})
+
+it('returns no next fire for an existing interval beyond the date range', () => {
+	const spec = {
+		kind: 'every',
+		everyMs: 9_000_000_000_000_000,
+		anchorAt: now.toISOString(),
+	} as const
+	expect(nextFireTime(spec, now)).toBeNull()
 })

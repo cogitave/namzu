@@ -137,7 +137,7 @@ export function launchLayersFor(
 	flags: {
 		readonly bare?: boolean
 		readonly teams?: boolean
-		readonly settings?: string
+		readonly settings?: readonly string[]
 		readonly strictConfig?: boolean
 	},
 	base: string = process.cwd(),
@@ -146,8 +146,8 @@ export function launchLayersFor(
 	if (flags.bare === true) layers.push(launchSettingsLayer('--bare', BARE_SETTINGS))
 	if (flags.teams === true)
 		layers.push(launchSettingsLayer('--teams', { teams: { enabled: true } }))
-	if (flags.settings !== undefined) {
-		const layer = readSettingsFlag(flags.settings, base, flags.strictConfig)
+	for (const value of flags.settings ?? []) {
+		const layer = readSettingsFlag(value, base, flags.strictConfig)
 		if ('error' in layer) return layer
 		layers.push(layer)
 	}

@@ -254,23 +254,20 @@ export function parseServed(service: string, text: string): Set<string> {
  * The account has to CLOSE, not merely to be attempted: a line shaped like a
  * route row that the route pattern did not capture is a page these rules no
  * longer read correctly, and dropping it silently is the defect the whole
- * arrangement exists to remove. Two shapes count, both measured against the
- * live pages:
+ * arrangement exists to remove.
  *
- *  - two or more backticked cells, which is a row carrying both its endpoint
- *    and its package;
- *  - three or more cells with at least one backticked cell, which is a row that
- *    kept a value and lost a column: an empty package cell leaves four cells,
- *    and a row whose package COLUMN is gone leaves three.
+ * Three or more cells and a code span can indicate a route row with a
+ * missing package. An empty package cell leaves four columns and an omitted
+ * package column leaves three.
  *
  * The backtick guard keeps the wider rule off table separators
  * (`| --- | --- | --- | --- |` carries no code span), and a prose row that
- * quotes a code span has two cells.
+ * quotes code values has two cells.
  */
 export function isRouteRowShaped(line: string): boolean {
 	const ticked = [...line.matchAll(/`[^`]*`/g)].length
 	const cells = line.split('|').length - 2
-	return ticked >= 2 || (cells >= 3 && ticked >= 1)
+	return cells >= 3 && ticked >= 1
 }
 
 /** A documentation page, split into the three tables the rules read. */

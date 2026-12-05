@@ -1,4 +1,5 @@
 import { appendFile, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import * as fsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -12,10 +13,12 @@ import {
 	generateTurnId,
 } from '../../../utils/id.js'
 import { SessionLogIntegrityError } from '../chain.js'
-import type { SessionRecordDraft } from '../core.js'
+import { SessionLogConflictError, type SessionRecordDraft } from '../core.js'
 import { DiskLogMedium, DiskSessionLog, readSessionLog } from '../disk.js'
 import { InMemorySessionLeaseStore, StaleSessionLeaseError, readSessionLease } from '../lease.js'
 import { InMemorySessionLog } from '../memory.js'
+
+vi.mock('node:fs/promises', { spy: true })
 
 const made: string[] = []
 afterAll(async () => {
@@ -40,6 +43,63 @@ const started = {
 } as SessionRecordDraft
 
 describe('the disk log', () => {
+	it('reports which of two racing appends missed the expected offset', async () => {
+		const { file } = await newLog()
+		const open = vi.mocked(fsPromises.open)
+		const realOpen = (await vi.importActual<typeof fsPromises>('node:fs/promises')).open
+		// Both writers observe the initial size, then both finish writing before either checks.
+		const barrier = () => {
+			let arrivals = 0
+			let resolve!: () => void
+			const promise = new Promise<void>((done) => {
+				resolve = done
+			})
+			return () => {
+				if (++arrivals === 2) resolve()
+				return promise
+			}
+		}
+		const checkedSize = barrier()
+		const synced = barrier()
+		open.mockImplementation(async (...args) => {
+			const handle = await realOpen(...args)
+			if (args[0] !== file) return handle
+			const stat = handle.stat.bind(handle)
+			const datasync = handle.datasync.bind(handle)
+			vi.spyOn(handle, 'stat').mockImplementationOnce(async () => {
+				const initial = await stat()
+				await checkedSize()
+				return initial
+			})
+			vi.spyOn(handle, 'datasync').mockImplementationOnce(async () => {
+				await datasync()
+				await synced()
+			})
+			return handle
+		})
+		const records = [Buffer.from('one'), Buffer.from('two')] as const
+		let outcomes: PromiseSettledResult<void>[]
+		try {
+			outcomes = await Promise.allSettled(
+				records.map((record) => new DiskLogMedium(file).append(record, 0, true)),
+			)
+		} finally {
+			open.mockRestore()
+		}
+		const bytes = await readFile(file)
+		expect(bytes).toHaveLength(6)
+		const first = bytes.subarray(0, 3)
+		for (const [i, record] of records.entries()) {
+			const outcome = outcomes[i]
+			if (first.equals(record)) expect(outcome?.status).toBe('fulfilled')
+			else
+				expect(outcome).toMatchObject({
+					status: 'rejected',
+					reason: expect.any(SessionLogConflictError),
+				})
+		}
+	})
+
 	it('cuts a torn tail when the next writer takes the lease, and records the cut', async () => {
 		const { file, open } = await newLog()
 		const log = open()

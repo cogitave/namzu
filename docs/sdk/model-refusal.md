@@ -22,7 +22,7 @@ A driver whose finish was a refusal or a safety block sets `refusal` on the fini
 | `explanation` | The provider's own sentence. Show it; do not parse it. |
 | `recommendedModel` | A model the provider says can usually serve the request. |
 
-Every field is optional. An empty object means "refused, nothing more is known", which is all most providers can say. The Anthropic driver reads `category`, `explanation` and `recommended_model` from `stop_details` on the final message delta; a field the service sends as `null` is left out. The OpenAI, Codex, DeepSeek, HTTP, OpenRouter, Bedrock, Google and Zen drivers set `refusal: {}` on a content-filter finish.
+Every field is optional. An empty object means "refused, nothing more is known", which is all most providers can say. The Anthropic driver reads `category`, `explanation` and `recommended_model` from `stop_details` on the final message delta; a field the service sends as `null` is left out. The OpenAI, Codex, DeepSeek, HTTP, OpenRouter, Bedrock, Google and Zen drivers set `refusal: {}` on a content-filter finish without an explanation. On the Chat Completions route, the OpenAI driver joins streamed `delta.refusal` fragments into `refusal.explanation` and reports a refusal even when the upstream finish reason is `stop`.
 
 An empty assistant entry in the history (a refused or interrupted reply with no text, reasoning or call) has no wire form on the Anthropic Messages API. The driver used to serialise its `null` content as the literal text `"null"`; it now leaves the entry out, as the OpenAI driver does. The stored history is untouched.
 

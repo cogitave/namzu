@@ -129,7 +129,7 @@ function parseField(text: string, field: FieldSpec): number[] {
 		} else {
 			lo = parseValue(rangeText, field)
 			// `5/15` means "from 5, every 15", as in Vixie cron.
-			hi = stepText !== undefined ? (field.label === 'day of week' ? 6 : field.max) : lo
+			hi = stepText !== undefined ? field.max : lo
 		}
 		for (let v = lo; v <= hi; v += step) values.add(v)
 	}

@@ -50,6 +50,8 @@ All operations except `index` build the part of the index they need on first use
 
 Every call takes the turn's abort signal. Cancelling an index abandons it and kills the parsing child; what it had already committed stays, so the next call continues from there. A call still queued behind another never starts.
 
+Literal searches are case-sensitive by default. Set `case_sensitive: false` (or `caseSensitive: false` in the SDK) for Unicode simple case folding without locale tailoring. For example, `şifresi` matches `Şifresi`, and `key` matches `Key`. Case folding neither normalizes accents nor expands a single character into several, so `ss` does not match `ß`.
+
 ### Positions
 
 Lines and columns are **one-based**. Columns count **UTF-16 code units**, which is what a JavaScript string index is, so a character outside the Basic Multilingual Plane takes two. `start` and `end` are the same UTF-16 offsets into the file, half-open. A line ends at `\n`. A column past the end of its line is refused rather than clamped, because on a minified file a miscounted column would otherwise return the function around the wrong place with a citation that looks right.
@@ -149,7 +151,7 @@ The index root is the session directory that contains the target, which can be a
 
 ### Node versions
 
-`node:sqlite` needs no flag from Node 22.13. FTS5 is compiled into the official binaries from Node 22.16 and is absent from 22.13, 22.14 and 22.15 (checked against each). There the store still works and `find_literal` scans every literal instead of using the substring index: the same answers, and tens of milliseconds instead of one on a large bundle. `substringIndex: 'off'` forces the scan. The two modes use separate cache files. `node:sqlite` itself is missing before Node 22.5, below this package's engine floor; the provider then answers `unsupported`.
+`node:sqlite` needs no flag from Node 22.13. FTS5 is compiled into the official binaries from Node 22.16 and is absent from 22.13, 22.14 and 22.15 (checked against each). Without FTS5, `find_literal` scans the stored literals. `substringIndex: 'off'` also forces a scan. Case-insensitive searches always scan because the substring index does not implement the same Unicode folds. The two modes use separate cache files. `node:sqlite` itself is missing before Node 22.5, below this package's engine floor; the provider then answers `unsupported`.
 
 ### Measured
 

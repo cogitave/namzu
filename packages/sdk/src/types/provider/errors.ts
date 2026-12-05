@@ -497,6 +497,7 @@ const STRUCTURAL_CODES: Readonly<Record<string, ProviderErrorCode>> = {
 	usage_limit_reached: 'usage_limit',
 	usage_limit_exceeded: 'usage_limit',
 	billing_error: 'usage_limit',
+	credits_required: 'usage_limit',
 	overloaded_error: 'overloaded',
 	content_filter: 'content_filter',
 	content_policy_violation: 'content_filter',
@@ -507,14 +508,11 @@ const STRUCTURAL_CODES: Readonly<Record<string, ProviderErrorCode>> = {
 }
 
 /**
- * Is this exact provider code, or the provider's own complaint, a spent
- * allowance? The codes are the vendors' identifiers (`insufficient_quota`,
- * `usage_limit_reached`, `usage_limit_exceeded`, `billing_error`); the
- * sentences are the two vendors that word it only in prose: an exhausted
- * prepaid balance and an exhausted plan allowance.
+ * Provider wording for exhausted allowances and required credits.
  */
 const USAGE_LIMIT_DETAIL: readonly RegExp[] = [
 	/credit balance is too low/i,
+	/credits are required/i,
 	/exceeded your current quota/i,
 	/usage limit (?:has been )?(?:reached|exceeded)/i,
 ]

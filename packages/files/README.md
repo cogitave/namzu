@@ -45,6 +45,17 @@ No peer dependency on the kernel — the contracts stand alone.
 import { isSafeRelativePath } from '@namzu/files'
 ```
 
+### Download by path
+
+The HTTP router's `downloadByPath` handler accepts an absolute path under a
+configured download root. It checks only files linked to the authorized
+thread with an eligible role. The router first tries the exact storage key,
+then the path without its leading slash. For each matching root in
+configuration order, it tries the root's final directory plus the relative
+path, then the relative path alone. For example,
+`/mnt/user-data/outputs/report.txt` can serve a blob stored as
+`outputs/report.txt` or `report.txt`.
+
 ## Documentation
 
 - [Namzu docs](https://github.com/bahadirarda/namzu/tree/main/docs)

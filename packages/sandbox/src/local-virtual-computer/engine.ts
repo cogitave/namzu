@@ -188,7 +188,18 @@ export async function resolveLocalEngine(
 		env.DOCKER_HOST = undefined
 		return runner.run(binary, ['--host', host, ...args], { ...call, env })
 	}
-	const info = JSON.parse(await run(['info', '--format', '{{json .}}'], { signal })) as {
+	const rawInfo = await run(['info', '--format', '{{json .}}'], { signal }).catch(
+		(error: unknown) => {
+			signal?.throwIfAborted()
+			if (!(error instanceof LocalCommandError) || error.exitCode === undefined) throw error
+			throw new LocalComputerSetupError(
+				'Cannot reach the local container engine. Start it and check that the current account can access it, then try again.',
+				undefined,
+				{ cause: error },
+			)
+		},
+	)
+	const info = JSON.parse(rawInfo) as {
 		OSType?: string
 	}
 	if (info.OSType !== 'linux')

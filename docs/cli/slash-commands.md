@@ -29,6 +29,13 @@ second word. The old hyphenated spellings (`/add-dir`, `/release-notes`,
 `/terminal-setup`) run nothing: typed, each shows one line naming the new
 spelling.
 
+## Searching commands and pickers
+
+The slash palette and the `/help`, `/model`, `/skills` and `/resume` search boxes
+use the same case and accent folding as [composer triggers](composer-triggers.md).
+For example, `/SKİ` finds `/skills`, `HAİKU` matches `Haiku`, and `İKİNCİ`
+matches `ikinci`. You can also submit `/SKİLLS` to open the skills screen.
+
 ## Completing arguments
 
 Press Tab after a command and a space to fill in the first matching argument. Press Tab

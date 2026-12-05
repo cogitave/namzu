@@ -30,14 +30,16 @@ export class JsonFormatter implements Formatter {
  * a sentinel for cycles and fall back to a safe shape on serializer error.
  */
 function safeStringify(data: unknown): string {
-	const seen = new WeakSet<object>()
+	const ancestors: object[] = []
 	try {
 		return JSON.stringify(
 			data,
-			(_key, value) => {
+			function (this: object, _key, value) {
 				if (typeof value === 'object' && value !== null) {
-					if (seen.has(value as object)) return '[Circular]'
-					seen.add(value as object)
+					// Shared objects in sibling branches can be serialized again.
+					while (ancestors.length > 0 && ancestors.at(-1) !== this) ancestors.pop()
+					if (ancestors.includes(value)) return '[Circular]'
+					ancestors.push(value)
 				}
 				if (typeof value === 'bigint') return value.toString()
 				return value

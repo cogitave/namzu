@@ -12,6 +12,8 @@
 /** A single instant (ISO-8601 UTC). */
 export interface ScheduleAtSpec {
 	readonly kind: 'at'
+	/** Display zone for a one-time job, when saved by the caller. */
+	readonly tz?: string
 	readonly at: string
 }
 

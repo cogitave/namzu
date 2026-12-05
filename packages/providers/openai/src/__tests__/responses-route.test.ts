@@ -95,6 +95,41 @@ describe('which models go through Responses', () => {
 })
 
 describe('the Responses request for an API key', () => {
+	const namedChoice = { type: 'function', function: { name: 'f' } } as const
+
+	it('flattens a named tool choice on Responses', async () => {
+		const { provider, responses } = rig()
+		await run(provider, { model: 'gpt-6-sol', tools, toolChoice: namedChoice })
+		expect(responses.mock.calls[0]?.[0].tool_choice).toEqual({ type: 'function', name: 'f' })
+	})
+
+	it.each(['auto', 'none', 'required'] as const)(
+		'passes %s through on Responses',
+		async (toolChoice) => {
+			const { provider, responses } = rig()
+			await run(provider, { model: 'gpt-6-sol', tools, toolChoice })
+			expect(responses.mock.calls[0]?.[0].tool_choice).toBe(toolChoice)
+		},
+	)
+
+	it('rejects stop sequences before sending a Responses request', async () => {
+		const { provider, chat, responses } = rig()
+		await expect(run(provider, { model: 'gpt-6-sol', stop: ['END'] })).rejects.toMatchObject({
+			kind: 'bad_request',
+			providerId: 'openai',
+			message: expect.stringContaining('Omit `stop`'),
+		})
+		expect(chat).not.toHaveBeenCalled()
+		expect(responses).not.toHaveBeenCalled()
+	})
+
+	it('keeps the nested tool choice and stop sequences on Chat Completions', async () => {
+		const { provider, chat, responses } = rig()
+		await run(provider, { model: 'gpt-4.1', tools, toolChoice: namedChoice, stop: ['END'] })
+		expect(chat.mock.calls[0]?.[0]).toMatchObject({ tool_choice: namedChoice, stop: ['END'] })
+		expect(responses).not.toHaveBeenCalled()
+	})
+
 	it('goes to /v1/responses with tools, effort and the output ceiling, and never to chat', async () => {
 		const { provider, chat, responses } = rig()
 		await run(provider, {

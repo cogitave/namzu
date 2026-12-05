@@ -7,6 +7,7 @@
 import { resolve } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { getBuiltinTools } from '@namzu/sdk'
+import { commandConfigOptions } from '../config/command-config-options.js'
 
 import { loadConfig } from '../config/load.js'
 import { applySettingsEnv } from '../config/settings-env.js'
@@ -104,7 +105,7 @@ export async function runMcpServe(opts: {
 	}
 	let config: ReturnType<typeof loadConfig>
 	try {
-		config = loadConfig({ profile: ctx.selectedProfile, cwd: trust.cwd })
+		config = loadConfig({ ...commandConfigOptions(ctx), cwd: trust.cwd })
 	} catch (error) {
 		ctx.formatter.error({
 			message: error instanceof Error ? error.message : 'The configuration could not be loaded.',

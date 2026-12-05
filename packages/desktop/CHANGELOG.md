@@ -1,5 +1,40 @@
 # @namzu/desktop
 
+## 0.8.23
+
+### Patch Changes
+
+- b27b7b5: Keep the reasoning-effort slider and its endpoint labels aligned with the rows in the model popup at wide and narrow window sizes.
+- 2641c95: Keep the streamed portion of a stopped reply visible in Desktop, with the same text shown when the conversation is reopened.
+- ba20d47: Clean up a failed local speech installation when the voice directory is reached through a symbolic link.
+- c057cb5: Show a labeled **Try again** button when a reply stopped by a network failure can be retried. If retry is unavailable, explain why and what to do next.
+- 3582f4e: Start a conversation from the collapsed sidebar with the New conversation icon. Desktop shows proposed content for new files in conversations without a project, names delegated tasks in work summaries, and identifies its host as Namzu Desktop in the assistant prompt.
+- c655be1: Attach chat images up to 20 MB through the picker, drag and drop, or paste. Desktop automatically resizes images over 3 MB and shows image and text file limits before selection.
+- ff92f23: Desktop offers **Try again** when a saved reply fails. The engine starts a new turn from the conversation’s saved message and attachments, so the message appears once in the transcript. The ACP server also exposes `runHostPrompt` for scoped host extensions that need the normal prompt admission, updates, and cancellation.
+- 84116ec: Treat a model's usage-credit requirement as a non-retryable usage limit. Desktop explains that the model requires usage credits and opens model settings so you can choose another model.
+- Updated dependencies [6de24f0]
+- Updated dependencies [ff92f23]
+- Updated dependencies [84116ec]
+- Updated dependencies [6c8820c]
+- Updated dependencies [df3df00]
+- Updated dependencies [be84688]
+- Updated dependencies [7abb30f]
+- Updated dependencies [018cdf8]
+- Updated dependencies [76833db]
+- Updated dependencies [958c932]
+- Updated dependencies [4bb1a0c]
+- Updated dependencies [d9685d9]
+- Updated dependencies [72d47cd]
+- Updated dependencies [cf2aeba]
+- Updated dependencies [d99996a]
+- Updated dependencies [06f714e]
+- Updated dependencies [3ed8cbc]
+- Updated dependencies [1d7d382]
+- Updated dependencies [fc8ce98]
+- Updated dependencies [bb8a28b]
+  - @namzu/sdk@75.0.0
+  - @namzu/computer-use@4.7.1
+
 ## 0.8.22
 
 ### Patch Changes

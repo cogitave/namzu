@@ -1,3 +1,4 @@
+import stringWidth from 'string-width'
 import { EXIT_USAGE } from '../exit-codes.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { PROVIDERS_ACTIONS } from './actions/small.js'
@@ -12,7 +13,7 @@ const HELP = [
 	'',
 	'Options:',
 	'  --json  Print one JSON array of {provider, label, detected, default, models,',
-	'          modelsSource} for a host UI; an empty array means discovery failed.',
+	'          modelsSource} for a host UI; a discovery error exits 1 and prints an empty array.',
 	'          modelsSource is "live", "cached" (the provider did not answer in',
 	'          time, so models is its last good list, with modelsCachedAt and',
 	'          modelsAgeSeconds) or "none"',
@@ -42,20 +43,30 @@ export const providersCommand: CommandDef = {
 			ctx.formatter.error({ message: `unknown providers option or argument: ${unknown}` })
 			return EXIT_USAGE
 		}
-		const rows = await collectProviders(ctx)
+		let rows: Awaited<ReturnType<typeof collectProviders>> = []
+		let code = 0
+		try {
+			rows = await collectProviders(ctx)
+		} catch (error) {
+			ctx.formatter.error({ message: error instanceof Error ? error.message : String(error) })
+			code = 1
+		}
 		if (json) {
 			process.stdout.write(`${JSON.stringify(rows)}\n`)
-			return 0
+			return code
 		}
+		if (code !== 0) return code
 		const one = (v: string) => terminalDisplayText(v).replace(/[\t\n\r]+/g, ' ')
 		const lines = ['Providers:']
+		const providerWidth = Math.max(16, ...rows.map((row) => stringWidth(one(row.provider))))
 		for (const r of rows) {
+			const provider = one(r.provider)
 			const models =
 				r.models.length > 0
 					? `${r.models.length} models${r.modelsSource === 'cached' ? ', saved list' : ''}`
 					: 'no model list'
 			lines.push(
-				`  ${one(r.provider).padEnd(16)} ${r.detected ? 'found    ' : 'not found'}  default ${one(r.default)}  (${models})`,
+				`  ${provider}${' '.repeat(providerWidth - stringWidth(provider))} ${r.detected ? 'found    ' : 'not found'}  default ${one(r.default)}  (${models})`,
 			)
 		}
 		if (rows.length === 0) lines.push('  none could be listed')

@@ -1,18 +1,18 @@
 import type { ChoicePickerOption } from './ChoicePicker.js'
 import { SELECTION_WINDOW_SIZE, type SelectionMovement, moveSelection } from './selection-window.js'
+import { foldForSearch } from './triggers/fold.js'
 
 /** Keep option identity and source order so filtering cannot change the applied value. */
 export function filterChoiceOptions<T extends ChoicePickerOption>(
 	options: readonly T[],
 	query: string,
 ): readonly T[] {
-	const words = query.normalize('NFKC').toLowerCase().trim().split(/\s+/).filter(Boolean)
+	const words = foldForSearch(query.normalize('NFKC')).trim().split(/\s+/).filter(Boolean)
 	if (words.length === 0) return options
 	return options.filter((option) => {
-		const text = [option.label, option.description, option.searchText ?? '']
-			.join(' ')
-			.normalize('NFKC')
-			.toLowerCase()
+		const text = foldForSearch(
+			[option.label, option.description, option.searchText ?? ''].join(' ').normalize('NFKC'),
+		)
 		return words.every((word) => text.includes(word))
 	})
 }

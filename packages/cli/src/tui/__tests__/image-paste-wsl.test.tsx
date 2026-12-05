@@ -135,11 +135,14 @@ describe('image paste on WSL', () => {
 		reset()
 		state.wsl = false
 		const { screen } = await open()
+		const platform = process.platform
+		Object.defineProperty(process, 'platform', { value: 'linux' })
 		try {
 			screen.press('\x1b[200~\x1b[201~')
 			await screen.waitForRender()
 			expect(state.reads).toBe(0)
 		} finally {
+			Object.defineProperty(process, 'platform', { value: platform })
 			await screen.unmount()
 		}
 	})

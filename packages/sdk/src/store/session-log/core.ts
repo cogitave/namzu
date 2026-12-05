@@ -440,8 +440,9 @@ export class SessionLogCore implements SessionLog {
 	/** Records accepted into the chain that the medium has not taken yet, oldest first. */
 	#pending: { readonly bytes: Buffer; readonly sync: boolean }[] = []
 	#pendingBytes = 0
-	/** Bytes the medium holds while records are pending. */
-	#diskBytes = 0
+	/** The verified chain on the medium while the in-memory chain is ahead. */
+	#durableChain: SessionLogChain | undefined
+	#unrecordedDrops = 0
 	#degradedCause: SessionLogDegradedCause | undefined
 	#droppedRecords = 0
 	#droppedNoticeSent = false
@@ -512,7 +513,7 @@ export class SessionLogCore implements SessionLog {
 	 */
 	async #catchUp(): Promise<void> {
 		// Records waiting for the disk are ahead of it; the lease keeps others out.
-		if (this.#pending.length > 0) return
+		if (this.#durableChain !== undefined) return
 		const size = await this.#medium.size()
 		if (size === this.#synced + this.#torn && size >= this.#synced) return
 		if (size < this.#synced) this.#reset()
@@ -831,7 +832,11 @@ export class SessionLogCore implements SessionLog {
 		}
 		const bytes = Buffer.from(line, 'utf8')
 		const sync = this.#sync === 'all' || (this.#sync === 'boundaries' && BOUNDARY_TYPES.has(type))
-		await this.#persist(bytes, sync)
+		const recovered = await this.#persist(bytes, sync)
+		if (recovered !== undefined) {
+			this.#turns.apply(recovered.record)
+			return recovered
+		}
 		const entry = this.#chain.accept(bytes, this.#synced)
 		this.#turns.apply(entry.record)
 		this.#synced += bytes.byteLength
@@ -856,15 +861,19 @@ export class SessionLogCore implements SessionLog {
 	 * buffer and goes out, in order, with the next record that can be written.
 	 * Any other error is thrown as before. Caller holds the mutex.
 	 */
-	async #persist(bytes: Buffer, sync: boolean): Promise<void> {
-		if (this.#pending.length === 0) {
+	async #persist(bytes: Buffer, sync: boolean): Promise<SessionLogEntry | undefined> {
+		if (this.#durableChain === undefined) {
 			try {
 				await this.#medium.append(bytes, this.#synced, sync)
-				return
+				return undefined
 			} catch (error) {
 				const cause = sessionLogDegradedCause(error)
 				if (cause === undefined) throw error
-				this.#diskBytes = this.#synced
+				this.#durableChain = new SessionLogChain({
+					head: this.#chain.head,
+					sessionId: this.sessionId,
+					gen: this.#chain.gen,
+				})
 				this.#degradedCause = cause
 				this.#bufferRecord(bytes, sync)
 				this.#notify({
@@ -873,12 +882,12 @@ export class SessionLogCore implements SessionLog {
 					bufferedRecords: this.#pending.length,
 					bufferedBytes: this.#pendingBytes,
 				})
-				return
+				return undefined
 			}
 		}
 		const queued = this.#bufferRecord(bytes, sync)
 		try {
-			await this.#flushPending()
+			return await this.#flushPending()
 		} catch (error) {
 			// Only the volume refusing writes keeps the session going; anything else
 			// fails this record, which must then not stay queued.
@@ -890,6 +899,7 @@ export class SessionLogCore implements SessionLog {
 				}
 				throw error
 			}
+			return undefined
 		}
 	}
 
@@ -899,11 +909,14 @@ export class SessionLogCore implements SessionLog {
 		this.#pendingBytes += bytes.byteLength
 		let dropped = false
 		// The newest record always stays, whatever the bound.
-		while (this.#pendingBytes > this.#degradedBufferBytes && this.#pending.length > 1) {
-			const oldest = this.#pending.shift()
+		// The first record is required even if the volume refused the session start.
+		const keepStart = this.#durableChain?.head === null ? 1 : 0
+		while (this.#pendingBytes > this.#degradedBufferBytes && this.#pending.length > keepStart + 1) {
+			const [oldest] = this.#pending.splice(keepStart, 1)
 			if (oldest === undefined) break
 			this.#pendingBytes -= oldest.bytes.byteLength
 			this.#droppedRecords += 1
+			this.#unrecordedDrops += 1
 			dropped = true
 		}
 		if (dropped && !this.#droppedNoticeSent && this.#degradedCause !== undefined) {
@@ -919,20 +932,56 @@ export class SessionLogCore implements SessionLog {
 		return queued
 	}
 
-	/** Write the buffer in order. Throws the error that stopped it; clears the degraded mark when it empties. */
-	async #flushPending(): Promise<void> {
-		// A refused write may have left part of a record behind; cut it back.
+	/** Write the buffer in order, leaving a valid prefix even if a later write fails. */
+	async #flushPending(): Promise<SessionLogEntry | undefined> {
+		const chain = this.#durableChain
+		if (chain === undefined) return
 		const size = await this.#medium.size()
-		if (size > this.#diskBytes) await this.#medium.truncate(this.#diskBytes, size)
-		while (this.#pending.length > 0) {
+		if (size > chain.end) await this.#medium.truncate(chain.end, size)
+		let last: SessionLogEntry | undefined
+		for (;;) {
 			const next = this.#pending[0]
 			if (next === undefined) break
-			await this.#medium.append(next.bytes, this.#diskBytes, next.sync)
-			this.#diskBytes += next.bytes.byteLength
+			// The pending bytes were already validated when the record was accepted.
+			const record = JSON.parse(next.bytes.toString('utf8')) as SessionRecord
+			if (this.#unrecordedDrops > 0 && chain.head !== null) {
+				const gap = {
+					v: SESSION_RECORD_SCHEMA_VERSION,
+					id: generateRecordId(),
+					sessionId: this.sessionId,
+					ts: record.ts,
+					gen: record.gen,
+					type: 'log_gap',
+					ignorable: true,
+					seq: chain.head.seq + 1,
+					prev: chain.head,
+					droppedRecords: this.#unrecordedDrops,
+					firstDroppedSeq: record.seq - this.#unrecordedDrops,
+					lastDroppedSeq: record.seq - 1,
+				}
+				const bytes = Buffer.from(`${JSON.stringify(gap)}\n`, 'utf8')
+				await this.#appendPendingLine(chain, bytes, this.#sync !== 'none')
+				this.#unrecordedDrops = 0
+			}
+			const head = chain.head
+			let bytes = next.bytes
+			if (record.seq !== (head?.seq ?? 0) + 1 || record.prev?.sha256 !== head?.sha256) {
+				// Skip links into the provisional chain are no longer valid.
+				const { prevText: _prevText, ...payload } = record
+				bytes = Buffer.from(
+					formatSessionLogLine({ ...payload, seq: (head?.seq ?? 0) + 1, prev: head }),
+					'utf8',
+				)
+			}
+			last = await this.#appendPendingLine(chain, bytes, next.sync)
 			this.#pendingBytes -= next.bytes.byteLength
-			this.#pending.shift()
 			this.#flushedWhileDegraded += 1
+			// Drop each durable record immediately so a retry starts after it.
+			this.#pending.shift()
 		}
+		this.#chain = chain
+		this.#synced = chain.end
+		this.#durableChain = undefined
 		const flushed = this.#flushedWhileDegraded
 		this.#flushedWhileDegraded = 0
 		const dropped = this.#droppedRecords
@@ -941,6 +990,19 @@ export class SessionLogCore implements SessionLog {
 		this.#droppedNoticeSent = false
 		this.#pendingBytes = 0
 		this.#notify({ state: 'recovered', flushedRecords: flushed, droppedRecords: dropped })
+		return last
+	}
+
+	async #appendPendingLine(
+		chain: SessionLogChain,
+		bytes: Buffer,
+		sync: boolean,
+	): Promise<SessionLogEntry> {
+		const offset = chain.end
+		await this.#medium.append(bytes, offset, sync)
+		const entry = chain.accept(bytes, offset)
+		if (this.#ledgerKey !== undefined) verifiedPrefixOf(this.#ledgerKey)?.append(entry)
+		return entry
 	}
 
 	/**
@@ -1037,10 +1099,10 @@ export class SessionLogCore implements SessionLog {
 		}
 		const content = candidate.content as Message & { toolCallId?: unknown }
 		const key =
-			content.role === 'tool' && typeof content.toolCallId === 'string'
-				? content.toolCallId
-				: type === 'message_replaced' || type === 'message_edited'
-					? `record:${String(candidate.id)}`
+			type === 'message_replaced' || type === 'message_edited'
+				? `record:${String(candidate.id)}`
+				: content.role === 'tool' && typeof content.toolCallId === 'string'
+					? content.toolCallId
 					: `message:${String(candidate.messageId)}`
 		const ref = await this.#spillOrLose(key, 'message', JSON.stringify(content))
 		const text =
@@ -1272,7 +1334,16 @@ export async function* walkSessionLog(
 	}
 
 	const splitter = new LineSplitter(start)
-	let anchorSeen = false
+	// A resumed walk starts past its verified cursor.
+	const cursor = chain.head
+	const anchor = options.expectHead
+	let anchorSeen =
+		cursor !== null &&
+		anchor !== undefined &&
+		cursor.seq === anchor.seq &&
+		cursor.offset === anchor.offset &&
+		cursor.length === anchor.length &&
+		cursor.sha256 === anchor.sha256
 	let stopped = false
 	outer: for await (const chunk of medium.stream(start)) {
 		let lines: Generator<{ line: Uint8Array; offset: number }>

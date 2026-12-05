@@ -1,8 +1,12 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import stringWidth from 'string-width'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { parse as parseYaml } from 'yaml'
+
+import { createFormatter } from '../../output/index.js'
 import { EVAL_EXIT, discoverSuites, evalCommand } from '../eval.js'
 import type { CommandContext } from '../types.js'
 
@@ -202,6 +206,75 @@ describe('filtering and artifacts', () => {
 		expect(written.suites[0]?.report.failed).toBe(2)
 	})
 
+	it.each(['json', 'yaml'] as const)('prints one %s report matching --out', async (format) => {
+		const out = join(dir, 'report.json')
+		await writeFile(join(dir, 'a.eval.js'), suiteSource({ tags: ['fast'] }), 'utf-8')
+		await writeFile(join(dir, 'b.eval.js'), suiteSource({ tags: ['fast'], failed: 1 }), 'utf-8')
+		await writeFile(join(dir, 'c.eval.js'), suiteSource(), 'utf-8')
+
+		const { ctx } = makeCtx()
+		const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+		const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+		try {
+			const code = await evalCommand.handler({
+				ctx: { ...ctx, formatter: createFormatter(format, { quiet: false }) },
+				rawArgs: ['--dir', dir, '--tag', 'fast', '--out', out],
+			})
+			const output = stdout.mock.calls.map(([chunk]) => chunk).join('')
+			const report = format === 'json' ? JSON.parse(output) : parseYaml(output)
+			expect(code).toBe(EVAL_EXIT.failed)
+			expect(report).toMatchObject({
+				schemaVersion: 2,
+				run: { disclosure: { suites: 2 } },
+				suites: [{ suite: 'a' }, { suite: 'b' }],
+			})
+			expect(report).toEqual(JSON.parse(await readFile(out, 'utf-8')))
+			expect(stderr.mock.calls.map(([chunk]) => parseYaml(String(chunk)).message)).toEqual([
+				'1 suite(s) skipped by --tag fast',
+				`Wrote ${out}`,
+			])
+		} finally {
+			stdout.mockRestore()
+			stderr.mockRestore()
+		}
+	})
+
+	it.each([40, 120])('keeps text report labels aligned at %i columns', async (columns) => {
+		const name = 'Çağrı 🧪 漢字'
+		const suite = suiteSource().replace("name: 'suite'", `name: ${JSON.stringify(name)}`)
+		await writeFile(join(dir, 'suite.eval.js'), suite, 'utf-8')
+
+		const { ctx } = makeCtx()
+		const width = Object.getOwnPropertyDescriptor(process.stdout, 'columns')
+		Object.defineProperty(process.stdout, 'columns', { configurable: true, value: columns })
+		const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+		try {
+			const code = await evalCommand.handler({
+				ctx: { ...ctx, formatter: createFormatter('text', { quiet: true }) },
+				rawArgs: ['--dir', dir],
+			})
+			expect(code).toBe(EVAL_EXIT.ok)
+			const output = stdout.mock.calls.map(([chunk]) => chunk).join('')
+			expect(output).toContain(`${name}: 1/0 passed`)
+			const labels = output.split('\n').flatMap((line) => {
+				const label = /^(\s*)(settings|split):/.exec(line)
+				return label ? [stringWidth(label[1] ?? '')] : []
+			})
+			expect(labels).toEqual([2, 2])
+		} finally {
+			stdout.mockRestore()
+			if (width) Object.defineProperty(process.stdout, 'columns', width)
+			else Reflect.deleteProperty(process.stdout, 'columns')
+		}
+	})
+
+	it.each(['a.eval.js/report.json', '.'])('refuses --out %s before loading suites', async (out) => {
+		await writeFile(join(dir, 'a.eval.js'), "throw new Error('suite was loaded')", 'utf-8')
+		const result = await run(['--out', join(dir, out)])
+		expect(result.code).toBe(64)
+		expect(result.errors[0]).toContain('Cannot write report to --out')
+	})
+
 	it('refuses an empty or whitespace-only --out and names the flag', async () => {
 		// An empty path resolves to the working directory, so the run either
 		// writes nothing at all or dies in writeFile with a bare filesystem
@@ -209,11 +282,11 @@ describe('filtering and artifacts', () => {
 		await writeFile(join(dir, 'a.eval.js'), suiteSource(), 'utf-8')
 
 		const blank = await run(['--out', ''])
-		expect(blank.code).toBe(EVAL_EXIT.usage)
+		expect(blank.code).toBe(64)
 		expect(blank.errors[0]).toMatch(/--out/)
 
 		const spaces = await run(['--out', '   '])
-		expect(spaces.code).toBe(EVAL_EXIT.usage)
+		expect(spaces.code).toBe(64)
 		expect(spaces.errors[0]).toMatch(/--out/)
 	})
 })

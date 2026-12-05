@@ -29,6 +29,11 @@ The SDK decides **when** something is due. It does not store jobs, run them, or 
 
 The unions `ScheduleDecision`, `ScheduleSkipReason` and `ScheduleMissedReason` may grow in a minor release. Switch over them with a `default:` branch.
 
+
+An `at` spec can carry an optional `tz` for display. The saved `at` instant still
+determines when the job runs. Interval parsing rejects a next occurrence outside
+the supported date range.
+
 ## Spec grammar
 
 | Input | Spec |
@@ -40,11 +45,15 @@ The unions `ScheduleDecision`, `ScheduleSkipReason` and `ScheduleMissedReason` m
 
 Nothing is rounded silently. `every 30s` is refused and names `every 1m`; `every 90s` names `every 1m` and `every 2m`. An `at` in the past, an `at` inside a spring-forward gap, a cron expression with no occurrence in five years (`0 0 30 2 *`), and `L`, `W`, `#`, `?`, a sixth (seconds) field and `@reboot` are all refused; `ScheduleValidationError.token` names what was refused.
 
+Local times and ISO instants both reject invalid calendar dates, such as February 29 in a non-leap year. Hours run from `00` to `23`.
+
 `every` is elapsed time in UTC, `anchorAt + k·everyMs` for k ≥ 1, so `every 1d` drifts an hour against the wall clock across a DST change. Use cron for "every day at 09:00".
 
 ## Cron semantics
 
 Fields are minute, hour, day of month, month (`jan`–`dec`), day of week (`sun`–`sat`, `0` and `7` both Sunday), with lists, ranges and steps. When both day fields are restricted a day matches if **either** matches (Vixie cron): `0 0 13 * 5` fires on the 13th and on every Friday.
+
+A weekday step with an explicit start can reach `7`. For example, `7/1` matches Sunday and `5/2` matches Friday and Sunday. Wildcard steps such as `*/2` count from `0` through `6`.
 
 A cron spec is evaluated in its own IANA zone through `Intl.DateTimeFormat`. The walk is a local day at a time; a day with no offset change is computed arithmetically, and only a day whose offset changes is examined slot by slot. That is where the DST rule applies, and it is cronie's:
 

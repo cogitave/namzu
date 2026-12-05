@@ -357,7 +357,7 @@ function runToExit(args, env, cwd, stdin) {
 }
 
 function ptySpawn(args, env, cwd) {
-	const pty = requireFromCli('node-pty')
+	const pty = requireFromCli('@lydell/node-pty')
 	return pty.spawn(process.execPath, [opts.build, ...args], {
 		name: 'xterm-256color',
 		cols: 120,

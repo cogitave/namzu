@@ -32,7 +32,7 @@
  * thing must not be spellable as a silent widening of it.
  */
 
-import type { Message } from '@namzu/sdk'
+import { type Message, isEntityId } from '@namzu/sdk'
 
 import {
 	type PullRequestFilter,
@@ -44,6 +44,8 @@ import {
 	listRecent,
 	loadResumableConversation,
 } from '../integrations/sessions/store.js'
+
+import { parseConversationId } from './conversation-id.js'
 
 export interface ResumeRequest {
 	/** `--continue`: the most recent conversation in this directory. */
@@ -115,6 +117,12 @@ export async function resolveResume(
 }
 
 async function load(sessions: CliSessions, sessionId: string, cwd: string): Promise<ResumeOutcome> {
+	if (!isEntityId(sessionId, 'session')) {
+		return {
+			kind: 'error',
+			message: `No conversation with id ${JSON.stringify(sessionId)} in ${cwd}`,
+		}
+	}
 	let messages: readonly Message[]
 	try {
 		messages = await loadResumableConversation(sessions, sessionId)
@@ -194,11 +202,15 @@ export async function resolveTuiResume(
 	}
 	if (resume === true) return { kind: 'picker' }
 	if (continueLast || (resume !== null && CONVERSATION_ID.test(resume.trim()))) {
-		const outcome = await resolveResume(
-			sessions,
-			{ continueLast, sessionId: continueLast ? null : (resume as string).trim() },
-			cwd,
-		)
+		let sessionId: string | null = null
+		if (typeof resume === 'string') {
+			try {
+				sessionId = parseConversationId(resume.trim())
+			} catch (error) {
+				return { kind: 'error', message: (error as Error).message }
+			}
+		}
+		const outcome = await resolveResume(sessions, { continueLast, sessionId }, cwd)
 		if (outcome.kind === 'resumed') return { kind: 'open', sessionId: outcome.sessionId }
 		if (outcome.kind === 'error') return outcome
 		return { kind: 'fresh' }

@@ -19,6 +19,7 @@
 
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { parseConversationId } from './conversation-id.js'
 
 import { DEFAULT_GATE_MAX_RETRIES, createCommandGate } from '@namzu/sdk'
 import type { AccountRegistry, ReasoningEffort, ReviewAnswer } from '@namzu/sdk'
@@ -212,6 +213,8 @@ export interface ExecFlags {
 	rest: string[]
 }
 
+export class ExecFlagUsageError extends Error {}
+
 export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 	const out: ExecFlags = {
 		session: null,
@@ -258,8 +261,11 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 	}
 	const take = (a: string, name: string, set: (v: string) => void, i: { v: number }): boolean => {
 		if (a === `--${name}`) {
-			if (i.v + 1 >= rawArgs.length) throw new Error(`--${name} takes a value`)
-			set(rawArgs[++i.v])
+			const value = rawArgs[i.v + 1]
+			if (value === undefined || value.startsWith('--'))
+				throw new ExecFlagUsageError(`--${name} takes a value`)
+			i.v++
+			set(value)
 			return true
 		}
 		if (a.startsWith(`--${name}=`)) {
@@ -417,7 +423,7 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			continue
 		if (
 			take(
-				a,
+				a === '-n' ? '--name' : a,
 				'name',
 				trimmed((v) => {
 					out.name = v
@@ -520,17 +526,13 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			)
 		)
 			continue
-		if (a === '-r' && idx.v + 1 < rawArgs.length) {
-			out.resume = rawArgs[++idx.v].trim() || null
-			continue
-		}
 		if (
 			take(
-				a,
+				a === '-r' ? '--resume' : a,
 				'resume',
-				trimmed((v) => {
-					out.resume = v
-				}),
+				(value) => {
+					out.resume = value.trim()
+				},
 				idx,
 			)
 		)
@@ -613,7 +615,10 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 				a,
 				'gate-retries',
 				(v) => {
-					out.gateRetries = Number(v)
+					const retries = Number(v)
+					if (!v || /\D/.test(v) || !Number.isSafeInteger(retries))
+						throw new ExecFlagUsageError('--gate-retries takes a non-negative integer')
+					out.gateRetries = retries
 				},
 				idx,
 			)
@@ -628,7 +633,7 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			out.skipPermissions = true
 			continue
 		}
-		if (a.startsWith('--')) {
+		if (a.startsWith('--') || /^-[A-Za-z]/.test(a)) {
 			out.unknown.push(a.split('=')[0])
 			continue
 		}
@@ -641,6 +646,7 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 	if (out.inputFormat === 'stream-json' && !out.json) {
 		throw new Error('--input-format stream-json requires --json or --output-format stream-json')
 	}
+	if (out.resume !== null && !out.json) out.resume = parseConversationId(out.resume)
 	return out
 }
 
@@ -706,38 +712,53 @@ export function resolveAddDirs(
 	return { dirs }
 }
 
-/**
- * The `--skills a,b,c` system block for a turn, or undefined when none were
- * asked for or none of them exist.
- *
- * Lives beside the parser because resolving the names IS what the flag means,
- * and because the skills a turn can load are the ones under its `--cwd` — the
- * two flags have to be read together or a host is offered a skill in one
- * directory and denied it in another.
- *
- * Best-effort: a skill that cannot be read costs its guidance, not the turn.
- */
+type MissingSkill = {
+	name: string
+	reason: 'unknown' | 'disabled' | 'unreadable'
+	detail?: string
+}
+
+export function missingSkillMessage({ name, reason, detail }: MissingSkill): string {
+	const status = reason === 'disabled' && detail ? detail : reason
+	return `skill ${name} ${status}${detail && reason === 'unreadable' ? `: ${detail}` : ''}`
+}
+
+/** Resolve explicit skill names against the trusted working directory. */
 export async function loadSkillsContext(
 	cwd: string,
 	names: readonly string[],
 	config?: SkillsConfig,
-): Promise<string | undefined> {
-	if (names.length === 0) return undefined
-	try {
-		const { discoverSkills, loadSkillBody, composeSkillsPrompt } = await import(
-			'../skills/store.js'
-		)
-		const wanted = new Set(names)
-		// A skill that cannot be used — unreadable, or named in
-		// `skills.disabled` — is skipped rather than allowed to throw the
-		// others away with it.
-		const active = discoverSkills({ cwd, ...(config ? { config } : {}) })
-			.filter((s) => wanted.has(s.name) && s.problem === undefined)
-			.map((s) => ({ name: s.name, body: loadSkillBody(s) }))
-		return composeSkillsPrompt(active) ?? undefined
-	} catch {
-		return undefined
+): Promise<{ prompt: string | undefined; missing: MissingSkill[] }> {
+	if (names.length === 0) return { prompt: undefined, missing: [] }
+	const { discoverSkills, loadSkillBody, composeSkillsPrompt, isOffProblem } = await import(
+		'../skills/store.js'
+	)
+	const wanted = new Set(names)
+	const missing: MissingSkill[] = []
+	const active: { name: string; body: string }[] = []
+	for (const skill of discoverSkills({ cwd, ...(config ? { config } : {}) })) {
+		const { name, problem } = skill
+		if (!wanted.delete(name)) continue
+		if (problem !== undefined) {
+			missing.push({
+				name,
+				reason: isOffProblem(problem) ? 'disabled' : 'unreadable',
+				detail: problem,
+			})
+			continue
+		}
+		try {
+			active.push({ name, body: loadSkillBody(skill) })
+		} catch (error) {
+			missing.push({
+				name,
+				reason: 'unreadable',
+				detail: error instanceof Error ? error.message : String(error),
+			})
+		}
 	}
+	for (const name of wanted) missing.push({ name, reason: 'unknown' })
+	return { prompt: composeSkillsPrompt(active) ?? undefined, missing }
 }
 
 /**
@@ -760,10 +781,7 @@ export function buildGate(
 	cwd: string,
 ): { reviewAnswer: ReviewAnswer; maxAnswerReviews: number } | undefined {
 	if (flags.gates.length === 0) return undefined
-	const retries =
-		flags.gateRetries !== null && Number.isInteger(flags.gateRetries) && flags.gateRetries > 0
-			? flags.gateRetries
-			: DEFAULT_GATE_MAX_RETRIES
+	const retries = flags.gateRetries ?? DEFAULT_GATE_MAX_RETRIES
 	return {
 		reviewAnswer: createCommandGate({ commands: flags.gates, cwd, maxRetries: retries }),
 		maxAnswerReviews: retries,
@@ -785,6 +803,7 @@ const GLOBAL_ONLY_OPTIONS: ReadonlySet<string> = new Set([
 	'--log-format',
 	'-f',
 	'--format',
+	'-V',
 ])
 
 /** The `--flags` refusal message both commands use, so they word it the same. */

@@ -110,6 +110,19 @@ afterEach(() => {
 const NAME_REFUSED = /control,\n {2}format or separator character/
 
 describe('buildZenCatalogue', () => {
+	it('ignores two-column usage tables containing several code values', () => {
+		const usage = [
+			'| Field | Meaning |',
+			'| --- | --- |',
+			'| `status` | Either `ready` or `limited`. |',
+			'| `percent` | A number from `0` to `100`. |',
+		].join('\n')
+		const catalogue = build(
+			sources({ docs: { zen: ZEN_PAGE, go: `${GO_PAGE}\n${usage}` } }),
+		).catalogue
+		expect(findZenCatalogueModel(catalogue, 'go', 'go-chat')?.id).toBe('go-chat')
+	})
+
 	it('carries on past a row whose wire the driver does not speak, and reports it undecided', () => {
 		// A page that grew a row pairing a package the driver does not implement
 		// with a path on the service's own host: the model is not carried, its

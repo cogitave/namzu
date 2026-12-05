@@ -10,15 +10,15 @@ import { recordLayerPath, setEnabledPlugin } from '../plugins/enabled-records.js
 import { trustDir } from '../trust/store.js'
 import { approveListedAnyMcpServers, listAllMcpServers } from './all-servers.js'
 
-// The lock is the managed file's word, which `loadConfig` records; the managed file is a fixed system
+// The lock is the managed file's word, which the config loader records; the managed file is a fixed system
 // path, so a test that wants a lock says so after each load, as that file would have.
 let forcedLock: readonly ('skills' | 'agents' | 'hooks' | 'servers')[] | undefined
 vi.mock('../../config/load.js', async (importOriginal) => {
 	const original = await importOriginal<typeof import('../../config/load.js')>()
 	return {
 		...original,
-		loadConfig: (...args: Parameters<typeof original.loadConfig>) => {
-			const config = original.loadConfig(...args)
+		loadConfigWithProvenance: (...args: Parameters<typeof original.loadConfigWithProvenance>) => {
+			const config = original.loadConfigWithProvenance(...args)
 			if (forcedLock !== undefined) recordCustomisationLock(forcedLock)
 			return config
 		},

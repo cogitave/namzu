@@ -137,6 +137,22 @@ describe('a session log is a hash chain', () => {
 		expect(tolerant.intact).toBe(false)
 	})
 
+	it('accepts a verified cursor as the expected head', async () => {
+		const file = fixture('valid.jsonl')
+		const text = readFileSync(file)
+		const head = (await readSessionLog(file)).head?.pointer
+		if (head === undefined) throw new Error('empty fixture')
+		expect(await readBytes(text, { after: head, expectHead: { ...head } })).toMatchObject({
+			intact: true,
+			entries: [],
+			throughSeq: head.seq,
+		})
+		const wrongHead = { ...head, sha256: '0'.repeat(64) }
+		await expect(readBytes(text, { after: head, expectHead: wrongHead })).rejects.toMatchObject({
+			reason: 'anchor-mismatch',
+		})
+	})
+
 	it('resumes after a cursor, checking the cursor first', async () => {
 		const text = readFileSync(fixture('valid.jsonl'), 'utf8')
 		const all = await readSessionLog(fixture('valid.jsonl'))

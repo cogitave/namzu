@@ -175,6 +175,7 @@
       "namzu/project/changes",
       "namzu/project/diff"
     ],
+    "retryLastTurn": ["namzu/sessions/retry-last-turn"],
     "turnRetry": [
       "namzu/sessions/retry-status",
       "namzu/sessions/retry"
@@ -524,7 +525,7 @@
           "HookRow": "07e3c83658b87f3a",
           "HookModuleRow": "5645f12c6dbba5bf",
           "HookProblem": "252aa1e17ca6760e",
-          "SwitchSource": "f75f3b27ca882295",
+          "SwitchSource": "a420fcc5ccc42200",
           "SwitchReport": "4d0d2af61833670b",
           "HooksSwitches": "94f8c3941e4336cd",
           "HooksReport": "2cc680c2e6497951"

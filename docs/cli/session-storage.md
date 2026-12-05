@@ -82,6 +82,14 @@ For a confirmed no-project script job, a separate private working directory
 is created beside `NAMZU_HOME`, under `<NAMZU_HOME>-schedule-workspaces/<job-id>/`.
 It is not a session or a filesystem sandbox.
 
+### Invalid application home
+
+An explicit `NAMZU_HOME` must name an existing real directory. If the path is missing,
+unreadable, a file, or a symbolic link, commands that resolve it print the reason and
+exit 78. `namzu doctor` reports a failed `runtime.home` check and exits 1, including
+with `--json` or a category filter. The read-only `namzu state` report can still
+inspect the path.
+
 ### Where scratch files go
 
 Everything Namzu writes to a temporary place (the shell's directory marker, rendered PDF pages, a
@@ -400,7 +408,8 @@ interrupted until you explicitly resume or abandon it.
 Use `/unarchive` to choose one of this project's most recent 100 archived
 conversations, restore it and open it. From a shell, `namzu archive list` shows
 the first 100, `namzu archive list --page 2` shows the next 100, and
-`namzu archive restore <conversation-id>` restores an exact id. Then run
+`namzu archive restore <conversation-id>` restores a full UUID, including
+uppercase spelling. Invalid arguments exit 64 with a one-line usage hint. Then run
 `namzu resume <conversation-id>` in the same project. An empty archived
 conversation still appears in the archive list, but has no messages to resume.
 Neither command looks in another project's logs.

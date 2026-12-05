@@ -118,3 +118,30 @@ it('holds a handoff from the status until the turn continues or closes, never as
 	thread = applyEvent(paused(), { kind: 'retry-status', sessionId: 's' })
 	expect(thread.handoff).toBeUndefined()
 })
+
+it('starts a new attempt while keeping the failed reply’s user row', () => {
+	const original = applyEvent(emptyThread(), {
+		kind: 'prompt',
+		sessionId: 's',
+		prompt: 'Saved prompt',
+		at: 10,
+	})
+	const failed = applyEvent(original, {
+		kind: 'update',
+		projectId: 'p',
+		sessionId: 's',
+		update: { kind: 'turn_ended', turnId: 't1', stopReason: 'error', error: 'Failure' },
+	})
+	const retried = applyEvent(failed, {
+		kind: 'prompt',
+		sessionId: 's',
+		prompt: '',
+		repeatFailed: true,
+		at: 20,
+	})
+	expect(retried.messages).toBe(failed.messages)
+	expect(retried.turn).toBe(failed.turn + 1)
+	expect(retried.turns[retried.turn]?.startedAt).toBe(20)
+	expect(retried.error).toBeUndefined()
+	expect(retried.stopReason).toBeUndefined()
+})

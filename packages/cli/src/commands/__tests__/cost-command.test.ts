@@ -75,12 +75,17 @@ it('prints text by default, and marks money as an estimate', async () => {
 	expect(out.stdout).toContain('$0.50')
 })
 
-it('answers an argument it does not take with the usage and exit 64', async () => {
+it.each([
+	[['--days', 'many'], '"many"'],
+	[['--bogus'], '"--bogus"'],
+])('names a bad argument and gives usage for %j', async (args, bad) => {
 	homeWithOneSession()
 	const out = capture()
-	const code = await runCli({ argv: ['node', 'namzu', 'cost', '--days', 'many'] })
+	const code = await runCli({ argv: ['node', 'namzu', 'cost', ...args] })
 	expect(code).toBe(64)
+	expect(out.stderr).toContain(bad)
 	expect(out.stderr).toContain('namzu cost [--days <n>] [--json]')
+	expect(out.stderr.trim().split('\n')).toHaveLength(1)
 })
 
 it('answers --help from the command without reading anything', async () => {

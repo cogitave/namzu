@@ -63,10 +63,12 @@ export interface HookProblem {
 }
 
 export interface SwitchSource {
-	/** `default`, `user-file`, `project-file`, `local-file`, `profile`, `env`, `managed`; others are kept as written. */
+	/** `default`, `user-file`, `project-file`, `local-file`, `profile`, `env`, `managed`, `launch`; others are kept as written. */
 	kind: string
 	path?: string
 	variable?: string
+	/** For `launch`: the command-line flag that set it, such as `--bare`. */
+	flag?: string
 	profile?: string
 }
 

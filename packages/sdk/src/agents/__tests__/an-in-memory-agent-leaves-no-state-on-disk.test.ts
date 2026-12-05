@@ -306,7 +306,7 @@ describe('the spawn context carries the choice', () => {
 			'in memory with paths',
 			(h: Harness) => ({
 				sessionLog: new InMemorySessionLog({ sessionId: h.sessionId }),
-				paths: new SessionPaths({ home: '/tmp/x', slug: '-x' }),
+				paths: new SessionPaths({ home: resolveNamzuHome(), slug: '-x' }),
 			}),
 			// A named layout is on disk, so the children nest under it.
 			{ kind: 'disk', paths: expect.objectContaining({ slug: '-x' }) },

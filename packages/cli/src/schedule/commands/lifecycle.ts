@@ -52,7 +52,15 @@ import type {
 	ScheduleJobState,
 	ScheduleRunResult,
 } from '../types.js'
-import { flag, has, interactive, parseArgs, parseMs, pathsFor } from './args.js'
+import {
+	flag,
+	has,
+	interactive,
+	parseArgs,
+	parseMs,
+	pathsFor,
+	rejectExtraArguments,
+} from './args.js'
 import { askYesNo } from './confirm-prompt.js'
 
 /** What a lifecycle step answers: a line for the person, and whether the step was done. */
@@ -78,7 +86,7 @@ export function pauseJob(
 			if (!confirmationHolds(job)) {
 				return {
 					ok: false,
-					message: `${job.name} changed since it was confirmed; confirm it with \`namzu schedule confirm ${job.name}\``,
+					message: `${job.name} ${job.confirmation ? 'changed since it was confirmed' : 'has never been confirmed'}; confirm it with \`namzu schedule confirm ${job.name}\``,
 				}
 			}
 		} else if (job.state !== 'active' && job.state !== 'pending-confirmation') {
@@ -124,6 +132,7 @@ export async function pauseCommand(
 	resume = false,
 ): Promise<number> {
 	const args = parseArgs(argv, ['home'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({ message: `usage: namzu schedule ${resume ? 'resume' : 'pause'} <job>` })
 		return EXIT_USAGE
@@ -139,6 +148,7 @@ export async function pauseCommand(
 
 export async function removeCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ['home', 'yes!', 'force!'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({ message: 'usage: namzu schedule remove <job> [--yes] [--force]' })
 		return EXIT_USAGE
@@ -369,6 +379,7 @@ export async function runNowCommand(
 	fireDeps: Omit<FireDependencies, 'keepLogging'> = {},
 ): Promise<number> {
 	const args = parseArgs(argv, ['home'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({ message: 'usage: namzu schedule run <job>' })
 		return EXIT_USAGE
@@ -554,7 +565,7 @@ export async function runNowCommand(
 			text: `${job.name}: ${result?.status ?? 'interrupted'}${result?.reason ? ` — ${result.reason}` : ''}${result && callsLine(result) ? `\n${callsLine(result)}` : ''}${result?.sessionId ? `\nsession ${result.sessionId}` : ''}${result?.status === 'awaiting-approval' && result.sessionId ? `\nanswer it: ${resumeCommand(job, result.sessionId)}` : ''}`,
 			status: result?.status,
 		})
-		return code
+		return code === 0 ? EXIT_OK : 1
 	} catch (error) {
 		ctx.formatter.error({ message: error instanceof Error ? error.message : String(error) })
 		return 1
@@ -572,6 +583,7 @@ export async function runNowCommand(
  */
 export async function pruneCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ['home', 'job', 'older-than', 'delete!', 'yes!'])
+	if (rejectExtraArguments(ctx, args, 0)) return EXIT_USAGE
 	if (args.unknown.length > 0) {
 		ctx.formatter.error({ message: `unknown option: ${args.unknown.join(', ')}` })
 		return EXIT_USAGE

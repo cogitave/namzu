@@ -438,6 +438,7 @@ export function declineFeedback(note: string): string {
 
 /** Why the card has no "before" to show, and what is shown instead, in plain words. */
 export function previewNote(model: ApprovalCardModel): string {
+	if (model.kind === 'create') return 'This creates a new file.'
 	if (model.unchanged) return `No change to ${model.fileName ?? 'the file'}. It already holds this.`
 	if (!model.diff) return 'Namzu couldn’t show a preview of this change.'
 	return model.write

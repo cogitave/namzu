@@ -19,6 +19,7 @@ import { removeTempDir } from '../__fixtures__/temp-dir.js'
 
 import type { CommandContext } from '../commands/types.js'
 import { type DetectedProvider, PROVIDER_REGISTRY } from '../integrations/providers/index.js'
+import { TextFormatter } from '../output/text.js'
 
 vi.mock('../tui/agent.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('../tui/agent.js')>()
@@ -95,6 +96,7 @@ async function execJson(
 	prompt: string,
 	config: Record<string, unknown> = {},
 	load: readonly string[] = ['release-notes'],
+	flags: readonly string[] = [],
 ) {
 	const provider = new MockLLMProvider({
 		nextTurn: (params, index) => {
@@ -124,7 +126,7 @@ async function execJson(
 		config,
 	} as unknown as CommandContext
 	await execCommand.handler({
-		rawArgs: ['--json', '--trust', '--cwd', cwd, prompt],
+		rawArgs: ['--json', '--trust', '--cwd', cwd, ...flags, prompt],
 		ctx,
 	} as never)
 	vi.mocked(process.stdout.write).mockRestore()
@@ -134,6 +136,78 @@ async function execJson(
 		.map((line) => JSON.parse(line) as Record<string, unknown>)
 	return { events, provider }
 }
+
+describe('explicitly requested skills', () => {
+	const run = async (names: string, config: CommandContext['config'] = {}, json = false) => {
+		const provider = new MockLLMProvider({ nextTurn: () => ({ text: 'Answer' }) })
+		vi.spyOn(ProviderRegistry, 'create').mockReturnValue({ provider } as never)
+		const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+		const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+		const { execCommand } = await import('../commands/exec.js')
+		const code = await execCommand.handler({
+			rawArgs: [
+				...(json ? ['--json'] : ['--no-session-persistence']),
+				'--trust',
+				'--cwd',
+				cwd,
+				'--skills',
+				names,
+				'hi',
+			],
+			ctx: { config, formatter: new TextFormatter({ quiet: true }) },
+		} as never)
+		return { code, provider, stdout: stdout.mock.calls, stderr: stderr.mock.calls }
+	}
+
+	it.each(['nope', 'release-notes,nope'])(
+		'rejects %s before making a model request',
+		async (names) => {
+			const { code, provider, stderr } = await run(names)
+			expect(provider.requests).toHaveLength(0)
+			expect(code).toBe(64)
+			expect(stderr).toContainEqual(['Error: skill nope unknown\n'])
+		},
+	)
+
+	it('reports a disabled skill', async () => {
+		const { code, provider, stderr } = await run('release-notes', {
+			skills: { disabled: ['release-notes'] },
+		})
+		expect(provider.requests).toHaveLength(0)
+		expect(code).toBe(64)
+		expect(stderr).toContainEqual([
+			'Error: skill release-notes disabled by skills.disabled in the config\n',
+		])
+	})
+
+	it('reports a file read failure', async () => {
+		const dir = join(cwd, '.agents', 'skills', 'broken')
+		mkdirSync(join(dir, 'SKILL.md'), { recursive: true })
+		const { code, provider, stderr } = await run('broken')
+		expect(provider.requests).toHaveLength(0)
+		expect(code).toBe(64)
+		expect(stderr).toContainEqual([
+			expect.stringMatching(/^Error: skill broken unreadable: .*EISDIR/),
+		])
+	})
+
+	it('reports missing skills in the JSON event stream', async () => {
+		const { code, provider, stdout } = await run('release-notes,nope', {}, true)
+		expect(provider.requests).toHaveLength(0)
+		expect(code).toBe(64)
+		expect(stdout.map(([line]) => JSON.parse(String(line)))).toEqual([
+			{ kind: 'error', message: 'skill nope unknown' },
+			{ kind: 'done' },
+		])
+	})
+
+	it('injects the body of an available skill', async () => {
+		const { code, provider } = await run('release-notes')
+		expect(code).toBe(0)
+		expect(systemText(provider.requests[0]!)).toContain('### Skill: release-notes')
+		expect(systemText(provider.requests[0]!)).toContain('RELEASE-NOTES-SKILL-WAS-HERE')
+	})
+})
 
 describe('a file skill', () => {
 	it('is listed to the model and loaded through the skill tool, visibly in exec --json', async () => {
@@ -166,6 +240,55 @@ describe('a file skill', () => {
 		const results = provider.requests[1]?.messages.filter((message) => message.role === 'tool')
 		expect(JSON.stringify(results)).toContain('RELEASE-NOTES-SKILL-WAS-HERE')
 		expect(events.at(-1)).toMatchObject({ kind: 'done' })
+	})
+
+	it.each(['', 'read'])('omits guidance for tools excluded by --tools "%s"', async (only) => {
+		const { provider } = await execJson('Hi', {}, [], ['--hand-back', '--tools', only])
+		const first = provider.requests[0]!
+		const tools = first.tools?.map((tool) => tool.function.name) ?? []
+		if (only) expect(tools).toContain('read')
+		else expect(tools).toEqual([])
+		for (const tool of [
+			'bash',
+			'edit',
+			'glob',
+			'grep',
+			'write',
+			'Agent',
+			'hand_back_task',
+			'skill',
+		]) {
+			expect(tools).not.toContain(tool)
+			expect(systemText(first)).not.toContain(`\`${tool}\``)
+		}
+		expect(systemText(first)).not.toContain('Handing a task back')
+		expect(systemText(first)).not.toContain('Skills:')
+		expect(systemText(first)).not.toContain('`wait_for_job`')
+		expect(requestText(first)).not.toContain('available through the skill tool')
+		expect(requestText(first)).not.toContain('- release-notes: Write release notes')
+	})
+
+	it('keeps guidance for tools offered by default', async () => {
+		const { provider } = await execJson('Hi', {}, [], ['--hand-back'])
+		const first = provider.requests[0]!
+		for (const tool of ['bash', 'edit', 'glob', 'grep', 'write', 'Agent']) {
+			expect(systemText(first)).toContain(`\`${tool}\``)
+		}
+		expect(systemText(first)).toContain('Handing a task back')
+		expect(requestText(first)).toContain('available through the skill tool')
+	})
+
+	it('keeps skill and hand-back guidance when explicitly offered', async () => {
+		const { provider } = await execJson(
+			'Hi',
+			{},
+			['release-notes'],
+			['--hand-back', '--tools', 'skill,hand_back_task'],
+		)
+		const first = provider.requests[0]!
+		expect(systemText(first)).toContain('Handing a task back')
+		expect(requestText(first)).toContain('available through the skill tool')
+		expect(systemText(first)).not.toContain('`bash`')
 	})
 
 	it('is not offered when the config disables it', async () => {

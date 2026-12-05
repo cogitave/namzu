@@ -203,6 +203,13 @@ export const pluginCommand: CommandDef = {
 	actions: PLUGIN_ACTIONS,
 	handler: async ({ ctx, rawArgs }) => {
 		const verb = rawArgs[0]
+		if (verb === 'list' && ctx.selectedProfile !== undefined) {
+			ctx.formatter.error({
+				message:
+					'Plugin list reads plugin settings and records. Run namzu plugin list without --profile.',
+			})
+			return EXIT_USAGE
+		}
 		// The command's own output and the person's own messages: why it refused or could not read a record.
 		const out = (text: string) => process.stdout.write(text)
 		const err = (text: string) => process.stderr.write(text)

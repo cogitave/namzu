@@ -21,7 +21,7 @@ import {
 } from '../store/notes.js'
 import { readState } from '../store/state.js'
 import { visibleScheduleMessage } from '../visible-source.js'
-import { has, parseArgs, pathsFor } from './args.js'
+import { has, parseArgs, pathsFor, rejectExtraArguments } from './args.js'
 
 const USAGE = [
 	'usage: namzu schedule note <job> <text> [--sticky]',
@@ -36,21 +36,26 @@ export async function noteCommand(ctx: CommandContext, argv: readonly string[]):
 		return EXIT_USAGE
 	}
 	const [first, ...rest] = args.positionals
+	if (
+		(first === 'list' || first === 'remove') &&
+		rejectExtraArguments(ctx, args, first === 'list' ? 2 : 3)
+	)
+		return EXIT_USAGE
 	// `note list <job>` and `note remove <job> <id>` are the keyword forms; a job that is itself
 	// named `list` or `remove` is noted with `note add <job> <text>`.
 	let verb: 'add' | 'list' | 'remove' = 'add'
 	let words = args.positionals
-	if (first === 'list' && rest.length === 1) {
+	if (first === 'list') {
 		verb = 'list'
 		words = rest
-	} else if (first === 'remove' && rest.length === 2) {
+	} else if (first === 'remove') {
 		verb = 'remove'
 		words = rest
 	} else if (first === 'add') {
 		words = rest
 	}
 	const [ref, ...tail] = words
-	if (!ref || (verb === 'add' && tail.length === 0)) {
+	if (!ref || (verb !== 'list' && tail.length === 0)) {
 		ctx.formatter.error({ message: USAGE })
 		return EXIT_USAGE
 	}

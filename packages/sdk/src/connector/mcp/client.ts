@@ -1008,16 +1008,9 @@ export class MCPClient {
 	/**
 	 * Every tool this server publishes that this client is willing to expose.
 	 *
-	 * Two clauses refuse, and both refuse ONE entry rather than the listing.
-	 * An entry that is not an object at all is dropped by
-	 * {@link admitToolEntries}, with its position logged — `tools/list` is
-	 * the server's own JSON, and a single `null` used to reach the schema
-	 * adapter and throw there, costing every other tool the server offered.
-	 * A tool whose `inputSchema` carries an invalid `x-mcp-header` annotation
-	 * is dropped by {@link admitToolHeaderAnnotations}, with the tool name
-	 * and the reason logged — the spec's requirement, and the reason it is a
-	 * requirement is that the annotation names a header this client would
-	 * otherwise write from a value it cannot vouch for.
+	 * Malformed and duplicate tool entries are skipped individually by
+	 * {@link admitToolEntries}. On HTTP, {@link admitToolHeaderAnnotations}
+	 * also drops tools with invalid `x-mcp-header` annotations.
 	 *
 	 * It lives HERE rather than in `MCPToolDiscovery` or the tool adapter
 	 * because the shipping CLI calls `listTools()` directly and never
@@ -1032,33 +1025,41 @@ export class MCPClient {
 		return this.era?.kind === 'modern' ? sortedByName(admitted) : admitted
 	}
 
-	/**
-	 * Drop entries that are not tool definitions at all, and keep the rest.
-	 *
-	 * `tools/list` is parsed JSON from a server this client does not trust,
-	 * and the array was taken exactly as sent: one `null`, string, number or
-	 * array among fifty well-formed entries travelled as far as the schema
-	 * adapter, where reading `.inputSchema` off it threw and took the whole
-	 * listing down — every tool that server offered, and in a headless run
-	 * the session with it. One bad entry costs one tool.
-	 *
-	 * The warning names the position rather than the tool, because an entry
-	 * this malformed has no name to be named by. The position is its index
-	 * in the flattened listing, across pages, so it points at what the server
-	 * sent.
-	 */
+	/** Keep the first usable definition for each name in the flattened listing. */
 	private admitToolEntries(tools: readonly MCPToolDefinition[]): MCPToolDefinition[] {
 		const admitted: MCPToolDefinition[] = []
+		const names = new Set<string>()
 		for (const [index, entry] of tools.entries()) {
-			if (typeof entry === 'object' && entry !== null && !Array.isArray(entry)) {
-				admitted.push(entry)
+			if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+				this.log.warn('Skipped a malformed entry in the MCP tool list', {
+					'namzu.connector.server': this.config.serverName,
+					'namzu.connector.index': index,
+					'namzu.connector.entry_type': describeToolEntry(entry),
+				})
 				continue
 			}
-			this.log.warn('Skipped a malformed entry in the MCP tool list', {
-				'namzu.connector.server': this.config.serverName,
-				'namzu.connector.index': index,
-				'namzu.connector.entry_type': describeToolEntry(entry),
-			})
+			const name = typeof entry.name === 'string' ? entry.name : ''
+			const schema = entry.inputSchema
+			const reason =
+				name.trim() === ''
+					? 'missing or invalid name'
+					: schema !== undefined &&
+							(typeof schema !== 'object' || schema === null || Array.isArray(schema))
+						? 'invalid inputSchema'
+						: names.has(name)
+							? 'duplicate tool name'
+							: undefined
+			if (reason !== undefined) {
+				this.log.warn('Skipped a malformed entry in the MCP tool list', {
+					'namzu.connector.server': this.config.serverName,
+					'namzu.connector.index': index,
+					...(name ? { 'namzu.mcp.tool': name } : {}),
+					'namzu.mcp.reason': reason,
+				})
+				continue
+			}
+			names.add(name)
+			admitted.push(entry)
 		}
 		return admitted
 	}

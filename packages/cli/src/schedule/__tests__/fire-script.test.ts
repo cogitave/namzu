@@ -17,6 +17,7 @@ import { installedCommandShellForDialect } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { __resetCliLoggerForTests } from '../../logging.js'
 import { confirmJob } from '../build.js'
+import { runNowCommand } from '../commands/lifecycle.js'
 import { runFire } from '../fire/fire.js'
 import { readRunResult } from '../fire/result.js'
 import { claimOccurrence } from '../store/claims.js'
@@ -165,6 +166,15 @@ describe('a script job, fired', () => {
 		expect(code).toBe(77)
 		expect(result?.status).toBe('blocked-config')
 		expect(result?.scriptOutput).toBeUndefined()
+	})
+
+	it.each([3, 75])('maps script status %i to exit 1 and prints the script status', async (code) => {
+		const job = scriptJob(`exit ${code}`)
+		const ctx = recordingContext()
+		expect(await runNowCommand(ctx, [job.name, '--home', sb.home])).toBe(1)
+		expect(ctx.out.printed[0]).toMatchObject({
+			text: expect.stringContaining(`the script exited ${code}`),
+		})
 	})
 
 	it('records a non-zero exit as failed, with the exit code', async () => {

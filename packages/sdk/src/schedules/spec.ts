@@ -71,6 +71,9 @@ function formatInterval(ms: number): string {
 
 function everySpec(text: string, now: Date): ScheduleSpec {
 	const ms = parseDuration(text)
+	if (!Number.isSafeInteger(ms)) {
+		throw new ScheduleValidationError(`every ${text} is outside the supported date range`, text)
+	}
 	if (ms < MINUTE) {
 		throw new ScheduleValidationError(
 			`every ${text} is shorter than the minimum interval; the nearest allowed is every 1m`,
@@ -89,6 +92,22 @@ function everySpec(text: string, now: Date): ScheduleSpec {
 	return { kind: 'every', everyMs: ms, anchorAt: anchor.toISOString() }
 }
 
+function validateCivilTime(
+	wall: number,
+	y: number,
+	mo: number,
+	d: number,
+	h: number,
+	mi: number,
+	s: number,
+	token: string,
+): void {
+	const c = civil(wall)
+	if (c.year !== y || c.month !== mo || c.day !== d || h > 23 || mi > 59 || s > 59) {
+		throw new ScheduleValidationError(`"${token}" is not a real date and time`, token)
+	}
+}
+
 /** Resolve a local `YYYY-MM-DD HH:MM` in `tz` to one instant (the earlier of two). */
 function localToInstant(
 	y: number,
@@ -100,10 +119,7 @@ function localToInstant(
 	token: string,
 ): number {
 	const wall = Date.UTC(y, mo - 1, d, h, mi)
-	const c = civil(wall)
-	if (c.year !== y || c.month !== mo || c.day !== d || h > 23 || mi > 59) {
-		throw new ScheduleValidationError(`"${token}" is not a real date and time`, token)
-	}
+	validateCivilTime(wall, y, mo, d, h, mi, 0, token)
 	const instants = instantsForWall(wall, tz)
 	if (instants.length === 0) {
 		throw new ScheduleValidationError(
@@ -116,8 +132,18 @@ function localToInstant(
 
 function atSpec(text: string, now: Date, tz: string): ScheduleSpec {
 	const t = text.trim()
-	// An instant with its own offset: taken as written.
-	if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(t)) {
+	const offset =
+		/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.exec(
+			t,
+		)
+	if (offset) {
+		const [, year, month, day, hour, minute, second = '0'] = offset
+		const y = Number(year)
+		const mo = Number(month)
+		const d = Number(day)
+		// setUTCFullYear keeps years 0000–0099 literal.
+		const wall = new Date(0).setUTCFullYear(y, mo - 1, d)
+		validateCivilTime(wall, y, mo, d, Number(hour), Number(minute), Number(second), t)
 		const at = Date.parse(t)
 		if (!Number.isFinite(at)) throw new ScheduleValidationError(`"${t}" is not a date`, t)
 		return { kind: 'at', at: new Date(at).toISOString() }
@@ -181,7 +207,10 @@ export function parseScheduleSpec(input: string, options: ParseScheduleOptions =
 				text.slice(3).trim(),
 			)
 		}
-		spec = { kind: 'at', at: new Date(now.getTime() + ms).toISOString() }
+		const at = new Date(now.getTime() + ms)
+		if (!Number.isFinite(at.getTime()))
+			throw new ScheduleValidationError(`${text} is outside the supported date range`, text)
+		spec = { kind: 'at', at: at.toISOString() }
 	} else if (lower.startsWith('at ')) {
 		spec = atSpec(text.slice(3), now, tz)
 	} else if (/^\d{4}-\d{2}-\d{2}T/i.test(text)) {

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { runCli } from '../../cli.js'
 import { EXIT_USAGE } from '../../exit-codes.js'
 import { createFormatter } from '../../output/index.js'
 import { getPal, getPalRevision, listPals } from '../../pals/store.js'
@@ -84,3 +85,37 @@ it.each(['pixel', 'unknown/green', 'pixel/red', 'pixel/green/extra'])(
 		expect(listPals()).toEqual([])
 	},
 )
+
+it('shows saved Pals in readable text', async () => {
+	const c = command()
+	expect(await c.run('create', 'Çağrı 猫 🐈')).toBe(0)
+	expect(c.print).toHaveBeenLastCalledWith(expect.stringContaining('Çağrı 猫 🐈 · active'))
+	expect(await c.run('list')).toBe(0)
+	expect(c.print).toHaveBeenLastCalledWith(expect.stringContaining('Çağrı 猫 🐈 · active'))
+})
+
+it.each(['subscription', 'activity', 'unsubscribe'])(
+	'rejects an invalid id for pal %s',
+	async (verb) => {
+		const c = command()
+		expect(await c.run(verb, 'nosuch')).toBe(64)
+		expect(c.error).toHaveBeenLastCalledWith({ message: 'The subscription id must be a UUID.' })
+	},
+)
+
+it.each([
+	[[], 'command'],
+	[['bogus'], 'bogus'],
+])('names a missing or unknown Pal command %j', async (args, problem) => {
+	const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+	expect(await runCli({ argv: ['node', 'namzu', 'pal', ...args] })).toBe(64)
+	const output = stderr.mock.calls.map(([message]) => String(message)).join('')
+	expect(output).toContain(problem)
+	expect(output).toContain('unsubscribe')
+})
+
+it('names an invalid Pal activity limit', async () => {
+	const c = command()
+	expect(await c.run('activity', 'nosuch', '--max-records', '0')).toBe(64)
+	expect(c.error).toHaveBeenLastCalledWith({ message: expect.stringContaining('--max-records') })
+})

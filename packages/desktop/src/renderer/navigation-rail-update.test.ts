@@ -52,7 +52,7 @@ describe('the rail update badge', () => {
 			expect(markup).not.toContain('rail-profile')
 			expect(labels(markup).at(-1)).toBe('Settings')
 		}
-		expect(labels(rail())).toEqual(['Home', 'Settings'])
+		expect(labels(rail())).toEqual(['New conversation', 'Settings'])
 	})
 
 	it('keeps a polite live region for the one announcement', () => {
@@ -82,7 +82,7 @@ describe('the collapsed rail', () => {
 })
 
 describe('the collapsed rail keeps search', () => {
-	it('draws Home, then Search, above everything else, so the two commonest actions stay one click away', () => {
+	it('draws New conversation, then Search, above everything else, so the two commonest actions stay one click away', () => {
 		const markup = renderToStaticMarkup(
 			createElement(NavigationRail, {
 				section: 'home',
@@ -91,7 +91,7 @@ describe('the collapsed rail keeps search', () => {
 				onSettings: () => {},
 			}),
 		)
-		expect(labels(markup).slice(0, 2)).toEqual(['Home', 'Search conversations'])
+		expect(labels(markup).slice(0, 2)).toEqual(['New conversation', 'Search conversations'])
 		expect(labels(markup).at(-1)).toBe('Settings')
 	})
 	it('has no Search button in a window that cannot search', () => {

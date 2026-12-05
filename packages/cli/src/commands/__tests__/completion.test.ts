@@ -93,7 +93,8 @@ describe('namzu completion', () => {
 	it('shows setup instructions and rejects an unsupported shell', async () => {
 		const help = await capture('help', 'completion')
 		expect(help.code).toBe(0)
-		for (const shell of ['bash', 'zsh', 'fish', 'powershell']) {
+		expect(help.stdout).toContain('Bash:       eval "$(namzu completion bash)"')
+		for (const shell of ['zsh', 'fish', 'powershell']) {
 			expect(help.stdout).toContain(`namzu completion ${shell}`)
 		}
 		const invalid = await capture('completion', 'unknown')
@@ -103,15 +104,24 @@ describe('namzu completion', () => {
 	})
 
 	it.skipIf(process.platform === 'win32')(
-		'completes Bash prefixes, including nested actions after a global option',
+		'installs Bash completion from help and completes nested actions after a global option',
 		async () => {
+			const help = await capture('completion', '--help')
+			const install = help.stdout.match(/^Bash: +(.*)$/m)?.[1]
+			expect(install).toBeDefined()
 			const { stdout } = await capture('completion', 'bash')
-			await promisify(execFile)('bash', [
+			await promisify(execFile)('/bin/bash', [
 				'--noprofile',
 				'--norc',
 				'-c',
 				`set -e
-${stdout}
+namzu() {
+    [[ $* == 'completion bash' ]] || return 1
+    printf '%s\n' "$script"
+}
+script=$1
+${install}
+complete -p namzu
 check() {
     local expected=$1
     shift
@@ -126,6 +136,8 @@ check --when schedule add job --wh
 check --help resume --he
 check '' mcp add example -- --he
 `,
+				'namzu-completion-test',
+				stdout,
 			])
 		},
 	)

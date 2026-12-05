@@ -131,6 +131,6 @@ it('points the per-run flags at their place after exec', async () => {
 it('does not point drain at flags it does not take', async () => {
 	await expect(runCli({ argv: argv('--allowed-tools', 'edit', 'drain') })).resolves.toBe(64)
 	expect(flat(stderr)).toContain(
-		'--allowed-tools apply to the interactive TUI, not this subcommand',
+		'--allowed-tools applies to the interactive TUI, not this subcommand',
 	)
 })
