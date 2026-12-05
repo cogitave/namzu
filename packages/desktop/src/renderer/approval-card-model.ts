@@ -529,6 +529,74 @@ export function offersConversationAllowance(permission: PermissionView): boolean
 	return permission.calls.length > 0 && !permission.calls.some(withholdsStandingYes)
 }
 
+export interface ApprovalRuleDraft {
+	tool: string
+	pattern: string
+	target: string
+}
+
+/** Suggest a rule only when the settings matcher can name the reviewed input literally. */
+export function approvalRuleDraft(
+	permission: PermissionView,
+	folder?: string,
+): ApprovalRuleDraft | undefined {
+	const [call] = permission.calls
+	if (!call || permission.calls.length !== 1 || withholdsStandingYes(call)) return undefined
+	if (!record(call.input)) return undefined
+
+	const { command, path, url } = call.input
+	if (
+		call.name === 'bash' &&
+		typeof command === 'string' &&
+		command.trim() === command &&
+		/^[\p{L}\p{N}_./-]+(?: +[\p{L}\p{N}_./-]+)*$/u.test(command) &&
+		call.input.dangerously_disable_sandbox !== true
+	) {
+		return { tool: call.name, pattern: command, target: command }
+	}
+	if (
+		call.name === 'write' &&
+		call.preview?.before === null &&
+		!call.preview.truncated &&
+		typeof path === 'string' &&
+		path.trim() === path &&
+		path !== '' &&
+		!path.startsWith('~') &&
+		!path
+			.replace(/^\.[\\/]/u, '')
+			.split(/[\\/]/u)
+			.some((part) => part === '.' || part === '..') &&
+		!/[*?{}\[\]()<>\r\n]/u.test(path)
+	) {
+		if ((folder?.startsWith('/') || path.startsWith('/')) && path.includes('\\')) return undefined
+		const absolutePath = fullPath(path, folder).replaceAll('\\', '/')
+		const previewPath = call.preview.path.replaceAll('\\', '/')
+		if (
+			absolutePath !== previewPath ||
+			/[*?{}\[\]()<>\r\n]/u.test(absolutePath) ||
+			absolutePath.trimEnd() !== absolutePath ||
+			absolutePath.endsWith('/')
+		)
+			return undefined
+		const pattern = /^[A-Za-z]:\//u.test(absolutePath)
+			? absolutePath
+			: /^\/[^/]/u.test(absolutePath)
+				? `/${absolutePath}`
+				: undefined
+		if (pattern) return { tool: call.name, pattern, target: absolutePath }
+	}
+	if (
+		call.name === 'web_fetch' &&
+		typeof url === 'string' &&
+		/^https?:\/\/[^\s*?\\#]+$/u.test(url)
+	) {
+		const parsed = URL.canParse(url) ? new URL(url) : undefined
+		if (parsed && !parsed.username && !parsed.password)
+			return { tool: call.name, pattern: url, target: url }
+	}
+	return undefined
+}
+
 /**
  * Whether a bare Enter must not be one keystroke from running the request: a delete, a command that
  * looks like it deletes, or another tool the agent flagged destructive. The card then puts the

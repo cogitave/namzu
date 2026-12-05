@@ -416,6 +416,19 @@ export function createWorkspacePaneApi(
 						),
 				}
 			: {}),
+		listAgents: (owner) =>
+			invoke(() => base.listAgents?.(owner) ?? Promise.resolve({ live: [] }), [owner]),
+		agentSupport: (owner) =>
+			invoke(() => base.agentSupport?.(owner) ?? Promise.resolve(false), [owner]),
+		readAgent: (owner, child, cursor) =>
+			invoke(
+				() =>
+					base.readAgent?.(owner, child, cursor) ??
+					Promise.reject(new Error('Delegated work is unavailable.')),
+				[owner],
+			),
+		stopAgent: (owner, child) =>
+			invoke(() => base.stopAgent?.(owner, child) ?? Promise.resolve({ stopped: false }), [owner]),
 		stopJob: (owner, jobId) => invoke(() => base.stopJob(owner, jobId), [owner]),
 		createPal: (input) => invoke(() => base.createPal(input), [], { global: true }),
 		updatePal: (id, revision, changes) =>
@@ -466,8 +479,8 @@ export function createWorkspacePaneApi(
 			: {}),
 		...(forkConversation
 			? {
-					forkConversation: (id) =>
-						invoke(() => forkConversation(id), [], {
+					forkConversation: (id, before) =>
+						invoke(() => forkConversation(id, before), [], {
 							global: true,
 							serializeOwner: id,
 						}),
@@ -572,6 +585,7 @@ export function createWorkspacePaneApi(
 		stopPalComputer: (id) => invoke(() => base.stopPalComputer(id), [], { global: true }),
 		openProject: () => invoke(() => base.openProject(), [], { global: true }),
 		reconnectProject: (id) => invoke(() => base.reconnectProject(id), [], { global: true }),
+		restartProject: (id) => invoke(() => base.restartProject(id), [], { global: true }),
 		trustProject: (id, token) => invoke(() => base.trustProject(id, token), [], { global: true }),
 		...(selectHarness
 			? {

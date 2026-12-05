@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import {
 	type AcpSessionPromptParams,
@@ -5,11 +6,13 @@ import {
 	DiskTaskStore,
 	MESSAGES_WITHDRAWN_DETAIL,
 	type PalComputerInput,
+	SessionEvidenceOffsetError,
 	type SessionRecord,
 	type ToolCallView,
 	type ToolFacts,
 	admitToolFacts,
 	asSessionId,
+	createSessionTextEvidenceSource,
 	isEntityId,
 } from '@namzu/sdk'
 import { checkSetting, readSettings, writeSetting } from '../config/desktop-settings.js'
@@ -42,12 +45,17 @@ import {
 } from '../integrations/sessions/side-question.js'
 import {
 	type CliSessionScope,
+	FORK_PROMPT_CHANGED,
 	archiveConversation,
 	closeSessions,
+	conversationLogPath,
 	displayTitleOf,
 	forkConversation,
+	forkConversationBeforeUser,
+	hasReply,
 	listArchived,
 	listRecent,
+	loadConversation,
 	loadConversationSnapshot,
 	openSessionScope,
 	openSessions,
@@ -65,6 +73,7 @@ import {
 import { conversationMarkdown } from '../integrations/sessions/transcript-export.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
 import { StateFileUnreadableError } from '../integrations/state/state-file.js'
+import { createSavedAgentHistory } from '../integrations/subagents/saved-agents.js'
 import {
 	isTrusted,
 	isTrustedAtStateRoot,
@@ -119,6 +128,7 @@ import { createDesktopPluginActions } from './desktop-host-plugins.js'
 import { projectPr } from './desktop-host-pr.js'
 import { createDesktopScheduleActions } from './desktop-host-schedule-actions.js'
 import { createDesktopScheduleMethods } from './desktop-host-schedule.js'
+import { createProviderSignInMethods } from './desktop-host-signin.js'
 import { createDesktopSkillActions } from './desktop-host-skills.js'
 import { LIMITS_REFRESH_METHOD, type LimitsFeed } from './desktop-limits-feed.js'
 import { type SavedTurnOutcome, savedTurnOutcome } from './desktop-outcome-feed.js'
@@ -426,6 +436,7 @@ interface HistoryTurnView {
 	outcome?: SavedTurnOutcome | undefined
 }
 interface HistoryToolView {
+	outputClipped?: true
 	turnId: string
 	toolUseId: string
 	name: string
@@ -784,6 +795,13 @@ function historyWork(
 			latest: record,
 		})
 	}
+	const childSpawns = new Map<string, Extract<SessionRecord, { type: 'child_session_spawned' }>>()
+	const childEnds = new Map<string, Extract<SessionRecord, { type: 'child_session_ended' }>>()
+	for (const record of records) {
+		if (record.type === 'child_session_spawned')
+			childSpawns.set(`${record.turnId}:${record.toolCallId}`, record)
+		else if (record.type === 'child_session_ended') childEnds.set(record.childSessionId, record)
+	}
 	const compacted = records.filter((record) => record.type === 'compaction')
 	let presentationBytes = 0
 	const tools: HistoryToolView[] = []
@@ -834,6 +852,21 @@ function historyWork(
 			// live one was. The streams' text is not kept.
 			if (latest.skipped === undefined) facts = admitToolFacts(latest.facts)
 		}
+		if (
+			(!facts || facts.kind === 'delegate') &&
+			(call.name === 'Agent' || call.name === 'create_task')
+		) {
+			const child = childSpawns.get(`${latest.turnId}:${latest.toolUseId}`)
+			if (child) {
+				const status = childEnds.get(child.childSessionId)?.status
+				facts = admitToolFacts({
+					kind: 'delegate',
+					childSessionId: child.childSessionId,
+					description: facts?.description ?? child.description.slice(0, 240),
+					childStatus: status === 'cancelled' ? 'canceled' : (status ?? facts?.childStatus),
+				})
+			}
+		}
 		if (!presentation) partial = true
 		tools.push({
 			turnId: latest.turnId,
@@ -843,6 +876,9 @@ function historyWork(
 			status,
 			...(presentation ? { presentation } : { detailUnavailable: true as const }),
 			...(facts ? { facts } : {}),
+			...(latest.type === 'tool_completed' && latest.toolName === 'bash' && latest.outputTruncated
+				? { outputClipped: true as const }
+				: {}),
 			...(durationMs === undefined ? {} : { durationMs }),
 			...(call.startedAt === undefined ? {} : { startedAt: call.startedAt }),
 			...(latest.type !== 'tool_completed' || recordedAt(latest) === undefined
@@ -1079,6 +1115,41 @@ export function createDesktopHostExtensions(
 		withState((state) => ownedSessionIn(params, state))
 	const ownedReadSession = (params: Record<string, unknown>) =>
 		withReadScope((state) => ownedSessionIn(params, state))
+	const withAgents = <T>(
+		params: Record<string, unknown>,
+		method: 'list' | 'read' | 'stop',
+		run: (id: string, history: ReturnType<typeof createSavedAgentHistory>) => Promise<T>,
+	) => {
+		const fields =
+			method === 'list'
+				? ['sessionId']
+				: method === 'stop'
+					? ['sessionId', 'childSessionId']
+					: ['sessionId', 'childSessionId', 'cursor']
+		if (
+			!isEntityId(params.sessionId, 'session') ||
+			Object.keys(params).some((field) => !fields.includes(field)) ||
+			(method !== 'list' && !isEntityId(params.childSessionId, 'session')) ||
+			(params.cursor !== undefined &&
+				(typeof params.cursor !== 'number' ||
+					!Number.isSafeInteger(params.cursor) ||
+					params.cursor < 0))
+		) {
+			throw new Error('Invalid delegated work request.')
+		}
+		return withState(async (state) => {
+			const id = await ownedSessionIn(params, state)
+			if (palAtWorkspace(cwd, state.root)) throw new Error('Delegated work is unavailable here.')
+			return run(
+				id,
+				createSavedAgentHistory({
+					index: state.index,
+					paths: state.paths,
+					session: { sessionId: asSessionId(id) },
+				}),
+			)
+		})
+	}
 	const ownedPal = (params: Record<string, unknown>) => {
 		const id = text(params, 'palId')
 		if (!isTrusted(cwd) || pal()?.id !== id)
@@ -1498,14 +1569,34 @@ export function createDesktopHostExtensions(
 					now: Date.now(),
 					archive: archiveConversationById,
 					refused: refusedIdleArchives,
+					protect: new Set(Array.isArray(params?.protect) ? params.protect : []),
 				})
 				const kept = archived.length === 0 ? pool : pool.filter((row) => !archived.includes(row.id))
 				const rows = await conversationRows(state, kept.slice(0, 100))
 				// The app may still hold a row it drew earlier for a conversation just archived: naming it
 				// lets the app drop that row the way it drops one the person archived. Only an app that asks
 				// for these names gets them; an older one would draw each as an empty row.
-				if (params?.idleArchivedRows !== true || archived.length === 0) return rows
-				return [...rows, ...archived.map((id) => ({ id, idleArchived: true as const }))]
+				const missingDrafts: { id: string; archivedDraftMissing: true }[] = []
+				// The bounded archive listing cannot prove deletion. Check the journal itself in
+				// this project's storage and preserve drafts whenever absence is uncertain.
+				if (Array.isArray(params?.archivedDraftIds)) {
+					for (const id of new Set(params.archivedDraftIds.slice(0, 16_384))) {
+						if (typeof id !== 'string' || !isEntityId(id, 'session')) continue
+						try {
+							await lstat(state.paths.sessionLog({ sessionId: asSessionId(id) }))
+						} catch (error) {
+							if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+								missingDrafts.push({ id, archivedDraftMissing: true })
+						}
+					}
+				}
+				return [
+					...rows,
+					...(params?.idleArchivedRows === true
+						? archived.map((id) => ({ id, idleArchived: true as const }))
+						: []),
+					...missingDrafts,
+				]
 			}),
 		/**
 		 * Full-text search over what a conversation said and did (replies and tool output), through
@@ -1583,6 +1674,87 @@ export function createDesktopHostExtensions(
 				return (await conversationRows(state, [row]))[0]
 			})
 		},
+		'namzu/tools/output': async (params: Record<string, unknown>) => {
+			if (
+				Object.keys(params).some(
+					(key) => !['sessionId', 'turnId', 'toolCallId', 'byteOffset'].includes(key),
+				)
+			)
+				throw new Error('Invalid output parameters.')
+			const turnId = undoTurnId(params)
+			const toolCallId = text(params, 'toolCallId')
+			if (/[\p{Cc}]/u.test(toolCallId)) throw new Error('Invalid tool call.')
+			const byteOffset = params.byteOffset === undefined ? 0 : params.byteOffset
+			if (typeof byteOffset !== 'number' || !Number.isSafeInteger(byteOffset) || byteOffset < 0)
+				throw new Error('Invalid byte offset.')
+			return withReadScope(async (state) => {
+				const sessionId = asSessionId(await ownedSessionIn(params, state))
+				const journal = await readConversationRecords(state, sessionId, 'tolerant')
+				let tool: Extract<SessionRecord, { type: 'tool_completed' }> | undefined
+				for (const record of journal?.records ?? []) {
+					if (
+						record.type === 'tool_completed' &&
+						record.turnId === turnId &&
+						record.toolUseId === toolCallId &&
+						record.toolName === 'bash'
+					)
+						tool = record
+				}
+				const expired = {
+					text: '',
+					totalBytes: 0,
+					nextByteOffset: null,
+					completeness: 'expired' as const,
+				}
+				if (!tool || tool.skipped) return expired
+				const source = createSessionTextEvidenceSource({
+					scope: { sessionId, turnId, tenantId: state.tenantId, projectId: state.projectId },
+					logPath: conversationLogPath(state, sessionId),
+					consistency: 'snapshot',
+				})
+				try {
+					const query = { seq: tool.seq, part: 0, limit: 1 }
+					let batch = await source.search(query)
+					while (!batch.matches.length && batch.nextCursor) {
+						// A bounded index page can end before reaching this record.
+						// A refused read with no index progress cannot advance.
+						if (!batch.cacheHit && batch.indexedRecords === 0) return expired
+						batch = await source.search({ ...query, cursor: batch.nextCursor })
+					}
+					const match = batch.matches[0]
+					if (!match) return expired
+					let next: number | null = byteOffset
+					let text = ''
+					let bytes = 0
+					let totalBytes = 0
+					let partial =
+						/truncated by the sandbox output cap|host output cap|maxBuffer length exceeded/i.test(
+							tool.result,
+						)
+					while (next !== null && bytes < 64 * 1024) {
+						const page = await source.read({ address: match.address, byteOffset: next })
+						const size = Buffer.byteLength(page.text)
+						if (bytes + size > 64 * 1024) break
+						text += page.text
+						bytes += size
+						next = page.nextByteOffset
+						totalBytes = page.totalBytes
+						partial ||=
+							page.retained === 'preview' ||
+							(tool.facts?.kind === 'command' && tool.facts.background === true)
+					}
+					return {
+						text,
+						nextByteOffset: next,
+						totalBytes,
+						completeness: partial ? 'partial' : 'full',
+					}
+				} catch (error) {
+					if (error instanceof SessionEvidenceOffsetError) throw error
+					return expired
+				}
+			})
+		},
 		'namzu/conversations/history': async (params: Record<string, unknown>) => {
 			return withReadScope(async (state) => {
 				const id = await ownedSessionIn(params, state)
@@ -1591,7 +1763,11 @@ export function createDesktopHostExtensions(
 				const messages = snapshot.messages
 				const cancelled = ownedPal ? cancelledPalReplies(snapshot.records) : undefined
 				const messageTime = recordedMessageTimes(snapshot.records)
+				const includeForkPositions = !ownedPal && params.includeForkPositions === true
+				let userOrdinal = -1
 				const shown = messages.flatMap<{
+					displayId?: string
+					userOrdinal?: number
 					messageId?: string
 					role: 'user' | 'assistant'
 					content: string | null
@@ -1633,12 +1809,21 @@ export function createDesktopHostExtensions(
 									},
 								]
 					}
+					if (message.role === 'user') userOrdinal += 1
 					return message.role === 'user' &&
 						(!message.source ||
 							(message.source.type === 'runtime-context' && message.source.kind === 'steering'))
 						? [
 								{
+									// Fork seeds have no journal message ids. Use a stable display identity
+									// for their prompt actions, while keeping journal anchors separate.
 									messageId: message.id,
+									...(!ownedPal && !message.id
+										? {
+												displayId: `summary:${userOrdinal}:${createHash('sha256').update(message.content).digest('hex')}`,
+											}
+										: {}),
+									...(includeForkPositions ? { userOrdinal } : {}),
 									role: message.role,
 									content: message.content,
 									...(messageTime(message.id, message.role)
@@ -1682,6 +1867,7 @@ export function createDesktopHostExtensions(
 				let remaining = 200_000
 				let partial = false
 				const rows: {
+					userOrdinal?: number
 					messageId?: string
 					role: 'user' | 'assistant'
 					text: string
@@ -1700,9 +1886,12 @@ export function createDesktopHostExtensions(
 						role: message.role,
 					})
 					rows.unshift({
-						...(historyId(message.messageId) ? { messageId: message.messageId } : {}),
+						...(historyId(message.messageId ?? message.displayId)
+							? { messageId: message.messageId ?? message.displayId }
+							: {}),
 						role: message.role as 'user' | 'assistant',
 						text: value,
+						...(message.userOrdinal !== undefined ? { userOrdinal: message.userOrdinal } : {}),
 						...(message.phase ? { phase: message.phase } : {}),
 						...(message.time ? { time: message.time } : {}),
 						...(message.stopReason ? { stopReason: message.stopReason } : {}),
@@ -1793,7 +1982,19 @@ export function createDesktopHostExtensions(
 				!params ||
 				typeof params !== 'object' ||
 				Array.isArray(params) ||
-				Object.keys(params).some((key) => key !== 'sessionId')
+				Object.keys(params).some(
+					(key) => !['sessionId', 'userOrdinal', 'expectedText'].includes(key),
+				)
+			)
+				throw new Error('Invalid conversation fork request.')
+			const { userOrdinal, expectedText } = params
+			const before = 'userOrdinal' in params || 'expectedText' in params
+			if (
+				before &&
+				(typeof userOrdinal !== 'number' ||
+					!Number.isSafeInteger(userOrdinal) ||
+					userOrdinal < 0 ||
+					typeof expectedText !== 'string')
 			)
 				throw new Error('Invalid conversation fork request.')
 			return withState(async (state) => {
@@ -1802,6 +2003,15 @@ export function createDesktopHostExtensions(
 				const facts = await readConversationFacts(state, id)
 				if (facts?.activeTurn)
 					throw new Error('Wait for the current reply to finish before forking this conversation.')
+				if (typeof userOrdinal === 'number') {
+					const messages = await loadConversation(state, id)
+					const selected = messages.filter((message) => message.role === 'user')[userOrdinal]
+					if (!selected)
+						throw new Error('The selected user message no longer exists in this conversation.')
+					if (selected.content !== expectedText) throw new Error(FORK_PROMPT_CHANGED)
+					const fork = await forkConversationBeforeUser(state, id, userOrdinal, selected)
+					return { id: fork.id, title: fork.title, replied: hasReply(fork.messages) }
+				}
 				const fork = await forkConversation(state, id)
 				return { id: fork.id, title: fork.title }
 			})
@@ -2215,6 +2425,7 @@ export function createDesktopHostExtensions(
 			await runtime.selectAuto(await ownedSession(params))
 			return { selected: true }
 		},
+		...(pal() ? {} : createProviderSignInMethods()),
 		'namzu/providers/connections': () => runtime.providerConnections(),
 		'namzu/providers/save_key': async (params: Record<string, unknown>) => {
 			if (Object.keys(params).some((key) => !['provider', 'apiKey'].includes(key)))
@@ -2292,12 +2503,12 @@ export function createDesktopHostExtensions(
 						)
 							throw new Error('Answering a question accepts only sessionId, requestId and answer.')
 						const sessionId = await ownedSession(params)
-						;(runtime.answerQuestion as NonNullable<CliAcpRuntime['answerQuestion']>)(
+						const result = await runtime.answerQuestion?.(
 							sessionId,
 							text(params, 'requestId'),
 							params.answer,
 						)
-						return { answered: true }
+						return { answered: true, ...result }
 					},
 				}
 			: {}),
@@ -2317,6 +2528,76 @@ export function createDesktopHostExtensions(
 					},
 				}
 			: {}),
+		'namzu/agents/list': (params: Record<string, unknown>) =>
+			withAgents(params, 'list', async (id, history) => {
+				const saved = await history.list()
+				const live = runtime.liveAgents?.(id) ?? []
+				return {
+					...saved,
+					live: live.flatMap((child) =>
+						child.sessionId || child.toolUseId
+							? [
+									{
+										sessionId: child.sessionId,
+										toolUseId: child.toolUseId,
+										status: child.status,
+										running: child.completedAt === undefined,
+										activity: child.latestActivity?.slice(0, 240),
+									},
+								]
+							: [],
+					),
+					agents: saved.agents.map((child) => ({
+						...child,
+						status: live.find((row) => row.sessionId === child.sessionId)?.status ?? child.status,
+					})),
+				}
+			}),
+		'namzu/agents/read': (params: Record<string, unknown>) =>
+			withAgents(params, 'read', async (id, history) => {
+				const child = asSessionId(text(params, 'childSessionId'))
+				const { messages, records } = await history.transcript(child)
+				const messageTime = recordedMessageTimes(records)
+				const display = messages.flatMap((message) => {
+					if (
+						(message.role !== 'assistant' &&
+							(message.role !== 'user' ||
+								(message.source &&
+									(message.source.type !== 'runtime-context' ||
+										message.source.kind !== 'steering')))) ||
+						(message.role === 'assistant' && message.content === null && message.toolCalls?.length)
+					)
+						return []
+					const phase = message.role === 'assistant' ? storedAssistantPhase(message) : undefined
+					const time = messageTime(message.id, message.role)
+					return [
+						{
+							role: message.role,
+							text:
+								typeof message.content === 'string'
+									? message.content.slice(0, 4_000)
+									: '[Media message]',
+							messageId: message.id,
+							...(phase ? { phase } : {}),
+							...(time ? { time } : {}),
+						},
+					]
+				})
+				const start = (params.cursor as number | undefined) ?? 0
+				const rows = display.slice(start, start + 50)
+				const end = start + rows.length
+				const live = runtime.liveAgents?.(id)?.find((row) => row.sessionId === child)
+				return {
+					messages: rows,
+					work: historyWork(records, rows),
+					running: live !== undefined && live.completedAt === undefined,
+					...(end < display.length ? { nextCursor: end } : {}),
+				}
+			}),
+		'namzu/agents/stop': (params: Record<string, unknown>) =>
+			withAgents(params, 'stop', async (id) => ({
+				stopped: runtime.stopAgent?.(id, text(params, 'childSessionId')) ?? false,
+			})),
 		'namzu/jobs/list': async (params: Record<string, unknown>) =>
 			runtime.jobs(await ownedReadSession(params)),
 		'namzu/jobs/read': async (params: Record<string, unknown>) =>

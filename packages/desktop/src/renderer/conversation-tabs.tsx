@@ -7,9 +7,11 @@ import {
 	type BackgroundWorkStatus,
 	freshBackgroundWorkStatus,
 } from '../shared/background-work-protocol.js'
+import { commandHint } from '../shared/commands.js'
 import type { ConversationView } from '../shared/protocol.js'
 import type { TerminalTabView } from '../shared/terminal-tabs.js'
 import type { WorkspaceWindowBounds } from '../shared/workspace-layout.js'
+import { useCommandShortcuts } from './command-shortcuts-context.js'
 import {
 	ComputerWorkspaceComputerTab,
 	ComputerWorkspaceControls,
@@ -582,6 +584,12 @@ export function ConversationTabs({
 	palAppearances?: Readonly<Record<string, PalCharacterAppearance | undefined>>
 	palWorkspace?: ConversationPalWorkspace
 }) {
+	const shortcuts = useCommandShortcuts()
+	const terminalHint = commandHint(
+		'new-terminal',
+		typeof navigator !== 'undefined' && /Mac/.test(navigator.platform),
+		shortcuts,
+	)
 	const currentPal = palWorkspace?.conversationId === active ? palWorkspace : undefined
 	const computerValue = currentPal ? computerWorkspaceIds(currentPal.idPrefix).computerTab : ''
 	const selected = terminals?.activeId
@@ -780,7 +788,7 @@ export function ConversationTabs({
 										variant="ghost-muted"
 										size="icon-sm"
 										aria-label="New terminal tab"
-										title="New terminal (Ctrl+Shift+`)"
+										title={terminalHint ? `New terminal (${terminalHint})` : 'New terminal'}
 										disabled={busy}
 										onClick={terminals.onNew}
 									>

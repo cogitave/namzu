@@ -2,7 +2,15 @@ import stringWidth from 'string-width'
 
 import { terminalDisplayText } from './terminal-display.js'
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+// Built on first use: creating a segmenter costs milliseconds, and `--version` and `--help` load this
+// module without ever measuring a choice.
+let graphemeSegmenter: Intl.Segmenter | undefined
+const graphemes = {
+	segment(text: string): Intl.Segments {
+		graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+		return graphemeSegmenter.segment(text)
+	},
+}
 
 /** Backspace removes one user-perceived character from the original query. */
 export function eraseLastChoiceGrapheme(source: string): string {

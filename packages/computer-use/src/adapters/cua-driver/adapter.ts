@@ -31,6 +31,7 @@ import {
 import { BurstInterrupted, type ForegroundSubject } from '../../foreground/types.js'
 import type { Presence } from '../../presence/presence.js'
 import { CallAbortedError, currentCallSignal, markSent } from '../../util/call-scope.js'
+import { timeStage } from '../../util/stage-timing.js'
 import type { Adapter } from '../types.js'
 import {
 	type McpProcessCallOptions,
@@ -440,7 +441,10 @@ function withRefs(
 
 export class CuaDriverAdapter implements Adapter {
 	readonly capabilities: ComputerUseCapabilities
-	readonly backend: string
+	get backend(): string {
+		const version = this.options.version ?? this.client.serverVersion
+		return version ? `cua-driver ${version}` : 'cua-driver'
+	}
 	private readonly client: McpStdioClient
 	/** Window id → owning pid, from the latest list; `bring_to_front` needs both. */
 	private readonly windowPids = new Map<string, number>()
@@ -477,8 +481,7 @@ export class CuaDriverAdapter implements Adapter {
 	/** Share one revival among calls refused by the same expired implicit session. */
 	private sessionRevival: Promise<void> | undefined
 
-	constructor(options: CuaDriverAdapterOptions) {
-		this.backend = `cua-driver${options.version ? ` ${options.version}` : ''}`
+	constructor(private readonly options: CuaDriverAdapterOptions) {
 		this.foreground = options.foreground
 		this.presence = options.presence
 		this.a11y = options.a11y
@@ -628,6 +631,10 @@ export class CuaDriverAdapter implements Adapter {
 	}
 
 	async listWindows(): Promise<readonly WindowInfo[]> {
+		return timeStage('list_windows', () => this.readWindows())
+	}
+
+	private async readWindows(): Promise<readonly WindowInfo[]> {
 		// The model is about to work in a window: have the overlay ready for its first action.
 		this.tryPresence((presence) => presence.warm())
 		const fromHost = await this.windowsFromHost()
@@ -1000,11 +1007,9 @@ export class CuaDriverAdapter implements Adapter {
 			typed !== undefined &&
 			frame
 		) {
-			const editAfter = await this.foreground?.editText({
-				hwnd: frame.window.id,
-				op: 'get',
-				pick: 'focus',
-			})
+			const editAfter = await timeStage('verify_reads', async () =>
+				this.foreground?.editText({ hwnd: frame.window.id, op: 'get', pick: 'focus' }),
+			)
 			const verdict = editAfter?.found ? judgeEditBetween(typed, editBefore, editAfter) : undefined
 			if (verdict)
 				return {
@@ -1065,7 +1070,10 @@ export class CuaDriverAdapter implements Adapter {
 		// wait, the list only where a new window can be told: at the first wait, at the last, and whenever the
 		// tree itself changed (a dialog that stays open is found at the last wait at the latest).
 		const openedAfter = async (): Promise<ObservedVerdict | undefined> => {
-			const opened = reads.windows ? await this.newWindowOf(target.pid, reads.windows) : undefined
+			const known = reads.windows
+			const opened = known
+				? await timeStage('verify_reads', () => this.newWindowOf(target.pid, known))
+				: undefined
 			if (!opened) return undefined
 			return {
 				delivery: 'delivered_verified',
@@ -1075,13 +1083,13 @@ export class CuaDriverAdapter implements Adapter {
 			}
 		}
 		for (const [index, wait] of OBSERVE_WAITS_MS.entries()) {
-			if (wait > 0) await this.settle(wait)
+			if (wait > 0) await timeStage('settle_wait', () => this.settle(wait))
 			const listedNow = index === 0 || index === OBSERVE_WAITS_MS.length - 1
 			if (listedNow) {
 				const opened = await openedAfter()
 				if (opened) return opened
 			}
-			const after = await this.observe(target)
+			const after = await timeStage('verify_reads', () => this.observe(target))
 			if (!after) return undefined
 			afters.push(after)
 			if (sameObservation(reads.before, after)) continue
@@ -1089,7 +1097,10 @@ export class CuaDriverAdapter implements Adapter {
 				const opened = await openedAfter()
 				if (opened) return opened
 			}
-			const later = reads.typed === undefined ? await this.observe(target) : undefined
+			const later =
+				reads.typed === undefined
+					? await timeStage('verify_reads', () => this.observe(target))
+					: undefined
 			const verdict = judgeObserved(reads.typed !== undefined ? { typed: reads.typed } : {}, {
 				before: reads.before,
 				after,
@@ -1128,7 +1139,7 @@ export class CuaDriverAdapter implements Adapter {
 		known: ReadonlySet<string>,
 	): Promise<WindowInfo | undefined> {
 		try {
-			return (await this.listWindows()).find((w) => w.pid === pid && !known.has(w.id))
+			return (await this.readWindows()).find((w) => w.pid === pid && !known.has(w.id))
 		} catch {
 			return undefined
 		}
@@ -2065,8 +2076,8 @@ export class CuaDriverAdapter implements Adapter {
 		uiRef: { readonly ref: string; readonly facts: UiRefEntry },
 	): Promise<UiActResult> {
 		const target = { hwnd: facts.hwnd, pid: facts.pid }
-		const earlier = await this.observe(target)
-		const before = await this.observe(target)
+		const earlier = await timeStage('ui_snapshot', () => this.observe(target))
+		const before = await timeStage('ui_snapshot', () => this.observe(target))
 		const windows = await this.windowIdsOf(target.pid)
 		// Each read of the window replaces the driver's handles: click through the refreshed one.
 		const current = this.uiRefs.get(uiRef.ref) ?? facts
@@ -2099,7 +2110,7 @@ export class CuaDriverAdapter implements Adapter {
 		want: 'expand' | 'collapse',
 	): Promise<UiActResult> {
 		const target = { hwnd: facts.hwnd, pid: facts.pid }
-		const before = await this.observe(target)
+		const before = await timeStage('ui_snapshot', () => this.observe(target))
 		const windows = await this.windowIdsOf(target.pid)
 		// Each read of the window replaces the driver's handles: click through the refreshed one.
 		const current = this.uiRefs.get(uiRef.ref) ?? facts
@@ -2120,7 +2131,7 @@ export class CuaDriverAdapter implements Adapter {
 			{ shown: string | undefined; held: boolean } | undefined
 		> => {
 			const newWindow = windows ? await this.newWindowOf(target.pid, windows) : undefined
-			const after = await this.observe(target)
+			const after = await timeStage('verify_reads', () => this.observe(target))
 			if (!after) return undefined
 			const change = changeBetween(before, after)
 			const gone = windows ? await this.windowGone(target.pid, windows) : false

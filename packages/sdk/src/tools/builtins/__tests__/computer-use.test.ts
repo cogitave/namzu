@@ -1,6 +1,6 @@
 import { decode, encode } from 'fast-png'
 import { Validator } from 'jsonschema'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { testToolset } from '../../../test-support/toolset.js'
 import { ToolManager } from '../../../toolsets/manager.js'
 import type {
@@ -555,6 +555,46 @@ describe('createComputerUseTool', { timeout: 30_000 }, () => {
 	})
 
 	describe('batch', () => {
+		it('reports two executed steps for a batch that stops on its second action', async () => {
+			const { host } = makeHost({
+				fail: (action) => (action.type === 'type_text' ? new Error('input failed') : undefined),
+			})
+			const onTiming = vi.fn()
+			const tool = createComputerUseTool(host, { ...FAST, onTiming })
+			await run(tool, { type: 'screenshot' })
+			onTiming.mockClear()
+			const result = await run(tool, {
+				type: 'batch',
+				actions: [
+					{ type: 'mouse_click', at: { x: 5, y: 5 }, button: 'left' },
+					{ type: 'type_text', text: 'private text' },
+					{ type: 'key', keys: 'ENTER' },
+				],
+			})
+			expect(result.success).toBe(false)
+			expect(onTiming).toHaveBeenCalledTimes(1)
+			const [record] = onTiming.mock.calls[0] ?? []
+			expect(record.steps.map((step: { action: string }) => step.action)).toEqual([
+				'mouse_click',
+				'type_text',
+			])
+			expect(JSON.stringify(record)).not.toContain('private text')
+			expect(JSON.stringify(result.content)).not.toContain('took ')
+			expect(result.data).toMatchObject({ timingTail: expect.stringMatching(/^took /) })
+			expect(tool.presentResult?.({} as ActionInput, result)).toMatchObject({
+				kind: 'terminal',
+				output: expect.stringMatching(/\ntook /),
+			})
+		})
+
+		it('keeps the timing record when the operator hides the summary', async () => {
+			const onTiming = vi.fn()
+			const tool = createComputerUseTool(makeHost().host, { ...FAST, onTiming, timings: false })
+			const result = await run(tool, { type: 'screenshot' })
+			expect(onTiming).toHaveBeenCalledTimes(1)
+			expect(result.data).not.toHaveProperty('timingTail')
+		})
+
 		it('runs actions in order and returns one screenshot at the end', async () => {
 			const { host, calls } = makeHost()
 			const tool = createComputerUseTool(host, FAST)

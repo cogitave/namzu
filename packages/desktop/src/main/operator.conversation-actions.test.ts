@@ -16,40 +16,48 @@ afterEach(async () => {
 	await Promise.all(owners.splice(0).map((owner) => owner.close()))
 	await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
-async function setup(env: NodeJS.ProcessEnv = {}) {
-	const root = await mkdtemp(join(tmpdir(), 'namzu-desktop-actions-'))
-	directories.push(root)
+async function setup(
+	env: NodeJS.ProcessEnv = {},
+	onEvent?: (event: DesktopEvent) => void,
+	existingRoot?: string,
+) {
+	const root = existingRoot ?? (await mkdtemp(join(tmpdir(), 'namzu-desktop-actions-')))
+	if (!existingRoot) directories.push(root)
 	const log = join(root, 'requests.ndjson')
 	const events: DesktopEvent[] = []
 	const store = new DesktopConversationStore(root)
-	store.write({
-		version: 1,
-		projects: [{ id: 'project', path: process.cwd() }],
-		conversations: [
-			{
-				view: {
-					id: 'saved',
-					projectId: 'project',
-					title: 'Saved title',
-					updatedAt: '2026-10-04T00:00:00.000Z',
+	if (!existingRoot)
+		store.write({
+			version: 1,
+			projects: [{ id: 'project', path: process.cwd() }],
+			conversations: [
+				{
+					view: {
+						id: 'saved',
+						projectId: 'project',
+						title: 'Saved title',
+						updatedAt: '2026-10-04T00:00:00.000Z',
+					},
+					runtimeSessionId: 'runtime-saved',
+					hasPrompted: true,
+					draft: '',
+					draftSettings: { options: { effort: 'high' } },
+					providerSelection: { provider: 'fixture', model: 'model' },
 				},
-				runtimeSessionId: 'runtime-saved',
-				hasPrompted: true,
-				draft: '',
-				draftSettings: { options: { effort: 'high' } },
-				providerSelection: { provider: 'fixture', model: 'model' },
-			},
-		],
-		projectDrafts: [],
-		attachments: [],
-	})
+			],
+			projectDrafts: [],
+			attachments: [],
+		})
 	const owner = new Operator(
 		{
 			program: process.execPath,
 			args: [fileURLToPath(new URL('./__fixtures__/rpc-process.mjs', import.meta.url))],
 			env: { ...process.env, FIXTURE_REQUEST_LOG: log, ...env },
 		},
-		(event) => events.push(event),
+		(event) => {
+			events.push(event)
+			onEvent?.(event)
+		},
 		root,
 	)
 	owners.push(owner)
@@ -140,6 +148,52 @@ it('forks into a new registered conversation that carries the draft settings and
 	})
 })
 
+it('forks at the owned journal position and saves the selected prompt as the new draft', async () => {
+	const { owner, project, root, requests } = await setup({ FIXTURE_FORK_PROMPT: '1' })
+	await owner.openConversation(project.id, 'saved')
+	await expect(
+		owner.forkConversation('saved', { userOrdinal: 0, messageId: 'stale-prompt' }),
+	).rejects.toThrow('The selected prompt has changed.')
+	expect(
+		(await requests()).filter((request) => request.method === 'namzu/conversations/fork'),
+	).toEqual([])
+
+	const fork = await owner.forkConversation('saved', {
+		userOrdinal: 0,
+		messageId: 'journal-prompt',
+	})
+	expect(fork.composerText).toBe('Selected prompt')
+	expect(owner.draft('saved')).toBe('')
+	expect(owner.draft(fork.id)).toBe('Selected prompt')
+	expect(
+		new DesktopConversationStore(root)
+			.read()
+			?.conversations.find((item) => item.view.id === fork.id)?.draft,
+	).toBe('Selected prompt')
+	expect(
+		(await requests()).find((request) => request.method === 'namzu/conversations/fork')?.params,
+	).toEqual({ sessionId: 'runtime-saved', userOrdinal: 2, expectedText: 'Selected prompt' })
+})
+
+it('refuses a prompt fork while the source is waiting for approval', async () => {
+	let approveRequested = () => {}
+	const approval = new Promise<void>((resolve) => {
+		approveRequested = resolve
+	})
+	const { owner, project, requests } = await setup({ FIXTURE_FORK_PROMPT: '1' }, (event) => {
+		if (event.kind === 'permission') approveRequested()
+	})
+	await owner.openConversation(project.id, 'saved')
+	await owner.send('saved', 'Start another turn')
+	await approval
+	await expect(
+		owner.forkConversation('saved', { userOrdinal: 0, messageId: 'journal-prompt' }),
+	).rejects.toThrow('Stop this conversation’s active work before forking it.')
+	expect((await requests()).some((request) => request.method === 'namzu/conversations/fork')).toBe(
+		false,
+	)
+})
+
 it('refuses to fork a conversation that was never prompted', async () => {
 	const { owner, project } = await setup()
 	const fresh = await owner.newConversation(project.id)
@@ -151,6 +205,9 @@ it('refuses rename, fork and export for external engines', async () => {
 	await owner.selectHarness('saved', 'codex-cli')
 	await expect(owner.renameConversation('saved', 'x')).rejects.toThrow('can’t be renamed')
 	await expect(owner.forkConversation('saved')).rejects.toThrow('can’t be forked')
+	await expect(
+		owner.forkConversation('saved', { userOrdinal: 0, messageId: 'journal-prompt' }),
+	).rejects.toThrow('can’t be forked')
 	await expect(owner.conversationMarkdown('saved')).rejects.toThrow('can’t be exported')
 	// Pinning is desktop-local, so every ordinary engine can do it.
 	await expect(owner.setConversationPinned('saved', true)).resolves.toMatchObject({ pinned: true })
@@ -379,4 +436,62 @@ it('refuses an invalid archived row from the host', async () => {
 		FIXTURE_ARCHIVED_ROWS: JSON.stringify([{ id: 'x', title: 3 }]),
 	})
 	await expect(owner.archivedConversations(project.id)).rejects.toThrow('invalid')
+})
+
+for (const restart of [false, true]) {
+	it(`restores draft text, message settings and attachment bytes ${restart ? 'after restarting' : 'on Undo'}`, async () => {
+		const env = {
+			FIXTURE_ARCHIVE: '1',
+			FIXTURE_ARCHIVED_ROWS: JSON.stringify([
+				{ id: 'saved', title: 'Saved title', updatedAt: '2026-10-04T00:00:00.000Z' },
+			]),
+		}
+		const original = await setup(env)
+		const { owner, project, root } = original
+		const settings = {
+			choice: { provider: 'fixture', model: 'model' },
+			options: { effort: 'high', hypermode: true, permissionMode: 'prompt' },
+		} as const
+		await owner.openConversation(project.id, 'saved')
+		owner.saveDraft('saved', 'Çalışma taslağı 📝 東京')
+		await owner.saveDraftSettings('saved', settings)
+		const [file] = owner.addAttachments('saved', [
+			{ name: 'notlar.txt', bytes: new TextEncoder().encode('unsent notes') },
+		])
+
+		expect(await owner.removeConversation('saved')).toMatchObject({ archived: true })
+		const store = new DesktopConversationStore(root)
+		expect(store.read()).toMatchObject({
+			archivedDrafts: [
+				{ sessionId: 'saved', draft: 'Çalışma taslağı 📝 東京', draftSettings: settings },
+			],
+			attachments: [{ ownerId: 'saved', view: file, text: 'unsent notes' }],
+		})
+		expect(store.read()?.conversations.some((item) => item.view.id === 'saved')).toBe(false)
+
+		let restored = owner
+		if (restart) {
+			await owner.close()
+			owners.splice(owners.indexOf(owner), 1)
+			const reopened = await setup(env, undefined, root)
+			restored = reopened.owner
+			await restored.archivedConversations(reopened.project.id)
+		}
+		await restored.restoreConversation('saved')
+		expect(restored.draft('saved')).toBe('Çalışma taslağı 📝 東京')
+		expect(restored.draftSettings('saved')).toEqual(settings)
+		expect(restored.attachments('saved')).toEqual([file])
+		expect(store.read()?.archivedDrafts ?? []).toEqual([])
+	})
+}
+
+it('drops draft bytes when a conversation is permanently removed without an archive', async () => {
+	const { owner, project, root } = await setup({ FIXTURE_ARCHIVE: 'missing' })
+	const view = await owner.newConversation(project.id)
+	owner.saveDraft(view.id, 'unsent')
+	owner.addAttachments(view.id, [{ name: 'draft.txt', bytes: new Uint8Array([65]) }])
+	expect(await owner.removeConversation(view.id)).toMatchObject({ archived: false })
+	const saved = new DesktopConversationStore(root).read()
+	expect(saved?.archivedDrafts ?? []).toEqual([])
+	expect(saved?.attachments).toEqual([])
 })

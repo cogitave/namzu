@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Plan mode in the CLI
-description: What plan mode lets the model write, how it presents a plan and what the approval box offers, which mode each answer switches to, the hidden reminders that restate the rules and nudge the task list, and what Desktop would still need.
+description: What plan mode lets the model write, how it presents a plan and what the approval box offers, which mode each answer switches to, the hidden reminders that restate the rules and nudge the task list, and how to approve a plan in Desktop.
 resource: packages/cli/src/plan/exit-plan-mode-tool.ts
 tags: [cli, plan-mode, permissions, reminders]
 status: stable
@@ -33,7 +33,7 @@ In `plan` every other change is still refused with the plan-mode feedback (in a 
 
 ## Presenting the plan
 
-The model finishes planning by calling `exit_plan_mode`, which takes no arguments and reads the plan from the file, so what you approve is what is on disk. It refuses, with a reason the model can act on, when the mode is not `plan`, when the file is missing or blank, and when nobody can answer (a headless run: the model is told to end its reply with the plan and say which mode to switch to). The tool is the terminal's own; delegated agents and `namzu exec` do not have it. Its schema rides every request of a session that has it, even under deferred tool loading, so the model never has to search for it first (`enter_plan_mode` stays deferred).
+The model finishes planning by calling `exit_plan_mode`, which takes no arguments and reads the plan from the file, so what you approve is what is on disk. It refuses, with a reason the model can act on, when the mode is not `plan`, when the file is missing or blank, and when nobody can answer (a headless run: the model is told to end its reply with the plan and say which mode to switch to). The terminal and Desktop can present a plan for approval. Delegated agents and `namzu exec` run without this tool. Its schema rides every request of a session that has it, even under deferred tool loading, so the model never has to search for it first (`enter_plan_mode` stays deferred).
 
 The approval box shows the plan as formatted text, the way the transcript draws a reply (headings, bold, inline code, lists, tables, code blocks), not as markdown source. The pager counts the rows as drawn, so `rows 1-12/48` is what is on the screen. Then:
 
@@ -50,6 +50,17 @@ Keys: ↑/↓ or a digit pick a row, Enter takes it, PgUp/PgDn page a long plan,
 Approving in the current conversation applies the mode through `applyPermissionMode`, the change Shift+Tab makes, before the tool answers, so the turn's next decision is already made under it and the footer says `accept edits on` (or nothing, for `prompt`). The model reads the approved plan, where it is saved and any words you typed with Shift+Tab. The plan file is named "the plan" wherever the screen mentions it (`Write(the plan)`, `Wrote 12 lines to the plan`, `Saved as the plan`), never by its folder, even when the path is long enough to be shortened in the row; only a path inside the Namzu home's `projects/` folder, or one with a session id before `plans/`, is read as the plan, so a project's own `plans/plan.md` is shown as a path; the transcript gets `✓ Plan approved · <mode>` with the plan under it (collapsed, `ctrl+o` expands); words typed to keep planning appear as `Changes asked for · …`.
 
 The new session starts with a message naming its copy of the approved plan file, listing open todos and carrying a short handover of files, decisions and constraints. The terminal saves the approved text in the planning conversation too. It copies pending and in-progress todos and dependencies between them. The handover uses the configured small-model route with a three-second deadline and falls back to a plain note pointing to the plan. The planning conversation has a one-line note with the new session ID when reopened with `/resume`.
+
+## Approving a plan in Desktop
+
+Choose **Plan only** in the permission picker. When the model presents the plan, **Review the plan** opens above the message box with the formatted plan and the permission modes available in that conversation.
+
+- **Yes, and auto-accept edits** lets ordinary edits begin right away. If Full access is available, the card offers **Yes, and run every tool without asking** in its place.
+- **Yes, and ask before each edit** switches to Ask first.
+- **Yes, and use auto mode** appears when Auto can check tool calls.
+- Enter what should change and choose **No, keep planning** to give the model your feedback and stay in Plan only.
+
+Approval changes the picker and applies to the next tool call in the same reply. If the plan file changes while the card is open, review and approve the new version before work can start. Approval buttons become available after the card settles.
 
 ## Reminders
 
@@ -74,4 +85,4 @@ The full text: change nothing except the plan file, understand the request and l
 - **No `ultraplan` and no phased exploration prompt**; the full reminder says to use read-only explore agents for wide questions. The `Agent` tool also offers a read-only `plan` type that returns a step plan; see [Delegated work](delegated-work.md#built-in-agent-types).
 - **An empty plan.** The tool answers the model that there is nothing to approve.
 - **Esc with no words** keeps planning.
-- **Desktop and `namzu exec`** do not mount the terminal's plan approval tool or approval box. The new-session choice is available in the terminal.
+- **Starting a new session with the plan** is a terminal approval choice.

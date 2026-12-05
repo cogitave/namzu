@@ -1,4 +1,10 @@
-import { paneChord } from './pane-keys.js'
+import {
+	type CommandKey,
+	type CommandShortcuts,
+	commandKeyAllowed,
+	commandPressed,
+} from '../shared/commands.js'
+import { paneChord, paneFocusChord } from '../shared/pane-keys.js'
 import { tabChord } from './tab-keys.js'
 
 /**
@@ -20,41 +26,34 @@ export type TerminalKeyAction =
 	/** Leave it to the program. */
 	| 'send'
 
-export interface TerminalKeyEvent {
-	key: string
-	code: string
-	ctrlKey: boolean
-	metaKey: boolean
-	shiftKey: boolean
-	altKey: boolean
-}
+export type TerminalKeyEvent = CommandKey & { key: string; code: string }
 
-/** Chords that belong to the window and never reach the program: tabs, settings, another terminal. */
-export function isTerminalAppChord(event: TerminalKeyEvent, mac: boolean): boolean {
-	if (tabChord(event, { mac }) || paneChord(event, mac)) return true
-	const primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
-	if (!primary || event.altKey) return false
-	const key = event.key.toLowerCase()
-	if (event.shiftKey) return event.code === 'Backquote' || key === '`' || key === '~'
-	return key === ',' || event.code === 'Comma'
+export function isTerminalAppChord(
+	event: TerminalKeyEvent,
+	mac: boolean,
+	overrides?: CommandShortcuts,
+): boolean {
+	return Boolean(
+		tabChord(event, { mac, overrides }) ||
+			paneChord(event, mac, overrides) ||
+			paneFocusChord(event, mac) ||
+			commandPressed('new-terminal', event, mac, overrides, true) ||
+			commandPressed('open-settings', event, mac, overrides, true) ||
+			commandPressed('open-support-logs', event, mac, overrides, true),
+	)
 }
 
 export function terminalKeyAction(
 	event: TerminalKeyEvent,
-	state: { hasSelection: boolean; mac: boolean },
+	state: { hasSelection: boolean; mac: boolean; overrides?: CommandShortcuts },
 ): TerminalKeyAction {
-	if (isTerminalAppChord(event, state.mac)) return 'app'
-	const primary = state.mac ? event.metaKey : event.ctrlKey
-	if (!primary || event.altKey) return 'send'
-	if (state.mac ? event.ctrlKey : event.metaKey) return 'send'
-	const key = event.key.toLowerCase()
-	if (event.shiftKey && (event.code === 'Backquote' || key === '`' || key === '~')) return 'app'
-	if (key === 'c') {
-		// Ctrl+C is the interrupt unless there is something selected to copy; Ctrl+Shift+C is always a copy.
-		if (state.mac) return event.shiftKey ? 'send' : state.hasSelection ? 'copy' : 'send'
-		return event.shiftKey || state.hasSelection ? 'copy' : 'send'
+	if (!commandKeyAllowed(event)) return 'send'
+	const { mac, overrides } = state
+	if (isTerminalAppChord(event, mac, overrides)) return 'app'
+	if (commandPressed('terminal-copy', event, mac, overrides)) {
+		return state.hasSelection || event.shiftKey || overrides?.['terminal-copy'] ? 'copy' : 'send'
 	}
-	if (key === 'v') return state.mac && event.shiftKey ? 'send' : 'paste'
-	if (key === 'f' && !event.shiftKey) return 'find'
+	if (commandPressed('terminal-paste', event, mac, overrides)) return 'paste'
+	if (commandPressed('find-in-terminal', event, mac, overrides)) return 'find'
 	return 'send'
 }

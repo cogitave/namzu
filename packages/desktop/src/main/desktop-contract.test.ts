@@ -15,6 +15,7 @@ import { OPTIONAL_EXTENSION_GROUPS } from './extension-groups.js'
 import { KERNEL_CONTRACT_RANGE } from './kernel/keys.js'
 import {
 	DESKTOP_BROWSER_PANE_CAPABILITY,
+	DESKTOP_BROWSER_PANE_NEW_TAB_CAPABILITY,
 	DESKTOP_CLIENT_CAPABILITIES,
 	DESKTOP_CLIENT_NAME,
 	DESKTOP_SCHEDULE_CARD_CAPABILITY,
@@ -101,12 +102,15 @@ describe('the app against the desktop contract inventory', () => {
 	})
 
 	it('names an optional capability only when told to, and only the ones the inventory lists', () => {
-		expect([DESKTOP_BROWSER_PANE_CAPABILITY, DESKTOP_SCHEDULE_CARD_CAPABILITY]).toEqual(
-			inventory.initialize.client.optionalCapabilities,
-		)
+		expect([
+			DESKTOP_BROWSER_PANE_CAPABILITY,
+			DESKTOP_BROWSER_PANE_NEW_TAB_CAPABILITY,
+			DESKTOP_SCHEDULE_CARD_CAPABILITY,
+		]).toEqual(inventory.initialize.client.optionalCapabilities)
 		expect(
 			desktopInitializeParams('1.2.3', [
 				DESKTOP_BROWSER_PANE_CAPABILITY,
+				DESKTOP_BROWSER_PANE_NEW_TAB_CAPABILITY,
 				DESKTOP_SCHEDULE_CARD_CAPABILITY,
 			]).capabilities,
 		).toEqual([

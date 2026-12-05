@@ -1113,6 +1113,37 @@ describe('the relay', () => {
 		}
 	})
 
+	it('opens an additional agent tab under the conversation cap, address and person controls', async () => {
+		const pane = setup()
+		const { tabId } = await pane.relay.open({
+			conversationId: 'a',
+			rules: { deny: ['blocked.invalid'] },
+		})
+		const newTab = (url?: string) =>
+			pane.relay.newTab({
+				conversationId: 'a',
+				tabId,
+				...(url ? { url } : {}),
+			})
+		await expect(newTab('https://blocked.invalid/')).rejects.toMatchObject({
+			code: 'address-refused',
+		})
+		await expect(newTab('file:///outside')).rejects.toMatchObject({ code: 'address-refused' })
+		expect(pane.host.agentTabs('a')).toHaveLength(1)
+		const second = await newTab('https://fixture.invalid/')
+		expect(second.tabId).not.toBe(tabId)
+		pane.relay.takeOver('a', second.tabId)
+		await expect(newTab()).rejects.toMatchObject({ code: 'human-in-control' })
+		expect(() => pane.relay.close({ conversationId: 'a', tabId: second.tabId })).toThrow(
+			'hand back',
+		)
+		pane.relay.handBack('a', second.tabId)
+		for (let count = 2; count < MAX_AGENT_BROWSER_TABS; count++) await newTab()
+		await expect(newTab()).rejects.toMatchObject({ code: 'tab-cap' })
+		pane.relay.close({ conversationId: 'a', tabId: second.tabId })
+		await expect(newTab()).resolves.toMatchObject({ tabId: expect.any(String) })
+	})
+
 	it('announces a popup of the agent’s page as an agent tab, attached before its address loads', async () => {
 		const pane = setup()
 		const { tabId } = await pane.relay.open({ conversationId: 'a' })

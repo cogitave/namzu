@@ -4,7 +4,7 @@
 // Run: pnpm --filter @namzu/desktop build && cd packages/desktop && xvfb-run -a node --test e2e/approval-card.test.mjs
 // Pictures go to $NAMZU_E2E_SHOTS when set.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
@@ -394,3 +394,61 @@ flow(
 		assert.equal(w.model.requests.length, 3);
 	},
 );
+
+const REVIEWED_WRITE = {
+	match: /write the approved file/i,
+	steps: [
+		{ tool: "write", args: { path: "reviewed.txt", content: "reviewed\n" } },
+		{ text: "Finished the reviewed write." },
+	],
+};
+
+function reviewedPathPattern(w) {
+	const path = join(w.project, "reviewed.txt").replaceAll("\\", "/");
+	return path.startsWith("/") ? `/${path}` : path;
+}
+
+flow("an approval opens a prefilled rule editor and saves in three clicks", {
+	rules: [REVIEWED_WRITE],
+	answerHistory: true,
+}, async (w) => {
+	await send(w, "Please write the approved file");
+	const more = card(w).getByRole("button", { name: "More ways to allow" });
+	await expect(more).toBeVisible({ timeout: T });
+	await more.click();
+	await w.page.getByRole("menuitem", { name: "Always allow this kind of action" }).click();
+	const editor = w.page.getByRole("dialog", { name: "Save an allow rule" });
+	await expect(editor.getByRole("textbox", { name: "Tool" })).toHaveValue("write");
+	await expect(editor.getByRole("textbox", { name: "Input pattern" })).toHaveValue(reviewedPathPattern(w));
+	const config = join(w.home, "config.yaml");
+	await expect(editor.getByText(config, { exact: false })).toBeVisible();
+	await editor.getByRole("button", { name: "Save rule and allow once" }).click();
+	await expect(w.page.getByText("Finished the reviewed write.").first()).toBeVisible({ timeout: T });
+	assert.match(readFileSync(config, "utf8"), /reviewed\.txt.*allow/);
+	const output = join(w.project, "reviewed.txt");
+	assert.equal(readFileSync(output, "utf8"), "reviewed\n");
+	unlinkSync(output);
+
+	await w.page.getByRole("button", { name: "New conversation", exact: true }).first().click();
+	await send(w, "Please write the approved file again");
+	await expect(w.page.getByText("Finished the reviewed write.").first()).toBeVisible({ timeout: T });
+	await expect(card(w)).toHaveCount(0);
+	assert.equal(readFileSync(output, "utf8"), "reviewed\n");
+});
+
+flow("a project deny still wins over an allow saved in user settings", {
+	rules: [REVIEWED_WRITE],
+	answerHistory: true,
+	seed: (w) => {
+		writeFileSync(join(w.home, "config.yaml"), JSON.stringify({ permissions: { write: { [reviewedPathPattern(w)]: "allow" } } }));
+		writeFileSync(join(w.project, "namzu.config.json"), JSON.stringify({
+			sandbox: { enabled: false },
+			permissions: { write: { "reviewed.txt": "deny" } },
+		}));
+	},
+}, async (w) => {
+	await send(w, "Please write the approved file");
+	await expect(w.page.getByText("Finished the reviewed write.").first()).toBeVisible({ timeout: T });
+	await expect(card(w)).toHaveCount(0);
+	assert.equal(existsSync(join(w.project, "reviewed.txt")), false);
+});

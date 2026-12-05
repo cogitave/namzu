@@ -60,11 +60,13 @@ export class CopyAction {
 export function CopyButton({
 	text,
 	label = 'Copy reply',
+	description,
 	className,
 	writeText = copyPlainText,
 }: {
 	text: string
 	label?: string
+	description?: string
 	className?: string
 	/** An explicit writer seam for isolated rendering; native uses its owned bridge. */
 	writeText?: (text: string) => Promise<void>
@@ -95,7 +97,7 @@ export function CopyButton({
 			: state === 'error'
 				? 'Could not copy. Try again.'
 				: ''
-	const tooltip = state === 'pending' ? 'Copying…' : feedback || label
+	const tooltip = state === 'pending' ? 'Copying…' : feedback || description || label
 	return (
 		<span className={cn('message-copy-action relative inline-flex size-6 shrink-0', className)}>
 			<Tooltip>

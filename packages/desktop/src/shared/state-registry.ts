@@ -138,13 +138,22 @@ export const STATE_KEYS: readonly StateKeyDef[] = [
 		restore: 'always',
 	},
 	{
-		// The files a person marked as viewed in a review; which file is selected is not kept.
+		// The files a person marked as viewed in a review.
 		id: 'changes.viewed',
 		scope: 'app',
 		match: { prefix: 'namzu.changes.viewed.' },
 		maxBytes: 64 * KIB,
 		maxEntries: 300,
 		restore: 'always',
+	},
+	{
+		id: 'changes.position',
+		scope: 'conversation',
+		match: { prefix: 'namzu.changes.position.' },
+		maxBytes: 64 * KIB,
+		maxEntries: 500,
+		restore: 'soft',
+		ownerOf: after('namzu.changes.position.'),
 	},
 	{
 		id: 'conv.presentation',

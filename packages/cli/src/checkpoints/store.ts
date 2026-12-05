@@ -40,6 +40,7 @@ import {
 	type ManifestEntry,
 	type SkipReason,
 	type TurnStatus,
+	type WorkspaceSource,
 	blobExists,
 	hashBytes,
 	hashFile,
@@ -66,6 +67,18 @@ import {
 	diskToken,
 	planUndo,
 } from './undo-plan.js'
+
+import {
+	CHECKPOINT_MAX_BYTES,
+	type WorkspaceSnapshot,
+	sameWorkspaceState,
+	scanWorkspace,
+	wasIgnored,
+	workspaceBudget,
+	workspaceFileRef,
+} from './workspace.js'
+
+export { CHECKPOINT_MAX_BYTES } from './workspace.js'
 
 export type { SkipReason, TurnStatus } from './manifest.js'
 export type { ConflictReason, PlanAction, PlanFile, UndoPlan } from './undo-plan.js'
@@ -114,7 +127,7 @@ export interface RestoreReport {
 	readonly failed: readonly string[]
 	/** Files the undone turns changed that no history covers. */
 	readonly notCovered: readonly { path: string; reason: SkipReason }[]
-	/** An undone turn also ran shell commands, which `/restore` cannot reverse. */
+	/** Some command or delegated work was outside file history. */
 	readonly uncoveredShell: boolean
 	/** Turns that were fully undone, newest first. */
 	readonly undoneTurns: readonly number[]
@@ -152,7 +165,7 @@ export interface UndoPreview {
 	readonly turnId: string
 	readonly status: TurnStatus
 	readonly planToken: string
-	readonly files: readonly PlanFile[]
+	readonly files: readonly (PlanFile & { source?: WorkspaceSource })[]
 	readonly skipped: readonly { path: string; reason: SkipReason }[]
 	readonly uncoveredShell: boolean
 	/** Later replies that changed files this turn changed. */
@@ -205,7 +218,6 @@ export interface StoreOptions {
 }
 
 /** Files larger than this are not snapshotted; the transcript says so. */
-export const CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
 export const CHECKPOINT_RETENTION_BYTES = 512 * 1024 * 1024
 export const CHECKPOINT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 const LABEL_CHARS = 72
@@ -276,7 +288,7 @@ export class FileCheckpointStore {
 
 	private realCwdPromise: Promise<string> | undefined
 
-	private realCwd(): Promise<string> {
+	workspaceRoot(): Promise<string> {
 		this.realCwdPromise ??= realExisting(resolve(this.cwd)).catch(() => resolve(this.cwd))
 		return this.realCwdPromise
 	}
@@ -294,7 +306,7 @@ export class FileCheckpointStore {
 		)
 		// A dangling link throws here: there is nothing safe to record.
 		const real = link ? await realpath(path) : await realExisting(path)
-		return this.insideReal(real, await this.realCwd()) ? real : null
+		return this.insideReal(real, await this.workspaceRoot()) ? real : null
 	}
 
 	private insideReal(real: string, root: string): boolean {
@@ -579,7 +591,7 @@ export class FileCheckpointStore {
 		const before = await this.capture(history.root, path, true)
 		rec.m.entries.push({
 			path,
-			rel: relative(await this.realCwd(), path),
+			rel: relative(await this.workspaceRoot(), path),
 			root: 'cwd',
 			before,
 			after: null,
@@ -645,9 +657,90 @@ export class FileCheckpointStore {
 		await this.persist(history, rec)
 	}
 
+	/** Collect bodies in memory. Only changed file bodies go into durable history. */
+	async snapshotWorkspace(turnId?: string): Promise<WorkspaceSnapshot | undefined> {
+		const budget = workspaceBudget()
+		if (!budget) return undefined
+		return scanWorkspace(await this.workspaceRoot(), this.rootOf(turnId), budget)
+	}
+
+	async settleWorkspace(
+		before: WorkspaceSnapshot,
+		source: WorkspaceSource,
+		meta: SnapshotMeta,
+		overlapped: () => boolean,
+	): Promise<boolean> {
+		const budget = workspaceBudget()
+		if (!budget) return false
+		const cwd = await this.workspaceRoot()
+		const root = this.rootOf(meta.turnId)
+		const after = await scanWorkspace(cwd, root, budget, before)
+		return this.locked(root, async () => {
+			const history = await this.load(root)
+			if (overlapped()) return false
+			const rec = this.resolveRec(meta.turnId)
+			const entries = new Map(rec.m.entries.map((e) => [e.path, e]))
+			const changed: ManifestEntry[] = []
+			const skipped = new Map<string, SkipReason>()
+			const replaced: string[] = []
+			for (const [rel, end] of after.files) {
+				const path = resolve(cwd, rel)
+				const start = before.files.get(rel) ?? null
+				const reason = typeof start === 'string' ? start : typeof end === 'string' ? end : undefined
+				if (reason || (!before.files.has(rel) && wasIgnored(before.ignored, rel))) {
+					skipped.set(path, reason ?? 'snapshot-failed')
+					continue
+				}
+				const first = workspaceFileRef(start)
+				const last = workspaceFileRef(end)
+				if (sameWorkspaceState(first, last)) continue
+				const prior = entries.get(path)
+				if (prior && (prior.state !== 'done' || !sameWorkspaceState(prior.after, first))) {
+					skipped.set(path, 'snapshot-failed')
+					continue
+				}
+				if (!prior && start && typeof start !== 'string') await putBlob(root, start.data)
+				if (end && typeof end !== 'string') await putBlob(root, end.data)
+				if (prior?.after) replaced.push(prior.after.sha256)
+				changed.push({
+					path,
+					rel,
+					root: 'cwd',
+					before: prior ? prior.before : first,
+					after: last,
+					tool: meta.tool ?? '',
+					toolUseId: meta.toolUseId ?? '',
+					state: 'done',
+					source,
+				})
+			}
+			if (overlapped()) {
+				await this.collect(
+					history,
+					changed.flatMap((e) => [e.before?.sha256, e.after?.sha256]),
+				)
+				return false
+			}
+			if (changed.length || skipped.size) {
+				for (const entry of changed) entries.set(entry.path, entry)
+				rec.m.entries = [...entries.values()]
+				for (const [path, reason] of skipped) {
+					if (!rec.m.skipped.some((s) => s.path === path && s.reason === reason))
+						rec.m.skipped.push({ path, reason })
+				}
+				if (changed.length) {
+					rec.m.lastEditAt = this.now()
+					if (rec.m.status === 'undone') rec.m.status = 'partially_undone'
+				}
+				await this.persist(history, rec)
+				await this.collect(history, replaced)
+			}
+			return true
+		})
+	}
+
 	/**
-	 * A shell call ran in this turn: whatever it changed is not covered. Saved
-	 * with the turn once the turn has a manifest; until then it rides along.
+	 * Some command or delegated work fell outside the snapshot.
 	 */
 	noteShell(turnId?: string): Promise<void> {
 		const root = this.rootOf(turnId)
@@ -656,7 +749,7 @@ export class FileCheckpointStore {
 			const rec = this.resolveRec(turnId)
 			if (rec.m.uncoveredShell) return
 			rec.m.uncoveredShell = true
-			if (rec.m.seq !== 0) await this.persist(history, rec)
+			await this.persist(history, rec)
 		})
 	}
 
@@ -830,11 +923,20 @@ export class FileCheckpointStore {
 			compareMode: process.platform !== 'win32',
 		}
 		const plan = planUndo(input)
+		const sources = new Map(
+			history.recs.map((rec) => [
+				rec.m.turnId,
+				new Map(rec.m.entries.map((e) => [e.path, e.source])),
+			]),
+		)
 		const preview: UndoPreview = {
 			turnId,
 			status: target.m.status,
 			planToken: plan.planToken,
-			files: plan.files,
+			files: plan.files.map((file) => {
+				const source = sources.get(file.turnId)?.get(file.path)
+				return source ? { ...file, source } : file
+			}),
 			skipped: target.m.skipped,
 			uncoveredShell: target.m.uncoveredShell,
 			laterTurnsOnSameFiles: [
@@ -853,7 +955,7 @@ export class FileCheckpointStore {
 	private async diskState(path: string): Promise<DiskState> {
 		try {
 			const parent = await realExisting(dirname(path))
-			if (!this.insideReal(join(parent, basename(path)), await this.realCwd())) {
+			if (!this.insideReal(join(parent, basename(path)), await this.workspaceRoot())) {
 				return { kind: 'outside' }
 			}
 			const st = await lstat(path)
@@ -1185,7 +1287,7 @@ function sameFile(a: string, b: string): boolean {
 /** Entries that left the file different from how they found it. */
 function changedEntries(m: Manifest): ManifestEntry[] {
 	return m.entries.filter(
-		(e) => e.state !== 'failed' && !(e.state === 'done' && sameContent(e.after, e.before)),
+		(e) => e.state !== 'failed' && !(e.state === 'done' && sameWorkspaceState(e.after, e.before)),
 	)
 }
 
@@ -1316,7 +1418,7 @@ export function renderRestore(
 		lines.push(`  not covered ${rel(s.path)}  (${SKIP_TEXT[s.reason]})`)
 	}
 	if (report.uncoveredShell) {
-		lines.push('  These turns also ran shell commands; /restore cannot reverse what they changed.')
+		lines.push('  Undo could not track all command or delegated file changes.')
 	}
 	return lines.join('\n')
 }

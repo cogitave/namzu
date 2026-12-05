@@ -122,7 +122,7 @@ export function buildExitPlanModeTool(host: ExitPlanModeHost): ToolDefinition {
 			if (answer.kind === 'approve') {
 				return {
 					success: true,
-					output: approvedPlanText(plan, planPath, answer),
+					output: approvedPlanText(answer.plan ?? plan, planPath, answer),
 					data: { outcome: 'approved', mode: answer.mode },
 				}
 			}

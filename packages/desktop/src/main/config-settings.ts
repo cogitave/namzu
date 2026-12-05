@@ -1,4 +1,5 @@
 import {
+	type ConfigSettingChange,
 	type ConfigSettingDescriptor,
 	type ConfigSettingResult,
 	type ConfigSettingsView,
@@ -8,6 +9,8 @@ import {
 	droppedFromDefault,
 	loosenAsks,
 	loosenConfirmation,
+	permissionRuleRows,
+	permissionRulesTable,
 	sameSet,
 	widenedConfirmation,
 	widensList,
@@ -103,6 +106,25 @@ function sameValue(a: unknown, b: unknown): boolean {
 	return JSON.stringify(a) === JSON.stringify(b)
 }
 
+function appendPermissionRule(
+	current: unknown,
+	rule: NonNullable<ConfigSettingChange['addPermissionRule']>,
+): unknown {
+	// The user table normally lets a more specific allow outrank a broader deny in
+	// that same table. A shortcut from an approval must preserve every existing deny.
+	const rows = permissionRuleRows(current)
+	const toolKey = (tool: string) => tool.replaceAll('_', '').toLowerCase()
+	const tool = toolKey(rule.tool)
+	const affected = tool === 'write' ? ['write', 'edit', 'read'] : [tool]
+	if (rows.some((row) => row.effect === 'deny' && affected.includes(toolKey(row.tool))))
+		throw new ExpectedHostAnswer(
+			'Your user settings already deny actions for this tool. Review its rules in Settings.',
+		)
+	const built = permissionRulesTable([...rows, { ...rule, effect: 'allow' }])
+	if ('error' in built) throw new ExpectedHostAnswer(built.error)
+	return built.value
+}
+
 /**
  * Applies a change to a setting the engine owns. A setting the engine marks as one that widens
  * what runs, sends data out or removes a check is not applied on the renderer's word alone: main
@@ -112,6 +134,7 @@ function sameValue(a: unknown, b: unknown): boolean {
  */
 export class ConfigSettings {
 	private readonly tokens: FolderAccessTokens
+	private permissionWrites: Promise<unknown> = Promise.resolve()
 	constructor(private readonly deps: ConfigSettingsDeps) {
 		this.tokens = deps.tokens ?? new FolderAccessTokens()
 	}
@@ -123,29 +146,45 @@ export class ConfigSettings {
 	async change(windowId: string, raw: unknown, token?: unknown): Promise<ConfigSettingResult> {
 		const change = readConfigSettingChange(raw)
 		if (token !== undefined && typeof token !== 'string') throw new Error('Invalid confirmation.')
+		if (change.path !== 'permissions') return this.applyChange(windowId, change, token)
+		const result = this.permissionWrites.then(() => this.applyChange(windowId, change, token))
+		this.permissionWrites = result.catch(() => undefined)
+		return result
+	}
+
+	private async applyChange(
+		windowId: string,
+		change: ConfigSettingChange,
+		token: string | undefined,
+	): Promise<ConfigSettingResult> {
 		const view = await this.deps.read()
 		const entry = view.descriptors.find((d) => d.path === change.path)
 		if (!entry) throw new Error('That is not a setting Namzu can change here.')
 		// Saving what the setting already holds changes nothing, so it never asks.
 		const state = view.settings.find((s) => s.path === change.path)
 		const current = state?.set ? state.value : entry.default
-		const unchanged =
-			change.value !== undefined && current !== undefined && sameValue(current, change.value)
-		if (!unchanged && needsConfirmation(entry, change.value, current)) {
-			const key = changeKey(change.path, change.value)
+		const append = change.addPermissionRule
+		if (append && (entry.control.kind !== 'permission-rules' || !view.file))
+			throw new Error('The user permission rule editor is unavailable.')
+		const value = append ? appendPermissionRule(current, append) : change.value
+		const unchanged = value !== undefined && current !== undefined && sameValue(current, value)
+		if (append || (!unchanged && needsConfirmation(entry, value, current))) {
+			const key = changeKey(change.path, append ? [view.file, current, value] : value)
 			if (token === undefined) {
 				// A value the engine would refuse never costs a dialog.
-				await this.deps.validate(change.path, change.value)
+				await this.deps.validate(change.path, value)
 				return {
 					status: 'confirm',
 					view,
 					token: this.tokens.issue(windowId, key),
-					message: confirmationSentence(entry, current, change.value),
+					message: append
+						? `Allow ${append.tool} when its input matches “${append.pattern}”?`
+						: confirmationSentence(entry, current, value),
 				}
 			}
 			if (!this.tokens.redeem(token, windowId, key))
 				throw new ExpectedHostAnswer('The confirmation expired.')
 		}
-		return { status: 'saved', view: await this.deps.write(change.path, change.value) }
+		return { status: 'saved', view: await this.deps.write(change.path, value) }
 	}
 }

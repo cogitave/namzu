@@ -1,4 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import type { PermissionMode } from '../permissions/mode.js'
+import { type PlanApprovalAnswer, type PlanApprovalFn, planApprovalRows } from '../plan/approval.js'
+import { readPlan } from '../plan/plan-file.js'
 import {
 	SCHEDULE_REVIEW_QUESTION_ID,
 	pickedScheduleAnswer,
@@ -22,12 +25,16 @@ import { browserWindowQuestionApp, screenQuestionApp } from '../tui/computer-use
  * answer any more (the turn stopped, the tool gave up waiting) is told closed.
  */
 /** A question Desktop draws as its own approval card rather than as a question. */
-const cardQuestion = (question: { readonly questionId: string; readonly question: string }) =>
-	screenQuestionApp(question) !== undefined || browserWindowQuestionApp(question) !== undefined
+const cardQuestion = (question: {
+	readonly questionId: string
+	readonly question: string
+}) => screenQuestionApp(question) !== undefined || browserWindowQuestionApp(question) !== undefined
 
 export const QUESTION_NOTIFICATION = 'namzu/session/question'
 export const QUESTION_CLOSED_NOTIFICATION = 'namzu/session/question-closed'
 export const ANSWER_QUESTION_METHOD = 'namzu/session/answer-question'
+
+export const PLAN_APPROVAL_CAPABILITY = 'namzu/plan-approval-card'
 
 const MAX_IDS = 64
 const MAX_ID_LENGTH = 200
@@ -35,11 +42,18 @@ const MAX_TEXT = 10_000
 
 type Notify = (method: string, params: Record<string, unknown>) => void
 
+type AnswerResult = { permissionMode?: PermissionMode }
+
 interface Pending {
 	readonly sessionId: string
 	/** One question with no `questions` list: the kernel reads its answer from the top level. */
 	readonly single: boolean
 	readonly settle: (answer: QuestionAnswer) => void
+}
+
+interface PendingPlan {
+	readonly sessionId: string
+	readonly answer: (answer: QuestionAnswer) => Promise<AnswerResult>
 }
 
 export interface QuestionRelay {
@@ -49,7 +63,12 @@ export interface QuestionRelay {
 	 * The person's answer to an open question. Returns whether a question was waiting for it: an
 	 * answer to one that closed, or to another conversation's, changes nothing.
 	 */
-	answer(sessionId: string, requestId: string, answer: unknown): boolean
+	answer(sessionId: string, requestId: string, answer: unknown): boolean | Promise<AnswerResult>
+	planApproval(
+		sessionId: string,
+		turnSignal: AbortSignal,
+		applyPermissionMode: (mode: PermissionMode) => Promise<void>,
+	): PlanApprovalFn
 	/**
 	 * The `save_skill` confirmation of one conversation, drawn as the skill-save card. It is not a
 	 * permission request and no permission mode answers it: only the person's own pick of a place
@@ -168,6 +187,7 @@ function asSingleAnswer(answer: QuestionAnswer): QuestionAnswer {
  */
 export function createQuestionRelay(notify: Notify): QuestionRelay {
 	const open = new Map<string, Pending>()
+	const plans = new Map<string, PendingPlan>()
 	const say = (method: string, params: Record<string, unknown>) => {
 		try {
 			notify(method, params)
@@ -295,14 +315,100 @@ export function createQuestionRelay(notify: Notify): QuestionRelay {
 					})
 				})
 		},
+		planApproval(sessionId, turnSignal, applyPermissionMode) {
+			return async (request, signal) => {
+				const keepPlanning = { kind: 'keep-planning' } as const
+				const modes = planApprovalRows(request.bypassAvailable, request.autoAvailable).flatMap(
+					(row) => (row.mode ? [{ mode: row.mode, label: row.label }] : []),
+				)
+				let plan: string | undefined = request.plan
+				while (plan !== undefined && !turnSignal.aborted && !signal?.aborted) {
+					const shown = plan
+					const revision = createHash('sha256').update(shown).digest('hex')
+					const result = await new Promise<PlanApprovalAnswer | { revised: string | undefined }>(
+						(resolve) => {
+							const requestId = randomUUID()
+							let answering = false
+							const finish = (
+								answer: PlanApprovalAnswer | { revised: string | undefined },
+								close = false,
+							) => {
+								if (!plans.delete(requestId)) return
+								turnSignal.removeEventListener('abort', onAbort)
+								signal?.removeEventListener('abort', onAbort)
+								if (close) say(QUESTION_CLOSED_NOTIFICATION, { sessionId, requestId })
+								resolve(answer)
+							}
+							const onAbort = () => finish(keepPlanning, true)
+							plans.set(requestId, {
+								sessionId,
+								answer: async (answer) => {
+									if (answering) throw new Error('This plan is already being answered.')
+									if (answer.kind !== 'answer') {
+										finish(keepPlanning)
+										return {}
+									}
+									const entry = answer.answers?.[0]
+									if (answer.answers?.length !== 1 || entry?.questionId !== revision)
+										throw new Error('This answer is for a different plan revision.')
+									const [choice] = entry.selectedOptionIds
+									const selected = modes.find(({ mode }) => mode === choice)
+									if (entry.selectedOptionIds.length === 0 && entry.freeText) {
+										finish({ kind: 'keep-planning', feedback: entry.freeText })
+										return {}
+									}
+									if (entry.selectedOptionIds.length !== 1 || !selected || entry.freeText)
+										throw new Error('Choose how to continue with this plan.')
+									answering = true
+									try {
+										const latest = await readPlan(request.planPath)
+										if (!plans.has(requestId)) throw new Error('This plan is no longer open.')
+										if (latest !== shown) {
+											finish({ revised: latest }, true)
+											throw new Error(
+												latest === undefined
+													? 'The plan is empty or missing. Ask the agent to prepare it again.'
+													: 'The plan changed. Review the updated plan before approving.',
+											)
+										}
+										await applyPermissionMode(selected.mode)
+										finish({ kind: 'approve', mode: selected.mode, plan: shown })
+										return { permissionMode: selected.mode }
+									} finally {
+										answering = false
+									}
+								},
+							})
+							turnSignal.addEventListener('abort', onAbort, { once: true })
+							signal?.addEventListener('abort', onAbort, { once: true })
+							say(QUESTION_NOTIFICATION, {
+								sessionId,
+								requestId,
+								question: {
+									questionId: revision,
+									question: 'How should Namzu continue?',
+									options: modes.map(({ mode, label }) => ({ id: mode, label })),
+								},
+								planApproval: { name: 'the plan', plan: shown, revision, modes },
+							})
+						},
+					)
+					if (!('revised' in result)) return result
+					plan = result.revised
+				}
+				return keepPlanning
+			}
+		},
 		hostQuestion(sessionId) {
 			return relay.forTurn(sessionId, new AbortController().signal)
 		},
 		answer(sessionId, requestId, answer) {
-			const pending = open.get(requestId)
-			if (!pending || pending.sessionId !== sessionId) return false
 			const read = readQuestionAnswer(answer)
 			if (!read) return false
+			const plan = plans.get(requestId)
+			if (plan?.sessionId === sessionId) return plan.answer(read)
+			const pending = open.get(requestId)
+			if (!pending || pending.sessionId !== sessionId) return false
 			pending.settle(pending.single ? asSingleAnswer(read) : read)
 			return true
 		},

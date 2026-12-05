@@ -213,6 +213,7 @@ $display = @{ x = $b.X; y = $b.Y; width = $b.Width; height = $b.Height; scaleFac
 const GEOMETRY_SCRIPT = `
 ${DESKTOP_TYPE}
 ${DISPLAY_JSON}
+$display.version = $PSVersionTable.PSVersion.ToString()
 [Console]::Out.Write(($display | ConvertTo-Json -Compress))
 `.trim()
 
@@ -344,7 +345,11 @@ async function findPowerShell(
 
 export class Win32PowerShellAdapter implements Adapter {
 	readonly capabilities: ComputerUseCapabilities
-	readonly backend = 'powershell'
+	private version: string | undefined
+
+	get backend(): string {
+		return this.version ? `powershell ${this.version}` : 'powershell'
+	}
 
 	private constructor(
 		private readonly powershell: string,
@@ -403,7 +408,9 @@ export class Win32PowerShellAdapter implements Adapter {
 			width: number
 			height: number
 			scaleFactor: number
+			version?: string
 		}
+		this.version = parsed.version
 		return { width: parsed.width, height: parsed.height, scaleFactor: parsed.scaleFactor }
 	}
 

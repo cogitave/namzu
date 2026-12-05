@@ -28,6 +28,8 @@ export interface BlobRef {
 	readonly stored?: boolean
 }
 
+export type WorkspaceSource = 'shell' | 'child'
+
 export type EntryState = 'pending' | 'done' | 'failed'
 
 export interface ManifestEntry {
@@ -42,6 +44,7 @@ export interface ManifestEntry {
 	tool: string
 	toolUseId: string
 	state: EntryState
+	source?: WorkspaceSource
 }
 
 export type SkipReason = 'too-large' | 'outside-cwd' | 'sandbox' | 'snapshot-failed'
@@ -69,7 +72,7 @@ export interface Manifest {
 	copies?: { path: string; sha256: string; size: number; mode: number; at: number }[]
 	entries: ManifestEntry[]
 	skipped: { path: string; reason: SkipReason }[]
-	/** A shell call ran in this turn: undo cannot reverse what it changed. */
+	/** Some command or delegated work could not be tracked. */
 	uncoveredShell: boolean
 	/** Retention removed this turn's bodies. */
 	pruned?: boolean

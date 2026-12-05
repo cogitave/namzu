@@ -5,6 +5,7 @@ import {
 } from '../../session/log-hash.js'
 import type { SessionId, TurnId } from '../../types/ids/index.js'
 import type { Message } from '../../types/message/index.js'
+import { persistedTokenUsage } from '../../types/session/checkpoint.js'
 import {
 	type RecordPointer,
 	SESSION_RECORD_MAX_BYTES,
@@ -808,7 +809,11 @@ export class SessionLogCore implements SessionLog {
 			gen: lease.fence,
 		}
 		const { type, ...payload } = draft as { type: string } & Record<string, unknown>
-		let candidate: Record<string, unknown> = { ...envelope, type, ...payload }
+		let candidate: Record<string, unknown> = {
+			...envelope,
+			type,
+			...persistedUsageOf(type, payload),
+		}
 		candidate = await this.#spillIfLarge(candidate)
 		const parsed = SessionRecordSchema.safeParse(candidate)
 		if (!parsed.success) {
@@ -1413,4 +1418,32 @@ export async function* walkSessionLog(
 		tornBytes: stopped ? 0 : splitter.pendingBytes,
 		...(brokeAt === undefined ? {} : { break: brokeAt }),
 	}
+}
+
+/**
+ * Keep only the persisted usage keys in the usage of a settled turn and of an ended child
+ * session (see {@link persistedTokenUsage}): a usage total carries summed fields those
+ * shapes do not name, and every release reads them strictly. Other records' usage (a
+ * completed message's own) has its own shape and is left as it is.
+ */
+function persistedUsageOf(type: string, payload: Record<string, unknown>): Record<string, unknown> {
+	const project = (value: unknown) =>
+		value && typeof value === 'object' && !Array.isArray(value)
+			? persistedTokenUsage(value as Parameters<typeof persistedTokenUsage>[0])
+			: value
+	if (type === 'child_session_ended' && payload.usage !== undefined) {
+		return { ...payload, usage: project(payload.usage) }
+	}
+	const settlement = payload.settlement
+	if (
+		(type === 'turn_completed' || type === 'turn_failed') &&
+		settlement &&
+		typeof settlement === 'object' &&
+		!Array.isArray(settlement) &&
+		(settlement as Record<string, unknown>).usage !== undefined
+	) {
+		const settled = settlement as Record<string, unknown>
+		return { ...payload, settlement: { ...settled, usage: project(settled.usage) } }
+	}
+	return payload
 }

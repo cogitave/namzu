@@ -1,3 +1,9 @@
+import {
+	type CommandId,
+	type CommandKey,
+	type CommandShortcuts,
+	commandPressed,
+} from '../shared/commands.js'
 import { foldSearchText } from './text-fold.js'
 
 /**
@@ -180,29 +186,25 @@ export function mentionPieces(text: string, picked: readonly string[]): MirrorPi
 	return pieces
 }
 
-/** A key the open menu owns, or null when the box keeps it. PageUp and PageDown move by a page of rows. */
+const MENU_STEPS = [
+	['composer-menu-up', 'up'],
+	['composer-menu-down', 'down'],
+	['composer-menu-page-up', 'page-up'],
+	['composer-menu-page-down', 'page-down'],
+	['composer-menu-pick', 'pick'],
+	['composer-menu-close', 'close'],
+] as const satisfies readonly (readonly [CommandId, string])[]
+
+/** A key the open menu owns, or null when the box keeps it. */
 export function menuKeyStep(
 	key: string,
-	input: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean },
-): 'up' | 'down' | 'page-up' | 'page-down' | 'pick' | 'close' | null {
-	if (input.shiftKey || input.altKey || input.ctrlKey || input.metaKey) return null
-	switch (key) {
-		case 'ArrowUp':
-			return 'up'
-		case 'ArrowDown':
-			return 'down'
-		case 'PageUp':
-			return 'page-up'
-		case 'PageDown':
-			return 'page-down'
-		case 'Enter':
-		case 'Tab':
-			return 'pick'
-		case 'Escape':
-			return 'close'
-		default:
-			return null
-	}
+	input: CommandKey,
+	mac = false,
+	overrides?: CommandShortcuts,
+): (typeof MENU_STEPS)[number][1] | null {
+	return (
+		MENU_STEPS.find(([id]) => commandPressed(id, { ...input, key }, mac, overrides))?.[1] ?? null
+	)
 }
 
 const PAGE_ROWS = 7

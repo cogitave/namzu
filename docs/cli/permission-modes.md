@@ -27,6 +27,10 @@ Choosing "Yes, and auto-accept edits" when a plan is approved leaves for this mo
 
 The camel-case spellings are accepted as well, in the flag, `/permissions` and `permissions.defaultMode`: `default` is `prompt`, `acceptEdits` is `accept-edits`, `bypassPermissions` is `bypass` and `dontAsk` is `strict` (it refuses what would have prompted). A project file's `bypassPermissions` is ignored like its `bypass`.
 
+In Desktop, **More ways to allow → Always allow this kind of action** on an eligible card opens a
+prefilled rule for that command, file path or URL. Confirming saves it to user settings for new
+conversations and accepts the current call once. Guards that require a person's answer still apply.
+
 ## Auto is the terminal's default
 
 An interactive terminal (`namzu`, `namzu -c`, `namzu resume`) starts in `auto` when nothing chose a mode for it: no `--permission-mode`, no bypass flag, and no `permissions.defaultMode` in any file Namzu reads (your user file, the managed file, or the project's file once the folder is trusted). A `defaultMode` in your user file or the managed file is the mode the terminal starts in. One in the project's file only keeps the terminal out of auto: the terminal then starts in `prompt`, not in the mode the project names. It does not start in auto when `permissions.disableAutoMode: true` is set in any of them, and it starts in `prompt`, without a word, when the session's classifier cannot reach a model: the same test Shift+Tab uses, so a named `permissions.autoMode.model` with no credential on this machine, or `smallModel` with no side model, starts by asking. A session with no model yet starts in `prompt` and takes `auto` once a model is chosen, as long as nothing else chose a mode in between.

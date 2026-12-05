@@ -540,3 +540,109 @@ it('never forwards native-engine live input to a base Namzu route', async () => 
 		await wrapped.close()
 	}
 })
+
+it('stops only the requested child and lets its parent finish the reply', async () => {
+	const parent = await subagentParentFixture(cwd)
+	const childStarted = deferred<AbortSignal>()
+	const parentStarted = deferred<AbortSignal>()
+	const releaseChild = deferred<void>()
+	const sub = await createSubagentRuntime({
+		cwd,
+		model: 'mock',
+		resolveParent: parent.resolveParent,
+		buildTools: () => [],
+		buildProvider: () => ({
+			id: 'child',
+			name: 'Child',
+			async *chatStream(params) {
+				const signal = params.signal as AbortSignal
+				childStarted.resolve(signal)
+				await Promise.race([
+					releaseChild.promise,
+					new Promise<void>((done) =>
+						signal.addEventListener('abort', () => done(), { once: true }),
+					),
+				])
+				signal.throwIfAborted()
+				yield* new MockLLMProvider({ responseText: 'Child finished' }).chatStream(params)
+			},
+		}),
+	})
+	const sendChildFixture: AgentSession['send'] = async function* (messages, options) {
+		parentStarted.resolve(options?.signal as AbortSignal)
+		const result = await drainQuery({
+			...parent.scope,
+			agentId: 'parent',
+			agentName: 'Parent',
+			provider: new MockLLMProvider({
+				nextTurn: (_params, index) =>
+					index === 0
+						? {
+								toolCalls: [
+									{
+										id: 'launch',
+										name: 'Agent',
+										args: {
+											description: 'Read fixture',
+											prompt: 'Read the child fixture',
+											run_in_background: false,
+										},
+									},
+								],
+							}
+						: { text: 'Parent continued.' },
+			}),
+			toolsets: [testToolset(sub.agentTool)],
+			taskScheduler: await sub.gatewayForTurn(parent.scope.turnId),
+			workingDirectory: cwd,
+			messages: [...messages],
+			signal: options?.signal,
+			turnConfig: {
+				model: 'mock',
+				maxIterations: 3,
+				tokenBudget: 1_000_000,
+				permissionMode: 'auto',
+				timeoutMs: 30_000,
+			},
+		})
+		options?.onConversationMessages?.(result.messages)
+		yield { kind: 'done', stopReason: result.stopReason }
+	}
+	const owner = fixture(sendChildFixture, {
+		createSession: async () =>
+			({
+				hasProvider: true,
+				errorHint: null,
+				mcpFailed: [],
+				send: sendChildFixture,
+				subagents: sub.activity,
+				stopSubagent: sub.stopChild,
+				close: async () => {},
+			}) as unknown as AgentSession,
+	})
+	// The fixture wires the same activity source and stop callback as a native session.
+	const running = owner.run(parent.scope.sessionId)
+	try {
+		const childSignal = await childStarted.promise
+		const parentSignal = await parentStarted.promise
+		const [child] = owner.runtime.liveAgents?.(parent.scope.sessionId) ?? []
+		if (!child?.sessionId) throw new Error('Missing live child identity')
+		expect(owner.runtime.stopAgent?.(generateSessionId(), child.sessionId)).toBe(false)
+		expect(childSignal.aborted).toBe(false)
+		expect(owner.runtime.stopAgent?.(parent.scope.sessionId, child.sessionId)).toBe(true)
+		const completed = await running
+		expect(childSignal.aborted).toBe(true)
+		expect(parentSignal.aborted).toBe(false)
+		expect(completed.history).toContainEqual(
+			expect.objectContaining({
+				role: 'assistant',
+				content: 'Parent continued.',
+			}),
+		)
+	} finally {
+		releaseChild.resolve()
+		await running.catch(() => {})
+		await sub.close()
+		await owner.runtime.close()
+	}
+})

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { describeCompare } from '../renderer/changes-review/base.js'
 import {
 	type GitBytes,
 	createProjectCompare,
@@ -104,6 +105,44 @@ describe('branches, commits and changes through git', () => {
 			throw error
 		}
 	}
+
+	it.each(['a'.repeat(40), null])(
+		'labels the same commit endpoints git compares (%s)',
+		async (parent) => {
+			const sha = 'b'.repeat(40)
+			const run = fake({
+				'rev-parse --is-inside-work-tree': 'true',
+				[`rev-parse --verify -q ${sha}^{commit}`]: sha,
+				...(parent ? { [`rev-parse --verify -q ${sha}^`]: parent } : {}),
+				diff: '',
+			})
+			const args: string[][] = []
+			const compare = createProjectCompare({
+				run: (argv, cwd, options) => {
+					args.push([...argv])
+					return run(argv, cwd, options)
+				},
+			})
+			const base = { kind: 'commit', sha } as const
+			const resolved = await compare('/p', { op: 'resolve', base })
+			expect(resolved).toEqual({ op: 'resolve', exists: true, parent })
+			const { source, label } = describeCompare(
+				base,
+				{
+					repository: true,
+					defaultBranch: 'main',
+				},
+				resolved?.op === 'resolve' ? resolved.parent : undefined,
+			)
+			if (source.via !== 'compare') throw new Error('Expected a commit comparison')
+			await compare('/p', { op: 'changes', base: source.base })
+			const endpoints = args.find((call) => call.includes('--numstat'))?.slice(-3, -1)
+			expect(endpoints).toEqual([parent ?? '4b825dc642cb6eb9a060e54bf8d69288fbee4904', sha])
+			expect(label.text).toBe(
+				`${parent ? endpoints?.[0]?.slice(0, 7) : 'empty'} → ${endpoints?.[1]?.slice(0, 7)}`,
+			)
+		},
+	)
 
 	it('lists branches, leaving out HEAD pointers, and finds the usual one', async () => {
 		const compare = createProjectCompare({

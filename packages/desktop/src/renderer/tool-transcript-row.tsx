@@ -2,6 +2,7 @@ import { type ReactNode, useContext, useState } from 'react'
 import type { ThreadState } from '../shared/projection.js'
 import { ActivityActionsContext, fullPath, openAction, openTarget } from './activity-actions.js'
 import { ComputerFrameThumb } from './computer-frame-thumb.js'
+import { CopyButton } from './copy-button.js'
 import {
 	ChevronRightIcon,
 	FileTextIcon,
@@ -101,7 +102,10 @@ export function ToolTranscriptRow({
 	quiet?: boolean
 }) {
 	const actions = useContext(ActivityActionsContext)
+	const delegation = actions?.delegation
+	const [stopping, setStopping] = useState(false)
 	const [focused, setFocused] = useState(false)
+	const [shellOpen, setShellOpen] = useState(false)
 	const tool = thread.tools[id]
 	const presentation = toolTranscriptPresentation(thread, id)
 	if (!tool || !presentation) return null
@@ -134,6 +138,19 @@ export function ToolTranscriptRow({
 	} = presentation
 	const Icon = actionIcon(kind)
 	const active = state === 'running' || state === 'waiting'
+	const liveOutput = active && kind === 'command' ? tool.progress?.output : undefined
+	const callFacts =
+		tool.facts ?? (tool.callView?.kind === 'generic' ? tool.callView.facts : undefined)
+	const turn = thread.timeline.find((entry) => entry.kind === 'tool' && entry.id === id)?.turn
+	const turnId = turn === undefined ? undefined : thread.turns[turn]?.turnId
+	const clipped =
+		tool.outputClipped ||
+		(tool.view.kind === 'terminal' &&
+			/\btruncated by the (?:host|sandbox) output cap\b/u.test(tool.view.output))
+	const failure =
+		state === 'failed'
+			? (reasonDetail ?? reason ?? (detailView?.kind === 'generic' ? detailView.label : undefined))
+			: undefined
 	const expandable = !shell && Boolean(callDetail || detailView || body || tool.progress)
 	// A declined change never happened, so there is no file to open; its note is what the row opens to.
 	// A call that failed for want of the file has nothing to open.
@@ -233,6 +250,53 @@ export function ToolTranscriptRow({
 				? [quietTime, took].filter(Boolean).join('. ') || undefined
 				: undefined,
 	}
+	const delegate = tool.facts?.kind === 'delegate' ? tool.facts : undefined
+	const recordedChild = tool.childSessionId ?? delegate?.childSessionId
+	const liveAgent = recordedChild
+		? delegation?.live?.get(`session:${recordedChild}`)
+		: delegation?.live?.get(`tool:${tool.toolCallId}`)
+	const child = recordedChild ?? liveAgent?.sessionId
+	const childStatus = tool.childStatus ?? delegate?.childStatus
+	const liveProgress =
+		tool.progress?.message ?? (liveAgent?.running ? liveAgent.activity : undefined)
+	const canStop =
+		liveAgent?.running ??
+		(!tool.historicalStatus && (childStatus === 'running' || childStatus === 'pending'))
+	if (kind === 'delegate')
+		return (
+			<div {...props}>
+				<div className="tool-trigger tool-summary">
+					<Icon className="tool-icon" aria-hidden="true" />
+					{liveAgent?.status === 'cancelled' ? <span className="tool-label">Stopped</span> : text}
+					{trailing}
+				</div>
+				{liveProgress && (
+					<output className="tool-progress">{plainTerminalText(liveProgress)}</output>
+				)}
+				{child && delegation && (
+					<div>
+						<button
+							type="button"
+							onClick={() => delegation.open(child, delegate?.description ?? 'Delegated work')}
+						>
+							Open transcript
+						</button>
+						{canStop && (
+							<button
+								type="button"
+								disabled={stopping}
+								onClick={() => {
+									setStopping(true)
+									void delegation.stop(child).finally(() => setStopping(false))
+								}}
+							>
+								Stop
+							</button>
+						)}
+					</div>
+				)}
+			</div>
+		)
 	if (opens && file && actions)
 		return (
 			<div {...props}>
@@ -250,22 +314,61 @@ export function ToolTranscriptRow({
 				{thumb}
 			</div>
 		)
-	if (!expandable)
+	if (shell || liveOutput || !expandable)
 		return (
 			<div {...props}>
 				{/* A row whose only extra is a tooltip is still a keyboard stop, so focus can show it. */}
-				<div
-					className="tool-trigger tool-summary"
-					// biome-ignore lint/a11y/noNoninteractiveTabindex: the tooltip must be reachable without a pointer
-					tabIndex={file || presentation.tooltip ? 0 : undefined}
-					{...focusProps}
-				>
-					<Icon className="tool-icon" aria-hidden="true" />
-					{text}
-					{trailing}
-				</div>
+				{liveOutput ? (
+					<button
+						type="button"
+						className="tool-trigger"
+						aria-expanded={shellOpen}
+						{...focusProps}
+						onClick={() => {
+							setShellOpen(!shellOpen)
+							onOpenChange?.(!shellOpen)
+						}}
+					>
+						<Icon className="tool-icon" aria-hidden="true" />
+						{text}
+						<ChevronRightIcon className="disclosure-chevron" aria-hidden="true" />
+						{trailing}
+					</button>
+				) : (
+					<div
+						className="tool-trigger tool-summary"
+						tabIndex={file || presentation.tooltip ? 0 : undefined}
+						{...focusProps}
+					>
+						<Icon className="tool-icon" aria-hidden="true" />
+						{text}
+						{trailing}
+					</div>
+				)}
 				{thumb}
-				{shell && <ShellCell cell={shell} />}
+				{(shell || (liveOutput && shellOpen)) && (
+					<ShellCell
+						cell={
+							shell
+								? { ...shell, clipped: shell.clipped || clipped }
+								: {
+										failed: false,
+										command: callFacts?.kind === 'command' ? callFacts.command : undefined,
+									}
+						}
+						output={liveOutput}
+						initiallyExpanded={shellOpen}
+						turnId={turnId}
+						callId={tool.toolCallId}
+					/>
+				)}
+				{!shell && failure && (
+					<CopyButton
+						className="tool-copy-action"
+						label="Copy error"
+						text={plainTerminalText(failure)}
+					/>
+				)}
 				{reason && (
 					<p className="tool-reason" title={reasonDetail}>
 						{reason}
@@ -286,6 +389,13 @@ export function ToolTranscriptRow({
 				{callDetail && <ToolView view={callDetail} state={state} />}
 				{body ? <ToolBodyView body={body} /> : null}
 				{detailView && <ToolView view={detailView} state={state} />}
+				{failure && (
+					<CopyButton
+						className="tool-copy-action"
+						label="Copy error"
+						text={plainTerminalText(failure)}
+					/>
+				)}
 				{tool.progress && (
 					<output className="tool-progress">
 						{plainTerminalText(tool.progress.message)}

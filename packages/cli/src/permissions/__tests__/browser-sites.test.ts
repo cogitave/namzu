@@ -47,6 +47,9 @@ function gateOf(rules: readonly AuthorizationRule[]) {
 			enabled: true,
 			rules: [...rules],
 			allowReadOnlyTools: true,
+			// As the permission presets say: a read-only network tool is still reviewed, so
+			// the looking rules below are what lets a call through, not the read-only default.
+			allowReadOnlyExcludeCategories: ['network'],
 			denyDangerousPatterns: true,
 			logDecisions: false,
 		},
@@ -152,6 +155,8 @@ describe('browser.sites through the real gate', () => {
 		).toBe('allow')
 		// Moving through history loads a page no rule names: the table and the mode decide.
 		expect(decide(rules, 'browser', { action: 'back' })).toBe('review')
+		// A tab id on a call that is not about tabs does not make it a look.
+		expect(decide(rules, 'browser', { action: 'back', tab: 't1' })).toBe('review')
 		expect(navigate('about:blank')).toBe('allow')
 	})
 

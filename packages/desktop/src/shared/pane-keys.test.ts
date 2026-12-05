@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { paneChord } from './pane-keys.js'
-import { isTerminalAppChord } from './terminal-keys.js'
+import { isTerminalAppChord } from '../renderer/terminal-keys.js'
+import { paneChord, paneFocusChord } from './pane-keys.js'
 
 const key = (over: Partial<Parameters<typeof paneChord>[0]>) => ({
 	key: '',
@@ -44,5 +44,32 @@ describe('the pane chords', () => {
 			isTerminalAppChord(key({ ctrlKey: true, shiftKey: true, key: 'F', code: 'KeyF' }), false),
 		).toBe(true)
 		expect(isTerminalAppChord(key({ ctrlKey: true, key: 'c', code: 'KeyC' }), false)).toBe(false)
+	})
+})
+
+describe('pane focus chords', () => {
+	it.each([false, true])(
+		'maps all three chords and passes them through the terminal (mac=%s)',
+		(mac) => {
+			for (const [code, action] of [
+				['KeyJ', 'next-pane'],
+				['KeyH', 'previous-pane'],
+				['KeyM', 'focus-conversation'],
+			]) {
+				const chord = key({ code, ctrlKey: !mac, metaKey: mac, shiftKey: true })
+				expect(paneFocusChord(chord, mac)).toBe(action)
+				expect(isTerminalAppChord(chord, mac)).toBe(true)
+				expect(paneFocusChord(chord, !mac)).toBeUndefined()
+			}
+		},
+	)
+
+	it('leaves AltGr text and ordinary typing alone', () => {
+		const chord = key({ code: 'KeyJ', ctrlKey: true, shiftKey: true })
+		expect(paneFocusChord({ ...chord, altKey: true }, false)).toBeUndefined()
+		expect(
+			paneFocusChord({ ...chord, getModifierState: (name) => name === 'AltGraph' }, false),
+		).toBeUndefined()
+		expect(paneFocusChord(key({ code: 'KeyJ' }), false)).toBeUndefined()
 	})
 })

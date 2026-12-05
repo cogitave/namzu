@@ -11,6 +11,7 @@ import { PAL_COMMUNICATION_METHODS } from './pal-communication.js'
  */
 export const OPTIONAL_EXTENSION_GROUPS = {
 	tasks: ['namzu/tasks/list'],
+	agents: ['namzu/agents/list', 'namzu/agents/read', 'namzu/agents/stop'],
 	palCommunication: PAL_COMMUNICATION_METHODS,
 	sideChat: ['namzu/side-chat/ask', 'namzu/side-chat/cancel'],
 	conversationActions: [
@@ -26,6 +27,13 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 		'namzu/providers/remove_key',
 		'namzu/providers/test',
 		'namzu/providers/refresh',
+	],
+	providerSignIn: [
+		'namzu/providers/signin/available',
+		'namzu/providers/signin/start',
+		'namzu/providers/signin/status',
+		'namzu/providers/signin/cancel',
+		'namzu/providers/signin/complete',
 	],
 	projectGit: ['namzu/project/git'],
 	limits: ['namzu/limits/refresh'],
@@ -87,6 +95,7 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 	retryLastTurn: ['namzu/sessions/retry-last-turn'],
 	turnRetry: ['namzu/sessions/retry-status', 'namzu/sessions/retry'],
 	abandonPaused: ['namzu/sessions/abandon-paused'],
+	toolOutput: ['namzu/tools/output'],
 	turnUndo: ['namzu/turns/undo-status', 'namzu/turns/undo-preview', 'namzu/turns/undo'],
 	liveInput: ['namzu/conversations/input/status', 'namzu/conversations/input'],
 	livePermissionMode: ['namzu/session/set-permission-mode'],

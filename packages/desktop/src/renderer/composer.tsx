@@ -24,6 +24,7 @@ import type { DesktopTurnHandoff } from '../shared/protocol.js'
 import { usableProviders } from '../shared/provider-connections.js'
 import type { QuestionResponse } from '../shared/question-protocol.js'
 import { AttachmentList } from './attachment-list.js'
+import { useCommandShortcuts } from './command-shortcuts-context.js'
 import { type AddMenuToolServers, ComposerAddMenu } from './composer-add-menu.js'
 import { ComposerApproval } from './composer-approval.js'
 import { caretPoint, copyBoxText } from './composer-caret.js'
@@ -63,6 +64,7 @@ import {
 	slashQuery,
 } from './composer-menu-model.js'
 import { defaultPermissionModes } from './composer-permissions.js'
+import { ComposerPlanApproval } from './composer-plan-approval.js'
 import {
 	type ComposerPlugin,
 	type ComposerPluginInventory,
@@ -359,6 +361,7 @@ export function Composer({
 	const centered = empty && !compact
 	// The tray only helps before the first message. It stays mounted for its short exit.
 	const trayWanted = centered
+	const commandShortcuts = useCommandShortcuts()
 	const [trayPresent, trayDone] = usePresence(trayWanted, sessionId)
 	const approvalDisabled = !connected || !toolsAvailable || draftDisabled || harnessBusy
 	const [dragging, setDragging] = useState(false)
@@ -695,6 +698,7 @@ export function Composer({
 				// counts tab restore and loading, which must not hold the read back.
 				catalogueReady ?? (modelSelectionReady && !harnessBusy)
 			}
+			personalModels
 			openRequest={modelRequest}
 			pending={modelPending}
 			startingEngine={startingEngine}
@@ -983,7 +987,15 @@ export function Composer({
 							disabled={approvalDisabled}
 							aria-label="Action approval controls"
 						>
-							{permissions[0].scheduleReview && onAnswerQuestion ? (
+							{permissions[0].planApproval && onAnswerQuestion ? (
+								<ComposerPlanApproval
+									key={permissions[0].id}
+									card={permissions[0].planApproval}
+									onAnswer={(response) =>
+										approvalDisabled ? false : onAnswerQuestion(permissions[0], response)
+									}
+								/>
+							) : permissions[0].scheduleReview && onAnswerQuestion ? (
 								<ComposerScheduleReview
 									key={permissions[0].id}
 									permission={permissions[0]}
@@ -1021,6 +1033,11 @@ export function Composer({
 									projectName={projectName}
 									// Only the Namzu engine keeps an "allow for this conversation" answer.
 									conversationAllowance={
+										(permissionEngine ?? harnessView?.selected ?? 'namzu') === 'namzu'
+									}
+									ruleSaving={
+										!compact &&
+										!approvalDisabled &&
 										(permissionEngine ?? harnessView?.selected ?? 'namzu') === 'namzu'
 									}
 									onRespond={(permission, response) =>
@@ -1219,6 +1236,9 @@ export function Composer({
 												keepPasteNotice.current = false
 												const target = event.currentTarget
 												const key = decideComposerKey({
+													overrides: commandShortcuts,
+													code: event.code,
+													getModifierState: (modifier) => event.getModifierState(modifier),
 													key: event.key,
 													shiftKey: event.shiftKey,
 													altKey: event.altKey,

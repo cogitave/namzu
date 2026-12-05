@@ -1,4 +1,5 @@
 import { Dialog } from '@base-ui/react/dialog'
+import { KeyboardIcon } from 'lucide-react'
 import {
 	Activity,
 	Bell,
@@ -79,6 +80,10 @@ import { LocalSpeechSettingsContent } from './local-speech-settings.js'
 import { McpServersRows } from './mcp-servers-section.js'
 import { MemoryRows } from './memory-section.js'
 import { ModelsSection } from './models-section.js'
+import {
+	type ModelSettingsTarget,
+	NewConversationModelSetting,
+} from './new-conversation-model-setting.js'
 import { middleEllipsis, tildePath } from './path-display.js'
 import { SettingsConfirmDialog } from './settings-confirm-dialog.js'
 import {
@@ -100,6 +105,7 @@ import {
 	visibleNavGroups,
 } from './settings-model.js'
 import { Row, SegmentedControl, SelectControl, Switch } from './settings-row.js'
+import { CommandShortcutsSection } from './settings-shortcut.js'
 import { ShortcutBox } from './settings-shortcut.js'
 import { StoragePanel, TrustedFoldersPanel } from './settings-storage.js'
 import type { Appearance } from './sidebar.js'
@@ -134,6 +140,7 @@ const SECTION_ICONS: Record<SettingsSection, IconComponent> = {
 	notifications: Bell as IconComponent,
 	terminal: SquareTerminal as IconComponent,
 	desktop: Monitor as IconComponent,
+	keyboard: KeyboardIcon as IconComponent,
 	privacy: ShieldCheck as IconComponent,
 	telemetry: Activity as IconComponent,
 	updates: DownloadIcon,
@@ -241,6 +248,7 @@ export interface SettingsPageProps {
 	}
 	/** Where an engine update's terminal tab opens: this pane and the project in front. */
 	engineTarget?: EngineUpdateTarget
+	modelSettingsTarget?: ModelSettingsTarget
 	speech: LocalSpeechControls
 	/** The downloaded voice input engine (speech to text). */
 	listening: LocalListeningControls
@@ -589,6 +597,10 @@ function SectionBody(props: SectionProps) {
 			{props.section === 'general' && <GeneralSection {...props} />}
 			{props.section === 'models' && (
 				<>
+					<NewConversationModelSetting
+						settings={props.settings}
+						target={props.modelSettingsTarget}
+					/>
 					<h2 className="settings-section-title">Providers</h2>
 					<ModelsContainer />
 				</>
@@ -610,6 +622,7 @@ function SectionBody(props: SectionProps) {
 			{props.section === 'updates' && <UpdatesSection {...props} />}
 			{props.section === 'desktop' && <DesktopSection {...props} />}
 			{props.section === 'privacy' && <PrivacySection {...props} />}
+			{props.section === 'keyboard' && <CommandShortcutsSection settings={props.settings} />}
 			{props.section === 'terminal' && <TerminalSettings {...props} />}
 			{props.section === 'agent' && <AgentRows {...props} />}
 			{props.section !== 'agent' && ENGINE_ROW_SECTIONS.includes(props.section) && (

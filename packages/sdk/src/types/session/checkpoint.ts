@@ -88,6 +88,43 @@ export const TokenUsageSchema = z
 	})
 	.strict()
 
+/** The usage a checkpoint or a session record keeps, as {@link TokenUsageSchema} reads it. */
+export type PersistedTokenUsage = z.infer<typeof TokenUsageSchema>
+
+/**
+ * The part of a usage total that a checkpoint or a session record keeps: the keys
+ * {@link TokenUsageSchema} names. A usage total gained summed fields (hosted web search
+ * requests, a cost the provider reported) after that shape shipped, and every reader
+ * validates it strictly, so writing them would make each such checkpoint and record
+ * unreadable to an older Desktop app or CLI sharing the session folder (and was refused
+ * by this release's own check, which ended every web-search turn without a checkpoint or
+ * a closing record). They are left out of what is written instead; the turn's cost is
+ * kept in its own field.
+ */
+export function persistedTokenUsage(usage: TokenUsage): PersistedTokenUsage {
+	const ttl = usage.cacheWriteTtlTokens
+	return {
+		promptTokens: usage.promptTokens,
+		completionTokens: usage.completionTokens,
+		totalTokens: usage.totalTokens,
+		cachedTokens: usage.cachedTokens,
+		cacheWriteTokens: usage.cacheWriteTokens,
+		...(usage.cacheTokensInPrompt !== undefined
+			? { cacheTokensInPrompt: usage.cacheTokensInPrompt }
+			: {}),
+		...(usage.reasoningTokens !== undefined ? { reasoningTokens: usage.reasoningTokens } : {}),
+		...(usage.cacheTtlMs !== undefined ? { cacheTtlMs: usage.cacheTtlMs } : {}),
+		...(ttl
+			? {
+					cacheWriteTtlTokens: {
+						...(ttl.fiveMin !== undefined ? { fiveMin: ttl.fiveMin } : {}),
+						...(ttl.oneHour !== undefined ? { oneHour: ttl.oneHour } : {}),
+					},
+				}
+			: {}),
+	}
+}
+
 export const CostInfoSchema = z
 	.object({
 		inputCostPer1M: z.number().nonnegative().optional(),

@@ -44,6 +44,7 @@ import { homePath } from './person-terms.js'
 import { explainFailure, workingDirectoryProblem } from './plain-failure.js'
 import { withoutCdToCwd } from './shell-display.js'
 import { shortenPathMiddle } from './shorten-path.js'
+import { scriptText } from './terminal-display.js'
 import {
 	factsHeadline,
 	shortToolFailure,
@@ -254,10 +255,10 @@ import {
 	type ResolvedAccountCredential,
 } from '@namzu/sdk'
 
-import { SubprocessComputerUseHost } from '@namzu/computer-use'
+import { type ComputerUseBackendNotice, SubprocessComputerUseHost } from '@namzu/computer-use'
 import { browserWindowApprover, screenApprover } from './computer-use-screen-approval.js'
 
-import { realpath, stat } from 'node:fs/promises'
+import { appendFile, mkdir, realpath, stat } from 'node:fs/promises'
 import { join, parse, resolve, sep } from 'node:path'
 import {
 	type BrowserControl,
@@ -270,7 +271,7 @@ import {
 	CHECKPOINTED_TOOLS,
 	SHELL_TOOLS,
 	withCheckpoints,
-	withShellNote,
+	withWorkspaceCheckpoints,
 } from '../checkpoints/wrap.js'
 import { createAgentSettingsTools } from '../config/agent-settings-tools.js'
 import type { HooksSwitch } from '../config/hook-layers.js'
@@ -996,6 +997,7 @@ export type AgentEvent =
 	 * on the live status line until the next event arrives; never a transcript row.
 	 */
 	| { readonly kind: 'hook-status'; readonly text: string }
+	| { readonly kind: 'computer-backend-notice'; readonly text: string }
 	/** A hook stopped the turn or warned the operator; a permanent line in the transcript. */
 	| {
 			readonly kind: 'hook-notice'
@@ -1518,6 +1520,8 @@ export interface ResumePausedParams {
 	 * does for a new one. Absent: the answerer the last send left, as before.
 	 */
 	readonly onQuestion?: QuestionFn
+	readonly onPlanExit?: PlanApprovalFn
+	readonly bypassAvailable?: () => boolean
 	/**
 	 * The rules the resumed turn is gated by, in place of the session's own.
 	 * A host resuming a turn another policy started (a scheduled job's) passes
@@ -2871,8 +2875,8 @@ export function browserWindowRouting(setting: 'look' | 'ask' | 'act'): string {
  *
  * `builtin` never carries the checkpoint wrap: the session composes its own
  * checkpointed view over it with `mapTools` (see the caller), and a
- * sub-agent's roster takes `builtin` itself, unwrapped, unchanged from
- * before — sub-agent writes are still never checkpointed.
+ * sub-agent's roster takes `builtin` itself. The parent can record
+ * a blocking child's workspace changes around its delegation call.
  */
 interface BaseToolsets {
 	readonly builtin: Toolset
@@ -2927,19 +2931,16 @@ function builtinTools(backgroundJobs: boolean): ToolDefinition[] {
 	})
 }
 
-/**
- * Wrap the file-editing tools named in {@link CHECKPOINTED_TOOLS} with
- * {@link withCheckpoints}, leaving every other tool untouched — a pure
- * `mapTools` over the `builtin` toolset (plan.md v3 §8), replacing the old
- * unregister-then-re-register pair. Only the top-level session's own
- * toolsets array gets this wrap; a sub-agent's roster takes `builtin`
- * itself, so its writes are still never checkpointed.
- */
-function withCheckpointsWrap(builtin: Toolset, checkpoints: FileCheckpointStore): Toolset {
+/** Record parent tool writes. Child rosters keep their original tools. */
+function withCheckpointsWrap(
+	builtin: Toolset,
+	checkpoints: FileCheckpointStore,
+	hasActiveChild: () => boolean,
+): Toolset {
 	return mapTools(builtin, (tool) => {
 		if (CHECKPOINTED_TOOLS.includes(tool.name)) return withCheckpoints(tool, checkpoints)
-		// A shell call changes files the history cannot see; the turn says so.
-		if (SHELL_TOOLS.includes(tool.name)) return withShellNote(tool, checkpoints)
+		if (SHELL_TOOLS.includes(tool.name))
+			return withWorkspaceCheckpoints(tool, checkpoints, 'shell', hasActiveChild)
 		return tool
 	})
 }
@@ -3362,6 +3363,8 @@ export interface AgentSessionOptions {
 	 * made small. The desktop shows it beside the call; it never changes what the
 	 * model is given.
 	 */
+	readonly readComputerUseTimings?: () => boolean
+	readonly onComputerBackend?: (sessionId: string, notice: ComputerUseBackendNotice) => void
 	readonly onComputerObservation?: (observation: ComputerUseObservation) => void
 	/**
 	 * See `NamzuCliConfig.decision`. When set, the optional, advisory
@@ -4328,7 +4331,14 @@ export async function createAgentSession(
 	void Promise.resolve()
 		.then(() => checkpoints.open())
 		.catch(() => undefined)
-	const toolsets: Toolset[] = [withCheckpointsWrap(builtin, checkpoints), memory]
+	let subagentRuntime: SubagentRuntime | undefined
+	const hasActiveChild = () =>
+		subagentRuntime?.activity
+			.getSnapshot()
+			.some(
+				(child) => !child.replayed && ['starting', 'queued', 'working'].includes(child.status),
+			) === true
+	const toolsets: Toolset[] = [withCheckpointsWrap(builtin, checkpoints, hasActiveChild), memory]
 	// A trusted checkout whose `.namzu` still holds state an earlier Namzu kept
 	// there: git is told to leave it out of this clone, and the person hears
 	// it once, when that is first written. Git runs only when such a name is
@@ -4476,6 +4486,7 @@ export async function createAgentSession(
 	let computerUseLive: ComputerUseLive | undefined
 	// Said once at the start: the helper is being downloaded the first time it is needed.
 	const computerUseNotices: string[] = []
+	const computerBackendNotices: string[] = []
 	// What this conversation has learned about which models read images, and
 	// whether the model answering the turn in flight does. A tool that exists to
 	// show the model a picture is suspended while it does not: `/model` and Auto
@@ -4539,7 +4550,24 @@ export async function createAgentSession(
 		let current: ReturnType<typeof createComputerUseTool> | undefined
 		const changeListeners = new Set<() => void>()
 		const startHost = async (): Promise<void> => {
+			let backend: ComputerUseBackendNotice | undefined
+			const publishedSessions = new Set<string>()
 			const candidate = new SubprocessComputerUseHost({
+				onBackend: (notice) => {
+					backend = notice
+					cliLogger().info('Computer use backend started', {
+						'namzu.computer_use.backend': notice.backend,
+						'namzu.computer_use.version': notice.version ?? 'unknown',
+						'namzu.computer_use.fallback_reason': notice.fallbackReason ?? '',
+						'namzu.computer_use.window_input': notice.capabilities.windowInput,
+						'namzu.computer_use.ui_tree': notice.capabilities.uiTree,
+						'namzu.computer_use.region_capture': notice.capabilities.regionCapture,
+					})
+					if (notice.fallbackReason && !options.onComputerBackend)
+						computerBackendNotices.push(
+							`Computer use is using ${notice.backend}. ${scriptText(notice.fallbackReason)}`,
+						)
+				},
 				foreground: {
 					approve: screenApprover(
 						() => elicitationHost.ask,
@@ -4553,6 +4581,27 @@ export async function createAgentSession(
 				const advisor = createPickAdvisor(decisionPoints)
 				computerUseTool = createComputerUseTool(candidate, {
 					screenshotLimits: () => screenshotLimitsForModel(turnModel),
+					timings: () => options.readComputerUseTimings?.() !== false,
+					onTiming: async (record, context) => {
+						if (backend && !publishedSessions.has(context.sessionId) && options.onComputerBackend) {
+							publishedSessions.add(context.sessionId)
+							options.onComputerBackend(context.sessionId, backend)
+						}
+						if (options.ephemeral) return
+						const directory = paths.sessionDir({ sessionId: context.sessionId })
+						await mkdir(directory, { recursive: true, mode: 0o700 })
+						await appendFile(
+							join(directory, 'computer-use.jsonl'),
+							`${JSON.stringify({
+								type: 'computer_use',
+								...(backend
+									? { backend: backend.backend, fallback: !!backend.fallbackReason }
+									: {}),
+								...record,
+							})}\n`,
+							{ mode: 0o600 },
+						)
+					},
 					...(advisor ? { advisor } : {}),
 					...(options.deniedComputerApps?.length ? { deniedApps: options.deniedComputerApps } : {}),
 					// Asked of the person only: no permission mode and no remembered yes answers it,
@@ -5160,7 +5209,6 @@ export async function createAgentSession(
 		readPluginFileSources({ config: options.plugins, cwd }),
 	)
 	for (const problem of pluginFiles.problems) cliLogger().warn(problem)
-	let subagentRuntime: SubagentRuntime | undefined
 	// Teammates: a session with a person at it, or a headless host that decides their asks by the
 	// run's permission set (`unattended`).
 	const teamsHost =
@@ -5547,7 +5595,12 @@ export async function createAgentSession(
 		// `exec --json`, `drain` — has no rail for a line
 		// to appear above, so a tool whose entire result is "the operator saw
 		// this" would be answering with something that did not happen.
-		const agentToolsets: Toolset[] = [toolset('agents', [sub.agentTool, sub.waitForTaskTool])]
+		const agentToolsets: Toolset[] = [
+			toolset('agents', [
+				withWorkspaceCheckpoints(sub.agentTool, checkpoints, 'child', hasActiveChild),
+				sub.waitForTaskTool,
+			]),
+		]
 		if (sub.modelCatalogueTool)
 			agentToolsets.push(toolset('agents:model-catalogue', [sub.modelCatalogueTool]))
 		if (sub.agentTaskListTool)
@@ -5862,21 +5915,22 @@ export async function createAgentSession(
 		// decides. Deferred, because most turns never need it; the question it
 		// asks goes through this turn's answerer, and the switch through the
 		// host's own mode change.
-		toolsets.push(
-			deferred(
-				toolset('plan-mode-entry', [
-					buildEnterPlanModeTool({
-						mode: () => currentPlanHost?.mode() ?? 'prompt',
-						planPath: () =>
-							currentPlanHost?.planPath ?? paths.planFile({ sessionId: scope.sessionId }),
-						ask: () => currentOnQuestion,
-						enter: async () => {
-							await currentPlanHost?.enter?.()
-						},
-					}),
-				]),
-			),
-		)
+		if (!options.desktop)
+			toolsets.push(
+				deferred(
+					toolset('plan-mode-entry', [
+						buildEnterPlanModeTool({
+							mode: () => currentPlanHost?.mode() ?? 'prompt',
+							planPath: () =>
+								currentPlanHost?.planPath ?? paths.planFile({ sessionId: scope.sessionId }),
+							ask: () => currentOnQuestion,
+							enter: async () => {
+								await currentPlanHost?.enter?.()
+							},
+						}),
+					]),
+				),
+			)
 	}
 	// The host's own additions, to this session only: `buildTools` above
 	// builds a child's roster separately, so none of these reach a sub-agent.
@@ -7292,12 +7346,23 @@ export async function createAgentSession(
 		systemNote,
 		extraSystem,
 		onQuestion,
+		onPlanExit,
+		bypassAvailable,
 	}: ResumePausedParams): AsyncIterable<AgentEvent> => {
 		// The resumed turn is asked by this call's person, not the one a finished send left
 		// in the holder; absent, the holder is untouched (the terminal's way).
 		if (onQuestion) {
 			currentOnQuestion = onQuestion
 			elicitationHost.ask = onQuestion
+		}
+		if (onPlanExit && options.planApproval && !options.ephemeral) {
+			currentPlanHost = {
+				mode: currentPermissionMode ?? (() => permissionMode ?? 'prompt'),
+				planPath: paths.planFile({ sessionId: scope.sessionId }),
+				approval: onPlanExit,
+				enter: undefined,
+				bypassAvailable: bypassAvailable ?? (() => false),
+			}
 		}
 		const queue: SessionEvent[] = []
 		let wake: (() => void) | undefined
@@ -8137,6 +8202,7 @@ export async function createAgentSession(
 			...localSettingsIgnoreNotices,
 			...(legacyStateNotice ? [legacyStateNotice] : []),
 			...computerUseNotices,
+			...computerBackendNotices.splice(0),
 		],
 		rememberNote: (text, type) => saveTypedNote(memoryStore, text, type),
 		importCuratedNotes: async () =>
@@ -8272,6 +8338,8 @@ export async function createAgentSession(
 					// below builds a request, and let the session's tool list adopt a tool that
 					// has just been started.
 					await computerUseLive?.refresh()
+					for (const text of computerBackendNotices.splice(0))
+						yield { kind: 'computer-backend-notice', text }
 					liveManager()
 					let runToolsets: readonly Toolset[] = sessionToolsets
 					let runManager: ToolManager = manager

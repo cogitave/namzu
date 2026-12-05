@@ -1,8 +1,10 @@
-/**
- * The chords that move between, reorder and close the tabs of a pane. One table serves the
- * window, the terminal (which hands these chords to the window instead of the program) and the
- * labels the command palette shows.
- */
+import {
+	type CommandId,
+	type CommandKey,
+	type CommandShortcuts,
+	commandPressed,
+} from '../shared/commands.js'
+
 export type TabChord =
 	| { kind: 'close' }
 	| { kind: 'next' }
@@ -12,38 +14,25 @@ export type TabChord =
 	| { kind: 'move'; delta: -1 | 1 }
 	| { kind: 'split-right' }
 
-export interface TabKeyEvent {
-	key: string
-	code: string
-	ctrlKey: boolean
-	metaKey: boolean
-	shiftKey: boolean
-	altKey: boolean
-}
+export type TabKeyEvent = CommandKey & { key: string; code: string }
 
-/**
- * What a key press means for the tab strip, if anything. Ctrl+W closes the tab in front even in a
- * terminal, where the program gives up the shell's delete-a-word; Ctrl+C, Ctrl+D and every other
- * chord stay the program's.
- */
-export function tabChord(event: TabKeyEvent, options: { mac: boolean }): TabChord | undefined {
-	if (event.altKey) return undefined
-	const { ctrlKey, metaKey, shiftKey, code } = event
-	// Ctrl+Tab and Ctrl+PageUp/PageDown are Control on every platform, as in a browser.
-	if (ctrlKey && !metaKey) {
-		if (code === 'Tab') return { kind: shiftKey ? 'previous' : 'next' }
-		if (code === 'PageDown') return shiftKey ? { kind: 'move', delta: 1 } : { kind: 'next' }
-		if (code === 'PageUp') return shiftKey ? { kind: 'move', delta: -1 } : { kind: 'previous' }
-		if (code === 'F4' && !shiftKey) return { kind: 'close' }
-	}
-	const primary = options.mac ? metaKey && !ctrlKey : ctrlKey && !metaKey
-	if (!primary) return undefined
-	if (!shiftKey) {
-		const digit = /^Digit([1-9])$/.exec(code)
-		if (digit) return { kind: 'select', number: Number(digit[1]) }
-		if (code === 'KeyW') return { kind: 'close' }
-	} else if (code === 'Backslash') return { kind: 'split-right' }
-	return undefined
+const TAB_COMMANDS: readonly (readonly [CommandId, TabChord])[] = [
+	['close-tab', { kind: 'close' }],
+	['next-tab', { kind: 'next' }],
+	['previous-tab', { kind: 'previous' }],
+	['move-tab-left', { kind: 'move', delta: -1 }],
+	['move-tab-right', { kind: 'move', delta: 1 }],
+	['terminal-right', { kind: 'split-right' }],
+	...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map(
+		(number) => [`select-tab-${number}`, { kind: 'select', number }] as const,
+	),
+]
+
+export function tabChord(
+	event: TabKeyEvent,
+	options: { mac: boolean; overrides?: CommandShortcuts },
+): TabChord | undefined {
+	return TAB_COMMANDS.find(([id]) => commandPressed(id, event, options.mac, options.overrides))?.[1]
 }
 
 /** The tab number a chord of `select` picks among `count` tabs; the ninth is the last. */

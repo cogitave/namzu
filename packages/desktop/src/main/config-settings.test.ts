@@ -654,3 +654,59 @@ describe('reading for a project', () => {
 		expect(read.mock.calls).toEqual([['project-1'], [undefined]])
 	})
 })
+
+describe('adding an allow rule from a reviewed approval', () => {
+	const add = {
+		path: 'permissions',
+		addPermissionRule: { tool: 'bash', pattern: 'touch approved.txt' },
+	}
+	function setup(initial: unknown) {
+		let value = initial
+		const read = async (): Promise<ConfigSettingsView> => ({
+			file: view.file,
+			descriptors: [
+				{
+					path: 'permissions',
+					label: 'Permission rules',
+					description: 'x',
+					section: 'projects',
+					control: { kind: 'permission-rules', effects: [], example: '{}' },
+				},
+			],
+			settings: [{ path: 'permissions', set: true, value }],
+		})
+		const write = vi.fn(async (_path: string, next: unknown) => {
+			value = next
+			return read()
+		})
+		return { settings: new ConfigSettings({ read, write, validate: async () => {} }), write }
+	}
+
+	it('confirms the exact addition before appending it to the current table', async () => {
+		const { settings, write } = setup({ web_fetch: 'ask' })
+		const result = await settings.change('w', add)
+		if (result.status !== 'confirm') throw new Error('Expected confirmation')
+		expect(result.view.file).toBe('/x/config.yaml')
+		expect(write).not.toHaveBeenCalled()
+		await settings.change('w', add, result.token)
+		expect(write).toHaveBeenCalledWith('permissions', {
+			web_fetch: 'ask',
+			bash: { 'touch approved.txt': 'allow' },
+		})
+	})
+
+	it('preserves a same-file deny even if a narrower allow would match first', async () => {
+		const { settings, write } = setup({ Bash: { 'touch *': 'deny' } })
+		await expect(settings.change('w', add)).rejects.toThrow('already deny')
+		expect(write).not.toHaveBeenCalled()
+	})
+
+	it('requires a fresh confirmation when another editor changes the permission table', async () => {
+		const { settings, write } = setup({})
+		const result = await settings.change('w', add)
+		if (result.status !== 'confirm') throw new Error('Expected confirmation')
+		await settings.change('other', { path: 'permissions', value: { web_fetch: 'ask' } })
+		await expect(settings.change('w', add, result.token)).rejects.toThrow('confirmation expired')
+		expect(write).toHaveBeenCalledTimes(1)
+	})
+})

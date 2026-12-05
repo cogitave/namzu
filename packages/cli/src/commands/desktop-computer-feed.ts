@@ -22,3 +22,5 @@ export interface ComputerFrameNotification {
 	/** Where a click landed, as fractions of the picture, when the call clicked. */
 	readonly point?: { readonly x: number; readonly y: number }
 }
+
+export const COMPUTER_BACKEND_NOTIFICATION = 'namzu/session/computer-backend'

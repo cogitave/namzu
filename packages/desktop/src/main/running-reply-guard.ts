@@ -15,16 +15,30 @@ export interface MessageDialog {
 export const KEEP_WORKING = 0
 export const QUIT_AND_STOP = 1
 
+interface ShutdownWork {
+	replies: number
+	jobs: number
+}
+
 /** The wording, kept in one place so the question and its tests agree. */
-export function stopQuestion(running: number) {
+export function stopQuestion({ replies, jobs }: ShutdownWork) {
+	const reply =
+		replies === 1 ? 'A reply is still running.' : `${replies} replies are still running.`
+	const background =
+		jobs === 1
+			? 'A background task is still running.'
+			: `${jobs} background tasks are still running.`
+	const message = replies ? (jobs ? `${reply} ${background}` : reply) : background
+	const consequence = `If you quit now, Namzu stops ${replies + jobs === 1 ? 'it' : 'them'}.`
+	const replyRecord =
+		replies === 1
+			? 'The conversation will say it was stopped because Namzu was closed.'
+			: 'Each conversation will say it was stopped because Namzu was closed.'
 	return {
 		type: 'warning' as const,
-		title: 'A reply is still running',
-		message: running === 1 ? 'A reply is still running.' : `${running} replies are still running.`,
-		detail:
-			running === 1
-				? 'If you quit now, Namzu stops it before it finishes. The conversation will say it was stopped because Namzu was closed.'
-				: 'If you quit now, Namzu stops them before they finish. Each conversation will say it was stopped because Namzu was closed.',
+		title: replies && jobs ? 'Work is still running' : message.slice(0, -1),
+		message,
+		detail: replies ? `${consequence} ${replyRecord}` : consequence,
 		buttons: ['Keep working', 'Quit and stop'],
 		defaultId: KEEP_WORKING,
 		cancelId: KEEP_WORKING,
@@ -33,26 +47,18 @@ export function stopQuestion(running: number) {
 }
 
 /**
- * Asks before quitting while replies run. Resolves true when the person chose to quit (or nothing
- * runs); one question at a time, so a second close request joins the first.
+ * Asks before quitting while work runs. A second close request joins the open question.
  */
 export class RunningReplyGuard {
 	private asking: Promise<boolean> | undefined
 	private confirmed = false
-	constructor(
-		private readonly dialog: MessageDialog,
-		private readonly running: () => number,
-	) {}
-	/** True once the person has said yes; a later quit step does not ask again. */
-	get approved(): boolean {
-		return this.confirmed
-	}
-	async confirm(): Promise<boolean> {
-		if (this.confirmed) return true
-		const running = this.running()
-		if (running === 0) return true
-		this.asking ??= this.dialog
-			.showMessageBox(stopQuestion(running))
+	constructor(private readonly dialog: MessageDialog) {}
+	/** Returns undefined when quitting can proceed without a question. */
+	confirm(work: ShutdownWork): Promise<boolean> | undefined {
+		if (this.asking) return this.asking
+		if (this.confirmed || (work.replies === 0 && work.jobs === 0)) return
+		this.asking = this.dialog
+			.showMessageBox(stopQuestion(work))
 			.then((result) => {
 				this.confirmed = result.response === QUIT_AND_STOP
 				return this.confirmed

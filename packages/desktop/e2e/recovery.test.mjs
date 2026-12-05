@@ -4,8 +4,9 @@
 // Nothing here waits on the wall clock: each step awaits the state it needs (the Playwright
 // auto-waiting `expect`, or `expect.poll` on a fact read from the main process).
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { once } from "node:events";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createWorld, dispose, expect, freezeApp, launch, pictureFromBase64, relaunch, repoRoot } from "./harness.mjs";
@@ -185,6 +186,89 @@ flow("a page that does not load shows the card, keeps the window, and Reload loa
 	writeFileSync(page, original);
 	await clickOn(w, "a");
 	await appIsBack(w);
+});
+
+/** Installed extension files are read-only; give the owner write access so the world can be removed. */
+function makeWritable(dir) {
+	if (!existsSync(dir)) return;
+	chmodSync(dir, 0o700);
+	for (const name of readdirSync(dir)) {
+		const path = join(dir, name);
+		if (statSync(path).isDirectory()) makeWritable(path);
+		else chmodSync(path, 0o600);
+	}
+}
+
+flow("safe restart skips an enabled extension for one launch", {
+	pageNeverLoads: true,
+	seed: async (w) => {
+		const { tsImport } = await import("tsx/esm/api");
+		const { buildPackage, makeKey, makeLicense, sampleManifest } = await tsImport(
+			"../../cli/src/integrations/extensions/__fixtures__/package-builder.ts", import.meta.url,
+		);
+		const { ExtensionHost } = await tsImport(
+			"../../cli/src/integrations/extensions/host.ts", import.meta.url,
+		);
+		const publisher = makeKey("safe-start-test");
+		const license = makeKey("safe-start-license");
+		w.env = {
+			NAMZU_EXTENSION_DEV: "1",
+			NAMZU_EXTENSION_TEST_PUBLIC_KEY: `${publisher.id}:${publisher.publicB64}`,
+		};
+		const host = new ExtensionHost({
+			home: w.home, hostVersion: "64.0.0", kind: "desktop", env: w.env, oneShot: true,
+		});
+		const manifest = sampleManifest((m) => {
+			delete m.entry.maintenance;
+			m.entry.process.restart.policy = "never";
+		}, { keyId: publisher.id });
+		host.add(buildPackage({
+			manifest, publisherKey: publisher, licenseKey: license,
+			files: { "bin/stub.cjs": "#!/bin/sh\nexit 1\n" },
+		}));
+		host.setLicense(manifest.id, makeLicense(license));
+		const { noticeVersion, scopeHash, locale } = host.notice(manifest.id);
+		host.acknowledge(manifest.id, { noticeVersion, scopeHash, locale });
+		host.enable(manifest.id);
+	},
+}, async (w) => {
+	const page = join(freezeApp(w.root), "dist/renderer/index.html");
+	const original = readFileSync(page);
+	rmSync(page);
+	await launch(w);
+	await expect.poll(() => onCard(w), { timeout: T }).toBe(true);
+
+	// Capture the native relaunch arguments so the harness can attach to the replacement process.
+	const relaunchFile = join(w.root, "relaunch.json");
+	await w.app.evaluate(({ app }, path) => {
+		const { writeFileSync } = process.getBuiltinModule("node:fs");
+		app.relaunch = (options) => writeFileSync(path, JSON.stringify(options));
+	}, relaunchFile);
+	const closed = once(w.app, "close");
+	await clickOn(w, 'a[href="namzu-recovery://safe-restart"]');
+	await closed;
+	const { args } = JSON.parse(readFileSync(relaunchFile, "utf8"));
+	assert.equal(args.filter((arg) => arg === "--safe-start").length, 1);
+
+	writeFileSync(page, original);
+	w.pageNeverLoads = false;
+	w.electronArgs = args.filter((arg) => arg === "--safe-start");
+	const audit = join(w.home, "extensions", "com.example.stub-recorder", "audit.log");
+	const starts = () => readFileSync(audit, "utf8").match(/"event":"host-start"/g)?.length ?? 0;
+	const priorStarts = starts();
+	await launch(w);
+	await expect(w.page.getByText("Namzu started without extensions.", { exact: true })).toBeVisible();
+	assert.equal(await evalIn(w, 'window.namzu.extensionsCall("namzu/extensions/list")'), null);
+	assert.equal(starts(), priorStarts);
+
+	w.electronArgs = [];
+	await relaunch(w);
+	await appIsBack(w);
+	const answer = await evalIn(w, 'window.namzu.extensionsCall("namzu/extensions/list")');
+	assert.ok(answer.extensions.some((extension) => extension.id === "com.example.stub-recorder"));
+	assert.ok(starts() > priorStarts);
+	await expect(w.page.getByText("Namzu started without extensions.", { exact: true })).toHaveCount(0);
+	makeWritable(join(w.home, "extensions"));
 });
 
 flow("a development server that is not running reads as that", {

@@ -1399,6 +1399,9 @@ export interface ForkBeforeUserResult {
 	readonly selected: UserMessage
 }
 
+export const FORK_PROMPT_CHANGED =
+	'The conversation changed after the prompt was selected. Nothing was forked; open the editor again from the current history.'
+
 /**
  * Fork immediately before one durable user message.
  *
@@ -1434,9 +1437,7 @@ export async function forkConversationBeforeUser(
 		throw new Error('The selected user message no longer exists in this conversation.')
 	}
 	if (!sameMessageContent(selected, expected)) {
-		throw new Error(
-			'The conversation changed after the prompt was selected. Nothing was forked; open the editor again from the current history.',
-		)
+		throw new Error(FORK_PROMPT_CHANGED)
 	}
 
 	const prefix = messages.slice(0, messageIndex)

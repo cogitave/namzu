@@ -17,6 +17,7 @@ import {
 	assertThinkingUnsupported,
 	createStreamRequestTimeout,
 	isCallerAbortError,
+	isProviderRequestError,
 	modelVersionAtLeast,
 	providerHttpError,
 	providerVendorError,
@@ -25,6 +26,7 @@ import {
 } from '@namzu/sdk'
 import { attributionHeaders } from '@namzu/sdk'
 import { createParser } from 'eventsource-parser'
+import { eventStreamResponse } from './event-stream-check.js'
 import { DialectMismatchError, type HttpConfig, type HttpDialect } from './types.js'
 
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -718,17 +720,15 @@ export class HttpProvider implements LLMProvider {
 			})
 		}
 
-		const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
-		if (mediaType !== 'text/event-stream') {
-			void response.body?.cancel().catch(() => undefined)
-			throw new ProviderRequestError({
-				kind: 'bad_request',
-				providerId: 'http',
-				shouldRetry: false,
-				detail: 'the endpoint did not return an event stream. Check the base URL or gateway',
-			})
+		let streamed: Response
+		try {
+			streamed = await eventStreamResponse(response, 'http', (read) => timeout.run(read))
+		} catch (err) {
+			if (isProviderRequestError(err)) throw err
+			if (isCallerAbortError(err, params.signal)) throw params.signal?.reason ?? err
+			throw providerVendorError({ providerId: 'http', error: err })
 		}
-		if (!response.body) {
+		if (!streamed.body) {
 			throw new ProviderRequestError({
 				kind: 'server',
 				providerId: 'http',
@@ -738,9 +738,9 @@ export class HttpProvider implements LLMProvider {
 		}
 
 		if (this.dialect === 'anthropic') {
-			yield* this.streamAnthropic(response.body, url, response.status, timeout, params.signal)
+			yield* this.streamAnthropic(streamed.body, url, response.status, timeout, params.signal)
 		} else {
-			yield* this.streamOpenAI(response.body, url, response.status, timeout, params.signal)
+			yield* this.streamOpenAI(streamed.body, url, response.status, timeout, params.signal)
 		}
 	}
 

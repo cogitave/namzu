@@ -161,6 +161,8 @@ export class McpStdioClient {
 	}
 
 	/** Start the server now, rather than on the first call. */
+	serverVersion: string | undefined
+
 	async start(): Promise<void> {
 		await this.ensureStarted()
 	}
@@ -300,7 +302,7 @@ export class McpStdioClient {
 		child.once('close', (code, signal) => onGone(code, signal))
 
 		try {
-			await this.request(
+			const initialized = (await this.request(
 				running,
 				'initialize',
 				{
@@ -312,7 +314,9 @@ export class McpStdioClient {
 					},
 				},
 				this.options.startTimeoutMs ?? 20_000,
-			)
+			)) as { serverInfo?: { version?: unknown } } | undefined
+			const version = initialized?.serverInfo?.version
+			this.serverVersion = typeof version === 'string' ? version : undefined
 			this.notify(running, 'notifications/initialized')
 			if (this.options.afterStart) {
 				await this.options.afterStart((name, toolArgs, timeoutMs) =>

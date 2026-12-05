@@ -42,6 +42,7 @@ import {
 import { type Presence, createWindowsPresence } from './presence/index.js'
 import { CallAbortedError, inCallScope } from './util/call-scope.js'
 import { SpawnError } from './util/spawn.js'
+import { timeStage, withTiming } from './util/stage-timing.js'
 
 const UNINITIALISED_CAPABILITIES: ComputerUseCapabilities = {
 	displayServer: 'unknown',
@@ -63,7 +64,20 @@ const UNSAFE_TO_REPLAY_AFTER_START = new Set<ComputerUseAction['type']>([
 /** How long an unused host keeps its adapter's process (see `idleReleaseMs`). */
 const DEFAULT_IDLE_RELEASE_MS = 60_000
 
+export interface ComputerUseBackendNotice {
+	readonly backend: string
+	readonly version?: string
+	readonly fallbackReason?: string
+	readonly capabilities: {
+		readonly windowInput: boolean
+		readonly uiTree: boolean
+		readonly regionCapture: boolean
+	}
+}
+
 export interface SubprocessComputerUseHostOptions {
+	readonly onBackend?: (notice: ComputerUseBackendNotice) => void
+
 	readonly env?: NodeJS.ProcessEnv
 	readonly platform?: NodeJS.Platform
 	/**
@@ -150,6 +164,8 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 	readonly id = 'subprocess-computer-use-host'
 	private _capabilities: ComputerUseCapabilities
 	private adapter: Adapter | null = null
+	private announcedBackend = false
+	readonly withTiming: NonNullable<ComputerUseHost['withTiming']> = withTiming
 	private ladder: ForegroundLadder | undefined
 	private presence: Presence | undefined
 	private a11y: AccessibilityBackend | undefined
@@ -190,8 +206,30 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 		return this.adapter?.fallbackReason
 	}
 
+	private announceBackend(adapter: Adapter): void {
+		if (this.announcedBackend) return
+		this.announcedBackend = true
+		const [backend, version] = (adapter.backend ?? adapter.capabilities.displayServer).split(' ', 2)
+		this.options.onBackend?.({
+			backend: backend ?? 'unknown',
+			...(version ? { version } : {}),
+			...(adapter.fallbackReason ? { fallbackReason: adapter.fallbackReason } : {}),
+			capabilities: {
+				windowInput:
+					adapter.capabilities.windowCapture === true &&
+					!!adapter.captureWindow &&
+					!!adapter.executeWindow,
+				uiTree: adapter.capabilities.uiTree === true && !!adapter.uiSnapshot && !!adapter.uiAct,
+				regionCapture: adapter.capabilities.regionCapture === true && !!adapter.captureRegion,
+			},
+		})
+	}
+
 	async initialize(): Promise<void> {
-		if (this.adapter) return
+		if (this.adapter) {
+			this.announceBackend(this.adapter)
+			return
+		}
 		const displayServer = this._capabilities.displayServer
 		if (!this.ladder && displayServer === 'win32') {
 			this.ladder = createWindowsForegroundLadder({
@@ -264,6 +302,7 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 		this.adapter = adapter
 		this._capabilities = adapter.capabilities
 		this.armIdleRelease()
+		this.announceBackend(adapter)
 	}
 
 	async getDisplayGeometry(): Promise<DisplayGeometry> {
@@ -287,7 +326,13 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 					}
 				}
 				try {
-					const result = await adapter.execute(action)
+					const result =
+						action.type === 'cursor_position'
+							? await adapter.execute(action)
+							: await timeStage(
+									action.type === 'screenshot' ? 'capture_encode' : 'input_delivery',
+									() => adapter.execute(action),
+								)
 					if (action.type === 'screenshot') await this.notCapturedLocked()
 					return result
 				} catch (error) {
@@ -318,7 +363,9 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 		if (!adapter.listWindows) throw unsupported('listWindows', this._capabilities.displayServer)
 		return this.scoped(signal, async () => {
 			await this.refuseWhenLocked()
-			return (adapter.listWindows as NonNullable<Adapter['listWindows']>)()
+			return timeStage('list_windows', () =>
+				(adapter.listWindows as NonNullable<Adapter['listWindows']>)(),
+			)
 		})
 	}
 
@@ -337,7 +384,9 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 						retrySafety: 'safe',
 						detail: LOCKED_TEXT,
 					}
-				return (adapter.focusWindow as NonNullable<Adapter['focusWindow']>)(id)
+				return timeStage('input_delivery', () =>
+					(adapter.focusWindow as NonNullable<Adapter['focusWindow']>)(id),
+				)
 			},
 			(sent): FocusWindowResult => ({
 				ok: false,
@@ -353,7 +402,9 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 		if (!adapter.captureWindow) throw unsupported('captureWindow', this._capabilities.displayServer)
 		return this.scoped(signal, async () => {
 			await this.refuseWhenLocked()
-			const shot = await (adapter.captureWindow as NonNullable<Adapter['captureWindow']>)(id)
+			const shot = await timeStage('capture_encode', () =>
+				(adapter.captureWindow as NonNullable<Adapter['captureWindow']>)(id),
+			)
 			await this.notCapturedLocked()
 			return shot
 		})
@@ -376,9 +427,8 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 						detail: LOCKED_TEXT,
 					}
 				try {
-					return await (adapter.executeWindow as NonNullable<Adapter['executeWindow']>)(
-						captureId,
-						action,
+					return await timeStage('input_delivery', () =>
+						(adapter.executeWindow as NonNullable<Adapter['executeWindow']>)(captureId, action),
 					)
 				} catch (error) {
 					if (error instanceof SpawnError && UNSAFE_TO_REPLAY_AFTER_START.has(action.type))
@@ -400,8 +450,9 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 		signal?: AbortSignal,
 	): Promise<ComputerUseSettleResult | undefined> {
 		const adapter = this.adapter
-		if (!adapter?.settleAfterInput) return undefined
-		return adapter.settleAfterInput(request, signal)
+		const settle = adapter?.settleAfterInput
+		if (!settle) return undefined
+		return timeStage('settle_wait', () => settle.call(adapter, request, signal))
 	}
 
 	/** Offered to the model only when `capabilities.regionCapture` is true. */
@@ -410,7 +461,9 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 		if (!adapter.captureRegion) throw unsupported('captureRegion', this._capabilities.displayServer)
 		return this.scoped(signal, async () => {
 			await this.refuseWhenLocked()
-			const shot = await (adapter.captureRegion as NonNullable<Adapter['captureRegion']>)(rect)
+			const shot = await timeStage('capture_encode', () =>
+				(adapter.captureRegion as NonNullable<Adapter['captureRegion']>)(rect),
+			)
 			await this.notCapturedLocked()
 			return shot
 		})
@@ -431,7 +484,9 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 		if (!adapter.uiSnapshot) throw unsupported('uiSnapshot', this._capabilities.displayServer)
 		return this.scoped(signal, async () => {
 			await this.refuseWhenLocked()
-			return (adapter.uiSnapshot as NonNullable<Adapter['uiSnapshot']>)(windowId, options)
+			return timeStage('ui_snapshot', () =>
+				(adapter.uiSnapshot as NonNullable<Adapter['uiSnapshot']>)(windowId, options),
+			)
 		})
 	}
 
@@ -461,7 +516,9 @@ export class SubprocessComputerUseHost implements ComputerUseHost {
 						detail: LOCKED_TEXT,
 					}
 				try {
-					return await (adapter.uiAct as NonNullable<Adapter['uiAct']>)(ref, action, value)
+					return await timeStage('input_delivery', () =>
+						(adapter.uiAct as NonNullable<Adapter['uiAct']>)(ref, action, value),
+					)
 				} catch (error) {
 					if (error instanceof SpawnError)
 						return {

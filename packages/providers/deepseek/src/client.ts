@@ -30,6 +30,7 @@ import type {
 	ChatCompletionTool,
 	ChatCompletionToolChoiceOption,
 } from 'openai/resources/chat/completions'
+import { eventStreamResponse } from './event-stream-check.js'
 import { parseBalance } from './limits.js'
 import type { DeepSeekConfig } from './types.js'
 
@@ -863,22 +864,9 @@ export class DeepSeekProvider implements LLMProvider {
 			})
 			if (typeof pending.withResponse === 'function') {
 				const { data, response } = await pending.withResponse()
-				const mediaType = response.headers
-					.get('content-type')
-					?.split(';', 1)[0]
-					?.trim()
-					.toLowerCase()
-				if (mediaType !== 'text/event-stream') {
-					void response.body?.cancel().catch(() => undefined)
-					throw new ProviderRequestError({
-						kind: 'bad_request',
-						providerId: 'deepseek',
-						shouldRetry: false,
-						detail: 'the endpoint did not return an event stream. Check the base URL or gateway',
-					})
-				}
+				const checked = await eventStreamResponse(response, 'deepseek')
 				// Read raw SSE events because the vendor JSON parser can log the frame.
-				stream = decodeJsonEventStream(_iterSSEMessages(response, data.controller), 'deepseek')
+				stream = decodeJsonEventStream(_iterSSEMessages(checked, data.controller), 'deepseek')
 			} else {
 				stream = await pending
 			}

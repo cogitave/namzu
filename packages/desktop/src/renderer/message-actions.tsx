@@ -1,9 +1,32 @@
 import type { ReactNode } from 'react'
 import { CopyButton } from './copy-button.js'
-import { RefreshIcon } from './icons.js'
+import { GitForkIcon, RefreshIcon } from './icons.js'
 import './message-actions.css'
 import { Button } from './ui/button.js'
 import { Tooltip, TooltipPopup, TooltipTrigger } from './ui/tooltip.js'
+
+export function ForkMessageAction({ onFork, reason }: { onFork: () => void; reason?: string }) {
+	return (
+		<Tooltip>
+			<TooltipTrigger
+				render={
+					<Button
+						size="icon-xs"
+						variant="ghost-muted"
+						aria-label="Fork from here"
+						aria-disabled={reason ? true : undefined}
+						onClick={() => {
+							if (!reason) onFork()
+						}}
+					/>
+				}
+			>
+				<GitForkIcon aria-hidden="true" />
+			</TooltipTrigger>
+			<TooltipPopup>{reason ?? 'Fork from here'}</TooltipPopup>
+		</Tooltip>
+	)
+}
 
 /** Settled answer actions share one quiet, stable row. */
 export function MessageActions({

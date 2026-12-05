@@ -109,6 +109,7 @@ const OS_CODES = new Set([
 const OPERATIONS = new Set([
 	'openExternal',
 	'copyText',
+	'pasteTerminal',
 	'localSpeechState',
 	'localSpeechConfigure',
 	'localSpeechInstall',
@@ -206,6 +207,7 @@ const OPERATIONS = new Set([
 	'createProject',
 	'trustFolder',
 	'reconnectProject',
+	'restartProject',
 	'trustProject',
 	'conversations',
 	'newConversation',

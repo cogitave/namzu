@@ -62,7 +62,12 @@ export type ToolCallView =
 			readonly after: string
 	  }
 	/** A command and what it printed. */
-	| { readonly kind: 'terminal'; readonly command?: string; readonly output: string }
+	| {
+			readonly kind: 'terminal'
+			readonly command?: string
+			readonly output: string
+			readonly paneFallback?: { readonly reason: string }
+	  }
 
 /**
  * A bounded window onto a block of text: the first lines, the last lines, and
@@ -131,6 +136,12 @@ export type ToolFailureReason =
  * Paths are as the tool resolved them; a host shortens them for display.
  */
 export type ToolFacts =
+	| {
+			readonly kind: 'delegate'
+			readonly description?: string
+			readonly childSessionId?: string
+			readonly childStatus?: import('../agent/task.js').AgentTaskState
+	  }
 	| {
 			readonly kind: 'command'
 			/** The command line, on the call. */

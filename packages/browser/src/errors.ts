@@ -68,7 +68,9 @@ export class BrowserStaleRefError extends Error implements BrowserStaleRef {
 	readonly code = 'browser_stale_ref' as const
 
 	constructor(readonly ref: string) {
-		super(`Element ${ref} is not on the page any more. Nothing was done.`)
+		super(
+			`Element ${ref} no longer matches the older snapshot of this tab. Nothing was done. Take a new snapshot.`,
+		)
 	}
 }
 

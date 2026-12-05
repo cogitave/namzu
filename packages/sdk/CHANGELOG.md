@@ -1,5 +1,43 @@
 # Changelog
 
+## 76.0.0
+
+### Major Changes
+
+- ef4d812: Creating a worktree refuses a checkout whose Git directory is not its own:
+  `.git` is a symbolic link, a state entry under `.git` (`objects`, `refs`,
+  `HEAD`, `config`) is a symbolic link, or a file directly under `.git` is one
+  of several hard links. A `git-new-workdir` layout and a `cp -al` copy both
+  look like ordinary checkouts, and `git worktree add` run in one writes the new
+  worktree registration, the branch and the checkout's files into the repository
+  on the other end — refs and object store included.
+
+  `GitWorktreeDriver.create` checks the checkout before it runs Git and throws
+  the new exported `LinkedCheckoutError`, which names what was found and asks
+  for a plain clone. A checkout with no `.git` at all is left to Git, which
+  reports it better, and the object store is not judged: `git clone --local`
+  hard-links object files by design. A `.git` file is Git's own indirection — a
+  linked worktree and a submodule both use one — and is not refused.
+
+  **Breaking:** `GitWorktreeDriver.create` previously accepted a checkout whose
+  Git directory is a link or a hard-linked copy and now refuses it, with no
+  opt-out. An operator working in such a checkout moves to a plain clone; a
+  linked worktree, whose `.git` is a file, keeps working.
+
+### Minor Changes
+
+- ef4d812: The Desktop Browser pane can recover from a failed open and supports additional agent tabs within the conversation's cap. When a pane open fails and the engine opens its own browser, the first result carries a typed reason and Desktop shows a notice.
+- ef4d812: See which computer-use backend started, why it fell back and how long it spent on each stage. Set `computerUse.timings` to false to hide the timing summary in tool reports.
+- ef4d812: Show delegated work in Desktop with live activity, a read-only child transcript, and a child-specific stop action. ACP hosts can use the optional child identity and status on delegation updates and the conversation-scoped `namzu/agents/*` methods.
+- ef4d812: Desktop can follow a running shell command, open saved output in pages, and copy the command, visible output or error. Hosts can read the optional ACP progress window and opt into the `namzu/tools/output` method when the CLI advertises it.
+- ef4d812: A message written while an approval, a question or a plan is waiting for the person now settles it, so the reply no longer runs beside a request nobody will answer. In the Desktop app and the terminal, the approval card comes down, the call is answered to the model as not run ("Nobody refused it, so this is not the user's decision") and the message follows it; a question is answered "talk it over" and a plan is kept open for approval again. New in `@namzu/sdk`: `ResumeContext.waitForOperator`, `ToolReviewRequest.signal` on every review request when a host supplies it (it was only set for per-call review), and `AcpPermissionRequest.signal`; the ACP server sends `$/cancel_request` when it takes a request back, which a client that does not know the notice ignores. Nothing a caller does has to change; a host that supplies `waitForOperator` gets the new behaviour. The "Turn on computer use?" question closed by a message is no longer remembered as a no, and no longer expires after five minutes. In Desktop, a message that cannot reach the running reply (an engine that takes no new message, a Pal, an attachment) is queued behind it, the request stays open, and the empty bar and the queued row say so; a request that cannot be shown is answered to the model as not shown instead of as a refusal.
+
+### Patch Changes
+
+- ef4d812: A browser result that says the engine fell back from the Browser pane now reaches the app while the turn runs, so Desktop shows its notice beside the call, not only after a restore. `tabs select` and `tabs close` no longer ask a person on every call under the default site rules: the rule that was meant to allow them never matched `select`, a shell keyword, and a tab id now allows both.
+- ef4d812: Browser actions now refuse an origin mismatch even when both sites allow actions. After a redirect, take a fresh snapshot and use its origin and refs before acting. An action also refuses a ref if the current tab or page differs from the snapshot, or the ref's role or accessible name has changed.
+- e2d4a4b: A turn that ran a hosted web search, or whose provider reported a cost, could not save its checkpoint or its closing `turn_completed` / `turn_failed` record: its usage total carried `webSearchRequests` and `reportedCostUsd`, which the strictly read checkpoint and settlement shapes do not name, so Desktop showed "Work incomplete" and the turn could not be resumed. Those two summed fields are now left out of what is written (the turn's cost keeps its own field), so the records are written and stay readable to older releases sharing the session folder. Records already written as abandoned stay as they are.
+
 ## 75.0.0
 
 ### Major Changes

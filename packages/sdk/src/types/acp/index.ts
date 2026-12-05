@@ -301,6 +301,8 @@ export type AcpSessionUpdate =
 	 */
 	| {
 			readonly kind: 'tool_call'
+			readonly childSessionId?: string
+			readonly childStatus?: import('../agent/task.js').AgentTaskState
 			readonly toolCallId: string
 			readonly title: string
 			readonly status: 'pending' | 'completed' | 'failed'
@@ -317,6 +319,7 @@ export type AcpSessionUpdate =
 			readonly progress?: {
 				readonly message: string
 				readonly fraction?: number
+				readonly output?: import('../tool/index.js').ToolOutputWindow
 			}
 	  }
 	/**

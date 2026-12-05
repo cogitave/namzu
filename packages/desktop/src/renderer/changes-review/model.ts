@@ -150,8 +150,35 @@ export function mergeReceipts(receipts: readonly Receipt[]): ReviewFile[] {
 export function conversationFiles(input: {
 	tools: Record<string, Tool>
 	timeline?: ThreadState['timeline']
+	turn?: number
 }): ReviewFile[] {
-	return mergeReceipts(receiptsOf(input.tools, input.timeline))
+	const receipts = receiptsOf(input.tools, input.timeline)
+	const turnIds =
+		input.turn === undefined
+			? undefined
+			: new Set(
+					input.timeline?.flatMap((entry) =>
+						entry.kind === 'tool' && entry.turn === input.turn ? [entry.id] : [],
+					),
+				)
+	const canonical = canonicalPaths(receipts.map((receipt) => receipt.path))
+	const scoped = turnIds
+		? receipts
+				.filter((receipt) => turnIds.has(receipt.id))
+				.map((receipt) => ({ ...receipt, path: canonical(receipt.path) }))
+		: receipts
+	return mergeReceipts(scoped).map((file) => {
+		if (!file.edits || !file.content) return file
+		const { edits, ...net } = file
+		// The net patch is the file's own change only when each edit starts where the last one
+		// ended. Edits that carry separate fragments of a file share no such line, so their
+		// own counts stay summed (every edit counts) and each keeps its own sides.
+		const chained = edits.every(
+			(edit, index) => index === 0 || edits[index - 1]?.after === edit.before,
+		)
+		if (!chained) return file
+		return file.partial || file.cut ? net : { ...net, ...receiptCounts(file.content) }
+	})
 }
 
 /** Beside the bar: which cut files the open one does not already explain. Absent when none. */
