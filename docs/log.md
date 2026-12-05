@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [File tool limits](sdk/file-tool-limits.md) describes host and sandbox extractor checks for document packages and adds guidance for macro-enabled documents and OpenDocument text.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

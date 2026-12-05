@@ -51,7 +51,11 @@ does not apply; the token rule does.
   follows the last line.
 - A file whose bytes are not text (a NUL, or a share of control or replacement characters) is not numbered.
   The result is a short note with the size that names `file` or `xxd` as the next step; it reports as a
-  failed read, like the Office note (a `.docx`, `.pptx` or `.xlsx` is pointed at a tool for its format).
+  failed read.
+- For `.docx`, `.pptx`, `.xlsx`, `.xlsm` and `.odt`, the failed read names a format-specific
+  Python extractor and suggests checking its import where the read ran, on the host or in the
+  sandbox. If the import fails because the module is missing, the message gives the package that
+  may need installing. For `.docm`, it points to the document XML inside the archive.
 
 ### Pictures, PDFs and notebooks
 

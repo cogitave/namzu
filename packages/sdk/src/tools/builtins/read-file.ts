@@ -105,7 +105,7 @@ export const ReadFileTool = defineTool({
 			)
 			const media = await readMediaFile(buffer, input.path, input, context, true)
 			if (media) return media
-			const binaryGuidance = describeStructuredBinaryRead(input.path)
+			const binaryGuidance = describeStructuredBinaryRead(input.path, true)
 			if (binaryGuidance) {
 				return {
 					success: false,
@@ -162,7 +162,7 @@ export const ReadFileTool = defineTool({
 		)
 		const media = await readMediaFile(buffer, filePath, input, context, false)
 		if (media) return media
-		const binaryGuidance = describeStructuredBinaryRead(filePath)
+		const binaryGuidance = describeStructuredBinaryRead(filePath, false)
 		if (binaryGuidance) {
 			return {
 				success: false,
@@ -463,19 +463,39 @@ function unchangedRead(
 	}
 }
 
-function describeStructuredBinaryRead(path: string): string | null {
-	const ext = extname(path).toLowerCase()
-	if (ext === '.docx') return buildStructuredBinaryGuidance(path, 'DOCX', 'python-docx')
-	if (ext === '.pptx') return buildStructuredBinaryGuidance(path, 'PPTX', 'python-pptx')
-	if (ext === '.xlsx') return buildStructuredBinaryGuidance(path, 'XLSX', 'openpyxl')
-	return null
-}
-
-function buildStructuredBinaryGuidance(path: string, format: string, extractor: string): string {
+function describeStructuredBinaryRead(path: string, sandboxed: boolean): string | null {
+	const format = extname(path).slice(1).toUpperCase()
+	const environment = sandboxed ? 'in the sandbox' : 'on the host'
+	let extraction: string
+	switch (format) {
+		case 'DOCX':
+			extraction = pythonExtractorGuidance('python-docx', 'docx', environment)
+			break
+		case 'DOCM':
+			extraction = `Use Python's zipfile and XML tools ${environment} to extract text from word/document.xml without running macros.`
+			break
+		case 'PPTX':
+			extraction = pythonExtractorGuidance('python-pptx', 'pptx', environment)
+			break
+		case 'XLSX':
+		case 'XLSM':
+			extraction = pythonExtractorGuidance('openpyxl', 'openpyxl', environment)
+			break
+		case 'ODT':
+			extraction = pythonExtractorGuidance('odfpy', 'odf', environment)
+			break
+		default:
+			return null
+	}
 	return [
 		`The file "${path}" is a ${format} document package, not UTF-8 text.`,
 		'Do not use the read/cat tools as evidence for this raw file.',
-		`Extract its text with shell/Python tooling already available in the sandbox (${extractor}), write the extracted text or summary under scratch, then read that text file.`,
+		extraction,
+		'Write the extracted text or summary under scratch, then read that text file.',
 		'If extraction fails, report the exact filename and extraction error instead of claiming the attachment is unavailable.',
 	].join('\n')
+}
+
+function pythonExtractorGuidance(pkg: string, module: string, environment: string): string {
+	return `Check for the ${pkg} extractor ${environment} with python3 -c "import ${module}". If the module is missing, you may need python3 -m pip install ${pkg} in that Python environment before extracting text.`
 }

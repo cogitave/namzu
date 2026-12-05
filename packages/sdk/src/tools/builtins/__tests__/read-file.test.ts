@@ -170,17 +170,39 @@ describe('ReadFileTool', () => {
 		expect(result.output).toContain('offset: 2001')
 	})
 
-	it('guides binary Office documents through extractor tooling', async () => {
-		const dir = mkdtempSync(join(tmpdir(), 'namzu-read-'))
-		writeFileSync(join(dir, 'transcript.docx'), Buffer.from('PK\x03\x04binary-docx'))
+	it.each([
+		['DOCX', 'python3 -c "import docx"', 'pip install python-docx'],
+		['PPTX', 'python3 -c "import pptx"', 'pip install python-pptx'],
+		['XLSX', 'python3 -c "import openpyxl"', 'pip install openpyxl'],
+		['DOCM', 'zipfile', 'word/document.xml'],
+		['XLSM', 'python3 -c "import openpyxl"', 'pip install openpyxl'],
+		['ODT', 'python3 -c "import odf"', 'pip install odfpy'],
+	])(
+		'suggests how to check the %s extractor on the host and in a sandbox',
+		async (format, check, guidance) => {
+			const dir = mkdtempSync(join(tmpdir(), 'namzu-read-'))
+			const path = `transcript.${format.toLowerCase()}`
+			const body = 'PK\x03\x04\x00'
+			writeFileSync(join(dir, path), body)
 
-		const result = await ReadFileTool.execute({ path: 'transcript.docx' }, makeContext(dir))
+			const host = await ReadFileTool.execute({ path }, makeContext(dir))
+			const guest = await ReadFileTool.execute(
+				{ path },
+				makeContext(dir, { sandbox: sandboxOver(body) }),
+			)
 
-		expect(result.success).toBe(false)
-		expect(result.output).toContain('DOCX document package')
-		expect(result.output).toContain('python-docx')
-		expect(result.data).toMatchObject({ binary: true })
-	})
+			for (const result of [host, guest]) {
+				expect(result.success).toBe(false)
+				expect(result.output).toContain(`${format} document package`)
+				expect(result.output).not.toContain('already available in the sandbox')
+				expect(result.output).toContain(check)
+				expect(result.output).toContain(guidance)
+				expect(result.data).toMatchObject({ binary: true })
+			}
+			expect(host.output).not.toContain('in the sandbox')
+			expect(guest.output).toContain('in the sandbox')
+		},
+	)
 
 	it('shows actual image bytes as a picture instead of recording a text observation', async () => {
 		const dir = mkdtempSync(join(tmpdir(), 'namzu-read-'))
