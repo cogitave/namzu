@@ -123,6 +123,27 @@ describe('replayEditCallWithin reproduces EditTool.execute byte for byte', () =>
 		})
 	})
 
+	it.each([
+		['CRLF middle', 'a\r\nb\r\n', 1, 'x', 'a\r\nx\r\nb\r\n'],
+		['CRLF end', 'a\r\nb', 'end', 'x\ny\r\nz\r\n', 'a\r\nb\r\nx\r\ny\r\nz'],
+		['CRLF beginning', 'a\r\nb\r\n', 0, 'x\n', 'x\r\na\r\nb\r\n'],
+		['LF', 'a\nb\n', 1, 'x\ny\n', 'a\nx\ny\nb\n'],
+		['LF with CRLF input', 'a\nb\n', 1, 'x\r\ny\r\n', 'a\nx\ny\nb\n'],
+		['mixed endings', 'a\nb\nc\r\n', 1, 'x', 'a\r\nx\r\nb\r\nc\r\n'],
+		['empty file', '', 'end', 'hello', 'hello'],
+	] as const)(
+		'inserts with the expected line endings in a %s case',
+		(_, body, line, text, expected) => {
+			const input = { insertLine: line, new_string: text }
+			expect(replayEditCallWithin(body, input, expected.length)).toMatchObject({
+				outcome: 'replayed',
+				content: expected,
+				charged: expected.length,
+			})
+			expect(replayEditCallWithin(body, input, expected.length - 1).outcome).toBe('refused')
+		},
+	)
+
 	it('replace_all across every occurrence', async () => {
 		await expectSameBody('alpha alpha alpha', {
 			old_string: 'alpha',

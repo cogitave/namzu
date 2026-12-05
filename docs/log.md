@@ -21,6 +21,7 @@
 - **Update** [Composer prefixes](cli/composer-prefixes.md#path--attach-a-file) describes how resumed and restored conversations show file mentions and attachment counts. `.changeset/cli-replay-file-attachments.md`.
 - **Update** [Slash commands](cli/slash-commands.md#searching-commands-and-pickers) use the same case and accent folding in the palette and the help, model, skills and resume searches. `/SKİLLS` opens the skills screen.
 - **Update** [Peer messaging](cli/peer-messaging.md#delivery-and-authority) and [Watching a session](cli/watching-a-session.md#saying-something-to-the-session) explain when queued mail is delivered after a tool approval or decline. `.changeset/cli-hold-mail-after-decline.md`.
+- **Update** [File tool limits](sdk/file-tool-limits.md#one-shape-per-call) documents how `insertLine` handles line endings and empty files. `.changeset/sdk-edit-insert-line-endings.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.
