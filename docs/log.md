@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

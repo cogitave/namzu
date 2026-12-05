@@ -186,8 +186,11 @@ The installed app is self-contained under `resources/`:
   addon's `package.json` is not unpacked (a worker thread cannot start from inside the archive), and, for
   `resources/cli`, when the engine's own chunks import a package the folder lacks. Bundled vendor chunks
   hold require strings no code path reaches (generated validators, a test runner's prompt helper), so for
-  the engine only a missing package counts, except the ones `ENGINE_KNOWN_ABSENT` names with a reason; the
-  staging machine's `check-staged-cli.mjs` remains the full engine check, and `packed-smoke.mjs` still
+  the engine only a missing package counts, except the ones `ENGINE_KNOWN_ABSENT` names with a reason.
+  The scan also recognizes native loaders that probe a fallback package and require it inside a
+  nested branch of the same try block, with a catch that records the failed attempt. A required
+  import elsewhere in the same file still needs the package. The staging machine's
+  `check-staged-cli.mjs` still checks for the target's native binding, and `packed-smoke.mjs` still
   starts it. The check also reads every `.node` and `.dll` outside the bundled Python and fails when one
   names a Visual C++ runtime DLL (`vcruntime140`, `msvcp140`, `vcomp`, `concrt`) that is not beside it,
   because a clean PC has none. Measured on the speech addon (`onnxruntime.dll`,

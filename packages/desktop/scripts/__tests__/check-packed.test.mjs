@@ -109,6 +109,42 @@ test('the engine folder: a missing package fails, a known absent vendor require 
 	assert.match(failures[0], /The engine cannot load: the package "oxc-parser" is not packed/)
 })
 
+test('the engine accepts missing guarded binding fallbacks and still rejects a required use', () => {
+	const resources = scratch()
+	writeAsar(resources, complete, { unpacked: UNPACKED })
+	const cli = join(resources, 'cli')
+	const loader = 'node_modules/parser/index.js'
+	const fallback = `
+		try {
+			candidateError = resolveCandidate('@bindings/fallback', true, undefined)
+			candidateFailed = candidateError !== null
+			if (!candidateFailed) {
+				if (checkVersion) {
+					const version = require('@bindings/fallback/package.json').version
+					if (version !== '1') {
+						throw new Error(\`Unexpected binding version: \${version}\`)
+					}
+				}
+				binding = require('@bindings/fallback')
+			}
+		} catch (error) {
+			candidateError = error
+			candidateFailed = true
+		}
+	`
+	put(cli, {
+		'dist/bin.js': "import('parser')\n",
+		'node_modules/parser/package.json': pkg('parser', { main: 'index.js' }),
+		[loader]: fallback,
+	})
+	const result = checkPackedResources(resources)
+	assert.deepEqual(result.failures, [])
+	assert.equal(result.report.engine.optional, 2)
+
+	put(cli, { [loader]: `${fallback}\nrequire('@bindings/fallback')\n` })
+	assert.match(checkPackedResources(resources).failures.join('\n'), /The engine cannot load: the package "@bindings\/fallback"/)
+})
+
 test('a native file that needs a Visual C++ runtime DLL which is not beside it is reported', () => {
 	const root = scratch()
 	put(root, {
