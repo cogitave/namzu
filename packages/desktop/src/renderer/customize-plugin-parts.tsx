@@ -32,6 +32,7 @@ import {
 	PLUGIN_UPLOAD_NOTICE,
 	PLUGIN_UPLOAD_SUBTITLE,
 	consentSections,
+	filterMarketplacePlugins,
 	marketplaceLetter,
 	marketplaceSub,
 	marketplaceSubParts,
@@ -1095,23 +1096,17 @@ export function DiscoverGrid({
 	query: string
 	onAdd: (plugin: MarketplacePluginView) => void
 }) {
-	const needle = query.trim().toLowerCase()
 	const groups = view.marketplaces.map((market) => {
 		const read = available[market.name]
-		const plugins =
-			read && 'plugins' in read
-				? read.plugins.filter(
-						(plugin) =>
-							!needle ||
-							`${plugin.name} ${plugin.description ?? ''}`.toLowerCase().includes(needle),
-					)
-				: []
+		const plugins = read && 'plugins' in read ? filterMarketplacePlugins(read.plugins, query) : []
 		return { market, read, plugins }
 	})
 	if (groups.every((g) => g.read && 'plugins' in g.read && g.plugins.length === 0))
 		return (
 			<EmptyState>
-				{needle ? 'No plugins match your search.' : 'These marketplaces offer no plugins yet.'}
+				{query.trim()
+					? 'No plugins match your search.'
+					: 'These marketplaces offer no plugins yet.'}
 			</EmptyState>
 		)
 	return (

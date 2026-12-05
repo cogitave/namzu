@@ -302,6 +302,22 @@ describe('Discover', () => {
 		expect(grid(found, 'zzz')).toContain('No plugins match your search.')
 		expect(grid(found, 'books')).toContain('aria-label="Add ledger"')
 	})
+	it.each(['iş', '  RAPORLARI  '])('finds Turkish plugin text with %s', (query) => {
+		const found = {
+			'team-tools': {
+				marketplace: 'team-tools',
+				plugins: [
+					offer({ name: 'İş', description: 'Raporları düzenle.' }),
+					offer({ name: 'other', id: 'other@team-tools' }),
+				],
+				warnings: [],
+			},
+		}
+		const markup = grid(found, query)
+		expect(markup).toContain('aria-label="Add İş"')
+		expect(markup).not.toContain('aria-label="Add other"')
+	})
+
 	it('says so when the marketplaces offer nothing', () => {
 		expect(
 			grid({ 'team-tools': { marketplace: 'team-tools', plugins: [], warnings: [] } }),
