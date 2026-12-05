@@ -1,8 +1,11 @@
+import type { SelectedLineRange } from '@pierre/diffs'
 import { MultiFileDiff } from '@pierre/diffs/react'
-import { useMemo, useState } from 'react'
+import { useContext, useMemo, useRef, useState } from 'react'
 import { CUT_NOTE, formatLineCount } from '../changes-totals.js'
 import { useCodePrefs } from '../code-prefs.js'
 import { DIFF_VIEW_UNSAFE_CSS } from '../diff-theme.js'
+import { LineFeedback, revealLine, useLineFeedback } from '../line-feedback.js'
+import { lineReference, referenceRange } from '../line-reference.js'
 import { gateNotice, richDiffVerdict } from './diff-gate.js'
 import { type ReviewFile, unifiedDiff } from './model.js'
 
@@ -28,6 +31,66 @@ function PaneMessage({ children }: { children: string }) {
 	return <p className="changes-message">{children}</p>
 }
 
+function SelectableDiff({
+	path,
+	oldPath,
+	before,
+	after,
+	options,
+	comparison,
+	edit,
+}: {
+	path: string
+	oldPath?: string
+	before: string
+	after: string
+	options: NonNullable<Parameters<typeof MultiFileDiff>[0]['options']>
+	comparison: string
+	edit?: number
+}) {
+	const jump = useContext(LineFeedback)?.jump
+	const target =
+		jump?.reference.path === path &&
+		jump.reference.comparison === comparison &&
+		jump.reference.edit === edit
+			? jump
+			: undefined
+	const contents = useMemo(() => ({ comparison, before, after }), [comparison, before, after])
+	const feedback = useLineFeedback(contents, target, true)
+	const requested = useMemo(() => (target ? referenceRange(target.reference) : null), [target])
+	const revealed = useRef<SelectedLineRange | null>(null)
+	return (
+		<>
+			{feedback.action}
+			<MultiFileDiff
+				className="diff-code-view"
+				oldFile={{ name: oldPath ?? path, contents: before }}
+				newFile={{ name: path, contents: after }}
+				selectedLines={feedback.range === undefined ? requested : feedback.range}
+				options={{
+					...options,
+					enableLineSelection: feedback.enabled,
+					expandUnchanged: options.expandUnchanged || Boolean(target),
+					onLineSelected: (range) =>
+						feedback.onSelect(
+							range,
+							range
+								? lineReference(path, range.side === 'deletions' ? before : after, range, {
+										comparison,
+										edit,
+									})
+								: undefined,
+						),
+					onPostRender: (node) => {
+						if (requested && revealed.current !== requested && revealLine(node, requested))
+							revealed.current = requested
+					},
+				}}
+			/>
+		</>
+	)
+}
+
 /** One file's diff body: the pierre view, or the note that says why there is none. */
 export function FileBody({
 	file,
@@ -37,6 +100,7 @@ export function FileBody({
 	highlight,
 	dark,
 	fullContext,
+	comparison,
 }: {
 	file: ReviewFile
 	body: DiffBody
@@ -47,6 +111,7 @@ export function FileBody({
 	dark: boolean
 	/** A working-tree file shows every line; a receipt shows its hunks. */
 	fullContext: boolean
+	comparison: string
 }) {
 	const themes = useCodePrefs()
 	const options = useMemo(
@@ -79,7 +144,9 @@ export function FileBody({
 				: ({ rich: true } as const),
 		[body, file.added, file.removed, file.status],
 	)
-	const gated = !verdict.rich && forcedPath !== file.path
+	const jump = useContext(LineFeedback)?.jump?.reference
+	const reopening = jump?.path === file.path && jump.comparison === comparison
+	const gated = !verdict.rich && forcedPath !== file.path && !reopening
 	// Only built once the gate trips: parsing a huge file is the cost the gate avoids.
 	const patch = useMemo(
 		() =>
@@ -139,24 +206,25 @@ export function FileBody({
 									<span className="changes-removed">−{formatLineCount(edit.removed)}</span>
 									{edit.cut && <span className="changes-cut-note">{CUT_NOTE}</span>}
 								</p>
-								<MultiFileDiff
-									className="diff-code-view"
-									oldFile={{ name: file.path, contents: edit.before }}
-									newFile={{ name: file.path, contents: edit.after }}
+								<SelectableDiff
+									path={file.path}
+									before={edit.before}
+									after={edit.after}
 									options={options}
+									comparison={comparison}
+									edit={index}
 								/>
 							</section>
 						))
 					) : (
-						<MultiFileDiff
+						<SelectableDiff
 							key={file.path}
-							className="diff-code-view"
-							oldFile={{
-								name: file.oldPath ?? file.path,
-								contents: body.before ?? '',
-							}}
-							newFile={{ name: file.path, contents: body.after ?? '' }}
+							path={file.path}
+							oldPath={file.oldPath}
+							before={body.before ?? ''}
+							after={body.after ?? ''}
 							options={options}
+							comparison={comparison}
 						/>
 					)}
 				</>

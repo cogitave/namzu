@@ -186,6 +186,13 @@ import {
 	XIcon,
 } from './icons.js'
 import { KeepAwakeItem } from './keep-awake.js'
+import { LineFeedback, type ReferenceJump } from './line-feedback.js'
+import {
+	type LineReference,
+	formatReferenceDraft,
+	readReferenceDraft,
+	referenceKey,
+} from './line-reference.js'
 import { LinkRoutedToasts } from './link-route.js'
 import { LocalSpeechReadAloud } from './local-speech-settings.js'
 import { requestAddConnector } from './mcp-servers-model.js'
@@ -1587,15 +1594,26 @@ export function App({
 		[updatePaneLayout],
 	)
 	openPaneRef.current = openPane
+	const [referenceJump, setReferenceJump] = useState<ReferenceJump & { owner?: string }>()
+	const referenceJumpSequence = useRef(0)
 	/** Opens one file in the Files pane, as a tab. */
 	const openProjectFile = useCallback(
-		(path: string, line?: number) => {
-			guardFile(projectIdForEdits, path === activePath ? undefined : activePath, () => {
-				updatePanelTabs((state) => openFileTab(state, path, line))
-				openPane('files')
-			})
+		(path: string, line?: number, reference?: LineReference) => {
+			guardFile(
+				projectIdForEdits,
+				reference || path !== activePath ? activePath : undefined,
+				() => {
+					setReferenceJump(
+						reference
+							? { reference, owner: sessionId, sequence: ++referenceJumpSequence.current }
+							: undefined,
+					)
+					updatePanelTabs((state) => openFileTab(state, path, line))
+					openPane('files')
+				},
+			)
 		},
-		[updatePanelTabs, openPane, guardFile, projectIdForEdits, activePath],
+		[updatePanelTabs, openPane, guardFile, projectIdForEdits, activePath, sessionId],
 	)
 	// Opens the Session pane: its list holds what the work in this conversation is doing.
 	const openSessionPane = useCallback(() => setSessionPanelOpen(true), [setSessionPanelOpen])
@@ -2069,6 +2087,18 @@ export function App({
 	const composerHistory = useMemo(() => historyEntries(thread.messages), [thread.messages])
 	const draftOwner = sessionId || `project:${projectId}:workspace:${windowId}:${group.id}`
 	const draft = drafts[draftOwner] ?? ''
+	const [lineSelection, setLineSelection] = useState<{ id: string; reference: LineReference }>()
+	const selectLine = useCallback((id: string, reference?: LineReference) => {
+		setLineSelection((current) =>
+			reference ? { id, reference } : current?.id === id ? undefined : current,
+		)
+	}, [])
+	const openReference = (reference: LineReference) => {
+		if (reference.side) {
+			setReferenceJump({ reference, owner: sessionId, sequence: ++referenceJumpSequence.current })
+			openPane('changes')
+		} else openProjectFile(reference.path, reference.start, reference)
+	}
 	// Main answers a draft only for a project it has registered. A project the window is told about
 	// before main has reached it (the start opens them one at a time) is still `connecting`, and the
 	// pane shows the connecting stage instead of a composer: the draft is read once it has connected,
@@ -6812,7 +6842,45 @@ export function App({
 		!palConversation && Boolean(sessionId && conversation && !activeTerminal)
 	headerActionsVisibleRef.current = headerActionsVisible
 	const canCyclePanes = detailsOpen && openKinds(paneLayout).length > 0
+	const addLineReference = () => {
+		if (
+			!draftReadable ||
+			cliSurface ||
+			!lineSelection ||
+			sendingRef.current.has(draftOwner) ||
+			editingQueue.current.has(draftOwner)
+		)
+			return
+		const { text, references } = readReferenceDraft(draftsRef.current[draftOwner] ?? '')
+		const key = referenceKey(lineSelection.reference)
+		const value = formatReferenceDraft(text, [
+			...references.filter((reference) => referenceKey(reference) !== key),
+			lineSelection.reference,
+		])
+		if (value.length > 50_000) {
+			announce('Keep this draft under 50,000 characters.')
+			return
+		}
+		changeDraft(draftOwner, value)
+		selectLine(lineSelection.id)
+	}
+	const lineFeedback =
+		draftReadable && !cliSurface && !loading && !restoringTabs && !replacingTabs && !frozen
+			? {
+					selection: lineSelection,
+					select: selectLine,
+					add: addLineReference,
+					jump: referenceJump?.owner === sessionId ? referenceJump : undefined,
+				}
+			: null
 	const commandItems: CommandPaletteItem[] = [
+		{
+			id: 'add-line-selection',
+			label: 'Add selected lines to message',
+			group: 'Actions',
+			disabled: !lineSelection || !lineFeedback,
+			onAction: addLineReference,
+		},
 		...PANE_FOCUS_ACTIONS.map(({ id, label, key }) => ({
 			id,
 			label,
@@ -7408,34 +7476,36 @@ export function App({
 				actions: <ChangesHeaderSlot part="actions" />,
 				ownMenu: true,
 				body: (
-					<ChangesPanel
-						key={sessionId}
-						tools={thread.tools}
-						timeline={thread.timeline}
-						focus={changesFocus}
-						onFocusHandled={clearChangesFocus}
-						scopeKey={sessionId}
-						projectRoot={project?.path}
-						source={workingTree}
-						refreshToken={filesRefresh}
-						onOpenFile={projectFiles ? openChangedFile : undefined}
-						onOpenInEditor={
-							projectFiles && api.openProjectPath ? openChangedFileInEditor : undefined
-						}
-						onOpenWorkingFile={projectFiles ? openWorkingTreeFile : undefined}
-						onOpenWorkingInEditor={
-							projectFiles && api.openProjectPath ? openWorkingTreeFileInEditor : undefined
-						}
-						onShowInFolder={
-							filesProjectId && api.openProjectPath ? showWorkingTreeFileInFolder : undefined
-						}
-						onCopy={(text, done) =>
-							void copyToClipboard(text, done).catch(() =>
-								notify('Copy is unavailable.', { tone: 'error' }),
-							)
-						}
-						dark={darkTheme}
-					/>
+					<LineFeedback.Provider value={lineFeedback}>
+						<ChangesPanel
+							key={sessionId}
+							tools={thread.tools}
+							timeline={thread.timeline}
+							focus={changesFocus}
+							onFocusHandled={clearChangesFocus}
+							scopeKey={sessionId}
+							projectRoot={project?.path}
+							source={workingTree}
+							refreshToken={filesRefresh}
+							onOpenFile={projectFiles ? openChangedFile : undefined}
+							onOpenInEditor={
+								projectFiles && api.openProjectPath ? openChangedFileInEditor : undefined
+							}
+							onOpenWorkingFile={projectFiles ? openWorkingTreeFile : undefined}
+							onOpenWorkingInEditor={
+								projectFiles && api.openProjectPath ? openWorkingTreeFileInEditor : undefined
+							}
+							onShowInFolder={
+								filesProjectId && api.openProjectPath ? showWorkingTreeFileInFolder : undefined
+							}
+							onCopy={(text, done) =>
+								void copyToClipboard(text, done).catch(() =>
+									notify('Copy is unavailable.', { tone: 'error' }),
+								)
+							}
+							dark={darkTheme}
+						/>
+					</LineFeedback.Provider>
 				),
 			}
 		if (kind === 'browser')
@@ -7479,26 +7549,28 @@ export function App({
 			body:
 				project && filesEnabled ? (
 					activePath ? (
-						<FilePanelBody
-							edits={fileEdits}
-							key={sessionId}
-							api={api}
-							projectId={project.id}
-							projectName={project.name}
-							activePath={activePath}
-							line={panelTabs.line}
-							editors={editors}
-							dark={darkTheme}
-							wide={false}
-							browsing={false}
-							onOpenPath={openProjectFile}
-							onOpenInBrowser={canOpenFileInBrowser ? openFileInBrowser : undefined}
-							onNotice={announce}
-							refreshToken={filesRefresh}
-							previewRefreshToken={previewRefresh}
-							onExpandedFolders={setExpandedFileFolders}
-							marks={fileMarks?.projectId === project.id ? fileMarks.marks : undefined}
-						/>
+						<LineFeedback.Provider value={lineFeedback}>
+							<FilePanelBody
+								edits={fileEdits}
+								key={sessionId}
+								api={api}
+								projectId={project.id}
+								projectName={project.name}
+								activePath={activePath}
+								line={panelTabs.line}
+								editors={editors}
+								dark={darkTheme}
+								wide={false}
+								browsing={false}
+								onOpenPath={openProjectFile}
+								onOpenInBrowser={canOpenFileInBrowser ? openFileInBrowser : undefined}
+								onNotice={announce}
+								refreshToken={filesRefresh}
+								previewRefreshToken={previewRefresh}
+								onExpandedFolders={setExpandedFileFolders}
+								marks={fileMarks?.projectId === project.id ? fileMarks.marks : undefined}
+							/>
+						</LineFeedback.Provider>
 					) : (
 						<div className="file-panel" data-wide data-files-home>
 							<FileTree
@@ -9052,6 +9124,7 @@ export function App({
 								onCreateProject={() => void act(createProject)}
 								empty={!pal && !historyPending && thread.messages.length === 0}
 								draft={draft}
+								onOpenReference={openReference}
 								onDraftChange={(value) => changeDraft(draftOwner, value)}
 								onMaterialPaste={(paste) => {
 									pendingPaste.current = { owner: draftOwner, ...paste }
@@ -9153,10 +9226,11 @@ export function App({
 											onDiscard={() => void act(recording.discard)}
 											onSend={async (note) => {
 												const sent = await recording.send(draftOwner, note)
-												changeDraft(
-													draftOwner,
-													draft.trim() ? `${draft}\n\n${sent.text}` : sent.text,
+												const { text, references } = readReferenceDraft(
+													draftsRef.current[draftOwner] ?? '',
 												)
+												const next = text.trim() ? `${text}\n\n${sent.text}` : sent.text
+												changeDraft(draftOwner, formatReferenceDraft(next, references))
 												await attached.reload(draftOwner)
 											}}
 										/>

@@ -1,12 +1,18 @@
-import { getFiletypeFromFileName, getSharedHighlighter } from '@pierre/diffs'
-import { CodeView, File } from '@pierre/diffs/react'
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import {
+	type SelectedLineRange,
+	getFiletypeFromFileName,
+	getSharedHighlighter,
+} from '@pierre/diffs'
+import { CodeView, type CodeViewHandle, File } from '@pierre/diffs/react'
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { DesktopApi, ProjectFileContent } from '../../shared/protocol.js'
 import { type CodePrefs, useCodePrefs } from '../code-prefs.js'
 import { CopyButton } from '../copy-button.js'
 import { DIFF_VIEW_UNSAFE_CSS } from '../diff-theme.js'
 import { DocumentPage } from '../document-page.js'
 import { ChevronRightIcon } from '../icons.js'
+import { LineFeedback, revealLine, useLineFeedback } from '../line-feedback.js'
+import { lineReference, referenceRange } from '../line-reference.js'
 import type { DocumentOptions } from '../message.js'
 import { plainErrorText } from '../plain-error.js'
 import { Button } from '../ui/button.js'
@@ -187,6 +193,15 @@ export function SourceView({
 }: { path: string; text: string; dark: boolean; line?: number }) {
 	const themes = useCodePrefs()
 	const ready = useHighlighterReady(path, themes)
+	const jump = useContext(LineFeedback)?.jump
+	const target = jump && !jump.reference.side && jump.reference.path === path ? jump : undefined
+	const feedback = useLineFeedback(text, target)
+	const view = useRef<CodeViewHandle<undefined, undefined>>(null)
+	const revealed = useRef<SelectedLineRange | null>(null)
+	const requested = useMemo(
+		() => (target ? referenceRange(target.reference) : line ? { start: line, end: line } : null),
+		[target, line],
+	)
 	const lines = useMemo(() => text.split('\n').length, [text])
 	const file = useMemo(() => ({ name: path, contents: text }), [path, text])
 	// Stable objects: the highlighter restarts its work when its options change identity.
@@ -202,17 +217,44 @@ export function SourceView({
 		}),
 		[dark, lines, themes],
 	)
-	const fileOptions = useMemo(() => ({ ...options, disableFileHeader: true }), [options])
-	const viewOptions = useMemo(() => ({ ...options, stickyHeaders: false }), [options])
+	const select = (range: SelectedLineRange | null) =>
+		feedback.onSelect(range, range ? lineReference(path, text, range) : undefined)
+	const fileOptions = {
+		...options,
+		disableFileHeader: true,
+		enableLineSelection: feedback.enabled,
+		onLineSelected: select,
+		onPostRender: (node: HTMLElement) => {
+			if (requested && revealed.current !== requested && revealLine(node, requested))
+				revealed.current = requested
+		},
+	}
+	const viewOptions = useMemo(
+		() => ({ ...options, stickyHeaders: false, enableLineSelection: feedback.enabled }),
+		[options, feedback.enabled],
+	)
 	const items = useMemo(() => [{ id: path, type: 'file' as const, file }], [path, file])
-	const selected = useMemo(() => (line ? { start: line, end: line } : null), [line])
+	// A chip click takes precedence over the previous interactive selection.
+	const selected = feedback.range === undefined ? requested : feedback.range
+	useEffect(() => {
+		if (ready && requested && lines > CODE_VIEW_LINES)
+			view.current?.scrollTo({ type: 'range', id: path, range: requested, align: 'center' })
+	}, [ready, requested, lines, path])
 	return (
 		<div className="file-source" data-virtual={lines > CODE_VIEW_LINES || undefined}>
-			<div className="file-document-copy-row">
+			<div className="file-document-copy-row sticky top-0 z-10 gap-1">
 				<CopyButton text={text} label="Copy file contents" />
+				{feedback.action}
 			</div>
 			{!ready ? null : lines > CODE_VIEW_LINES ? (
-				<CodeView className="file-code-view" items={items} options={viewOptions} />
+				<CodeView
+					ref={view}
+					className="file-code-view"
+					items={items}
+					options={viewOptions}
+					selectedLines={selected ? { id: path, range: selected } : null}
+					onSelectedLinesChange={(selection) => select(selection?.range ?? null)}
+				/>
 			) : (
 				<File
 					className="diff-code-view"
