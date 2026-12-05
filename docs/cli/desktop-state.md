@@ -68,7 +68,7 @@ the time it was written.
   `legacyImported`, and the page deletes the keys main took. It is idempotent: a second window
   repeating it changes nothing. A file written by a newer Namzu is read-only here and never
   overwritten; an unreadable file is moved to `view-state.json.unreadable`.
-- **Removing a conversation** drops its per-conversation keys, including review position.
+- **Removing a conversation** drops its per-conversation keys, including review position and Browser tabs.
 - **Window mode.** A window's maximized and full-screen flags are written by the main process
   (`window.mode:<window id>`) and applied when the window is created; the saved bounds are clamped
   to a connected display as before.
@@ -76,6 +76,7 @@ the time it was written.
 | Key | Scope | Contents | Bounds | Restore |
 |---|---|---|---|---|
 | `namzu.changes.position.<conversationId>` | Conversation | Diff scope (branch name or commit hash for a comparison), file expansion choices, and the selected file | 200 expansion choices, 64 KiB per conversation, 500 conversations | Soft |
+| `browser.tabs.<conversationId>` | Conversation | Titles and addresses of tabs the person opened, and the selected tab | 8 tabs, 128 KiB per conversation, 500 conversations | Always |
 
 ## How it was closed
 
@@ -98,10 +99,11 @@ whatever the close state, so a crash needs no flag.
 Secrets, tokens and cookies (they have their own stores); the contents of a page in the browser pane
 or an extension view; the clipboard; a live shell (only a terminal's ended screen, as before);
 full transcripts (they are in the log); transient dialogs, popovers and menus; and any value over
-its key's cap.
+its key's cap. The Browser pane keeps titles and addresses for the person's tabs. Addresses omit
+userinfo, query strings and fragments. Restored pages wait for activation before loading.
 
 ## Not yet moved
 
 Drafts, send options and folded sidebar sections (kept by the main process already) and the pane
 layout across windows (the workspace file) stay where they are. Per-conversation scroll, terminal
-app prompt history, browser pane tab addresses and the last Settings section are later steps.
+app prompt history and the last Settings section are later steps.

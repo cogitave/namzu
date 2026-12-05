@@ -4366,6 +4366,12 @@ pane is unavailable, the link opens in the system browser.
 A resolved project file link opens in Files. For `.html` and `.htm` files, choose **Open in Browser** from the
 link's context menu or the Files header's **More ways to open** menu to view the page.
 
+After a restart, each conversation restores up to eight tabs you opened, including their titles,
+addresses and selected tab. Select a tab or choose **Load page** to load it. Web addresses and
+files inside the conversation's work folder can be restored. Addresses are saved without
+sign-in details, query strings or fragments. Agent tabs and page contents are never restored.
+**Keep cookies** still controls how long sign-ins last.
+
 **How it is kept apart from the app.** A page is untrusted web content, so it gets the same distance from the
 app as a page in another browser.
 

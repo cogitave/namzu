@@ -143,6 +143,20 @@ export function resolveAddress(
 	return { ok: false, reason: REFUSED_KIND }
 }
 
+/** A restart keeps only the address needed to find a page again. */
+export function restorableAddress(input: string, rules: AddressRules): string | undefined {
+	if (!/^(https?|file):/i.test(input)) return undefined
+	const result = resolveAddress(input, rules)
+	if (!result.ok) return undefined
+	const url = new URL(result.url)
+	url.username = ''
+	url.password = ''
+	// Live navigation accepts arbitrary queries, including sign-in tokens.
+	url.search = ''
+	url.hash = ''
+	return url.href
+}
+
 /**
  * The sites an agent's tabs may reach, as the engine compiled them from its own permission rules and
  * passed when the tab was opened. Each entry is a host (`example.com`), a host and everything under it

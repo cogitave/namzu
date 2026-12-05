@@ -262,7 +262,7 @@ export function BrowserBody({ browser }: { browser: BrowserPane | undefined }) {
 	const [draft, setDraft] = useState<string>()
 	const act = browser?.act
 	// Place the page where this rectangle is, and keep doing it: a pane moves without being resized.
-	const hasPage = Boolean(tab)
+	const hasPage = Boolean(tab && !tab.dormant)
 	useEffect(() => {
 		const node = page.current
 		if (!act || !node || !hasPage) return
@@ -395,6 +395,13 @@ export function BrowserBody({ browser }: { browser: BrowserPane | undefined }) {
 			<div className="browser-page" ref={page} data-loading={tab?.loading || undefined}>
 				{state?.still && (
 					<img className="browser-still" src={state.still} alt="" draggable={false} />
+				)}
+				{tab?.dormant && (
+					<div className="browser-empty">
+						<Button type="button" onClick={() => act?.({ kind: 'select', tabId: tab.id })}>
+							Load page
+						</Button>
+					</div>
 				)}
 				{!tab && (
 					<div className="browser-empty">
