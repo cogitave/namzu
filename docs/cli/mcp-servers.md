@@ -94,7 +94,8 @@ trusted; `--trust` accepts it for this test only, without recording permanent
 trust.
 
 The result reports `connected` or `unavailable`, transport (`stdio` or `http`),
-and `toolCount`: the number of admitted server tools and prompts. It reports
+and `toolCount`, the number of admitted server tools and prompts. For a connected
+server, `toolNames` lists their session names with the `mcp__` prefix. It reports
 deferred resource helper definitions separately as `resourceHelperCount`; two
 helpers do not establish that the server published any resources. A connected
 server with zero server tools or prompts succeeds and carries a warning.
@@ -112,6 +113,10 @@ command arguments, header values, environment values or untrusted server error
 body. A failure that cannot be classified safely asks you to inspect the server
 logs instead of printing its raw error.
 When a named server is waiting for approval, the test identifies where it is defined and gives the approval command. For a shared server, the person can also approve it in the open conversation.
+A shared server waiting for approval is reported separately from a user server
+hidden by the project's approved `.mcp.json` table. A server's malformed tool
+entries and later duplicate names are skipped, with the reason recorded in the
+client log.
 
 The HTTP 401 hint uses the literal `<name>` placeholder; supply the server
 name as an argument rather than copying a configured name into a shell command.

@@ -52,6 +52,7 @@
 - **Update** [Desktop](cli/desktop.md) documents the 20 MB source image limit, automatic resizing, and the text and per-message attachment limits. `.changeset/desktop-resize-chat-images.md`.
 - **Update** `namzu mcp add <name> <url>` saves an HTTP server when given an HTTP or HTTPS address. [MCP servers](cli/mcp-servers.md).
 - **Update** [MCP servers](cli/mcp-servers.md) explains provider-safe tool aliases and the warnings shown by startup and `namzu mcp test`. `.changeset/cli-mcp-tool-names.md`.
+- **Update** [Extensions](cli/extensions.md), [Plugin validation](cli/plugin-validate.md), [MCP servers](cli/mcp-servers.md) and [Skills](cli/skills.md) cover removal refusals, invalid hook matcher warnings, named MCP tools and configuration diagnostics, and directory validation for JSON skill listings. [MCP toolsets](sdk/mcp-toolset.md) document skipped tool entries. `.changeset/cli-config-diagnostics.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

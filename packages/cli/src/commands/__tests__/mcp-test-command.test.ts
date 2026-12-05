@@ -9,6 +9,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { runCli } from '../../cli.js'
 import { connectMcpServers } from '../../integrations/mcp/servers.js'
+import { approveProjectMcpServers } from '../../integrations/mcp/project-approval.js'
+import * as mcp from '../../integrations/mcp/servers.js'
 import { safeTestReason } from '../mcp.js'
 
 const initialCwd = process.cwd()
@@ -195,6 +197,7 @@ it('probes only the selected effective profile server and reports its usable too
 		status: 'connected',
 		transport: 'stdio',
 		toolCount: 2,
+		toolNames: ['mcp__tickets__first', 'mcp__tickets__second'],
 	})
 	expect(result.output).not.toHaveProperty('reason')
 	expect(existsSync(siblingMarker)).toBe(false)
@@ -274,6 +277,64 @@ it.each([
 	expect(result.output.warning).toEqual(expect.stringContaining(name))
 	expect(result.output.warning).toEqual(expect.stringContaining('"a.b"'))
 	expect(result.output.warning).toEqual(expect.stringContaining('"bad name/slash"'))
+
+it('lists tool and prompt names in text and JSON, apart from resource helpers', async () => {
+	writeFileSync(join(home, 'config.yaml'), 'mcpServers:\n  tickets:\n    command: fixture\n')
+	const names = ['mcp__tickets__first', 'mcp__tickets__prompt__review']
+	const toolset = (names: string[]) => ({ tools: () => names.map((name) => ({ name })) })
+	const close = vi.fn(async () => {})
+	vi.spyOn(mcp, 'connectMcpServers').mockResolvedValue({
+		current: () => ({ connected: [{ name: 'tickets' }], failed: [], pending: [] }),
+		toolsets: [toolset(names), toolset(['mcp__tickets__list_resources'])],
+		close,
+	} as unknown as mcp.McpConnection)
+
+	const json = await testServer('tickets')
+	expect(json.code).toBe(0)
+	expect(json.output).toMatchObject({ toolNames: names, toolCount: 2, resourceHelperCount: 1 })
+
+	stdout = ''
+	const code = await runCli({ argv: ['node', 'namzu', 'mcp', 'test', 'tickets', '--trust'] })
+	expect(code).toBe(0)
+	expect(stdout.trimEnd().split('\n').slice(1)).toEqual(names.map((name) => `  ${name}`))
+	expect(close).toHaveBeenCalledTimes(2)
+})
+
+it('keeps usable tools when the server publishes a duplicate or a tool without a schema', async () => {
+	const serverPath = join(root, 'mixed-tools.cjs')
+	writeFileSync(
+		serverPath,
+		stdioServer(['first', 'second']).replace(
+			'{"name":"second"',
+			'{"name":"first","inputSchema":{"type":"object"}},{"name":"no-schema"},{"name":"second"',
+		),
+	)
+	writeFileSync(
+		join(home, 'config.yaml'),
+		JSON.stringify({
+			mcpServers: { mixed: { command: process.execPath, args: [serverPath] } },
+		}),
+	)
+	const result = await testServer('mixed')
+	expect(result.code).toBe(0)
+	expect(result.output).toMatchObject({ toolCount: 2 })
+})
+
+it('distinguishes pending and hidden project server entries', async () => {
+	const declared = { shared: { command: 'never-start' } }
+	writeFileSync(join(project, '.mcp.json'), JSON.stringify({ mcpServers: declared }))
+	writeFileSync(join(home, 'config.yaml'), 'mcpServers:\n  own:\n    command: never-start\n')
+	const pending = await testServer('shared')
+	expect(pending.code).toBe(64)
+	expect(pending.output.reason).toContain('waiting for your approval')
+
+	approveProjectMcpServers(home, project, declared, ['shared'])
+	const hidden = await testServer('own')
+	expect(hidden.code).toBe(64)
+	expect(hidden.output.reason).toContain('hidden by')
+	expect(hidden.output.reason).toContain('.mcp.json')
+	const unknown = await testServer('unknown')
+	expect(unknown.output.reason).toContain('no server with this name')
 })
 
 it('returns a safe, named reason when a local command cannot start', async () => {

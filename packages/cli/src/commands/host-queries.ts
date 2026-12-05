@@ -2,8 +2,7 @@
  * Read-only queries a host UI polls alongside `namzu exec --json`: a
  * conversation's persisted messages (`history`), the skills a working
  * directory offers (`skills list --json`) and the providers with their models
- * (`providers list --json`). Each prints one JSON value on stdout and an empty
- * array on any failure.
+ * (`providers list --json`). Each prints one JSON value on stdout on success.
  */
 
 import { asSessionId, isEntityId, jsonLinesSink } from '@namzu/sdk'
@@ -84,25 +83,12 @@ export const historyCommand: CommandDef = {
 
 // `skills list --json` — read-only skill discovery for a host UI (the Namzu
 // tab's skill chips). Prints the cwd-resolved skills as a JSON array of
-// {name, description, source}. Empty array on any failure.
-export async function printSkillsJson(
-	ctx: CommandContext,
-	rawArgs: readonly string[],
-): Promise<number> {
-	// Project skills live under the working directory, so a host listing the
-	// skills for one checkout while the process sits in another was shown
-	// the wrong project's chips — and then `exec --json --cwd <that
-	// checkout> --skills <name>` could not find the skill it had just
-	// offered. Same flag, same directory, both ends.
-	const resolved = resolveWorkingDirectory(parseExecFlags(rawArgs).cwd)
-	if ('error' in resolved) {
-		process.stdout.write('[]\n')
-		return 0
-	}
+// {name, description, source}. Empty array if discovery fails.
+export async function printSkillsJson(ctx: CommandContext, cwd: string): Promise<number> {
 	try {
 		const { discoverSkills } = await import('../skills/store.js')
 		const skills = discoverSkills({
-			cwd: resolved.cwd,
+			cwd,
 			...(ctx.config.skills ? { config: ctx.config.skills } : {}),
 		})
 			// A disabled skill is not offered: `exec --skills` would refuse the turn.
