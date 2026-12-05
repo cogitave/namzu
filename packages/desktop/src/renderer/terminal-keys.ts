@@ -4,7 +4,7 @@ import {
 	commandKeyAllowed,
 	commandPressed,
 } from '../shared/commands.js'
-import { paneChord, paneFocusChord } from './pane-keys.js'
+import { paneChord, paneFocusChord } from '../shared/pane-keys.js'
 import { tabChord } from './tab-keys.js'
 
 /**

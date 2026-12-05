@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
+import { paneChord } from '../shared/pane-keys.js'
 import { decideComposerKey } from './composer-keys.js'
 import { conversationShortcut } from './conversation-actions.js'
-import { paneChord } from './pane-keys.js'
 import { isTerminalAppChord } from './terminal-keys.js'
 
 const mods = { ctrlKey: true, shiftKey: false, altKey: false, metaKey: false }

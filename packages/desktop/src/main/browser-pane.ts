@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { BrowserWindow, Rectangle, Session, WebContents, WebContentsView } from 'electron'
-import { BROWSER_PANE_FOCUS_EVENT, paneFocusChord } from '../renderer/pane-keys.js'
 import {
 	type BrowserBounds,
 	type BrowserPaneRequest,
@@ -11,6 +10,7 @@ import {
 	MAX_AGENT_BROWSER_TABS,
 	MAX_BROWSER_TABS,
 } from '../shared/browser-pane.js'
+import { BROWSER_PANE_FOCUS_EVENT, paneFocusChord } from '../shared/pane-keys.js'
 import type { BrowserCookieScope } from '../shared/settings-protocol.js'
 import {
 	type AddressRules,

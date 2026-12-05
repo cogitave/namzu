@@ -1,5 +1,4 @@
-import { type CommandKey, type CommandShortcuts, commandPressed } from '../shared/commands.js'
-import type { GridKind } from './pane-grid.js'
+import { type CommandKey, type CommandShortcuts, commandPressed } from './commands.js'
 
 export type PaneKeyEvent = CommandKey & { key: string; code: string }
 
@@ -9,11 +8,14 @@ const PANE_COMMANDS = [
 	['files', 'toggle-files'],
 ] as const
 
+/** The panes a toggle chord can name; a subset of the renderer's grid kinds. */
+export type PaneChordKind = (typeof PANE_COMMANDS)[number][0]
+
 export function paneChord(
 	event: PaneKeyEvent,
 	mac: boolean,
 	overrides?: CommandShortcuts,
-): GridKind | undefined {
+): PaneChordKind | undefined {
 	return PANE_COMMANDS.find(([, id]) => commandPressed(id, event, mac, overrides))?.[0]
 }
 

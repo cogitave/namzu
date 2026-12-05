@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { isTerminalAppChord } from '../renderer/terminal-keys.js'
 import { paneChord, paneFocusChord } from './pane-keys.js'
-import { isTerminalAppChord } from './terminal-keys.js'
 
 const key = (over: Partial<Parameters<typeof paneChord>[0]>) => ({
 	key: '',

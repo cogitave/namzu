@@ -17,6 +17,13 @@ import { resolveComposerSendOptions } from '../shared/composer-send-options.js'
 import { applyOrdered, hasGap, rebase } from '../shared/event-order.js'
 import type { LimitsNotification } from '../shared/limits-protocol.js'
 import { duplicatePalNameMessage, isDuplicatePalName } from '../shared/pal-name.js'
+import {
+	BROWSER_PANE_FOCUS_EVENT,
+	PANE_FOCUS_ACTIONS,
+	type PaneFocusAction,
+	paneChord,
+	paneFocusChord,
+} from '../shared/pane-keys.js'
 import { type ThreadState, applyEvent, emptyThread, restoreMessages } from '../shared/projection.js'
 import type {
 	ChatMessage,
@@ -258,13 +265,6 @@ import {
 	setMaximised,
 	setSessionWanted,
 } from './pane-grid.js'
-import {
-	BROWSER_PANE_FOCUS_EVENT,
-	PANE_FOCUS_ACTIONS,
-	type PaneFocusAction,
-	paneChord,
-	paneFocusChord,
-} from './pane-keys.js'
 import { type PasteRange, addPaste, confirmedRanges, trackEdit } from './paste-ranges.js'
 import { pendingMessages } from './pending-messages.js'
 import type { PendingActions } from './pending-tail.js'
