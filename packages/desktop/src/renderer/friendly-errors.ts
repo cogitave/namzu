@@ -531,7 +531,10 @@ export function combineStopped(
 	return [
 		{
 			kind: cause.kind,
-			text: `${what} Namzu can’t repeat this reply, so continue without it to put your message back in the message box.`,
+			text:
+				cause.kind === 'connection' || cause.kind === 'timeout'
+					? `${what} ${blocked.text}`
+					: `${what} Namzu can’t repeat this reply, so continue without it to put your message back in the message box.`,
 			actions,
 			...(cause.details ? { details: cause.details } : {}),
 		},

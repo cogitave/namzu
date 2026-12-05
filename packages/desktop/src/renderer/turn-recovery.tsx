@@ -39,8 +39,8 @@ export function recoveryKey(conversationId: string, failures: readonly FriendlyF
 
 /**
  * What a stopped reply says and what can be done: plain words first, then the same quiet action
- * row a settled reply ends with (Retry and Copy as icons, other ways on as small text, Details as
- * a text toggle, the time). Retry appears only when the runtime holds a target it can repeat.
+ * row a settled reply ends with. Network failures give the retry button a visible label.
+ * Retry appears only when the runtime holds a target it can repeat.
  */
 export function TurnRecovery({
 	retry,
@@ -71,14 +71,29 @@ export function TurnRecovery({
 	const copyText = [failures.map((failure) => failure.text).join('\n'), ...details]
 		.filter(Boolean)
 		.join('\n\n')
-	const retryLabel = model ? `Retry with ${model}` : 'Retry'
+	const networkFailure = failures.some(
+		(failure) =>
+			(failure.kind === 'connection' || failure.kind === 'timeout') &&
+			failure.actions.includes('try-again'),
+	)
+	const retryText = networkFailure ? 'Try again' : 'Retry'
+	const retryLabel = model ? `${retryText} with ${model}` : retryText
 	return (
 		<div className="turn-recovery" role={failures.length ? 'alert' : undefined} aria-live="polite">
 			{failures.map((failure) => (
 				<p key={failure.text} className="turn-recovery-text">
-					{failure.text}
+					{failure.kind === 'timeout' ? failure.text.replace(/ Try again\.$/, '') : failure.text}
 				</p>
 			))}
+			{networkFailure && !canRetry && (
+				<p className="turn-recovery-text">
+					{retry
+						? 'This window can’t retry the saved reply.'
+						: 'The engine has no saved retry point for this reply.'}{' '}
+					When your connection is back, review any work already done before you send your message
+					again.
+				</p>
+			)}
 			<MessageActions
 				className="message-actions-wrap"
 				text={copyText}
@@ -92,6 +107,7 @@ export function TurnRecovery({
 				}
 				onRetry={canRetry ? onRetry : undefined}
 				retryLabel={retryLabel}
+				showRetryLabel={networkFailure}
 				retryTooltip={retryLabel}
 				retryDisabled={disabled}
 				after={

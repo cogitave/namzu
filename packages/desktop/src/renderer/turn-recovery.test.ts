@@ -23,6 +23,33 @@ it('offers Retry only for a host-supplied target and callable capability', () =>
 	)
 })
 
+it.each([
+	'openai — could not reach the provider: fetch failed',
+	'openai (HTTP 408) — could not reach the provider: Request timed out.',
+])('shows a visible and accessible retry action for %s', (raw) => {
+	const html = render({ failures: [describeFailure(raw)], retry, onRetry: () => {} })
+	expect(html).toContain('aria-label="Try again"')
+	expect(html).toContain('>Try again</button>')
+})
+
+it('explains what to do when a network failure has no retry target', () => {
+	const html = render({
+		failures: [describeFailure('openai — could not reach the provider: fetch failed')],
+	})
+	expect(html).not.toContain('>Try again</button>')
+	expect(html).toContain('The engine has no saved retry point for this reply.')
+	expect(html).toMatch(/send your message\s+again/)
+})
+
+it('shows the engine’s reason and a way forward when a network retry is refused', () => {
+	const cause = describeFailure('openai — could not reach the provider: fetch failed')
+	const blocked = describeBlockedRetry('This provider request has unresolved token usage.')
+	const html = render({ failures: combineStopped(cause, blocked) })
+	expect(html).not.toContain('aria-label="Try again"')
+	expect(html).toContain('this conversation has a limit')
+	expect(html).toContain('>Continue without this reply</button>')
+})
+
 it('says a failure in plain words with the original behind Details', () => {
 	const failure = describeFailure(
 		'openai (HTTP 502) — the provider failed to complete the request: 502 <html><body>502 Bad Gateway</body></html>',
