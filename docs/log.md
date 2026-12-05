@@ -24,6 +24,7 @@
 - **Update** [File tool limits](sdk/file-tool-limits.md#one-shape-per-call) documents how `insertLine` handles line endings and empty files. `.changeset/sdk-edit-insert-line-endings.md`.
 - **Update** [Skill audits](cli/skills.md#audit-model-readiness) document the JSON findings and failing exit code from `namzu skills list --audit --json`.
 - **Update** [Updates](cli/updates.md) shares the terminal binding loader with [Workspaces](cli/workspaces.md), verifies that the installed binding can spawn a child, and repairs macOS helper permissions when loading the fallback. `.changeset/cli-pty-start-check.md`.
+- **Update** [Kubernetes sandbox tests](sdk/kubernetes-sandbox.md#running-sandbox-tests-locally) and [seed tests](sdk/sandbox-seeds.md#running-the-seed-tests) document their host requirements. `.changeset/sandbox-host-test-requirements.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

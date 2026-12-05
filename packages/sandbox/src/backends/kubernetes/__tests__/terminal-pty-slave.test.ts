@@ -129,10 +129,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { IS_NOT_LINUX } from '../../../__tests__/fixtures/host-platform.js'
 import { AGENT_ENV_KEYS } from './fixtures/agent-env.js'
 import { decodeFrames, encodeFrame } from './fixtures/framed-agent-client.js'
 
-const IS_WINDOWS = process.platform === 'win32'
 const require_ = createRequire(import.meta.url)
 const AGENT_PATH = '../../../../agent/agent.cjs'
 const AGENT_ENTRY_FILE = require_.resolve(AGENT_PATH)
@@ -730,7 +730,8 @@ afterEach(async () => {
 	rmSync(workDir, { recursive: true, force: true })
 })
 
-describe.skipIf(IS_WINDOWS)('finding the PTY slave of a terminal', () => {
+// The live PTY cases require util-linux script and Linux /proc.
+describe.skipIf(IS_NOT_LINUX)('finding the PTY slave of a terminal', () => {
 	it('keeps the fd 0 answer, and the same session, where fd 0 IS the PTY', async () => {
 		const before = childrenOf(process.pid)
 		const opening = openTerminal({

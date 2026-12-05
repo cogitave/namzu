@@ -187,7 +187,9 @@ describe('a stalled API server no longer pins a workspace handle', () => {
 		// the workspace is asleep.
 		expect(workspace.suspended).toBe(false)
 		// And it is still a usable handle, not a fenced one.
-		await expect(workspace.exec('/bin/true')).resolves.toMatchObject({ exitCode: 0 })
+		await expect(workspace.exec(process.execPath, ['-e', ''])).resolves.toMatchObject({
+			exitCode: 0,
+		})
 	}, 30_000)
 
 	it('settles a destroy() joined to that suspend and a resume() queued behind it', async () => {
