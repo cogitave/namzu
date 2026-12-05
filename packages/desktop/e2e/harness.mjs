@@ -267,12 +267,17 @@ export async function dispose(world, { failed = false, allow } = {}) {
 	// by its own quit; if that has not finished by the limit, the process is killed and the flow fails saying so.
 	let quitStuck = false;
 	if (world.app) {
-		const proc = world.app.process();
+		// A flow that already closed the app (to relaunch it, or to check what outlives it) leaves an object
+		// whose process can no longer be asked for; closing it again is a no-op.
+		let proc;
+		try {
+			proc = world.app.process();
+		} catch {}
 		const closed = world.app.close().then(() => true, () => true);
 		const limit = new Promise((resolve) => setTimeout(resolve, 60000, false).unref());
 		if (!(await Promise.race([closed, limit]))) {
 			quitStuck = true;
-			proc.kill("SIGKILL");
+			proc?.kill("SIGKILL");
 			await closed;
 		}
 	}
