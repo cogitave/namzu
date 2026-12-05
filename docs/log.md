@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Prompt cache lifetime](sdk/prompt-cache-lifetime.md) describes how paused turns sum cache writes by lifetime, and [Sandbox egress profiles](sdk/sandbox-egress-profiles.md) describes how Unicode hostnames are validated and matched.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

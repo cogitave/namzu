@@ -6,6 +6,9 @@
  * and testable without opening a socket.
  */
 
+import { isIP } from 'node:net'
+import { domainToASCII } from 'node:url'
+
 /**
  * Whether `host` is covered by `allowed`.
  *
@@ -49,9 +52,25 @@ export function isHostAllowed(host: string, allowed: readonly string[]): boolean
 	return false
 }
 
-/** Lowercase, trailing-dot-free, whitespace-free. */
-function normalizeHost(host: string): string {
-	return host.trim().toLowerCase().replace(/\.$/, '')
+/** Canonicalize DNS names while preserving the leading-dot entry syntax. */
+export function normalizeHost(host: string): string {
+	const value = host.trim().toLowerCase()
+	const literal = value.replace(/\.$/, '')
+	if (
+		isIP(literal) ||
+		(literal.startsWith('[') && literal.endsWith(']') && isIP(literal.slice(1, -1)) === 6)
+	) {
+		return literal
+	}
+
+	const suffix = value.startsWith('.')
+	const domain = suffix ? value.slice(1) : value
+	// The URL host parser can discard a path or interpret an escaped character.
+	// Entries and targets must be hostnames in their entirety.
+	if (/[\s/\\%?#@:]/u.test(domain)) return ''
+	const ascii = domainToASCII(domain).replace(/\.$/, '')
+	if (!ascii || ascii.startsWith('.') || isIP(ascii)) return ''
+	return suffix ? `.${ascii}` : ascii
 }
 
 /**
