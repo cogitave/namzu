@@ -502,15 +502,19 @@ const CONVERSATION_SEARCH_LIMIT = 20
 const MCP_ORIGINS = ['your-config', 'this-project', 'project-file', 'plugin']
 const MCP_STATES = ['connected', 'waiting', 'failed', 'idle', 'needs-setup']
 
-function readSearchHits(value: unknown): ConversationSearchHit[] {
+function readSearchHits(value: unknown, projectId: string): ConversationSearchHit[] {
 	const hits = (value as { hits?: unknown } | null)?.hits
 	if (!Array.isArray(hits)) return []
 	const out: ConversationSearchHit[] = []
 	for (const hit of hits.slice(0, CONVERSATION_SEARCH_LIMIT)) {
-		const { sessionId, excerpt } = (hit ?? {}) as Record<string, unknown>
+		const { sessionId, excerpt, archived } = (hit ?? {}) as Record<string, unknown>
 		if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) continue
 		if (typeof excerpt !== 'string') continue
-		out.push({ conversationId: sessionId, excerpt: withoutControls(excerpt).slice(0, 240) })
+		out.push({
+			conversationId: sessionId,
+			excerpt: withoutControls(excerpt).slice(0, 240),
+			...(typeof archived === 'boolean' ? { projectId, archived } : {}),
+		})
 	}
 	return out
 }
@@ -714,6 +718,7 @@ export class Operator {
 	/** Archived rows last shown per project, so a restore knows which project owns the id. */
 	private readonly archivedDrafts = new Map<string, SavedArchivedDraft>()
 	private readonly archivedOwners = new Map<string, string>()
+	private readonly recentSearchRows = new Map<string, ConversationView>()
 	private readonly projects = new Map<string, Project>()
 	private readonly removingProjects = new Set<string>()
 	private readonly projectStarting = new Map<string, Promise<ProjectView>>()
@@ -4631,16 +4636,37 @@ export class Operator {
 						project.client.supportsConversationSearch(),
 				)
 				.map(async (project) => {
-					const result = await project.client.request('namzu/conversations/search', {
+					const client = project.client
+					const assertCurrent = this.metadataRead(project)
+					const result = await client.request('namzu/conversations/search', {
 						query: text,
 						limit: CONVERSATION_SEARCH_LIMIT,
+						...(client.supportsArchiveManagement() ? { archived: 'both' } : {}),
 					})
-					return readSearchHits(result)
+					assertCurrent()
+					if (project.client !== client || !project.view.trusted) return []
+					return readSearchHits(result, project.view.id)
 				}),
 		)
-		return found
+		const hits = found
 			.flatMap((outcome) => (outcome.status === 'fulfilled' ? outcome.value : []))
+			.filter((hit) => this.removedConversations.get(hit.conversationId) !== false)
 			.slice(0, CONVERSATION_SEARCH_LIMIT * 2)
+		for (const hit of hits) {
+			if (!hit.projectId) continue
+			if (hit.archived) this.archivedOwners.set(hit.conversationId, hit.projectId)
+			else {
+				this.recentSearchRows.set(hit.conversationId, {
+					id: hit.conversationId,
+					projectId: hit.projectId,
+					title: 'Conversation',
+					updatedAt: '',
+				})
+			}
+		}
+		while (this.recentSearchRows.size > 100)
+			this.recentSearchRows.delete(this.recentSearchRows.keys().next().value as string)
+		return hits
 	}
 	async projectPr(projectId: string): Promise<ProjectPrView | null> {
 		const project = this.project(projectId)
@@ -4932,12 +4958,14 @@ export class Operator {
 			label,
 		}))
 	}
-	async archivedConversations(projectId: string): Promise<ConversationView[]> {
+	async archivedConversations(projectId: string, offset = 0): Promise<ConversationView[]> {
 		const project = this.project(projectId)
 		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
 		if (project.view.palId) return []
 		const client = this.archivedClient(project)
-		const rows = (await client.request('namzu/conversations/archived', {})) as unknown
+		if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid archive offset.')
+		if (offset && !client.supportsArchiveManagement()) return []
+		const rows = await client.request('namzu/conversations/archived', offset ? { offset } : {})
 		if (!Array.isArray(rows)) throw new Error('Namzu returned an invalid archived list.')
 		if (this.projects.get(projectId) !== project || project.client !== client)
 			throw new ExpectedHostAnswer(
@@ -4963,10 +4991,76 @@ export class Operator {
 				title: row.title,
 				updatedAt: row.updatedAt,
 				projectId,
+				...(client.supportsArchiveManagement() ? { canDeleteArchived: true } : {}),
 			})
 			this.archivedOwners.set(row.id, projectId)
 		}
 		return views
+	}
+	async openArchivedConversation(
+		sessionId: string,
+	): Promise<{ title: string; thread: ThreadState }> {
+		const projectId = this.archivedOwners.get(sessionId)
+		if (!projectId) throw new ExpectedHostAnswer('Find the archived conversation first.')
+		const project = this.project(projectId)
+		const client = this.archivedClient(project)
+		const assertCurrent = this.metadataRead(project)
+		const history = (await client.request('namzu/conversations/history', {
+			sessionId,
+			archived: true,
+		})) as {
+			messages: ChatMessage[]
+			partial: boolean
+			work?: HistoryWorkSnapshot
+			conversation?: { title?: unknown }
+		}
+		assertCurrent()
+		if (project.client !== client || this.archivedOwners.get(sessionId) !== projectId)
+			throw new ExpectedHostAnswer('This conversation is no longer archived.')
+		return {
+			title:
+				typeof history.conversation?.title === 'string'
+					? withoutControls(history.conversation.title).slice(0, 4000)
+					: 'Conversation',
+			thread: {
+				...restoreHistoryWork(emptyThread(), history.messages, history.work),
+				partial: history.partial,
+			},
+		}
+	}
+
+	async deleteConversation(sessionId: string): Promise<void> {
+		const projectId = this.archivedOwners.get(sessionId)
+		if (!projectId) throw new ExpectedHostAnswer('Open the archived list first.')
+		const project = this.project(projectId)
+		const client = this.archivedClient(project)
+		if (project.view.palId || !client.supportsArchiveManagement())
+			throw new ExpectedHostAnswer('Permanent deletion is unavailable for this conversation.')
+		const result = (await client.request('namzu/conversations/delete', {
+			sessionId,
+			confirmed: true,
+		})) as { sessionId?: string; deleted?: boolean } | null
+		if (result?.sessionId !== sessionId || result.deleted !== true)
+			throw new Error('Permanent deletion was not confirmed.')
+		this.removedConversations.set(sessionId, false)
+		this.recentSearchRows.delete(sessionId)
+		this.pendingConversationRemovals.delete(sessionId)
+		this.backgroundWork.invalidate(sessionId)
+		this.endPanes([sessionId])
+		this.conversations.delete(sessionId)
+		this.attentionChanged()
+		this.undoRetries.forget(projectId, sessionId)
+		this.attachmentPreviews.forget(sessionId)
+		if (this.unreadConversations.forget([sessionId])) this.unreadChanged()
+		this.dropArchivedDraft(sessionId)
+		project.conversationCatalogue?.delete(sessionId)
+		if (this.savedDesktop)
+			this.savedDesktop = {
+				...this.savedDesktop,
+				conversations: this.savedDesktop.conversations.filter((item) => item.view.id !== sessionId),
+			}
+		this.persistDesktop(true)
+		this.emit({ kind: 'conversation-removed', sessionId, projectId, archived: false })
 	}
 	async restoreConversation(sessionId: string): Promise<ConversationView> {
 		if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 400)
@@ -5259,22 +5353,46 @@ export class Operator {
 		const project = this.project(projectId)
 		if (!existing) {
 			const assertCurrent = this.metadataRead(project)
-			const indexed = project.conversationCatalogue?.get(sessionId)
-			const list = indexed ? [indexed] : await this.listConversations(projectId)
+			const searched = this.recentSearchRows.get(sessionId)
+			const matched = searched?.projectId === projectId ? searched : undefined
+			const listed =
+				project.conversationCatalogue?.get(sessionId) ??
+				(matched
+					? undefined
+					: (await this.listConversations(projectId)).find((row) => row.id === sessionId))
 			assertCurrent()
 			this.assertConversationAvailable(sessionId)
-			const view = list.find((row) => row.id === sessionId)
+			let view = listed ?? matched
 			if (!view) throw new ExpectedHostAnswer('This conversation is no longer in this project.')
 			const history = (await project.client.request('namzu/conversations/history', {
 				sessionId,
+				...(!listed ? { archived: false } : {}),
 			})) as {
 				messages: ChatMessage[]
 				partial: boolean
 				work?: HistoryWorkSnapshot
 				usage?: unknown
+				conversation?: { title?: unknown; updatedAt?: unknown; harness?: unknown }
 			}
 			assertCurrent()
 			this.assertConversationAvailable(sessionId)
+			const metadata = history.conversation
+			if (
+				!listed &&
+				typeof metadata?.title === 'string' &&
+				typeof metadata.updatedAt === 'string'
+			) {
+				const harness =
+					metadata.harness === 'codex-cli' || metadata.harness === 'claude-code'
+						? metadata.harness
+						: undefined
+				view = {
+					...view,
+					title: withoutControls(metadata.title).slice(0, 4000),
+					updatedAt: metadata.updatedAt,
+					...(harness ? { harness } : {}),
+				}
+			}
 			const record = this.withTurnLedger({
 				view,
 				runtimeSessionId: sessionId,
@@ -5294,6 +5412,7 @@ export class Operator {
 			})
 			this.conversations.set(sessionId, record)
 			this.persistDesktop()
+			if (!listed) this.emit({ kind: 'conversation-updated', sessionId, view })
 			this.trackBackgroundWork(sessionId)
 			await this.refreshUndoQuietly(record)
 			return {

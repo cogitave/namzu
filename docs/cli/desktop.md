@@ -2638,8 +2638,10 @@ notice and Retry. Search does not start model work or resume sessions by itself.
 Search also looks inside conversations: once two or more characters have been typed and
 typing has paused, the palette asks each ready project's engine (`namzu/conversations/search`,
 below) for conversations whose replies or tool output contain the text, and a conversation
-that matches by what it said stays in the list with a one-line excerpt around the match under its
-title. Titles and project names still match at once, without waiting. The search covers what a
+that matches by what it said stays in the list with a one-line excerpt. The engine also finds titles
+and replies from conversations older than the Recents list. Titles and project names already in the
+palette still match at once, without waiting. Archived matches appear under **Archived**. Opening one
+shows its transcript with a disabled composer and a **Restore** button that returns it to Recents. The search covers what a
 reply said and what a tool returned; text typed by the person is not part of the engine's search
 index. A match inside a tool's output shows only "Found in what “read” returned", never the text,
 because that output can hold anything the tool read (a settings file, a key) and the list is one keystroke
@@ -4818,10 +4820,10 @@ carries one quiet icon button at its right edge, on the same right edge as the P
 (`e2e/ux-sidebar-archive-toggle.test.mjs` measures it to 1px). Its tooltip reads "Show archived
 conversations"; pressing it changes the heading to **Archived** (a short slide, none under reduced motion)
 and the list to the archived conversations of every project, newest first, each drawn like a Recents row
-with its project's name. The button stays, pressed, with the tooltip "Back to recents". The app cannot open
-an archived conversation without bringing it back, so an archived row is not a link: **Restore**, a quiet icon
-with a tooltip where the pin and archive icons sit on a Recents row, is its one action, and the restored
-conversation returns to Recents and its project. While the list loads there are placeholder rows; a read
+with its project's name. The button stays pressed, with the tooltip "Back to recents". **Show more**
+adds the next page. **Restore** returns a conversation to Recents and its project. The **Delete**
+icon beside Restore opens a confirmation. Deletion is permanent and leaves project files and worktrees
+untouched. While the list loads there are placeholder rows; a read
 that fails is one plain sentence with a retry icon; with nothing archived the list says "Nothing is
 archived."; the notes ("Nothing is archived.", "No recent conversations.", a failed read) start where the row titles
 start; a project that cannot be read says so and does not hide the others. The project menu's "Archived conversations" switches the view and moves
@@ -5890,14 +5892,15 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/project/trust` | exact `cwd`, `confirmed: true` | updated trust; client must require an operator confirmation |
 | `namzu/project/untrust` | exact `cwd`, `confirmed: true` | `{cwd, removed, trusted, stillTrustedBy?}`; removes only the trust entry that names exactly this folder. `trusted` stays `true` with `stillTrustedBy` set when an ancestor entry still covers it. Used by [Removing a project](#removing-a-project); a host that does not advertise it is simply not asked |
 | `namzu/conversations/list` | optional `protect`, `idleArchivedRows`, `archivedDraftIds` | up to 100 recent project conversations, plus requested [idle archive and missing draft notices](session-storage.md#archiving-idle-conversations) |
-| `namzu/conversations/history` | `sessionId` | bounded text messages, text `partial`, and optional ordinary `work` v1 display snapshot |
+| `namzu/conversations/history` | `sessionId`, optional `archived` state to verify | bounded text messages, text `partial`, and optional ordinary `work` v1 display snapshot. An explicit archive state also returns the conversation title, update time, and saved engine when available. |
 | `namzu/conversations/archive` | exact `sessionId` | strict captured-project archive; `{sessionId, archived: true}` only for a confirmed archived journal, or `{sessionId, archived: false, missing: true}` for confirmed absence. A journal recorded under a different Namzu identity (regenerated `identity.json`) is refused with `This conversation was saved by a different Namzu identity.` and left untouched; the Desktop operator drops that sidebar row, and any restored or catalogue-only row the host reports missing, without archiving |
-| `namzu/conversations/archived` | `{}` | the project's archived conversations, newest first, as rows shaped like `namzu/conversations/list`; empty in a Pal workspace; requires folder trust |
+| `namzu/conversations/archived` | optional `offset` and `limit` (default 100) | the project's archived conversations, newest first, as rows shaped like `namzu/conversations/list`; empty in a Pal workspace; requires folder trust |
 | `namzu/conversations/unarchive` | exact `sessionId` | restores one owned archived conversation (a single log append, no idle-writer gate) and returns its list row; rejects an unowned, unarchived or Pal conversation; requires folder trust |
 | `namzu/conversations/rename` | exact `sessionId`, `title` (at most 200 characters) | `{title}`; names the conversation, and an empty title restores the title derived from its first message |
 | `namzu/conversations/fork` | exact `sessionId`, optionally both `userOrdinal` and `expectedText` | `{id, title}` of a new owned copy, with `replied` for a prompt fork. The zero-based ordinal counts durable user messages. A prompt fork allows an empty prefix and requires the selected text to match before it creates the copy. Whole forks require existing messages. Both modes refuse an open turn or a Pal workspace. |
 | `namzu/conversations/markdown` | exact `sessionId` | `{markdown, truncated}`; the strict transcript export, cut at 4 MiB of UTF-8 on a character boundary with `truncated: true` |
-| `namzu/conversations/search` | `query` (2 to 200 characters), optional `limit` (1 to 50, default 20) | `{hits: [{sessionId, excerpt}]}`: the project's recent conversations whose replies or tool output contain the text (case folded, through the session index's evidence search), one hit each, `excerpt` a one-line window of about 120 characters around the match in a reply, or a plain "Found in what “<tool>” returned" for a match in tool output, whose text is withheld. Needs a trusted folder; empty in a Pal workspace; nothing is logged |
+| `namzu/conversations/search` | `query` (2 to 200 characters), optional `limit` (1 to 50, default 20), `offset`, and `archived` (`false` by default, `true`, or `"both"`) | `{hits: [{sessionId, excerpt, archived}]}` with one hit per conversation in this project. Matches titles, replies, and tool output. Tool output matches show the tool name and withhold the output text. Needs a trusted folder. Empty for Pals. Queries and excerpts are never logged. |
+| `namzu/conversations/delete` | `{ sessionId, confirmed: true }` | `{ sessionId, deleted: true }` after permanent removal of an owned, idle archived conversation and its private session data. Needs folder trust. Unavailable for Pals. |
 | `namzu/mcp/servers` | `{}` | `{servers: [{name, origin, state, plugin?, detail?, reason?, fingerprint?}], error?}`: the project's tool servers. `origin` is `your-config`, `this-project` (`namzu.config.json`), `project-file` (`.mcp.json`) or `plugin` (a remote server of an installed plugin that is on; `plugin` is the plugin's name, the Connectors table says `Plugin <name>`, and `name` is `<plugin>-<server>`); `state` is `connected` (a conversation of this project has it), `waiting` (in `.mcp.json`, not approved), `failed` (`reason` says why; the last conversation start in this folder was refused for it) or `idle` (approved and not started yet) or `needs-setup` (a plugin's server that names a variable that is not set; `reason` says which). `detail` is a command name or a web origin, never arguments, headers or environment. `fingerprint` is on `waiting` rows only. Reads files; starts nothing; empty for an untrusted folder or a Pal |
 | `namzu/mcp/approve` | `servers: [{name, fingerprint}]` | `{approved: [name]}`: records the approval the way `namzu mcp approve` does (a plugin's server goes to the `plugins` section of the approvals file, and a conversation that is open starts it now), bound to the entry as listed (an entry that changed since stays waiting) |
 | `namzu/project/git` | `{}` | `{branch, subject}` for the host folder, or `null` when untrusted, not a repository, git is missing or slower than 3 s. `branch` is `null` on a detached HEAD, `subject` is the last commit's first line (200 characters). Runs `git -c core.fsmonitor=false --no-optional-locks` with no shell, `GIT_OPTIONAL_LOCKS=0`, a 64 KiB output cap and a 15 s cache per folder |

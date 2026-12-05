@@ -20,6 +20,7 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 		'namzu/conversations/markdown',
 	],
 	archivedConversations: ['namzu/conversations/archived', 'namzu/conversations/unarchive'],
+	archiveManagement: ['namzu/conversations/delete'],
 	terminals: Object.values(TERMINAL_METHODS),
 	providerSetup: [
 		'namzu/providers/connections',

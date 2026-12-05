@@ -369,6 +369,7 @@ export interface ConversationUnreadView {
 	sequence: number
 }
 export interface ConversationView {
+	canDeleteArchived?: boolean
 	id: string
 	projectId: string
 	title: string
@@ -432,6 +433,8 @@ export interface HooksView {
 }
 /** A conversation whose replies or tool output contain the search text. */
 export interface ConversationSearchHit {
+	projectId?: string
+	archived?: boolean
 	conversationId: string
 	excerpt: string
 }
@@ -1199,7 +1202,12 @@ export interface DesktopApi {
 	/** Editors found on this machine. */
 	projectEditors?(): Promise<{ id: 'vscode' | 'cursor'; label: string }[]>
 	/** Archived conversations of a project. */
-	archivedConversations?(projectId: string): Promise<ConversationView[]>
+	archivedConversations?(projectId: string, offset?: number): Promise<ConversationView[]>
+	openArchivedConversation?(sessionId: string): Promise<{
+		title: string
+		thread: import('./projection.js').ThreadState
+	}>
+	deleteConversation?(sessionId: string): Promise<void>
 	/** Bring an archived conversation back into the catalogue. */
 	restoreConversation?(sessionId: string): Promise<ConversationView>
 	/**

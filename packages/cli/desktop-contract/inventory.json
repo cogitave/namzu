@@ -74,6 +74,7 @@
       "namzu/conversations/archived",
       "namzu/conversations/unarchive"
     ],
+    "archiveManagement": ["namzu/conversations/delete"],
     "terminals": [
       "namzu/terminal/status",
       "namzu/terminal/create",

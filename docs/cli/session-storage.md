@@ -393,6 +393,17 @@ running or unresolved background work. A durable success returns
 still checks its writer lease. This removes the conversation from the active
 list without deleting its history, files, or child sessions.
 
+The desktop host pages archived conversations with `offset` and `limit`.
+It can search their titles and indexed replies and tool output. An archived
+history read can verify the archive flag before showing a read-only transcript.
+
+From the Archived view, confirmed permanent deletion removes the archived
+journal, its per-session files (including attachments, file history, and saved
+job records), subagent journals, and the derived index entries. The host
+requires project and identity ownership and refuses live conversations, open
+turns, active background work, and Pal conversations. Project files and Git
+worktrees stay in place.
+
 An owned native engine can retain its writer after a turn finishes. The desktop
 host closes only that exact idle connection before strict archival, checking
 the captured home, project, tenant and execution directory first. Its archive

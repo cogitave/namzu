@@ -21,8 +21,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync } from 'node:fs'
 import { lstat, readFile, readdir, realpath, rm } from 'node:fs/promises'
-import { basename, resolve } from 'node:path'
-import { join } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
 	type AccountBoundReason,
@@ -842,6 +841,70 @@ export async function unarchiveConversation(s: CliSessions, sessionId: SessionId
 	await setConversationArchived(s, sessionId, false)
 }
 
+/** Remove an archived root journal and its private session data under the writer lease. */
+export async function deleteArchivedConversation(
+	s: CliSessions,
+	sessionId: SessionId,
+	assertJobsIdle: (id: SessionId) => void,
+): Promise<void> {
+	const op = 'delete conversation'
+	const directory = conversationDir(s, sessionId)
+	const journal = conversationLogPath(s, sessionId)
+	const folder = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== 'ENOENT') throw error
+		return undefined
+	})
+	if ((folder && !folder.isDirectory()) || !(await lstat(journal)).isFile())
+		throw new Error('This conversation’s storage is not a regular journal and directory.')
+	const log = openConversationLog(s, sessionId)
+	const claim = { holder: holderName(), ttlMs: LEASE_TTL_MS, repairTornTail: false }
+	const lease = await log.claim(claim)
+	if (!lease) throw new Error('This conversation still has a writer.')
+	const childLeases: { log: SessionLog; lease: SessionLease }[] = []
+	try {
+		const facts = await requireConversationInScope(s, sessionId, op)
+		if (facts.started.parent || !facts.archived || facts.activeTurn)
+			throw new Error('Only idle archived root conversations can be deleted.')
+		const children = (await s.index.listSessions({ slug: s.slug })).filter(
+			(row) => row.rootId === sessionId && row.id !== sessionId,
+		)
+		assertJobsIdle(sessionId)
+		for (const child of children) {
+			const path = relative(directory, child.logPath).split(sep)
+			if (path[0] !== 'subagents') continue
+			const ancestors = [
+				sessionId,
+				...path.filter((_, index) => index % 2 === 1 && index < path.length - 1).map(asSessionId),
+			]
+			const locator = { sessionId: child.id, ancestors }
+			if (s.paths.sessionLog(locator) !== child.logPath) continue
+			const childLog = DiskSessionLog.at(s.paths, locator)
+			const held = await childLog.claim(claim)
+			if (!held) throw new Error('A child conversation still has a writer.')
+			childLeases.push({ log: childLog, lease: held })
+			if (await childLog.activeTurn())
+				throw new Error('A child conversation still has an open turn.')
+			assertJobsIdle(child.id)
+		}
+		await rm(journal)
+		await rm(directory, { recursive: true, force: true })
+		await s.index.sync(s.root)
+	} finally {
+		await Promise.all([
+			log.release(lease),
+			...childLeases.map((child) => child.log.release(child.lease)),
+		])
+	}
+}
+
+export async function readRecentConversation(
+	s: CliSessions,
+	id: SessionId,
+): Promise<RecentConversation> {
+	const facts = await requireConversationRecordsInScope(s, id, 'list conversation')
+	return recentRow(id, facts, await foldConversation(s, id, facts.records))
+}
+
 /** Load a conversation's folded message history. */
 export async function loadConversation(
 	s: ConversationReadContext,
@@ -854,11 +917,11 @@ export async function loadConversation(
 export async function loadConversationSnapshot(
 	s: ConversationReadContext,
 	sessionId: SessionId,
-): Promise<{ messages: Message[]; records: readonly SessionRecord[] }> {
+): Promise<{ messages: Message[]; records: readonly SessionRecord[]; facts: ConversationRecords }> {
 	const facts = await requireConversationRecordsInScope(s, sessionId, 'load conversation history')
 	const messages = await foldConversation(s, sessionId, facts.records)
 	rememberJournal(messages, facts.records)
-	return { messages, records: facts.records }
+	return { messages, records: facts.records, facts }
 }
 
 /**
@@ -1002,11 +1065,14 @@ async function listConversations(
 	)
 		.filter((row) => row.projectId === s.projectId && row.archived === archived)
 		.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-		// A session id the index holds twice (a log copied between folders) is one row: the newest.
-		.filter((row, at, all) => all.findIndex((other) => other.id === row.id) === at)
-		.slice(boundedOffset, boundedOffset + Math.max(100, boundedLimit * 5))
+	// A session id the index holds twice is one row: the newest.
+	const seen = new Set<SessionId>()
+	let skipped = 0
 	const out: RecentConversation[] = []
-	for (const row of rows) {
+	const candidates = archived ? rows : rows.slice(0, Math.max(100, boundedLimit * 5))
+	for (const row of candidates) {
+		if (seen.has(row.id)) continue
+		seen.add(row.id)
 		let facts: ConversationRecords | null
 		let messages: Message[]
 		try {
@@ -1024,6 +1090,10 @@ async function listConversations(
 			continue
 		}
 		if (!archived && messages.length === 0) continue
+		if (skipped < boundedOffset) {
+			skipped++
+			continue
+		}
 		out.push(recentRow(row.id, facts, messages))
 		if (out.length >= boundedLimit) break
 	}
