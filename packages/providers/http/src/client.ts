@@ -23,6 +23,7 @@ import {
 	toolResultToText,
 } from '@namzu/sdk'
 import { attributionHeaders } from '@namzu/sdk'
+import { createParser } from 'eventsource-parser'
 import { DialectMismatchError, type HttpConfig, type HttpDialect } from './types.js'
 
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -749,7 +750,9 @@ export class HttpProvider implements LLMProvider {
 	): AsyncIterable<StreamChunk> {
 		const reader = body.getReader()
 		const decoder = new TextDecoder()
-		let buffer = ''
+		const events: string[] = []
+		const parser = createParser({ onEvent: ({ data }) => events.push(data) })
+		let skipLeadingLF = false
 		let firstFrame = true
 		// A choice reported why it stopped. Without one, `[DONE]` or a plain close
 		// means the connection cut the response.
@@ -764,15 +767,15 @@ export class HttpProvider implements LLMProvider {
 					break
 				}
 
-				buffer += decoder.decode(value, { stream: true })
-				const lines = buffer.split('\n')
-				buffer = lines.pop() ?? ''
+				let text = decoder.decode(value, { stream: true })
+				if (text === '') continue
+				// Complete a bare CR immediately and consume any LF paired with it.
+				if (skipLeadingLF && text.startsWith('\n')) text = text.slice(1)
+				skipLeadingLF = text.endsWith('\r')
+				parser.feed(skipLeadingLF ? `${text}\n` : text)
 
-				for (const line of lines) {
-					const trimmed = line.trim()
-					if (!trimmed || !trimmed.startsWith('data: ')) continue
-					const data = trimmed.slice(6)
-					if (data === '[DONE]') {
+				for (const data of events.splice(0)) {
+					if (data.trim() === '[DONE]') {
 						if (!finished) throw streamCutShort()
 						return
 					}
@@ -860,7 +863,9 @@ export class HttpProvider implements LLMProvider {
 	): AsyncIterable<StreamChunk> {
 		const reader = body.getReader()
 		const decoder = new TextDecoder()
-		let buffer = ''
+		const events: string[] = []
+		const parser = createParser({ onEvent: ({ data }) => events.push(data) })
+		let skipLeadingLF = false
 		let messageId = ''
 		let firstFrame = true
 
@@ -874,20 +879,14 @@ export class HttpProvider implements LLMProvider {
 				// The loop returns at `message_stop`; a close without it cut the response.
 				if (done) throw streamCutShort()
 
-				buffer += decoder.decode(value, { stream: true })
-				// Anthropic SSE frames are separated by blank lines.
-				const frames = buffer.split('\n\n')
-				buffer = frames.pop() ?? ''
+				let text = decoder.decode(value, { stream: true })
+				if (text === '') continue
+				// Complete a bare CR immediately and consume any LF paired with it.
+				if (skipLeadingLF && text.startsWith('\n')) text = text.slice(1)
+				skipLeadingLF = text.endsWith('\r')
+				parser.feed(skipLeadingLF ? `${text}\n` : text)
 
-				for (const frame of frames) {
-					// Each frame has `event: <name>\ndata: <json>`. Extract the data line.
-					const dataLine = frame
-						.split('\n')
-						.map((l) => l.trim())
-						.find((l) => l.startsWith('data: '))
-					if (!dataLine) continue
-					const data = dataLine.slice(6)
-
+				for (const data of events.splice(0)) {
 					let parsed: unknown
 					try {
 						parsed = JSON.parse(data)

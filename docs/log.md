@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Provider retry](sdk/provider-retry.md) describes SSE framing in the generic HTTP and routing drivers. Both accept optional spaces after data field names and handle multiline events across chunk boundaries. `.changeset/provider-sse-framing.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

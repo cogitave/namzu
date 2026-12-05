@@ -27,6 +27,12 @@ terminal finish reason for Google, and a stop reason for LM Studio (a reply that
 ends with none, or because the model failed or was unloaded, is cut). A certificate that fails verification (expired, self-signed, wrong host)
 is a network failure that is not retried. An abort is never retried.
 
+Both dialects of the generic HTTP driver and the routing driver accept SSE
+events with LF, CRLF, or CR line endings. A blank line ends an event. The
+drivers ignore comments and metadata fields, accept a space immediately after
+`data:` if present, and join multiple data lines with a newline before decoding
+the payload.
+
 Two failures on the way to the provider are classified as `network` but are not
 retried, because the same request meets the same obstacle again: a proxy that
 answered the tunnel request with a refusal (a 407 asks for credentials) and a
