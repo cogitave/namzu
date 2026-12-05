@@ -19,6 +19,7 @@
 
 import { EXIT_STOP_REQUESTED } from '../daemon/exit.js'
 import { windowsArgument, xmlText } from './quote.js'
+import type { ServiceProgram } from './systemd.js'
 
 export interface TaskDefinition {
 	/** `DOMAIN\user`, from `whoami.exe`. */
@@ -29,6 +30,49 @@ export interface TaskDefinition {
 	readonly args: readonly string[]
 	/** When the repetition starts; any past instant. */
 	readonly startBoundary?: string
+}
+
+/** Launch the scheduler with the same runtime mode as the CLI that registered it. */
+export function windowsTaskAction(
+	root: string,
+	program: ServiceProgram,
+	electron: boolean,
+): Pick<TaskDefinition, 'command' | 'args'> {
+	const args = [program.bin, 'schedule', 'service', 'daemon', '--home', program.namzuHome]
+	if (!electron) {
+		return {
+			command: `${root}\\System32\\conhost.exe`,
+			args: ['--headless', program.node, ...args],
+		}
+	}
+
+	// Task Scheduler starts with its own environment. Pass arguments as a native command line
+	// so PowerShell never interprets paths or splits them again.
+	const literal = (value: string) =>
+		`[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${Buffer.from(value, 'utf16le').toString('base64')}'))`
+	const script = [
+		"$ErrorActionPreference = 'Stop'",
+		'$start = New-Object System.Diagnostics.ProcessStartInfo',
+		`$start.FileName = ${literal(program.node)}`,
+		`$start.Arguments = ${literal(args.map(windowsArgument).join(' '))}`,
+		'$start.UseShellExecute = $false',
+		'$start.CreateNoWindow = $true',
+		"$start.EnvironmentVariables['ELECTRON_RUN_AS_NODE'] = '1'",
+		'$child = [System.Diagnostics.Process]::Start($start)',
+		'$child.WaitForExit()',
+		'exit $child.ExitCode',
+	].join('; ')
+	return {
+		command: `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+		args: [
+			'-NoProfile',
+			'-NonInteractive',
+			'-WindowStyle',
+			'Hidden',
+			'-EncodedCommand',
+			Buffer.from(script, 'utf16le').toString('base64'),
+		],
+	}
 }
 
 export function taskXml(task: TaskDefinition): string {

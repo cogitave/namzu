@@ -57,16 +57,17 @@ export function shimFiles(platform) {
 	if (!exe) throw new Error(`There is no toolchain shim for ${platform}.`)
 	const programs = {
 		node: '',
-		npm: 'npm-cli.js',
-		npx: 'npx-cli.js',
+		npm: 'npm/bin/npm-cli.js',
+		npx: 'npm/bin/npx-cli.js',
+		...(platform === 'win32' ? { namzu: '../cli/dist/bin.js' } : {}),
 	}
 	const files = {}
 	for (const [name, cli] of Object.entries(programs)) {
 		if (platform === 'win32') {
-			const script = cli ? ` "%~dp0..\\npm\\bin\\${cli}"` : ''
+			const script = cli ? ` "%~dp0..\\${cli.replaceAll('/', '\\')}"` : ''
 			files[`${name}.cmd`] = `@echo off\r\nsetlocal\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"%~dp0${exe}"${script} %*\r\nexit /b %ERRORLEVEL%\r\n`
 		} else {
-			const script = cli ? ` "$here/../npm/bin/${cli}"` : ''
+			const script = cli ? ` "$here/../${cli}"` : ''
 			files[name] = `#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nELECTRON_RUN_AS_NODE=1 exec "$here/${exe}"${script} "$@"\n`
 		}
 	}

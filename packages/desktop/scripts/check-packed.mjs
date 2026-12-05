@@ -440,7 +440,7 @@ export function describeFailures(failing, lead) {
  * machine has none.
  */
 export function toolchainFiles(platform) {
-	const shims = platform === 'win32' ? ['node.cmd', 'npm.cmd', 'npx.cmd'] : ['node', 'npm', 'npx']
+	const shims = platform === 'win32' ? ['node.cmd', 'npm.cmd', 'npx.cmd', 'namzu.cmd'] : ['node', 'npm', 'npx']
 	return [
 		...shims.map((name) => `bin/${name}`),
 		'npm/package.json',
@@ -458,7 +458,7 @@ export function checkToolchain(resources, platform) {
 		return [`${root} does not exist; the app would ask the person to install Node and git by hand.`]
 	return toolchainFiles(platform)
 		.filter((file) => !existsSync(join(root, file)))
-		.map((file) => `toolchain/${file} is not packed; the tools the engine starts would need Node or git installed by hand.`)
+		.map((file) => `toolchain/${file} is not packed; the bundled toolchain is incomplete.`)
 }
 
 /**

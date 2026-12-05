@@ -35,6 +35,7 @@ import {
 	taskPath,
 	taskXml,
 	taskXmlBytes,
+	windowsTaskAction,
 } from './windows-task.js'
 import {
 	type WindowsTools,
@@ -191,17 +192,7 @@ export async function installService(
 			const xml = taskXml({
 				userId,
 				description: `namzu scheduler for NAMZU_HOME=${request.program.namzuHome}`,
-				command: `${root}\\System32\\conhost.exe`,
-				args: [
-					'--headless',
-					request.program.node,
-					request.program.bin,
-					'schedule',
-					'service',
-					'daemon',
-					'--home',
-					request.program.namzuHome,
-				],
+				...windowsTaskAction(root, request.program, ctx.env.ELECTRON_RUN_AS_NODE === '1'),
 			})
 			const file = join(paths.daemon, `${request.name}.task.xml`)
 			mkdirSync(paths.daemon, { recursive: true })

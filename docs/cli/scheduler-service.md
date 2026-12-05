@@ -20,6 +20,9 @@ platform's service manager keep it running. The service always starts
 
 with both paths resolved at install: no shell, no PATH lookup, no profile.
 `install` is safe to run again (after moving node, or to repair it).
+When registered from the command line bundled with Desktop on Windows, the task uses the
+app's executable in Node mode with the bundled CLI entry. The task can start after sign-in
+with Desktop closed.
 
 The service commands live under `schedule service`; the job commands
 (`add`, `list`, `run`, `pause` and the rest) stay directly under `schedule`.
