@@ -867,10 +867,9 @@ export type AgentEvent =
 			/** The output share of `totalTokens`: what the model has written this turn. */
 			readonly outputTokens?: number
 			/**
-			 * The input share of `totalTokens`, cumulative for the turn. For a
-			 * driver that keeps cache tokens apart this is
-			 * only the uncached remainder: add the two cache figures below for
-			 * what the model was sent.
+			 * The input share of `totalTokens`, cumulative for the turn: the whole
+			 * prompt on every driver, cache reads and writes included. The two cache
+			 * figures below are parts of it, not additions.
 			 */
 			readonly inputTokens?: number
 			/** Input tokens served from the prompt cache, cumulative for the turn. */
