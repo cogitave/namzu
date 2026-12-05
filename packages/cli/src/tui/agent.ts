@@ -231,6 +231,7 @@ import {
 	query,
 	readyWhen,
 	releasePreparedSummary,
+	replayFileComparisonBodies,
 	resolveContextWindow,
 	resumeSession,
 	screenshotLimitsForModel,
@@ -3533,7 +3534,13 @@ export async function createAgentSession(
 	// The operator's rules and the remembered answers; the in-sandbox shell
 	// allowance is added behind them once the sandbox below is resolved.
 	let sessionRules: readonly AuthorizationRule[] = [...(options.rules ?? []), sessionAllows.rule]
-	const fileObservations = new Map<SessionId, Promise<ReturnType<typeof createFileReadTracker>>>()
+	const fileObservations = new Map<
+		SessionId,
+		Promise<{
+			tracker: ReturnType<typeof createFileReadTracker>
+			restoredBodies: ReadonlyMap<string, string>
+		}>
+	>()
 	/**
 	 * This process's observation ledger for one conversation, seeded from that
 	 * conversation's own history the first time it is asked for.
@@ -3556,12 +3563,17 @@ export async function createAgentSession(
 		if (!seeded) {
 			seeded = (async () => {
 				const tracker = createFileReadTracker()
+				let restoredBodies: ReadonlyMap<string, string> = new Map()
 				try {
-					const report = await seedObservationLedger(prior, tracker, {
+					const context = {
 						workingDirectory: cwd,
 						...(directories.length > 0 ? { additionalDirectories: [...directories] } : {}),
 						sandboxed: sandbox.provider !== undefined,
-					})
+					}
+					const report = await seedObservationLedger(prior, tracker, context)
+					if (!sandbox.provider || sandboxWorkspace === 'working-directory') {
+						restoredBodies = await replayFileComparisonBodies(prior, context)
+					}
 					cliLogger().debug('file observation ledger rebuilt', {
 						'namzu.files.witnessed': report.pathsWitnessed,
 						'namzu.files.seen': report.pathsSeen,
@@ -3576,7 +3588,7 @@ export async function createAgentSession(
 						'namzu.files.error': error instanceof Error ? error.message : String(error),
 					})
 				}
-				return tracker
+				return { tracker, restoredBodies }
 			})()
 			fileObservations.set(id, seeded)
 		}
@@ -7693,7 +7705,7 @@ export async function createAgentSession(
 		markFilesChanged: async (changed) => {
 			const seeded = fileObservations.get(scope.sessionId)
 			if (!seeded) return
-			const tracker = await seeded
+			const { tracker } = await seeded
 			for (const path of new Set(changed)) tracker.recordDriftObserved?.(path)
 		},
 		directories: sessionDirectories,
@@ -8722,10 +8734,15 @@ export async function createAgentSession(
 											: {}),
 									}
 								: {}),
-							changedFiles: async () => ({
-								tracker: await observationsFor(turnScope.sessionId, messages),
-								cwd,
-							}),
+							...(!sandbox.provider || sandboxWorkspace === 'working-directory'
+								? {
+										changedFiles: async () => ({
+											...(await observationsFor(turnScope.sessionId, messages)),
+											cwd,
+											...(sandbox.provider ? { roots: [cwd, ...directories], summary: true } : {}),
+										}),
+									}
+								: {}),
 							...(options.reminders
 								? { tasks: () => turnTaskStore.list({ sessionId: turnScope.sessionId }) }
 								: {}),
@@ -8821,7 +8838,7 @@ export async function createAgentSession(
 							}
 							for await (const event of runTurn({
 								provider: textOnlyModels.informing(turnProvider),
-								fileReadTracker: await observationsFor(turnScope.sessionId, messages),
+								fileReadTracker: (await observationsFor(turnScope.sessionId, messages)).tracker,
 								compactionConfig: {
 									...compactionConfigFor(options.compaction),
 									...(opts?.clearStaleToolResults

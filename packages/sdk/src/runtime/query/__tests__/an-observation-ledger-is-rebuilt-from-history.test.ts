@@ -22,7 +22,7 @@ import {
 	lexicalFileKeys,
 	replayObservationLedger,
 } from '../file-evidence-replay.js'
-import { seedObservationLedger } from '../file-evidence-seed.js'
+import { replayFileComparisonBodies, seedObservationLedger } from '../file-evidence-seed.js'
 import { drainQuery } from '../index.js'
 import { skippedToolResultText } from '../plugin-hooks.js'
 
@@ -93,6 +93,20 @@ function rebuild(messages: Message[]) {
 		evidence: () => describeVisibleFileEvidence(messages, tracker, cwd, false),
 	}
 }
+
+it('recovers a comparison body from a complete read and its edit without granting a write witness', async () => {
+	const history = [
+		...readOf('r1', 'product,stock\nP2,0\n', {}, 'products.csv'),
+		...edited('e1', { old_string: 'P2,0', new_string: 'P2,1' }, 'products.csv'),
+		...readOf('r2', 'alpha\nbeta\n', { limit: 1 }, 'partial.txt'),
+	]
+	const context = { workingDirectory: cwd, sandboxed: true }
+	const bodies = await replayFileComparisonBodies(history, context)
+	expect([...bodies]).toEqual([['products.csv', 'product,stock\nP2,1\n']])
+	const tracker = createFileReadTracker()
+	await seedObservationLedger(history, tracker, context)
+	expect(tracker.hasRead('products.csv')).toBe(false)
+})
 
 describe('a ledger rebuilt from a conversation it did not run', () => {
 	it('restores a full write as its own witness, so the next turn need not re-read it', () => {
