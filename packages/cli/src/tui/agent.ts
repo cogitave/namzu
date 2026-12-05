@@ -44,6 +44,7 @@ import { homePath } from './person-terms.js'
 import { explainFailure, workingDirectoryProblem } from './plain-failure.js'
 import { withoutCdToCwd } from './shell-display.js'
 import { shortenPathMiddle } from './shorten-path.js'
+import { scriptText } from './terminal-display.js'
 import {
 	factsHeadline,
 	shortToolFailure,
@@ -252,10 +253,10 @@ import {
 	type ResolvedAccountCredential,
 } from '@namzu/sdk'
 
-import { SubprocessComputerUseHost } from '@namzu/computer-use'
+import { type ComputerUseBackendNotice, SubprocessComputerUseHost } from '@namzu/computer-use'
 import { browserWindowApprover, screenApprover } from './computer-use-screen-approval.js'
 
-import { realpath, stat } from 'node:fs/promises'
+import { appendFile, mkdir, realpath, stat } from 'node:fs/promises'
 import { join, parse, resolve, sep } from 'node:path'
 import {
 	type BrowserControl,
@@ -982,6 +983,7 @@ export type AgentEvent =
 	 * on the live status line until the next event arrives; never a transcript row.
 	 */
 	| { readonly kind: 'hook-status'; readonly text: string }
+	| { readonly kind: 'computer-backend-notice'; readonly text: string }
 	/** A hook stopped the turn or warned the operator; a permanent line in the transcript. */
 	| {
 			readonly kind: 'hook-notice'
@@ -3346,6 +3348,8 @@ export interface AgentSessionOptions {
 	 * made small. The desktop shows it beside the call; it never changes what the
 	 * model is given.
 	 */
+	readonly readComputerUseTimings?: () => boolean
+	readonly onComputerBackend?: (sessionId: string, notice: ComputerUseBackendNotice) => void
 	readonly onComputerObservation?: (observation: ComputerUseObservation) => void
 	/**
 	 * See `NamzuCliConfig.decision`. When set, the optional, advisory
@@ -4449,6 +4453,7 @@ export async function createAgentSession(
 	let computerUseLive: ComputerUseLive | undefined
 	// Said once at the start: the helper is being downloaded the first time it is needed.
 	const computerUseNotices: string[] = []
+	const computerBackendNotices: string[] = []
 	// What this conversation has learned about which models read images, and
 	// whether the model answering the turn in flight does. A tool that exists to
 	// show the model a picture is suspended while it does not: `/model` and Auto
@@ -4512,7 +4517,24 @@ export async function createAgentSession(
 		let current: ReturnType<typeof createComputerUseTool> | undefined
 		const changeListeners = new Set<() => void>()
 		const startHost = async (): Promise<void> => {
+			let backend: ComputerUseBackendNotice | undefined
+			const publishedSessions = new Set<string>()
 			const candidate = new SubprocessComputerUseHost({
+				onBackend: (notice) => {
+					backend = notice
+					cliLogger().info('Computer use backend started', {
+						'namzu.computer_use.backend': notice.backend,
+						'namzu.computer_use.version': notice.version ?? 'unknown',
+						'namzu.computer_use.fallback_reason': notice.fallbackReason ?? '',
+						'namzu.computer_use.window_input': notice.capabilities.windowInput,
+						'namzu.computer_use.ui_tree': notice.capabilities.uiTree,
+						'namzu.computer_use.region_capture': notice.capabilities.regionCapture,
+					})
+					if (notice.fallbackReason && !options.onComputerBackend)
+						computerBackendNotices.push(
+							`Computer use is using ${notice.backend}. ${scriptText(notice.fallbackReason)}`,
+						)
+				},
 				foreground: {
 					approve: screenApprover(
 						() => elicitationHost.ask,
@@ -4526,6 +4548,27 @@ export async function createAgentSession(
 				const advisor = createPickAdvisor(decisionPoints)
 				computerUseTool = createComputerUseTool(candidate, {
 					screenshotLimits: () => screenshotLimitsForModel(turnModel),
+					timings: () => options.readComputerUseTimings?.() !== false,
+					onTiming: async (record, context) => {
+						if (backend && !publishedSessions.has(context.sessionId) && options.onComputerBackend) {
+							publishedSessions.add(context.sessionId)
+							options.onComputerBackend(context.sessionId, backend)
+						}
+						if (options.ephemeral) return
+						const directory = paths.sessionDir({ sessionId: context.sessionId })
+						await mkdir(directory, { recursive: true, mode: 0o700 })
+						await appendFile(
+							join(directory, 'computer-use.jsonl'),
+							`${JSON.stringify({
+								type: 'computer_use',
+								...(backend
+									? { backend: backend.backend, fallback: !!backend.fallbackReason }
+									: {}),
+								...record,
+							})}\n`,
+							{ mode: 0o600 },
+						)
+					},
 					...(advisor ? { advisor } : {}),
 					...(options.deniedComputerApps?.length ? { deniedApps: options.deniedComputerApps } : {}),
 					// Asked of the person only: no permission mode and no remembered yes answers it,
@@ -8078,6 +8121,7 @@ export async function createAgentSession(
 			...localSettingsIgnoreNotices,
 			...(legacyStateNotice ? [legacyStateNotice] : []),
 			...computerUseNotices,
+			...computerBackendNotices.splice(0),
 		],
 		rememberNote: (text, type) => saveTypedNote(memoryStore, text, type),
 		importCuratedNotes: async () =>
@@ -8213,6 +8257,8 @@ export async function createAgentSession(
 					// below builds a request, and let the session's tool list adopt a tool that
 					// has just been started.
 					await computerUseLive?.refresh()
+					for (const text of computerBackendNotices.splice(0))
+						yield { kind: 'computer-backend-notice', text }
 					liveManager()
 					let runToolsets: readonly Toolset[] = sessionToolsets
 					let runManager: ToolManager = manager

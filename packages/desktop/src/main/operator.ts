@@ -20,7 +20,12 @@ import {
 	readCommitPreview,
 } from '../shared/commit-protocol.js'
 import { resolveComposerSendOptions } from '../shared/composer-send-options.js'
-import { COMPUTER_FRAME_NOTIFICATION, readComputerFrame } from '../shared/computer-protocol.js'
+import {
+	COMPUTER_BACKEND_NOTIFICATION,
+	COMPUTER_FRAME_NOTIFICATION,
+	readComputerBackend,
+	readComputerFrame,
+} from '../shared/computer-protocol.js'
 import {
 	type EngineBrowserView,
 	type InstalledSkillsView,
@@ -7906,6 +7911,15 @@ export class Operator {
 				(!session.view.harness || session.view.harness === 'namzu')
 			)
 				this.emit({ ...notice, kind: 'usage', sessionId: session.view.id })
+		} else if (frame.method === COMPUTER_BACKEND_NOTIFICATION) {
+			const on = readComputerBackend(frame.params)
+			const session = on ? this.runtimeSession(project, on.sessionId) : undefined
+			if (on && session && (!session.view.harness || session.view.harness === 'namzu'))
+				this.emit({
+					kind: 'computer-backend',
+					sessionId: session.view.id,
+					backend: { ...on, sessionId: session.view.id },
+				})
 		} else if (frame.method === COMPUTER_FRAME_NOTIFICATION) {
 			// What the model saw after a computer action, small. One that does not read, or names a
 			// conversation this connection does not own, is dropped.

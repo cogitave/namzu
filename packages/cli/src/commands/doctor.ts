@@ -1,4 +1,7 @@
 import type { DoctorCategory, DoctorCheckRecord, DoctorReport, DoctorStatus } from '@namzu/sdk'
+import stringWidth from 'string-width'
+import { scriptText } from '../tui/terminal-display.js'
+import { wrapAtWords } from '../usage-error.js'
 
 import type { NamzuCliConfig } from '../config/schema.js'
 import { buildDoctorRegistry } from '../doctor/live.js'
@@ -173,26 +176,40 @@ function statusGlyph(status: DoctorStatus): string {
 	}
 }
 
-function formatHumanReport(report: DoctorReport, verbose: boolean): string {
+export function formatHumanReport(
+	report: DoctorReport,
+	verbose: boolean,
+	columns = process.stdout.columns ?? 80,
+): string {
 	const lines: string[] = []
 	lines.push(`namzu doctor — ${report.timestamp}`)
 	lines.push('')
-	const widestCategory = report.checks.reduce(
-		(w, c) => Math.max(w, c.category.length),
-		'category'.length,
+	const categoryWidth = Math.min(
+		Math.max(1, Math.floor(columns / 3)),
+		Math.max(stringWidth('category'), ...report.checks.map((check) => stringWidth(check.category))),
 	)
+	const idWidth = Math.max(0, ...report.checks.map((check) => stringWidth(scriptText(check.id))))
+	const durationWidth = Math.max(
+		0,
+		...report.checks.map((check) => stringWidth(`${check.durationMs}ms`)),
+	)
+	const inlineDuration = 8 + categoryWidth + idWidth + durationWidth <= columns
 	for (const record of report.checks) {
 		const glyph = statusGlyph(record.status)
-		const category = record.category.padEnd(widestCategory)
+		const label = scriptText(record.category, { maxCells: categoryWidth })
+		const category = label + ' '.repeat(categoryWidth - stringWidth(label))
 		const dur = `${record.durationMs}ms`
-		const head = `  ${glyph} ${category}  ${record.id}  ${dur}`
-		lines.push(head)
+		const id = scriptText(record.id)
+		const head = `  ${glyph} ${category}  ${id}`
+		if (inlineDuration) lines.push(head + ' '.repeat(2 + idWidth - stringWidth(id)) + dur)
+		else lines.push(scriptText(head, { maxCells: columns }), `     ${dur}`)
 		// A message may be several lines — a provider chain is one line per
 		// member. Pushed whole, only its first line took the indent and every
 		// line after it broke out to column 0, so the report looked like it had
 		// ended and the rest was something else's output.
 		if (record.message) {
-			for (const line of record.message.split('\n')) lines.push(`     ${line}`)
+			for (const line of record.message.split('\n'))
+				for (const row of wrapAtWords(scriptText(line), columns - 5)) lines.push(`     ${row}`)
 		}
 		if (record.remediation) {
 			const [first = '', ...rest] = record.remediation.split('\n')

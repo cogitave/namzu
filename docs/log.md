@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Computer-use diagnostics](cli/computer-use-settings.md#backend-diagnostics-and-timings) report the selected backend, any fallback reason and per-call stage timings. `.changeset/computer-use-diagnostics.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

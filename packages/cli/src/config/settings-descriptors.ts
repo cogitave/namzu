@@ -490,12 +490,13 @@ const fileOnly: SettingControl = { kind: 'file-only' }
  * so those keys reach the next conversation and never one that is already open. Every key not
  * traced to one of those readers defaults to `next-start`, the later and therefore safe claim.
  *
- * One key is read sooner than its prefix: `computerUse.enabled` is read at the top of every turn
+ * Two keys are read sooner than their prefix. `computerUse.timings` is read by the tool when it runs.
+ * `computerUse.enabled` is read at the top of every turn
  * (`tui/computer-use-live.ts`), so it applies from the next message. `computerUse.deniedApps` stays
  * with the conversation, which builds the tool.
  */
 export function appliesWhenFor(path: string): AppliesWhen {
-	if (path === 'computerUse.enabled') return 'next-turn'
+	if (path === 'computerUse.enabled' || path === 'computerUse.timings') return 'next-turn'
 	const startOnly = [
 		'tui.',
 		'updates.',
@@ -2351,6 +2352,14 @@ const DECLARED: readonly SettingDescriptor[] = [
 				'Namzu will be able to see your screen and use the mouse and keyboard in apps on this computer. It still asks before it uses an app.',
 			confirmWhen: 'on',
 		},
+	),
+	d(
+		'computerUse.timings',
+		'tools',
+		'Computer use timings',
+		'Show how long computer use spent on input, observation and waiting.',
+		on,
+		{ group: 'computer-use', default: true },
 	),
 	d(
 		'computerUse.browserWindows',

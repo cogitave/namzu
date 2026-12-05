@@ -8,11 +8,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { NOOP_SINK } from '@namzu/sdk'
+import { type DoctorCategory, NOOP_SINK } from '@namzu/sdk'
+import stringWidth from 'string-width'
 
+import { computerUseCheck } from '../doctor/checks/computer-use.js'
+import { createDoctorRegistry } from '../doctor/registry.js'
 import { installCliLogging } from '../logging.js'
 import { CLI_VERSION } from '../version.js'
-import { runDoctorCommand } from './doctor.js'
+import { formatHumanReport, runDoctorCommand } from './doctor.js'
 
 describe('runDoctorCommand', () => {
 	let captured: string
@@ -196,5 +199,49 @@ describe('runDoctorCommand', () => {
 		expect(ids).toContain('telemetry.installed')
 		expect(ids).toContain('vault.registered')
 		expect(ids).toContain('providers.registered')
+	})
+})
+
+describe('computer use diagnostics', () => {
+	it.each([34, 100])('reports fallback and aligns status columns at %i cells', async (columns) => {
+		const registry = createDoctorRegistry()
+		registry.register(
+			computerUseCheck(
+				async () => ({
+					backend: 'powershell',
+					version: '5.1',
+					fallbackReason: 'Çalışmadı 🙂 視窗',
+					capabilities: { windowInput: false, uiTree: false, regionCapture: false },
+				}),
+				() => 'win32',
+			),
+		)
+		registry.register({
+			id: 'local.unicode',
+			category: 'İş🙂視窗' as DoctorCategory,
+			run: async () => ({ status: 'pass' }),
+		})
+		const report = await registry.run()
+		expect(report.checks.find((check) => check.id === 'runtime.computer-use')).toMatchObject({
+			status: 'warn',
+			message: expect.stringContaining('Fallback: Çalışmadı 🙂 視窗'),
+		})
+		const text = formatHumanReport(report, false, columns)
+		expect(text).toContain('powershell')
+		expect(text).toContain('Çalışmadı 🙂 視窗')
+		const ids = ['runtime.computer-use', 'local.unicode']
+		const offsets = ids.map((id) => {
+			const line = text.split('\n').find((row) => row.includes(id)) ?? ''
+			expect(line).toContain(id)
+			expect(stringWidth(line)).toBeLessThanOrEqual(columns)
+			return stringWidth(line.split(id)[0] ?? '')
+		})
+		expect(offsets[0]).toBe(offsets[1])
+		const durations = text.split('\n').flatMap((row) => {
+			const match = /\s\d+ms$/.exec(row)
+			return match ? [stringWidth(row.slice(0, match.index)) + 1] : []
+		})
+		expect(durations).toHaveLength(2)
+		expect(durations[0]).toBe(durations[1])
 	})
 })

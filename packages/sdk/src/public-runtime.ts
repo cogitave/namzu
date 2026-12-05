@@ -2090,6 +2090,7 @@ export type {
 	ComputerUseObservation,
 	ComputerUseTool,
 	ComputerUseToolOptions,
+	ComputerUseTimingRecord,
 	ImageSize,
 	ScreenshotLimits,
 } from './tools/builtins/computer-use.js'

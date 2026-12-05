@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu'
 import { type ReactNode, useState } from 'react'
-import type { ComputerAppsView } from '../shared/computer-protocol.js'
+import type { ComputerAppsView, ComputerBackendView } from '../shared/computer-protocol.js'
 import type { ThreadUsage } from '../shared/projection.js'
 import type { JobView } from '../shared/protocol.js'
 import { finishedLinkText, runningText } from './background-tasks-model.js'
@@ -62,6 +62,7 @@ export interface SessionPanelProps {
 	onOpenArchived?: () => void
 	/** The applications this conversation has allowed and used; absent until the agent has worked in one. */
 	apps?: ComputerAppsView | undefined
+	computerBackend?: ComputerBackendView | undefined
 	/** Takes an application back; absent when the host cannot. */
 	onRevokeApp?: (app: string) => void
 	/** A detached head has no branch name; the row then shows a commit mark. */
@@ -213,6 +214,7 @@ export function SessionPanel({
 	onAttach,
 	onOpenArchived,
 	apps,
+	computerBackend,
 	onRevokeApp,
 	contextPanel,
 	usage,
@@ -351,6 +353,19 @@ export function SessionPanel({
 									</button>
 								</li>
 							))}
+						</ul>
+					</Section>
+				)}
+				{computerBackend && (
+					<Section title="Computer use">
+						<p>{[computerBackend.backend, computerBackend.version].filter(Boolean).join(' ')}</p>
+						{computerBackend.fallbackReason && (
+							<p data-testid="computer-backend-fallback">{computerBackend.fallbackReason}</p>
+						)}
+						<ul className="session-list">
+							<li>Window input {computerBackend.capabilities.windowInput ? 'yes' : 'no'}</li>
+							<li>Controls {computerBackend.capabilities.uiTree ? 'yes' : 'no'}</li>
+							<li>Region capture {computerBackend.capabilities.regionCapture ? 'yes' : 'no'}</li>
 						</ul>
 					</Section>
 				)}

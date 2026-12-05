@@ -16,6 +16,7 @@ computerUse:
   deniedApps:              # apps the computer tools never act in
     - Banking
     - Password Manager
+  timings: true            # show stage timings in the tool report
   browserWindows: ask      # look | ask (default) | act: what happens in a browser window you have open
 ```
 
@@ -24,8 +25,9 @@ computerUse:
 | `enabled` | `false` | **Only the user file and the managed file** can turn it on. A project file or local file can only say `false`; its `true` is dropped. The managed file wins over the user file, so an administrator can lock it off. |
 | `browserWindows` | `ask` | The user file and the managed file set it (the managed one wins). A project or local file can only **tighten** it (`act` to `ask` to `look`); a looser value is dropped, so a repository cannot make a clone of itself click in your browser. |
 | `deniedApps` | empty | Any file. The lists add up across files and no file removes another's entry (a name matches without regard to case, spaces or a trailing `.exe`). |
+| `timings` | `true` | Any file. The highest-priority value wins. |
 
-Neither is read from the environment.
+These keys are read from settings files.
 
 ## Browser windows
 
@@ -195,3 +197,21 @@ Namzu never hides, minimises or covers another app while it works. The only thin
 cursor and border overlay. After a burst of work that needed the foreground it puts the window and the
 pointer you had back, which always happens and has no switch. So there is nothing for an *Unhide apps
 when it finishes* row to switch, and it is not offered.
+
+## Backend diagnostics and timings
+
+On Windows, `namzu doctor` probes the available computer-use backend and reports
+its name, version if available, window input, controls, region capture and any
+fallback reason. The probe uses the drivers already available on disk. The
+terminal announces a fallback when computer use starts. Desktop shows backend
+details in the Session panel after the session uses the computer.
+
+`computerUse.timings` defaults to `true`. It adds a short timing summary to the
+operator's tool report. Set it to `false` to hide the summary. The model's
+result has the same content either way.
+
+For saved sessions, `computer-use.jsonl` in the session directory contains
+one timing record per executed call. The log also records the backend and
+whether it was a fallback when known. Timing collection continues when the
+summary is hidden. [Backend and stage timings](../sdk/computer-use-host.md#backend-and-stage-timings)
+describes the fields.

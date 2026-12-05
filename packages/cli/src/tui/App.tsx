@@ -12330,6 +12330,9 @@ function AppBody({
 						}))
 					}
 					break
+				case 'computer-backend-notice':
+					pushSystem('notice', event.text)
+					break
 				case 'hook-notice':
 					pushSystem(event.halted ? 'warning' : 'notice', event.text)
 					break

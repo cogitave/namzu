@@ -487,7 +487,24 @@ export interface ComputerUseOutcomeUnknown {
 // Implementations live outside @namzu/sdk (e.g. @namzu/computer-use).
 // ---------------------------------------------------------------------------
 
+export type ComputerUseTimingStage =
+	| 'list_windows'
+	| 'ui_snapshot'
+	| 'capture_encode'
+	| 'input_delivery'
+	| 'verify_reads'
+	| 'settle_wait'
+	| 'foreground_gate'
+
+export type ComputerUseStageTimes = Partial<Record<ComputerUseTimingStage, number>>
+
 export interface ComputerUseHost {
+	/** Collect stage durations for the asynchronous work of one tool call. */
+	withTiming?<T>(
+		record: (stage: ComputerUseTimingStage, ms: number) => void,
+		run: () => Promise<T>,
+	): Promise<T>
+
 	readonly id: string
 	readonly capabilities: ComputerUseCapabilities
 
