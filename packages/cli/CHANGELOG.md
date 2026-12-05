@@ -1,5 +1,12 @@
 # @namzu/cli
 
+## 65.0.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @namzu/openai@5.0.1
+
 ## 65.0.0
 
 ### Major Changes
