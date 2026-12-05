@@ -14,6 +14,15 @@ generated:
 Desktop Settings shows the keys of the user config file (`$NAMZU_HOME/config.yaml`) next to its own
 preferences. Desktop does not know the keys. The engine describes them and Desktop draws what it is told.
 
+## Model for new conversations
+
+Under **Models**, **Use last picked** is the default. Choose a model from the current engine’s
+catalogue to start new ordinary conversations on that engine with a fixed model. A model change
+in one conversation still counts as a recent pick. If the fixed model is unavailable, Desktop
+uses the last picked model when available. Started conversations and Pals keep their own choices.
+Desktop saves this preference as `newConversationModel` in `desktop-settings.json`. Older settings
+files with no saved preference use **Use last picked**.
+
 ## One list
 
 Each descriptor also carries a typed default, plain-worded choices and an apply time: see [The setting description](setting-description.md).

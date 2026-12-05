@@ -327,6 +327,8 @@ const api: DesktopApi = {
 	archivedConversations: (id) => invoke('archivedConversations', id),
 	restoreConversation: (sessionId) => invoke('restoreConversation', sessionId),
 	providers: (id, sessionId) => invoke('providers', id, sessionId),
+	modelMemory: () => invoke('modelMemory'),
+	setModelMemory: (kind, model, enabled) => invoke('setModelMemory', kind, model, enabled),
 	models: (id, provider, sessionId) => invoke('models', id, provider, sessionId),
 	modelSettings: (id, provider, model, sessionId) =>
 		invoke('modelSettings', id, provider, model, sessionId),

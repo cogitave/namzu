@@ -8097,6 +8097,15 @@ export function App({
 						}}
 						focusId={settingsFocus}
 						request={settingsRequest}
+						modelSettingsTarget={
+							!pal && project?.trusted && project.status === 'ready'
+								? {
+										projectId,
+										sessionId: permissionEngine === 'namzu' ? undefined : sessionId || undefined,
+										engine: permissionEngine,
+									}
+								: undefined
+						}
 						engineTarget={{
 							groupId: group.id,
 							...(projectId ? { projectId } : {}),

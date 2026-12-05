@@ -869,6 +869,7 @@ const operator = new Operator(
 	// A host that drops under an open conversation is reopened once, without a click.
 	{
 		autoReconnect: true,
+		newConversationModel: () => settingsStore.get().newConversationModel,
 		projectNames: new ProjectNameStore(join(app.getPath('userData'), 'project-names.json')),
 		viewedConversations,
 		attentionChanged: (_ids, byKind) => {
@@ -2693,7 +2694,9 @@ function register(): void {
 		}),
 	)
 	handle('saveDraft', (id: string, draft: string) => operator.saveDraft(id, draft))
-	handle('draftSettings', (owner: string) => operator.draftSettings(owner))
+	handle('modelMemory', () => operator.modelMemory.get())
+	handle('setModelMemory', (kind, model, enabled) => operator.modelMemory.set(kind, model, enabled))
+	handle('draftSettings', (owner: string) => operator.readDraftSettings(owner))
 	handle('saveDraftSettings', (owner: string, value: DraftSettings) =>
 		operator.saveDraftSettings(owner, value),
 	)

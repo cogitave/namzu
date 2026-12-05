@@ -694,6 +694,7 @@ export function Composer({
 				// counts tab restore and loading, which must not hold the read back.
 				catalogueReady ?? (modelSelectionReady && !harnessBusy)
 			}
+			personalModels
 			openRequest={modelRequest}
 			pending={modelPending}
 			startingEngine={startingEngine}

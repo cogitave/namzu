@@ -726,3 +726,27 @@
 	flex-direction: column;
 	gap: 2px;
 }
+
+.model-picker-row-actions,
+.model-picker-managed-row,
+.model-default-controls {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+.model-default-controls {
+	flex-wrap: wrap;
+}
+.model-picker-row-actions > .model-picker-row {
+	flex: 1;
+	min-width: 0;
+}
+.model-picker-row:disabled {
+	color: var(--muted-foreground);
+	cursor: default;
+}
+.model-picker-managed-row {
+	justify-content: space-between;
+	padding-inline: var(--menu-text-inset);
+}

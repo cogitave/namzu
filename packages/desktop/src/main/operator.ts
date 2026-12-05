@@ -117,6 +117,7 @@ import {
 	readSavedMemoryOutcome,
 	readStandingInstructions,
 } from '../shared/memory-protocol.js'
+import { modelIdentityKey } from '../shared/model-memory.js'
 import { OUTCOME_NOTIFICATION, readOutcomeNotice } from '../shared/outcome-protocol.js'
 import { mayOpenWithSystem } from '../shared/output-files.js'
 import type {
@@ -248,6 +249,7 @@ import type { DesktopDiagnosticSink } from './diagnostics.js'
 import { jobRows, jobTail } from './job-view.js'
 import { type MadeFile, madeSince, scanFolder } from './made-files.js'
 import { ModelListStore, type StoredModelList, modelListKey } from './model-list-store.js'
+import { ModelMemoryStore } from './model-memory-store.js'
 import { isNormalChatWorkspace, normalChatWorkspace } from './normal-chat-workspace.js'
 import type { OpenIn, OpenTarget } from './open-in.js'
 import { PalCommunicationManager } from './pal-communication.js'
@@ -749,6 +751,7 @@ export class Operator {
 	private readonly continuing = new Set<string>()
 	private readonly backgroundWork: BackgroundWorkStatusTracker
 	private readonly desktopStore?: DesktopConversationStore
+	readonly modelMemory: ModelMemoryStore
 	private readonly modelLists?: ModelListStore
 	private readonly modelReads = new Map<string, Promise<ModelRead>>()
 	/** Keys read from the CLI in this app run, so a stored list is revalidated once per launch. */
@@ -776,6 +779,7 @@ export class Operator {
 		private readonly folderGuard?: FolderTrustGuard,
 		private readonly options: {
 			autoReconnect?: boolean
+			newConversationModel?: () => DesktopSettings['newConversationModel']
 			projectNames?: ProjectNameStore
 			/** The conversations some open window is showing right now. */
 			viewedConversations?: () => ReadonlySet<string>
@@ -827,6 +831,9 @@ export class Operator {
 		)
 		streamProxy?.onClosed((id) => this.closePalComputerStream(id))
 		this.stopPaneEvents = options.agentPane?.relay.onEvent((event) => this.sayPaneEvent(event))
+		this.modelMemory = new ModelMemoryStore(registryDirectory, (error) =>
+			diagnostics?.record('ipc_failed', { operation: 'modelMemory', error }),
+		)
 		if (registryDirectory) {
 			this.modelLists = new ModelListStore(registryDirectory, {
 				onError: (error) => diagnostics?.record('ipc_failed', { operation: 'models', error }),
@@ -6938,21 +6945,42 @@ export class Operator {
 		if (this.releasedWhileClosing(sessionId)) return ''
 		return this.draftOwner(sessionId).draft
 	}
-	/**
-	 * Where a conversation that has chosen nothing starts: the model last picked on its engine.
-	 * A Pal and a conversation that already started keep their own. A model the engine no longer
-	 * lists is dropped silently, and the source's recommendation applies again.
-	 */
-	private startingChoice(ownerId: string): DraftSettings['choice'] | undefined {
+	private startingDraftContext(ownerId: string) {
 		const projectOwner = projectDraftOwner(ownerId)
 		const session = projectOwner ? undefined : this.conversations.get(ownerId)
 		if (session?.hasPrompted || session?.view.palId) return undefined
 		const project = this.projects.get(projectOwner?.projectId ?? session?.view.projectId ?? '')
 		if (!project || project.view.palId) return undefined
-		const engine = session?.view.harness ?? 'namzu'
+		return { project, session, engine: session?.view.harness ?? 'namzu' }
+	}
+	/** A fresh ordinary draft prefers the chosen model, then the last pick on its engine. */
+	private startingModelSettings(
+		ownerId: string,
+		unavailableFixed?: string,
+	): DraftSettings | undefined {
+		const context = this.startingDraftContext(ownerId)
+		if (!context) return undefined
+		const { project, session, engine } = context
+		const status = session ? session.providers : project.providers
+		const fixed = this.options.newConversationModel?.()
+		const fixedSession = engine === 'namzu' && !status ? undefined : session
+		const fixedStatus = fixedSession ? status : project.providers
+		if (
+			fixed?.engine === engine &&
+			modelIdentityKey(fixed) !== unavailableFixed &&
+			(!fixedStatus || fixedStatus.available.some((item) => item.id === fixed.provider))
+		) {
+			const stored = this.storedModels(project, fixedSession, fixed.provider)
+			if (!stored || stored.entry.rows.models.some((model) => model.id === fixed.model)) {
+				const { provider, model, label } = fixed
+				return {
+					choice: { provider, model, ...(label === undefined ? {} : { label }) },
+					autoRouting: false,
+				}
+			}
+		}
 		const last = this.lastModels.get(engine)
 		if (!last) return undefined
-		const status = session ? session.providers : project.providers
 		if (status && !status.available.some((item) => item.id === last.provider)) return undefined
 		const stored = this.storedModels(project, session, last.provider)
 		if (stored && !stored.entry.rows.models.some((model) => model.id === last.model)) {
@@ -6960,28 +6988,67 @@ export class Operator {
 			this.persistDesktop(true)
 			return undefined
 		}
-		return { ...last }
+		return { choice: last }
 	}
 	private rememberModel(ownerId: string, choice: NonNullable<DraftSettings['choice']>): void {
 		const projectOwner = projectDraftOwner(ownerId)
 		const session = projectOwner ? undefined : this.conversations.get(ownerId)
 		const project = this.projects.get(projectOwner?.projectId ?? session?.view.projectId ?? '')
 		if (!project || project.view.palId || session?.view.palId) return
-		this.lastModels.set(session?.view.harness ?? 'namzu', {
+		const engine = session?.view.harness ?? 'namzu'
+		this.modelMemory.remember({
+			engine,
+			provider: choice.provider,
+			model: choice.model,
+			label: choice.label,
+		})
+		this.lastModels.set(engine, {
 			provider: choice.provider,
 			model: choice.model,
 			...(choice.label !== undefined ? { label: choice.label } : {}),
 		})
 	}
-	draftSettings(ownerId: string): DraftSettings {
+	/** A fixed choice can target a provider the new draft has never read before. */
+	async readDraftSettings(ownerId: string): Promise<DraftSettings> {
+		if (this.releasedWhileClosing(ownerId)) return {}
+		const fixed = this.options.newConversationModel?.()
+		const context = fixed && this.startingDraftContext(ownerId)
+		if (
+			!fixed ||
+			!context ||
+			fixed.engine !== context.engine ||
+			this.draftOwner(ownerId).draftSettings?.choice
+		)
+			return this.draftSettings(ownerId)
+		const { project, session, engine } = context
+		const source = engine === 'namzu' ? undefined : session?.view.id
+		let available = false
+		try {
+			const status =
+				(source ? session?.providers : project.providers) ??
+				(await this.providers(project.view.id, source))
+			if (status.available.some((item) => item.id === fixed.provider)) {
+				const catalogue = await this.models(project.view.id, fixed.provider, source)
+				available = catalogue.models.some((model) => model.id === fixed.model)
+			}
+		} catch {
+			// An unreadable list leaves the preference saved and falls back for this draft.
+		}
+		return this.draftSettings(ownerId, available ? undefined : modelIdentityKey(fixed))
+	}
+	draftSettings(ownerId: string, unavailableFixed?: string): DraftSettings {
 		if (this.releasedWhileClosing(ownerId)) return {}
 		const value = this.draftOwner(ownerId).draftSettings
-		const choice = value?.choice ?? this.startingChoice(ownerId)
+		const starting = value?.choice
+			? undefined
+			: this.startingModelSettings(ownerId, unavailableFixed)
+		const choice = value?.choice ?? starting?.choice
+		const autoRouting = value?.autoRouting ?? starting?.autoRouting
 		return value || choice
 			? {
 					...(choice ? { choice: { ...choice } } : {}),
 					...(value?.options ? { options: { ...value.options } } : {}),
-					...(value?.autoRouting !== undefined ? { autoRouting: value.autoRouting } : {}),
+					...(autoRouting !== undefined ? { autoRouting } : {}),
 				}
 			: {}
 	}
