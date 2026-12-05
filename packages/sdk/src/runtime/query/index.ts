@@ -46,6 +46,7 @@ import { createStructuredOutputTool } from '../../tools/builtins/structuredOutpu
 import {
 	HAND_BACK_GUIDANCE,
 	HAND_BACK_GUIDANCE_CONTRIBUTION_ID,
+	HAND_BACK_TOOL_NAME,
 	buildHandBackTool,
 } from '../../tools/hand-back/index.js'
 import { buildTaskTools } from '../../tools/task/index.js'
@@ -1930,7 +1931,11 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 		// The turn's own registry when the host passed none, so a hook's
 		// annotation has somewhere to land.
 		const promptContributions = params.promptContributions ?? new PromptContributionRegistry()
-		if (turnConfig.handBack === true) {
+		if (
+			turnConfig.handBack === true &&
+			runtimeToolOverrides?.[HAND_BACK_TOOL_NAME] !== 'disabled' &&
+			(effectiveAllowedTools?.includes(HAND_BACK_TOOL_NAME) ?? true)
+		) {
 			promptContributions.replace({
 				id: HAND_BACK_GUIDANCE_CONTRIBUTION_ID,
 				placement: 'static',

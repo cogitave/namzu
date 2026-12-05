@@ -73,7 +73,7 @@ These options change what one launch starts with. All are session-only: nothing 
 
 `--tools "read edit bash"` offers the model only those tools; names are the ones `--allowed-tools` takes (comma or space separated, built-in names in lower case, a tool server's tools by their exact `mcp__server__tool` name). `--tools ""` offers none, and `--tools default` offers all (the same as leaving the flag out).
 
-This **removes tools**, it is not a permission rule: a tool that is not listed is not in any request, and its guidance is left out of the prompt (leave out `agent` and the delegation advice goes with it). Permission rules (`--allowed-tools`, `--disallowed-tools`, `permissions`) still decide the calls of the tools that remain. An entry with a pattern such as `bash(git status*)` is refused here with exit status 64; patterns go in `--allowed-tools`. A name no tool has is not an error: it matches nothing.
+This **removes tools**, it is not a permission rule: a tool that is not listed is not in any request, and its guidance is left out of the prompt (leave out `agent` and the delegation advice goes with it; `--tools read` also omits shell advice, hand-back instructions and the skill listing). With a nonempty list, tool discovery may still be available to load an offered deferred tool. Permission rules (`--allowed-tools`, `--disallowed-tools`, `permissions`) still decide the calls of the tools that remain. An entry with a pattern such as `bash(git status*)` is refused here with exit status 64; patterns go in `--allowed-tools`. A name no tool has is not an error: it matches nothing.
 
 ### `--name`
 

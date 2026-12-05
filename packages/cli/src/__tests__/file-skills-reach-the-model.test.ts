@@ -95,6 +95,7 @@ async function execJson(
 	prompt: string,
 	config: Record<string, unknown> = {},
 	load: readonly string[] = ['release-notes'],
+	flags: readonly string[] = [],
 ) {
 	const provider = new MockLLMProvider({
 		nextTurn: (params, index) => {
@@ -124,7 +125,7 @@ async function execJson(
 		config,
 	} as unknown as CommandContext
 	await execCommand.handler({
-		rawArgs: ['--json', '--trust', '--cwd', cwd, prompt],
+		rawArgs: ['--json', '--trust', '--cwd', cwd, ...flags, prompt],
 		ctx,
 	} as never)
 	vi.mocked(process.stdout.write).mockRestore()
@@ -166,6 +167,55 @@ describe('a file skill', () => {
 		const results = provider.requests[1]?.messages.filter((message) => message.role === 'tool')
 		expect(JSON.stringify(results)).toContain('RELEASE-NOTES-SKILL-WAS-HERE')
 		expect(events.at(-1)).toMatchObject({ kind: 'done' })
+	})
+
+	it.each(['', 'read'])('omits guidance for tools excluded by --tools "%s"', async (only) => {
+		const { provider } = await execJson('Hi', {}, [], ['--hand-back', '--tools', only])
+		const first = provider.requests[0]!
+		const tools = first.tools?.map((tool) => tool.function.name) ?? []
+		if (only) expect(tools).toContain('read')
+		else expect(tools).toEqual([])
+		for (const tool of [
+			'bash',
+			'edit',
+			'glob',
+			'grep',
+			'write',
+			'Agent',
+			'hand_back_task',
+			'skill',
+		]) {
+			expect(tools).not.toContain(tool)
+			expect(systemText(first)).not.toContain(`\`${tool}\``)
+		}
+		expect(systemText(first)).not.toContain('Handing a task back')
+		expect(systemText(first)).not.toContain('Skills:')
+		expect(systemText(first)).not.toContain('`wait_for_job`')
+		expect(requestText(first)).not.toContain('available through the skill tool')
+		expect(requestText(first)).not.toContain('- release-notes: Write release notes')
+	})
+
+	it('keeps guidance for tools offered by default', async () => {
+		const { provider } = await execJson('Hi', {}, [], ['--hand-back'])
+		const first = provider.requests[0]!
+		for (const tool of ['bash', 'edit', 'glob', 'grep', 'write', 'Agent']) {
+			expect(systemText(first)).toContain(`\`${tool}\``)
+		}
+		expect(systemText(first)).toContain('Handing a task back')
+		expect(requestText(first)).toContain('available through the skill tool')
+	})
+
+	it('keeps skill and hand-back guidance when explicitly offered', async () => {
+		const { provider } = await execJson(
+			'Hi',
+			{},
+			['release-notes'],
+			['--hand-back', '--tools', 'skill,hand_back_task'],
+		)
+		const first = provider.requests[0]!
+		expect(systemText(first)).toContain('Handing a task back')
+		expect(requestText(first)).toContain('available through the skill tool')
+		expect(systemText(first)).not.toContain('`bash`')
 	})
 
 	it('is not offered when the config disables it', async () => {

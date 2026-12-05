@@ -115,6 +115,19 @@ describe('handing a task back to a person', () => {
 		expect(system(on.provider)).toContain('Handing a task back')
 	})
 
+	it.each([
+		{ runtimeToolOverrides: { [HAND_BACK_TOOL_NAME]: 'disabled' } },
+		{ allowedTools: ['write_note'] },
+	] satisfies Partial<QueryParams>[])(
+		'omits guidance when the tool is excluded (%j)',
+		async (filter) => {
+			const { params, provider } = build(true, { turns: [{ text: 'done' }] })
+			await drainQuery({ ...params, ...filter }, () => {})
+			expect(toolNames(provider)).not.toContain(HAND_BACK_TOOL_NAME)
+			expect(JSON.stringify(provider.requests[0]?.messages)).not.toContain('Handing a task back')
+		},
+	)
+
 	it('treats a refused call as no hand-back and lets the model go on', async () => {
 		const { params, provider } = build(true, {
 			turns: [

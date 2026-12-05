@@ -60,7 +60,7 @@ The first line names a kind and never contains the model's text. Control charact
 
 ## The guidance
 
-One paragraph, in one place (`HAND_BACK_GUIDANCE`), added to the static part of the system prompt only when the setting is on:
+One paragraph, in one place (`HAND_BACK_GUIDANCE`), added to the static part of the system prompt when the setting is on and the turn offers `hand_back_task`. A CLI `--tools` restriction or an SDK tool filter that excludes it also removes this paragraph.
 
 > ## Handing a task back
 > If the task cannot be done as specified, call `hand_back_task` instead of forcing a result: it ends the turn and tells a person what blocks you, what you tried and what they must decide or provide. Never weaken, skip, delete or special-case a check to make it pass; if the request and its checks cannot both hold, hand it back. Hand back only what you could not finish.

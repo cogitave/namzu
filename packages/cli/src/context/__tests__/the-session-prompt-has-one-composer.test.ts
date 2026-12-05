@@ -68,17 +68,18 @@ describe('the session system prompt', () => {
 		expect(fromFacts()).not.toContain('agent_task_list')
 	})
 
+	it('omits both delegation doctrine and identity guidance when Agent is withheld', () => {
+		const restricted = fromFacts({ withheldTools: [AGENT_LAUNCH_TOOL] })
+		expect(restricted).not.toContain(NAMZU_DELEGATION_DOCTRINE)
+		expect(restricted).not.toContain(`\`${AGENT_LAUNCH_TOOL}\``)
+	})
+
 	// A section that names a tool a deferring session does not send ends with
 	// one line saying how to load it; that line goes with the deferral.
 	const withoutLoadNotes = (text: string) =>
 		text.replace(/\n[^\n]*are deferred: load [^\n]*before the first call\./g, '')
 
 	it.each([
-		[
-			'the Agent tool is withheld',
-			{ withheldTools: [AGENT_LAUNCH_TOOL] },
-			NAMZU_DELEGATION_DOCTRINE,
-		],
 		['nothing is deferred', { anyToolDeferred: false }, DEFERRED_TOOL_GUIDANCE],
 		[
 			'there are no conversation sessions',

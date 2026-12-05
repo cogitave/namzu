@@ -40,7 +40,7 @@ import {
 	NAMZU_WORKING_DOCTRINE,
 	NAMZU_WORKING_DOCTRINE_WITHOUT_CLOSING,
 } from './doctrine.js'
-import { AGENT_LAUNCH_TOOL, NAMZU_IDENTITY } from './identity.js'
+import { AGENT_LAUNCH_TOOL, composeIdentity } from './identity.js'
 
 /**
  * Said only where a person is typing at the session. They can run any line
@@ -94,6 +94,7 @@ export interface SessionPromptInput {
 	readonly environment?: string | undefined
 	/** True when the Agent tool is sent to this turn. */
 	readonly delegationAvailable: boolean
+	readonly toolOffered?: (name: string) => boolean
 	readonly conversationEvidence?: string | undefined
 	/** The memory section, present only for a session that holds the tool it teaches. */
 	readonly memoryGuidance?: string | undefined
@@ -176,7 +177,10 @@ export function sessionPromptInput(
 	facts: SessionPromptFacts,
 	turn: SessionPromptTurn,
 ): SessionPromptInput {
-	const toolsDeferred = facts.toolLoading === 'deferred' || facts.anyToolDeferred
+	const toolOffered = (name: string) =>
+		!facts.withheldTools?.includes(name) && toolOnOffer(facts.onlyTools, name)
+	const toolsDeferred =
+		facts.onlyTools?.length !== 0 && (facts.toolLoading === 'deferred' || facts.anyToolDeferred)
 	const withNote = <T extends string | null | undefined>(section: T, note: string): T =>
 		section && toolsDeferred ? (`${section}\n${note}` as T) : section
 	return {
@@ -184,25 +188,30 @@ export function sessionPromptInput(
 		browserWebTask: withNote(facts.browserWebTask, BROWSER_DEFERRED_NOTE),
 		palBlock: facts.palBlock,
 		environment: facts.environment,
-		delegationAvailable:
-			!facts.withheldTools?.includes(AGENT_LAUNCH_TOOL) &&
-			toolOnOffer(facts.onlyTools, AGENT_LAUNCH_TOOL),
+		delegationAvailable: toolOffered(AGENT_LAUNCH_TOOL),
+		toolOffered,
 		systemOverride: facts.systemOverride,
 		conversationEvidence: withNote(
-			facts.conversationSessions ? CONVERSATION_EVIDENCE_GUIDANCE : undefined,
+			facts.conversationSessions &&
+				toolOffered('search_conversation') &&
+				toolOffered('read_conversation')
+				? CONVERSATION_EVIDENCE_GUIDANCE
+				: undefined,
 			CONVERSATION_DEFERRED_NOTE,
 		),
 		memoryGuidance: withNote(facts.memoryGuidance, MEMORY_DEFERRED_NOTE),
 		shellEscapeGuidance: facts.shellEscapeGuidance,
-		questionGuidance: facts.questionGuidance,
-		filePlacementGuidance: facts.filePlacementGuidance,
+		questionGuidance: toolOffered('ask_user_question') ? facts.questionGuidance : undefined,
+		filePlacementGuidance: ['bash', 'edit', 'write'].some(toolOffered)
+			? facts.filePlacementGuidance
+			: undefined,
 		toolsDeferred,
 		planInReminders: turn.planInReminders,
 		permissionMode: turn.permissionMode,
 		planPath: facts.planPath,
 		extraSystem: turn.extraSystem,
 		systemNote: turn.systemNote,
-		skillsOverflowNote: facts.skillsOverflowNote,
+		skillsOverflowNote: toolOffered('skill') ? facts.skillsOverflowNote : undefined,
 		closingSummary: facts.closingSummary,
 		outputStyle: facts.outputStyle,
 		attribution: facts.attribution,
@@ -223,6 +232,15 @@ export function attributionNote(text: string | undefined): string | undefined {
 	return `### Commit and pull request text\n- When you write a commit message or a pull request description at the person's request, end it with this text on its own lines, exactly as given:\n${line}`
 }
 
+// The dedicated-tool advice compares file tools with shell equivalents.
+function filterFileToolGuidance(doctrine: string, toolOffered: (name: string) => boolean): string {
+	const fileTools = ['read', 'grep', 'glob', 'edit', 'write', 'bash']
+	return doctrine
+		.split('\n')
+		.filter((line) => fileTools.every((name) => !line.includes(`\`${name}\``) || toolOffered(name)))
+		.join('\n')
+}
+
 export function composeSessionSystemPrompt(input: SessionPromptInput): string | undefined {
 	// `--system-prompt`: the person's text stands where Namzu's identity, working
 	// rules, guidance and environment sections would. What this turn itself adds
@@ -234,11 +252,14 @@ export function composeSessionSystemPrompt(input: SessionPromptInput): string | 
 				.join('\n\n') || undefined
 		)
 	}
+	const doctrine =
+		input.closingSummary === false ? NAMZU_WORKING_DOCTRINE_WITHOUT_CLOSING : NAMZU_WORKING_DOCTRINE
+	const toolOffered = input.toolOffered
 	const sections: (string | null | undefined)[] = [
-		NAMZU_IDENTITY,
-		input.closingSummary === false
-			? NAMZU_WORKING_DOCTRINE_WITHOUT_CLOSING
-			: NAMZU_WORKING_DOCTRINE,
+		composeIdentity((name) =>
+			name === AGENT_LAUNCH_TOOL ? input.delegationAvailable : (toolOffered?.(name) ?? true),
+		),
+		toolOffered ? filterFileToolGuidance(doctrine, toolOffered) : doctrine,
 		replyStyleNote(input.outputStyle),
 		attributionNote(input.attribution),
 		input.browserDesktopRouting,
