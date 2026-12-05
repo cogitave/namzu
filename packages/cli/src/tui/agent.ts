@@ -7031,9 +7031,7 @@ export async function createAgentSession(
 								),
 								{ unattendedSandboxEscape },
 								screenPolicyFor(() => liveManager()),
-								options.planApproval && !options.ephemeral
-									? isPlanFileWrite(paths.planFile({ sessionId: entry.sessionId }), cwd)
-									: undefined,
+								resumePlanPath ? isPlanFileWrite(resumePlanPath, cwd) : undefined,
 								reviewExtras(
 									onAutoModeLimit ? { onClassifierLimit: onAutoModeLimit } : undefined,
 									liveManager(),
@@ -7160,6 +7158,7 @@ export async function createAgentSession(
 					announceApprovalPolicyChange: false,
 					workingDirectory: cwd,
 					...(directories.length > 0 ? { additionalDirectories: [...directories] } : {}),
+					...(resumePlanPath ? { allowedFiles: [resumePlanPath] } : {}),
 					...escalation,
 					// No `onPermission`: there is nobody at a drainer's terminal, so a
 					// prompt would block the pass forever on a turn nobody is watching.
@@ -8852,6 +8851,7 @@ export async function createAgentSession(
 								...(options.handBack === true ? { handBack: true } : {}),
 								workingDirectory: cwd,
 								...(roots.length > 0 ? { additionalDirectories: roots } : {}),
+								...(planPath ? { allowedFiles: [planPath] } : {}),
 								escalation,
 								limits: turnLimits,
 								sandboxWorkspace,
@@ -9978,6 +9978,8 @@ interface TurnParams {
 	readonly workingDirectory: string
 	/** See `QueryParams.additionalDirectories`. */
 	readonly additionalDirectories?: readonly string[]
+	/** See `QueryParams.allowedFiles`. */
+	readonly allowedFiles?: readonly string[]
 	/** See `QueryParams.outsideRootAccess` and `QueryParams.sandboxEscape`. */
 	readonly escalation?: {
 		readonly outsideRootAccess: 'refuse' | 'review'
@@ -10083,6 +10085,7 @@ async function* runTurn({
 	workingDirectory,
 	limits,
 	additionalDirectories,
+	allowedFiles,
 	escalation,
 	sandboxWorkspace,
 	rules,
@@ -10257,6 +10260,7 @@ async function* runTurn({
 			...(completionInbox ? { completionInbox } : {}),
 			workingDirectory,
 			...(additionalDirectories?.length ? { additionalDirectories } : {}),
+			...(allowedFiles?.length ? { allowedFiles } : {}),
 			...(escalation ?? {}),
 			// The exemption reads `tools` at decision time, so it sees the task
 			// tools `query()` registers deferred below and any tool server that

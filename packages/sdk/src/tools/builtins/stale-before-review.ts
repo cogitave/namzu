@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 
 import type { ToolContext } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
-import { resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { resolveAllowedFile, resolveWithinAnyReal, toolRoots } from '../paths.js'
 import { movedSinceRead, staleFileError } from './content-fingerprint.js'
 
 /**
@@ -26,11 +26,12 @@ export async function staleBeforeReview(
 	let key: string
 	let current: string
 	try {
-		if (context.sandbox) {
+		const allowed = await resolveAllowedFile(context, path)
+		if (context.sandbox && allowed === undefined) {
 			key = path
 			current = (await context.sandbox.readFile(path)).toString('utf-8')
 		} else {
-			key = await resolveWithinAnyReal(toolRoots(context), path)
+			key = allowed ?? (await resolveWithinAnyReal(toolRoots(context), path))
 			current = await readFile(key, 'utf-8')
 		}
 	} catch {

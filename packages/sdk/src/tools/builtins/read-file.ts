@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { ToolContext, ToolResult } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { defineTool } from '../defineTool.js'
-import { resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { resolveAllowedFile, resolveWithinAnyReal, toolRoots } from '../paths.js'
 import { resolveRetainedOutput } from '../retained-output.js'
 import { looksBinary } from '../text-window.js'
 import { TEXT_MAX_INPUT_BYTES, readBoundedChunks, readBoundedFile } from './bounded-file-read.js'
@@ -93,8 +93,9 @@ export const ReadFileTool = defineTool({
 		// roots and outside any sandbox. It is read here, as a plain window of text,
 		// because the result that named it told the model to.
 		const retained = await resolveRetainedOutput(context.retainedOutputDirectory, input.path)
-		// Sandbox-aware: route through sandbox.readFile() when available
-		if (context.sandbox && retained === undefined) {
+		const allowed =
+			retained === undefined ? await resolveAllowedFile(context, input.path) : undefined
+		if (context.sandbox && retained === undefined && allowed === undefined) {
 			const sandbox = context.sandbox
 			const buffer = await readBoundedChunks(
 				(offset, length) =>
@@ -146,7 +147,8 @@ export const ReadFileTool = defineTool({
 			}
 		}
 
-		const filePath = retained ?? (await resolveWithinAnyReal(toolRoots(context), input.path))
+		const filePath =
+			retained ?? allowed ?? (await resolveWithinAnyReal(toolRoots(context), input.path))
 		// Pictures, PDFs and notebooks are not text: they have their own size
 		// limits and are never numbered, so the text cap below does not apply.
 		const namesMediaFile = namesMedia(filePath)

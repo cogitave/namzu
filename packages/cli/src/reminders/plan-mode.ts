@@ -69,7 +69,7 @@ function fullText(input: PlanModeReminderInput): string {
 		: 'End your turn by calling `exit_plan_mode` once the plan file is ready for approval.'
 	return `Plan mode is on, so the user can review the plan before anything changes. Read and search freely; write only the plan file, and run no command that changes state or makes a commit.
 
-${file} Build the plan up in it as you learn.
+${file} Build the plan up in it as you learn. The file tools can reach this exact file even with the sandbox on. Use them directly and never ask the user to add the session storage directory.
 
 How to plan:
 1. Understand the request. Read the code it touches and look for existing functions and patterns to reuse before proposing new ones. For wide questions, send read-only explore agents; one is usually enough.

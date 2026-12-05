@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
@@ -81,6 +81,36 @@ export function toolRoots(context: {
 		...(context.approvedPaths ?? []),
 		...(process.env[GUARD_TEMP_DIR_ENV] === '1' ? [] : [tmpdir()]),
 	]
+}
+
+/** Match the resolved spelling of one host-supplied absolute filename. */
+export function isAllowedFile(
+	context: {
+		readonly workingDirectory: string
+		readonly allowedFiles?: readonly string[] | undefined
+	},
+	path: string,
+): boolean {
+	if (path === '' || path.includes('\0') || !context.allowedFiles?.length) return false
+	const target = resolve(context.workingDirectory, path)
+	return context.allowedFiles.some((file) => isAbsolute(file) && resolve(file) === target)
+}
+
+/** A listed file may be created, but an existing entry must be a regular file. */
+export async function resolveAllowedFile(
+	context: Parameters<typeof isAllowedFile>[0],
+	path: string,
+): Promise<string | undefined> {
+	if (!isAllowedFile(context, path)) return undefined
+	const target = resolve(context.workingDirectory, path)
+	const entry = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== 'ENOENT') throw error
+		return undefined
+	})
+	if (entry && !entry.isFile()) {
+		throw new Error(`The session file must be a regular file: ${target}.`)
+	}
+	return canonicalize(target)
 }
 
 /**

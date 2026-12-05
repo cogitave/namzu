@@ -620,6 +620,8 @@ export interface QueryParams {
 	 * `ToolContext.additionalDirectories`.
 	 */
 	additionalDirectories?: readonly string[]
+	/** Host-owned absolute file paths available to read, write and edit, including in a sandbox. */
+	allowedFiles?: readonly string[]
 	/**
 	 * What a file tool's path outside `workingDirectory` and
 	 * `additionalDirectories` becomes, on a turn with no sandbox.
@@ -1715,6 +1717,7 @@ export async function* query(params: QueryParams): AsyncGenerator<SessionEvent, 
 				...(params.additionalDirectories?.length
 					? { additionalDirectories: params.additionalDirectories }
 					: {}),
+				...(params.allowedFiles?.length ? { allowedFiles: params.allowedFiles } : {}),
 				...(scratchpadDirectory ? { scratchpadDirectory } : {}),
 				...(params.outsideRootAccess ? { outsideRootAccess: params.outsideRootAccess } : {}),
 				...(params.outsideRootRefusal ? { outsideRootRefusal: params.outsideRootRefusal } : {}),

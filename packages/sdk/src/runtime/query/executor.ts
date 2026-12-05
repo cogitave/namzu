@@ -22,10 +22,18 @@ import {
 } from '../../tools/builtins/bash-cwd.js'
 import { BashTool } from '../../tools/builtins/bash.js'
 import { fingerprintContent } from '../../tools/builtins/content-fingerprint.js'
+import { EditTool } from '../../tools/builtins/edit.js'
+import { ReadFileTool } from '../../tools/builtins/read-file.js'
+import { WriteFileTool } from '../../tools/builtins/write-file.js'
 import { sandboxShellSpawn, withoutBashStartup } from '../../tools/command-shell.js'
 import { isAlwaysDestructive } from '../../tools/defineTool.js'
 import { createFileReadTracker } from '../../tools/file-read-tracker.js'
-import { pathOutsideRoots, resolveWithinAnyReal, toolRoots } from '../../tools/paths.js'
+import {
+	isAllowedFile,
+	pathOutsideRoots,
+	resolveWithinAnyReal,
+	toolRoots,
+} from '../../tools/paths.js'
 import { resolveRetainedOutput } from '../../tools/retained-output.js'
 import { isTrustedReadOnly } from '../../tools/trusted-read-only.js'
 import type { ToolManager } from '../../toolsets/manager.js'
@@ -402,6 +410,8 @@ export interface ToolExecutorConfig {
 	workingDirectory: string
 	/** See `ToolContext.additionalDirectories`. */
 	additionalDirectories?: readonly string[]
+	/** Host-owned absolute file paths available to read, write and edit, including in a sandbox. */
+	allowedFiles?: readonly string[]
 	/**
 	 * Where this session's own scratch folder is. It becomes a root of the file
 	 * tools once it has been made and checked, a write inside it needs no review,
@@ -1475,6 +1485,18 @@ export class ToolExecutor {
 		return this.publishPreparedBatch(calls, escalations, scratchpadWrites)
 	}
 
+	private isAllowedToolFile(tool: ToolDefinition, path: string): boolean {
+		return (
+			(tool.execute === ReadFileTool.execute ||
+				tool.execute === WriteFileTool.execute ||
+				tool.execute === EditTool.execute) &&
+			isAllowedFile(
+				{ workingDirectory: this.config.workingDirectory, allowedFiles: this.config.allowedFiles },
+				path,
+			)
+		)
+	}
+
 	/**
 	 * A file tool's path outside the roots, refused with the host's own words
 	 * (`QueryParams.outsideRootRefusal`) instead of the tool's generic one.
@@ -1498,7 +1520,7 @@ export class ToolExecutor {
 		try {
 			const retained =
 				tool.name === 'read' && (await resolveRetainedOutput(this.outputDirectory(), value))
-			if (retained) return call
+			if (retained || this.isAllowedToolFile(tool, value)) return call
 			const outside = await pathOutsideRoots(this.rootsNow(), value)
 			if (outside === undefined) return call
 			return {
@@ -1624,7 +1646,10 @@ export class ToolExecutor {
 				// result that was cut told the model to look.
 				const retained =
 					tool.name === 'read' && (await resolveRetainedOutput(this.outputDirectory(), value))
-				const outside = retained ? undefined : await pathOutsideRoots(this.rootsNow(), value)
+				const outside =
+					retained || this.isAllowedToolFile(tool, value)
+						? undefined
+						: await pathOutsideRoots(this.rootsNow(), value)
 				if (outside !== undefined) outsidePaths = [outside]
 			}
 		}
@@ -2791,6 +2816,7 @@ export class ToolExecutor {
 			...(this.additionalDirectoriesNow()?.length
 				? { additionalDirectories: this.additionalDirectoriesNow() }
 				: {}),
+			...(this.config.allowedFiles?.length ? { allowedFiles: this.config.allowedFiles } : {}),
 			...(this.config.authorizationGate
 				? {
 						readDenied: (absolutePath: string) =>

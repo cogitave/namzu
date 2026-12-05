@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Plan mode](cli/plan-mode.md#the-plan-file) uses the SDK’s [exact host file allowance](sdk/query.md#host-owned-files) to save and present a session plan with the sandbox enabled. `.changeset/sandbox-session-plan-file.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

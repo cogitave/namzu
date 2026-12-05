@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { ToolContext, ToolResult } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { defineTool } from '../defineTool.js'
-import { resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { resolveAllowedFile, resolveWithinAnyReal, toolRoots } from '../paths.js'
 import { atomicWriteFile } from './atomic-write-file.js'
 import { clip, describeChange } from './classifier-input.js'
 import {
@@ -550,11 +550,13 @@ async function refuseEditBeforeReview(
 	// unread-file refusals are given when the call runs there, so a guest that is
 	// not admitted yet, or that holds a file the host has never seen, is not
 	// judged from a read made before anyone approved the call.
-	if (context.sandbox) return staleBeforeReview(context, parsed.data.path, 'edit')
 	let key: string
 	let content: string
 	try {
-		key = await resolveWithinAnyReal(toolRoots(context), parsed.data.path)
+		const allowed = await resolveAllowedFile(context, parsed.data.path)
+		if (context.sandbox && allowed === undefined)
+			return staleBeforeReview(context, parsed.data.path, 'edit')
+		key = allowed ?? (await resolveWithinAnyReal(toolRoots(context), parsed.data.path))
 		content = await readFile(key, 'utf-8')
 	} catch {
 		return undefined
@@ -703,24 +705,26 @@ export const EditTool = defineTool({
 			}
 		}
 
+		const allowed = await resolveAllowedFile(context, parsed.data.path)
+		const sandbox = allowed === undefined ? context.sandbox : undefined
 		// Host-side containment, on the host branch only. The sandbox has its
 		// own root and its own resolver; canonicalizing a sandbox-relative
 		// path against the HOST filesystem asks a question about the wrong
 		// machine, and answers it with whatever happens to exist there.
-		const filePath = context.sandbox
-			? undefined
-			: await resolveWithinAnyReal(toolRoots(context), parsed.data.path)
+		const filePath =
+			allowed ??
+			(sandbox ? undefined : await resolveWithinAnyReal(toolRoots(context), parsed.data.path))
 		// Read-modify-write is not atomic on its own: two edits to the same
 		// path interleave their reads, and the second write lands on content
 		// the first had already replaced — so one edit vanishes and the loser
 		// reports "old_string not found", blaming the model for a race. The
 		// key spans both branches because sandbox and local are distinct
 		// files even when the path string matches.
-		const lockKey = context.sandbox ? `sandbox:${parsed.data.path}` : `local:${filePath as string}`
+		const lockKey = sandbox ? `sandbox:${parsed.data.path}` : `local:${filePath as string}`
 
 		return withFileMutationLock(lockKey, async () => {
-			if (context.sandbox) {
-				const buffer = await context.sandbox.readFile(parsed.data.path)
+			if (sandbox) {
+				const buffer = await sandbox.readFile(parsed.data.path)
 				const content = buffer.toString('utf-8')
 				const admitted = admitAgainstRead(context, parsed.data.path, content, normalized.operations)
 				if (!admitted.success) return admitted
@@ -729,7 +733,7 @@ export const EditTool = defineTool({
 				const notebook = notebookRefusal(parsed.data.path, result.content, content)
 				if (notebook) return { success: false as const, output: '', error: notebook }
 
-				await context.sandbox.writeFile(parsed.data.path, result.content)
+				await sandbox.writeFile(parsed.data.path, result.content)
 				recordEditedContent(context, parsed.data.path, result.content)
 				const changed = editFacts(parsed.data.path, result.replacements, content, result.content)
 				return {
