@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
+import { writeSetting } from '../../config/desktop-settings.js'
+import { loadConfig } from '../../config/load.js'
+import { planSettingChange } from '../../config/setting-cli.js'
 import type { QuestionFn } from '../agent.js'
 import {
 	COMPUTER_USE_ENABLE_QUESTION_ID,
@@ -35,7 +38,61 @@ async function call(tool: ReturnType<typeof createComputerUseEnableTool>) {
 	return tool.execute({ reason: 'open the calculator' }, {} as never)
 }
 
+describe('request_computer_use when the setting cannot be saved', () => {
+	it('gives the model the reason and the step, never a blank refusal', async () => {
+		const { load } = setup()
+		const tool = createComputerUseEnableTool({
+			ask: () => yes,
+			isOn: () => false,
+			notify: () => {},
+			load,
+			enable: () => ({
+				kind: 'failed',
+				message:
+					'Could not save that setting. Another program is holding ~/.namzu/config.yaml, so it was not changed. Close it, then try again.',
+			}),
+		})
+		const result = await call(tool)
+		expect(result.success).toBe(false)
+		expect(result.error).toContain('Another program is holding')
+		expect(result.error).toContain('Computer use was not turned on')
+	})
+})
+
 describe('request_computer_use', () => {
+	it.each([
+		[
+			'the conversation prompt',
+			(load: ReturnType<typeof setup>['load']) => {
+				expect(enableComputerUse(load).kind).toBe('enabled')
+			},
+		],
+		[
+			'Settings',
+			(load: ReturnType<typeof setup>['load']) => {
+				writeSetting({ path: 'computerUse.enabled', value: true }, load)
+			},
+		],
+		[
+			'/config',
+			(load: ReturnType<typeof setup>['load']) => {
+				const plan = planSettingChange('computerUse.enabled', 'on', load)
+				if (!plan.ok) throw new Error(plan.error)
+				expect(plan.confirm).toBeDefined()
+				plan.apply()
+			},
+		],
+	])('saves from %s when the user config is an empty YAML document', (_name, enable) => {
+		const { home, load } = setup()
+		const file = join(home, 'config.yaml')
+		writeFileSync(file, '---\n# My settings\n')
+
+		expect(loadConfig(load).computerUse?.enabled).toBeUndefined()
+		enable(load)
+		expect(loadConfig(load).computerUse?.enabled).toBe(true)
+		expect(readFileSync(file, 'utf8')).toContain('# My settings')
+	})
+
 	it('writes only the person own file after a yes, and tells the live switch', async () => {
 		const { home, load } = setup()
 		const told: boolean[] = []

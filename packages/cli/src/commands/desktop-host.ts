@@ -34,7 +34,12 @@ import {
 	archiveIdleConversations,
 	readArchiveInactive,
 } from '../integrations/sessions/archive-inactive.js'
+import type { RecapTurn } from '../integrations/sessions/recap.js'
 import { searchExcerpt, searchHitExcerpt } from '../integrations/sessions/search-excerpt.js'
+import {
+	SIDE_QUESTION_MAX_CHARS,
+	SIDE_QUESTION_TURNS,
+} from '../integrations/sessions/side-question.js'
 import {
 	type CliSessionScope,
 	archiveConversation,
@@ -118,6 +123,7 @@ import { createDesktopSkillActions } from './desktop-host-skills.js'
 import { LIMITS_REFRESH_METHOD, type LimitsFeed } from './desktop-limits-feed.js'
 import { type SavedTurnOutcome, savedTurnOutcome } from './desktop-outcome-feed.js'
 import { storedContextReport } from './desktop-stored-context.js'
+import { readDesktopSavedCost } from './desktop-usage-feed.js'
 
 /** What a damaged trusted folders list refusal tells a Desktop user to do. */
 const DESKTOP_NEW_TRUST_LIST =
@@ -1066,6 +1072,20 @@ export function createDesktopHostExtensions(
 			throw new Error('This Pal does not own the current workspace.')
 		return id
 	}
+	const sideChats = new Map<string, AbortController>()
+	const sideChatTurns = (value: unknown): RecapTurn[] => {
+		if (!Array.isArray(value) || value.length > SIDE_QUESTION_TURNS)
+			throw new Error('Invalid side-chat messages.')
+		return value.map((message) => {
+			if (
+				(message?.role !== 'user' && message?.role !== 'assistant') ||
+				typeof message.text !== 'string' ||
+				message.text.length > SIDE_QUESTION_MAX_CHARS
+			)
+				throw new Error('Invalid side-chat message.')
+			return { role: message.role, text: message.text }
+		})
+	}
 	const turnUndo = runtime.turnUndo
 	const retryStatus = runtime.providerRetryStatus?.bind(runtime)
 	const abandonPaused = runtime.abandonPausedTurn?.bind(runtime)
@@ -1664,6 +1684,11 @@ export function createDesktopHostExtensions(
 					})
 				}
 				const stored = ownedPal ? null : storedContext(snapshot.records, messages)
+				const cost = stored
+					? await readDesktopSavedCost(
+							state.paths.sessionLog({ sessionId: asSessionId(id) }),
+						).catch(() => undefined)
+					: undefined
 				const lastTurn = lastTurnStatus(snapshot.records)
 				const started = snapshot.records.find((record) => record.type === 'session_started')
 				return {
@@ -1671,7 +1696,7 @@ export function createDesktopHostExtensions(
 					partial: partial || rows.length < shown.length || remaining <= 0,
 					...(!ownedPal ? { work: historyWork(snapshot.records, retained) } : {}),
 					// Display reads from the log: no engine is started to answer them.
-					...(stored ? { usage: historyUsage(stored) } : {}),
+					...(stored ? { usage: { ...historyUsage(stored), ...cost } } : {}),
 					...(lastTurn ? { lastTurn } : {}),
 					...(started?.type === 'session_started' ? { environment: { cwd: started.cwd } } : {}),
 				}
@@ -1700,12 +1725,44 @@ export function createDesktopHostExtensions(
 			const title = params.title
 			return withState(async (state) => {
 				const id = asSessionId(await ownedSessionIn(params, state))
-				await setTitle(state, id, title)
+				// A running reply holds the conversation's log; the name is kept and written when it ends.
+				const held = runtime.holdName?.(id, title) === true
+				if (!held) await setTitle(state, id, title)
 				const facts = await readConversationRecords(state, id)
+				if (held && title.trim() !== '') return { title: title.trim() }
 				// An empty name restores the title derived from the first message.
 				return { title: facts ? displayTitleOf(facts) : title.trim() }
 			})
 		},
+		...(runtime.askSideChat
+			? {
+					'namzu/side-chat/ask': async (params: Record<string, unknown>) => {
+						const id = session(params)
+						const requestId = text(params, 'requestId', 64)
+						const question = text(params, 'question', SIDE_QUESTION_MAX_CHARS)
+						const turns = sideChatTurns(params.turns)
+						const history = sideChatTurns(params.history)
+						const key = JSON.stringify([id, requestId])
+						if (sideChats.has(key)) throw new Error('This side-chat request is already running.')
+						const controller = new AbortController()
+						sideChats.set(key, controller)
+						try {
+							await withReadScope((state) => liveOwner(params, state))
+							return (
+								(await runtime.askSideChat?.(id, question, turns, history, controller.signal)) ??
+								null
+							)
+						} finally {
+							sideChats.delete(key)
+						}
+					},
+					'namzu/side-chat/cancel': (params: Record<string, unknown>) => {
+						const key = JSON.stringify([session(params), text(params, 'requestId', 64)])
+						sideChats.get(key)?.abort()
+						return null
+					},
+				}
+			: {}),
 		'namzu/conversations/fork': async (params: Record<string, unknown>) => {
 			if (
 				!params ||

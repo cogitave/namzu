@@ -59,6 +59,7 @@ import {
 	type PluginUpdateCheckView,
 	type PluginUpdateView,
 	type SkillCatalogView,
+	type SkillChangeView,
 	type SkillCreateView,
 	type SkillFileTextView,
 	type SkillFilesView,
@@ -82,6 +83,7 @@ import {
 	readPluginUpdate,
 	readPluginUpdateCheck,
 	readSkillCatalog,
+	readSkillChange,
 	readSkillCreate,
 	readSkillFileText,
 	readSkillFiles,
@@ -808,7 +810,12 @@ export class Operator {
 				/** Every conversation waiting on the person, Pals included, split by an approval or a question. */
 				needsYou(permission: string[], question: string[]): void
 				turnStarted(id: string): void
-				turnEnded(id: string, outcome: 'finished' | 'failed' | 'other', pal: boolean): void
+				turnEnded(
+					id: string,
+					outcome: 'finished' | 'failed' | 'other',
+					pal: boolean,
+					reply?: string,
+				): void
 			}
 		} = {},
 	) {
@@ -1235,7 +1242,10 @@ export class Operator {
 	 * which conversation asked, and the engine's own id for it. Entries of a turn that ended are
 	 * dropped when the next question opens, and a request that is no longer waiting is never answered.
 	 */
-	private readonly questionRequests = new Map<string, { sessionId: string; requestId: string }>()
+	private readonly questionRequests = new Map<
+		string,
+		{ sessionId: string; requestId: string; host?: true }
+	>()
 	/** Forgets the open application and browser cards of a conversation whose requests were all cleared. */
 	private dropOpenAskRecords(sessionId: string): void {
 		for (const [id, entry] of this.appRequests)
@@ -1311,10 +1321,11 @@ export class Operator {
 		const outcome =
 			error || stopReason === 'error' ? 'failed' : stopReason === 'cancelled' ? 'other' : 'finished'
 		try {
-			this.options.notices?.turnEnded(session.view.id, outcome, Boolean(session.view.palId))
+			const reply = outcome === 'finished' ? lastReplyText(session.projection.messages) : undefined
+			// The notice reads the reply's opening words for a finished turn, and nothing else of it.
+			this.options.notices?.turnEnded(session.view.id, outcome, Boolean(session.view.palId), reply)
 			// A reply that ends on a question waits for the person; if Namzu is covered by the
 			// application it was driving, the window comes forward once.
-			const reply = outcome === 'finished' ? lastReplyText(session.projection.messages) : undefined
 			// Only a turn that drove the computer can have been covered by what it drove; any other
 			// question is left to the notice above.
 			if (
@@ -1477,7 +1488,11 @@ export class Operator {
 		if (!skills) return null
 		const result = await skills.client.request('namzu/skills/catalog', {})
 		return skills.current()
-			? { ...readSkillCatalog(result), canManage: skills.client.supportsSkillsManage() }
+			? {
+					...readSkillCatalog(result),
+					canManage: skills.client.supportsSkillsManage(),
+					canChange: skills.client.supportsSkillsChange(),
+				}
 			: null
 	}
 	/** The files in one skill's folder. */
@@ -1567,6 +1582,19 @@ export class Operator {
 		if (!skills) return null
 		const result = await skills.client.request('namzu/skills/create', row)
 		return skills.current() ? readSkillCreate(result) : null
+	}
+	async changeSkill(change: unknown, projectId?: unknown): Promise<SkillChangeView | null> {
+		if (!change || typeof change !== 'object' || Array.isArray(change))
+			throw new Error('Invalid skill change.')
+		if (projectId != null && this.project(projectId).view.palId)
+			throw new Error('Pals do not change the host skills.')
+		const skills = await this.skillsClient(projectId)
+		if (!skills?.client.supportsSkillsChange() || !skills.current()) return null
+		const result = await skills.client.request(
+			'namzu/skills/change',
+			change as Record<string, unknown>,
+		)
+		return skills.current() ? readSkillChange(result) : null
 	}
 	/** Moves a skill the person added into the engine's backups folder. */
 	async removeSkill(
@@ -4001,6 +4029,34 @@ export class Operator {
 		else session.view = withoutPin(session.view)
 		return this.commitConversationView(session, project)
 	}
+	async askSideChat(
+		sessionId: string,
+		request: import('../shared/protocol.js').SideChatRequest,
+	): Promise<string | null> {
+		const session = this.namzuConversation(sessionId, 'open a side chat')
+		const project = this.project(session.view.projectId)
+		if (!project.view.trusted) throw new ExpectedHostAnswer('Trust this folder first.')
+		if (!project.client.supportsSideChat())
+			throw new ExpectedHostAnswer('Update Namzu to use temporary side chats.')
+		const result = await project.client.request(
+			'namzu/side-chat/ask',
+			{ ...request, sessionId: session.runtimeSessionId },
+			50_000,
+		)
+		return typeof result === 'string' ? result : null
+	}
+
+	async cancelSideChat(sessionId: string, requestId: string): Promise<void> {
+		const session = this.conversations.get(sessionId)
+		if (!session) return
+		const { client } = this.project(session.view.projectId)
+		if (client.supportsSideChat())
+			await client.request('namzu/side-chat/cancel', {
+				sessionId: session.runtimeSessionId,
+				requestId,
+			})
+	}
+
 	async forkConversation(sessionId: string): Promise<ConversationView> {
 		const session = this.namzuConversation(sessionId, 'be forked')
 		if (!session.hasPrompted && !session.needsHistory)
@@ -5662,7 +5718,9 @@ export class Operator {
 		if (
 			session.running ||
 			session.admitting ||
-			session.permissions.size ||
+			// A question the host raised outside a turn (a project's tool server waiting for approval)
+			// is not active work; only a request that belongs to a running turn holds a plugin change.
+			[...session.permissions.keys()].some((id) => !this.questionRequests.get(id)?.host) ||
 			this.changingPlugins.has(sessionId)
 		)
 			throw new ExpectedHostAnswer('Stop this conversation’s active work before changing plugins.')
@@ -7729,10 +7787,11 @@ export class Operator {
 			return
 		}
 		const session = this.runtimeSession(project, notice.sessionId)
+		const host = notice.questions[0]?.id === 'project-mcp-approval'
 		if (
 			!session ||
 			session.view.projectId !== project.view.id ||
-			!session.running ||
+			(!session.running && !host) ||
 			session.view.palId ||
 			(session.view.harness && session.view.harness !== 'namzu') ||
 			!project.client.supportsQuestionAnswer()
@@ -7751,7 +7810,11 @@ export class Operator {
 				this.questionRequests.delete(id)
 		const id = randomUUID()
 		session.permissions.set(id, `question:${notice.requestId}`)
-		this.questionRequests.set(id, { sessionId: session.view.id, requestId: notice.requestId })
+		this.questionRequests.set(id, {
+			sessionId: session.view.id,
+			requestId: notice.requestId,
+			...(host ? { host: true } : {}),
+		})
 		const request: PermissionView = {
 			id,
 			sessionId: session.view.id,
@@ -7784,7 +7847,7 @@ export class Operator {
 			!question ||
 			question.sessionId !== sessionId ||
 			!session.permissions.has(requestId) ||
-			!session.running
+			(!session.running && !question.host)
 		)
 			throw new ExpectedHostAnswer('This question is no longer open.')
 		await session.client.request(

@@ -1,3 +1,4 @@
+import stringWidth from 'string-width'
 import { describe, expect, it } from 'vitest'
 
 import type { TranscriptMessage } from '../../tui/types.js'
@@ -42,6 +43,22 @@ describe('the hint at the end of a watched row', () => {
 			expect(whole || !text.includes('expand'), `${columns}: ${text}`).toBe(true)
 			expect(text.includes('to\nexpand'), `${columns}`).toBe(false)
 		}
+	})
+
+	it.each([28, 80])('aligns the text and continuation at %i columns', (columns) => {
+		const first = 'Çağrı İstanbul 🧑‍💻 東京'
+		const second = 'İzmir 🎉 京都'
+		const lines = rowLines(row(`${first}\n${second}`, HINT), { columns })
+		const firstLine = lines[0] ?? ''
+		const lastLine = lines.at(-1) ?? ''
+		expect(stringWidth(firstLine.split(first)[0])).toBe(2)
+		expect(stringWidth(lastLine.split(second)[0])).toBe(2)
+		expect(lines.every((line) => stringWidth(line) <= columns)).toBe(true)
+		expect(lines).toEqual(
+			columns === 28
+				? [`● ${first}`, `  ${HINT}`, `  ${second}`]
+				: [`● ${first} ${HINT}`, `  ${second}`],
+		)
 	})
 
 	it('goes whole onto its own row, under the text', () => {

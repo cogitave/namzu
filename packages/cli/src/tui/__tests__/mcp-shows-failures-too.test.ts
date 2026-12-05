@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { widthOf } from '../fullscreen/cells.js'
 import { renderMcp } from '../slashCommands.js'
 
 /**
@@ -77,7 +78,15 @@ describe('renderMcp', () => {
 
 	it('says nothing is configured only when nothing is', () => {
 		const rendered = renderMcp({ connected: [], failed: [] })
-		expect(rendered).toMatch(/No tool servers configured/)
+		expect(rendered).toContain(
+			'namzu mcp add -s local filesystem -- npx -y @modelcontextprotocol/server-filesystem .',
+		)
+		expect(rendered).toContain('.mcp.json')
+	})
+
+	it('shows a shared server waiting for approval', () => {
+		const rendered = renderMcp({ connected: [], failed: [], waiting: ['files'] })
+		expect(rendered).toContain('files: waiting for your approval')
 	})
 
 	it('distinguishes "no session yet" from "no servers"', () => {
@@ -104,4 +113,22 @@ describe('renderMcp', () => {
 		expect(two).toContain('tickets: connected, 2 tools')
 		expect(two.split('\n')[0]).toBe('Tool servers: 1 connected, 1 unavailable, 1 connecting.')
 	})
+})
+
+it.each([24, 100])('aligns the status column in a %i-cell terminal', (columns) => {
+	const [, ...rows] = renderMcp(
+		{
+			connected: [{ name: 'İşler', tools: [] }],
+			failed: [{ name: '📁 目録', reason: 'failed' }],
+			pending: ['dağıtım記録 📁'],
+		},
+		false,
+		columns,
+	).split('\n')
+	const starts = rows
+		.slice(0, 3)
+		.map((row) => widthOf(row.slice(0, row.search(/connected|unavailable|connecting/))))
+	expect(starts).toHaveLength(3)
+	expect(new Set(starts).size).toBe(1)
+	expect(starts[0]).toBeLessThan(columns / 2)
 })

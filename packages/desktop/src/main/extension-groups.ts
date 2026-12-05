@@ -12,6 +12,7 @@ import { PAL_COMMUNICATION_METHODS } from './pal-communication.js'
 export const OPTIONAL_EXTENSION_GROUPS = {
 	tasks: ['namzu/tasks/list'],
 	palCommunication: PAL_COMMUNICATION_METHODS,
+	sideChat: ['namzu/side-chat/ask', 'namzu/side-chat/cancel'],
 	conversationActions: [
 		'namzu/conversations/rename',
 		'namzu/conversations/fork',
@@ -38,6 +39,8 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 	],
 	skillsList: ['namzu/skills/list'],
 	skillsCatalog: ['namzu/skills/catalog', 'namzu/skills/files', 'namzu/skills/read_file'],
+	/** Read, edit and copy a custom skill. */
+	skillsChange: ['namzu/skills/change'],
 	/** The Customize page adds, makes and removes skills: stage a file, install it, create, remove. */
 	skillsManage: [
 		'namzu/skills/stage',

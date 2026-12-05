@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { type Server, createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -126,6 +126,52 @@ describe('print mode final result', () => {
 		expect((result.sessionId as string).length).toBeGreaterThan(0)
 		expect(typeof result.durationMs).toBe('number')
 		expect(result.durationMs as number).toBeGreaterThanOrEqual(0)
+	}, 60_000)
+
+	it.each(['exec', '-p'])(
+		'returns final JSON from %s with the global format',
+		async (command) => {
+			const { stdout, stderr, code } = await run([
+				'--format',
+				'json',
+				command,
+				...model,
+				'--',
+				'hi',
+			])
+			expect(code, stderr.slice(-800)).toBe(0)
+			expect(JSON.parse(stdout)).toMatchObject({ text: 'hello', subtype: 'success' })
+		},
+		60_000,
+	)
+
+	it('prints an eval report with the global JSON format', async () => {
+		const suites = join(home, 'suites')
+		mkdirSync(suites)
+		writeFileSync(
+			join(suites, 'check.eval.js'),
+			'export default () => ({ name: "check", cases: [], mean: 1, passed: 1, failed: 0, inconclusive: 0, byScorer: {}, durationMs: 1 })',
+		)
+		const { stdout, stderr, code } = await run(['--format', 'json', 'eval', '--dir', suites])
+		expect(code, stderr.slice(-800)).toBe(0)
+		const reports = stdout
+			.trim()
+			.split(/\n(?=\{)/)
+			.map((report) => JSON.parse(report))
+		expect(reports).toMatchObject([{ suite: 'check', report: { passed: 1 } }, { run: {} }])
+	}, 60_000)
+
+	it('refuses a structured watch before starting and still answers help', async () => {
+		const refused = await run(['--format', 'json', 'watch'])
+		expect(refused.code).toBe(64)
+		expect(refused.stdout).toBe('')
+		expect(refused.stderr.replace(/\s+/g, ' ')).toContain(
+			'Namzu watch does not support --format json',
+		)
+
+		const help = await run(['--format', 'json', 'watch', '--help'])
+		expect(help.code).toBe(0)
+		expect(help.stdout).toContain('namzu watch')
 	}, 60_000)
 
 	it('puts a folder named by --add-dir among the session roots in print mode', async () => {

@@ -12,6 +12,7 @@
 
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { hasGitCheckoutMarker } from '@namzu/sdk'
 
 export type WorkflowId = 'mention' | 'review'
 
@@ -168,11 +169,11 @@ export function renderWorkflow(id: WorkflowId, choices: WorkflowChoices): string
 	return workflowSpec(id).render(choices)
 }
 
-/** The nearest folder at or above `from` that holds a `.git` entry, or `null`. */
+/** The nearest folder at or above `from` with valid Git metadata, or `null`. */
 export function repositoryRoot(from: string): string | null {
 	let dir = resolve(from)
 	for (;;) {
-		if (existsSync(join(dir, '.git'))) return dir
+		if (hasGitCheckoutMarker(dir)) return dir
 		const parent = dirname(dir)
 		if (parent === dir) return null
 		dir = parent

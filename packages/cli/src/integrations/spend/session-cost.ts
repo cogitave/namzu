@@ -10,8 +10,10 @@
  */
 
 import { createReadStream } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { defineTool, mcpJsonSchemaToZod } from '@namzu/sdk'
+import { defineTool, describeCost, mcpJsonSchemaToZod } from '@namzu/sdk'
 import type { CostInfo, ToolContext, ToolDefinition } from '@namzu/sdk'
 
 import { type Cumulative, LogFolder, ModelTable } from './fold.js'
@@ -39,15 +41,29 @@ export interface SessionCostReading {
 	readonly providers: readonly string[]
 	/** Whether the log holds any model call at all. */
 	readonly hasCalls: boolean
+	/**
+	 * What the sub-agents this conversation started cost, already inside the
+	 * totals above. Present only when a sub-agent log was folded.
+	 */
+	readonly agents?: {
+		readonly conversations: number
+		readonly tokens: number
+		readonly cost: CostInfo
+	}
 }
 
-const costInfo = (totalCost: number, unpricedTokens: number): CostInfo => ({
+const costInfo = (
+	totalCost: number,
+	unpricedTokens: number,
+	includedTokens?: number,
+): CostInfo => ({
+	...(includedTokens === undefined ? {} : { includedTokens }),
 	totalCost,
 	cacheDiscount: 0,
 	unpricedTokens,
 })
 
-const cumulativeCost = (c: Cumulative): CostInfo => costInfo(c.cost, c.unpriced)
+const cumulativeCost = (c: Cumulative): CostInfo => costInfo(c.cost, c.unpriced, c.included)
 
 /** Only lines holding this word are parsed to find the provider that answered. */
 const PROVIDER_WORD = '"providerId"'
@@ -147,7 +163,7 @@ export async function readSessionCost(bytes: SessionLogBytes): Promise<SessionCo
 		tokens: totals.tokens,
 		cachedTokens: totals.cacheReadTokens,
 		outputTokens: totals.outputTokens,
-		cost: costInfo(totals.estimatedCostUsd, totals.unpricedTokens),
+		cost: costInfo(totals.estimatedCostUsd, totals.unpricedTokens, totals.includedTokens),
 		...(last
 			? {
 					lastTurn: {
@@ -162,6 +178,101 @@ export async function readSessionCost(bytes: SessionLogBytes): Promise<SessionCo
 	}
 }
 
+/** Every sub-agent log under a conversation's log, to any depth. */
+async function subagentLogs(logPath: string): Promise<string[]> {
+	const out: string[] = []
+	const walk = async (dir: string): Promise<void> => {
+		let entries: import('node:fs').Dirent[]
+		try {
+			entries = await readdir(dir, { withFileTypes: true })
+		} catch {
+			return
+		}
+		for (const entry of entries) {
+			if (entry.isFile() && entry.name.endsWith('.jsonl')) out.push(join(dir, entry.name))
+			else if (entry.isDirectory()) await walk(join(dir, entry.name, 'subagents'))
+		}
+	}
+	await walk(join(dirname(logPath), basename(logPath, '.jsonl'), 'subagents'))
+	return out
+}
+
+/**
+ * Finished sub-agent logs do not change, so a reading is kept per file and
+ * reused while its size and modification time stay the same. Only the log
+ * still being written is read again after each reply.
+ */
+const childReadings = new Map<
+	string,
+	{ size: number; mtimeMs: number; reading: SessionCostReading }
+>()
+const CHILD_READINGS_KEPT = 256
+
+async function readChildCost(path: string): Promise<SessionCostReading> {
+	const before = await stat(path).catch(() => undefined)
+	const hit = before ? childReadings.get(path) : undefined
+	if (before && hit && hit.size === before.size && hit.mtimeMs === before.mtimeMs)
+		return hit.reading
+	const reading = await readSessionCost(fileLogBytes(path))
+	const after = await stat(path).catch(() => undefined)
+	if (before && after && before.size === after.size && before.mtimeMs === after.mtimeMs) {
+		if (childReadings.size >= CHILD_READINGS_KEPT) {
+			const oldest = childReadings.keys().next().value
+			if (oldest !== undefined) childReadings.delete(oldest)
+		}
+		childReadings.set(path, { size: after.size, mtimeMs: after.mtimeMs, reading })
+	}
+	return reading
+}
+
+/**
+ * A conversation's reading with the work of the sub-agents it started folded
+ * in. Each sub-agent writes a log of its own under `<id>/subagents/`, so a
+ * reading of the conversation's own log alone leaves a delegating run's spend
+ * out of every total built on it.
+ */
+export async function readSessionTreeCost(logPath: string): Promise<SessionCostReading> {
+	const own = await readSessionCost(fileLogBytes(logPath))
+	const children = await subagentLogs(logPath)
+	if (children.length === 0) return own
+	let tokens = 0
+	let cached = 0
+	let output = 0
+	let money = 0
+	let unpriced = 0
+	let included: number | undefined
+	let counted = 0
+	const providers = new Set(own.providers)
+	for (const child of children) {
+		const reading = await readChildCost(child)
+		if (!reading.hasCalls) continue
+		counted++
+		tokens += reading.tokens
+		cached += reading.cachedTokens
+		output += reading.outputTokens
+		money += reading.cost.totalCost
+		unpriced += reading.cost.unpricedTokens
+		if (reading.cost.includedTokens !== undefined)
+			included = (included ?? 0) + reading.cost.includedTokens
+		for (const provider of reading.providers) providers.add(provider)
+	}
+	if (counted === 0) return own
+	return {
+		...own,
+		tokens: own.tokens + tokens,
+		cachedTokens: own.cachedTokens + cached,
+		outputTokens: own.outputTokens + output,
+		cost: costInfo(
+			own.cost.totalCost + money,
+			own.cost.unpricedTokens + unpriced,
+			included === undefined ? own.cost.includedTokens : included + (own.cost.includedTokens ?? 0),
+		),
+		providers: [...providers].sort(),
+		hasCalls: true,
+		agents: { conversations: counted, tokens, cost: costInfo(money, unpriced, included) },
+	}
+}
+
 const fmt = (n: number): string => n.toLocaleString('en-US')
 
 /**
@@ -171,6 +282,7 @@ const fmt = (n: number): string => n.toLocaleString('en-US')
  * total of nothing but unknown tokens is "unknown", never `$0`.
  */
 function describeMoney(cost: CostInfo): string {
+	if (cost.includedTokens !== undefined) return describeCost(cost)
 	if (cost.unpricedTokens === 0) return `$${cost.totalCost.toFixed(4)}`
 	if (cost.totalCost === 0) return `unknown (${fmt(cost.unpricedTokens)} tokens at no known rate)`
 	return `at least $${cost.totalCost.toFixed(4)} (${fmt(cost.unpricedTokens)} tokens at no known rate)`
@@ -202,11 +314,11 @@ export const CURRENCY_LINE =
 /** The text the model reads. Plain lines, money first, never a bare 0 for an unknown price. */
 export function renderSessionCost(reading: SessionCostReading): string {
 	if (!reading.hasCalls) {
-		return 'No cost is recorded for this conversation yet (no model call has finished). That is not the same as free; the provider\u2019s dashboard has the account total.'
+		return 'No usage is available in the saved conversation record yet.'
 	}
 	const lines: string[] = []
 	const { cost } = reading
-	if (cost.unpricedTokens > 0 && cost.totalCost === 0) {
+	if (cost.unpricedTokens > 0 && cost.totalCost === 0 && cost.includedTokens === undefined) {
 		lines.push(
 			`This conversation so far: price not known. ${describeMoney(cost)}. Do not report this as free or as 0; say the price for this model is not known and give the token counts instead.`,
 		)
@@ -223,7 +335,7 @@ export function renderSessionCost(reading: SessionCostReading): string {
 	if (reading.lastTurn) {
 		const { cost: last } = reading.lastTurn
 		lines.push(
-			last.unpricedTokens > 0 && last.totalCost === 0
+			last.unpricedTokens > 0 && last.totalCost === 0 && last.includedTokens === undefined
 				? `Last completed turn: price not known (${fmt(last.unpricedTokens)} tokens at no known rate).`
 				: `Last completed turn: ${describeMoney(last)}.`,
 		)
@@ -235,8 +347,15 @@ export function renderSessionCost(reading: SessionCostReading): string {
 	lines.push(
 		'Calls still to come in this turn, including the reply that quotes these figures, are not counted yet: give the figure as the cost so far, not as the final total.',
 	)
+	if (reading.agents) {
+		lines.push(
+			`Included: ${fmt(reading.agents.conversations)} sub-agent conversation${reading.agents.conversations === 1 ? '' : 's'}, ${fmt(reading.agents.tokens)} tokens, ${describeMoney(reading.agents.cost)}.`,
+		)
+	}
 	lines.push(
-		'Not included: side requests such as the conversation title, and the work of sub-agents (their own conversations). The provider’s dashboard has the account total.',
+		reading.agents
+			? 'Not included: side requests such as the conversation title. The provider’s dashboard has the account total.'
+			: 'Not included: side requests such as the conversation title, and the work of sub-agents (none has logged a call here). The provider’s dashboard has the account total.',
 	)
 	return lines.join('\n')
 }
@@ -246,7 +365,7 @@ export function renderSessionCost(reading: SessionCostReading): string {
  * as the conversation-search tools do, so a tool call can only read its own.
  */
 export function buildSessionCostTool(
-	resolveLog: (context: ToolContext) => SessionLogBytes,
+	resolveLog: (context: ToolContext) => SessionLogBytes | string,
 ): ToolDefinition {
 	return defineTool({
 		name: SESSION_COST_TOOL,
@@ -265,7 +384,11 @@ export function buildSessionCostTool(
 		concurrencySafe: true,
 		async execute(_input, context) {
 			try {
-				const reading = await readSessionCost(resolveLog(context))
+				const target = resolveLog(context)
+				const reading =
+					typeof target === 'string'
+						? await readSessionTreeCost(target)
+						: await readSessionCost(target)
 				return { success: true, output: renderSessionCost(reading) }
 			} catch {
 				return {

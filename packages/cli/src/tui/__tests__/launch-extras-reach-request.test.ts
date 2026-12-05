@@ -128,6 +128,26 @@ describe('--tools, --system-prompt and --bare reach the request the model gets',
 		expect(tools).toEqual([])
 	})
 
+	it('offers only read with deferred loading and a live tool catalogue', async () => {
+		const { tools } = await firstRequest({
+			onlyTools: ['read'],
+			toolLoading: 'deferred',
+			enableComputerUse: true,
+			computerUseSwitch: () => false,
+			computerUseUnattended: true,
+		})
+		expect(tools).toEqual(['read'])
+	})
+
+	it.each(['delete_memory', 'task_list'])('keeps discovery for deferred %s', async (name) => {
+		const { tools, everything } = await firstRequest({
+			onlyTools: ['read', name],
+			toolLoading: 'deferred',
+		})
+		expect([...tools].sort()).toEqual(['read', 'search_tools'])
+		expect(everything).toContain(name)
+	})
+
 	it('drops the delegation advice when the agent tool is not on offer', async () => {
 		const withAgent = await firstRequest({ onlyTools: ['read', 'agent'] })
 		const without = await firstRequest({ onlyTools: ['read'] })

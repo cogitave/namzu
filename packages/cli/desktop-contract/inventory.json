@@ -56,6 +56,7 @@
       "namzu/pals/communication/subscriptions/create",
       "namzu/pals/communication/subscriptions/disable"
     ],
+    "sideChat": ["namzu/side-chat/ask", "namzu/side-chat/cancel"],
     "conversationActions": [
       "namzu/conversations/rename",
       "namzu/conversations/fork",
@@ -107,6 +108,7 @@
       "namzu/skills/files",
       "namzu/skills/read_file"
     ],
+    "skillsChange": ["namzu/skills/change"],
     "skillsManage": [
       "namzu/skills/stage",
       "namzu/skills/install",
@@ -470,7 +472,7 @@
         "mirroredBy": "packages/desktop/src/shared/usage-protocol.ts",
         "digests": {
           "USAGE_NOTIFICATION": "c1e4e536e59f9e2e",
-          "UsageNotification": "9c513db414593c7c"
+          "UsageNotification": "a78471a555997e96"
         },
         "names": [
           "USAGE_NOTIFICATION",

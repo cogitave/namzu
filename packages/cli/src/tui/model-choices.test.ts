@@ -575,9 +575,7 @@ describe('a failed model list is said in plain words', () => {
 
 	it('names the provider when it did not answer in time', () => {
 		const step = modelStep(DEFAULT, { kind: 'timeout' }, undefined, base)
-		expect(step.notice).toBe(
-			'OpenAI did not answer in time. Showing namzu’s pick for it — try again to list.',
-		)
+		expect(step.notice).toBe('OpenAI did not answer in time. Showing namzu’s pick for it.')
 	})
 
 	for (const [cause, expected] of cases) {

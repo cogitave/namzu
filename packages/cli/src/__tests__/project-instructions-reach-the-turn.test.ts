@@ -1,3 +1,4 @@
+import { git } from '../__fixtures__/git-repo.js'
 /**
  * A project's `AGENTS.md` reaches the turn that is supposed to obey it.
  *
@@ -60,7 +61,7 @@ beforeEach(() => {
 	mkdirSync(pkg, { recursive: true })
 	// A real repository boundary, so nothing above the temp directory can leak
 	// into the walk and make an assertion pass for the wrong reason.
-	mkdirSync(join(repo, '.git'))
+	git(repo, 'init', '-q')
 })
 
 afterEach(() => {

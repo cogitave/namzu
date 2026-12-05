@@ -205,6 +205,7 @@ type Mode = {
 	version?: 'ok' | 'wrong' | 'crash' | 'hang'
 	init?: 'ok' | 'error' | 'exit' | 'silent' | 'stays'
 	probe?: 'ok' | 'bad' | 'mute'
+	schedule?: 'broken'
 	toolchain?: 'ok' | 'wrong'
 }
 function fakeSpawn(mode: Mode = {}) {
@@ -248,6 +249,12 @@ function fakeSpawn(mode: Mode = {}) {
 				child.stdout.emit('data', m === 'wrong' ? 'namzu 9.9.9\n' : `namzu ${VERSION}\n`)
 				if (m === 'crash') child.stderr.emit('data', 'Error: Cannot find module x')
 				child.emit('close', m === 'crash' ? 1 : 0)
+			})
+		} else if (args.includes('schedule')) {
+			queueMicrotask(() => {
+				if (mode.schedule === 'broken') child.stderr.emit('data', 'Cannot load scheduler')
+				else child.stdout.emit('data', '{"v":1,"jobs":[]}\n')
+				child.emit('close', mode.schedule === 'broken' ? 1 : 0)
 			})
 		} else if (args.includes('acp')) {
 			const m = mode.init ?? 'ok'
@@ -317,7 +324,7 @@ describe('the packed engine check', () => {
 		expect(fake.calls).toEqual([])
 	})
 
-	it('runs the version, initialize and native checks with the packed executable as Node', async () => {
+	it('runs the version, initialize, schedule and native checks with the packed executable as Node', async () => {
 		const tree = packedTree()
 		const { fake, result } = run(tree, {})
 		const out = await result
@@ -331,6 +338,7 @@ describe('the packed engine check', () => {
 		expect(fake.calls.map((c) => c.args.slice(0, 2))).toEqual([
 			[bin, '--version'],
 			[bin, 'acp'],
+			[bin, 'schedule'],
 			['--input-type=module', '-e'],
 		])
 		const homes = new Set<string>()
@@ -351,7 +359,8 @@ describe('the packed engine check', () => {
 		expect(fake.calls[1].args).toEqual([bin, 'acp', '--desktop'])
 		expect(fake.calls[1].stdin.write.mock.calls[0][0]).toContain('"method":"initialize"')
 		expect(fake.calls[1].stdin.end).toHaveBeenCalled()
-		const script = fake.calls[2].args[2]
+		expect(fake.calls[2].args).toEqual([bin, 'schedule', 'list', '--json'])
+		const script = fake.calls[3].args[2]
 		for (const name of ['sharp', 'oxc-parser', '@lydell/node-pty'])
 			expect(script).toContain(`import("${name}")`)
 		expect(script).toContain('let a = 1')
@@ -527,6 +536,17 @@ describe('the hook around it', () => {
 		expect(log.mock.calls[0][0]).toMatch(
 			/passed: --version namzu 1\.2\.3.*1 native packages loaded \(sharp\)/,
 		)
+	})
+
+	it('fails packaging when the bundled schedule command cannot start', async () => {
+		const tree = packedTree()
+		const project = mkdtempSync(join(tmpdir(), 'namzu-project-'))
+		roots.push(project)
+		writeFileSync(join(project, 'packed-smoke.json'), manifest)
+		const { spawn } = fakeSpawn({ schedule: 'broken' })
+		await expect(
+			verifyPacked(context(tree, project), WIN, { spawn, host: WIN, log: vi.fn() }),
+		).rejects.toThrow(/could not list scheduled tasks: exit 1, Cannot load scheduler/)
 	})
 
 	it('runs node, npm, npx and git through the packed shims and names a wrong answer', async () => {

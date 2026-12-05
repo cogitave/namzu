@@ -59,6 +59,8 @@ export interface Cumulative {
 	cacheWrite: number
 	cost: number
 	unpriced: number
+	included?: number
+	cacheInPrompt?: number
 }
 
 export const ZERO: Cumulative = {
@@ -98,6 +100,7 @@ export type SpendRow = readonly [
 	output: number,
 	costUsd: number,
 	unpricedTokens: number,
+	includedTokens?: number,
 ]
 
 /** The model table shared by every row of a ledger. */
@@ -154,6 +157,8 @@ export function cumulativeOf(usage: unknown, cost: unknown): Cumulative {
 		cacheWrite: num(u.cacheWriteTokens),
 		cost: num(c.totalCost),
 		unpriced: num(c.unpricedTokens),
+		...(c.includedTokens === undefined ? {} : { included: num(c.includedTokens) }),
+		...(u.cacheTokensInPrompt === undefined ? {} : { cacheInPrompt: num(u.cacheTokensInPrompt) }),
 	}
 }
 
@@ -166,6 +171,12 @@ function minus(a: Cumulative, b: Cumulative): Cumulative {
 		cacheWrite: a.cacheWrite - b.cacheWrite,
 		cost: a.cost - b.cost,
 		unpriced: a.unpriced - b.unpriced,
+		...(a.included === undefined && b.included === undefined
+			? {}
+			: { included: (a.included ?? 0) - (b.included ?? 0) }),
+		...(a.cacheInPrompt === undefined && b.cacheInPrompt === undefined
+			? {}
+			: { cacheInPrompt: (a.cacheInPrompt ?? 0) - (b.cacheInPrompt ?? 0) }),
 	}
 }
 
@@ -177,7 +188,8 @@ function isZero(d: Cumulative): boolean {
 		d.cacheRead === 0 &&
 		d.cacheWrite === 0 &&
 		d.cost === 0 &&
-		d.unpriced === 0
+		d.unpriced === 0 &&
+		(d.included ?? 0) === 0
 	)
 }
 
@@ -189,6 +201,9 @@ function isZero(d: Cumulative): boolean {
  * separate.
  */
 function freshShare(delta: Delta, provider: string | null): { fresh: number; unknown: number } {
+	if (delta.cacheInPrompt !== undefined && delta.cacheInPrompt > 0) {
+		return { fresh: Math.max(0, delta.prompt - delta.cacheInPrompt), unknown: 0 }
+	}
 	if (delta.cacheRead === 0) return { fresh: delta.prompt, unknown: 0 }
 	const card = provider === null ? undefined : resolveModelPricing(provider, delta.model)
 	if (card?.cache === undefined) return { fresh: 0, unknown: delta.prompt }
@@ -223,6 +238,7 @@ export class RowSink {
 		row[8] = (row[8] as number) + delta.completion
 		row[9] = (row[9] as number) + delta.cost
 		row[10] = (row[10] as number) + delta.unpriced
+		if (delta.included !== undefined) row[11] = (row[11] ?? 0) + delta.included
 	}
 
 	rows(): SpendRow[] {

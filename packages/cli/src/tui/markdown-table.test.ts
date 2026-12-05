@@ -89,14 +89,69 @@ describe('layoutTable', () => {
 		for (const line of layout.lines) expect(cells(line)).toBeLessThanOrEqual(36)
 	})
 
-	it('keeps the box straight around wide characters', () => {
+	it.each([36, 100])('keeps Unicode columns aligned at %i cells', (width) => {
 		const layout = layoutTable(
-			table('| 名前 | 値 |\n|---|---|\n| 絵文字 🎉 | 漢字 |\n| a | b |'),
-			60,
+			table('| Şehir | 値 |\n|---|---|\n| İstanbul 🎉 | 漢字 |\n| Iğdır | a |'),
+			width,
 		)
 		expect(layout.mode).toBe('grid')
-		const widths = new Set(layout.lines.map(cells))
-		expect(widths.size).toBe(1)
+		const rows = layout.lines.map(text).filter((line) => line.startsWith('│'))
+		expect(rows).toHaveLength(3)
+		const columns = (line: string) =>
+			line
+				.split('│')
+				.slice(1, -1)
+				.map((column) => stringWidth(column))
+		for (const row of rows) expect(columns(row)).toEqual(columns(rows[0] ?? ''))
+		expect(new Set(layout.lines.map(cells)).size).toBe(1)
+	})
+
+	it.each([32, 120])('aligns each column at %i cells with mixed-width text', (width) => {
+		const layout = layoutTable(
+			table('| Şehir | Durum |\n|---|---|\n| İzmir 🎉 | hazır |\n| 東京 | açık |'),
+			width,
+		)
+		expect(layout.mode).toBe('grid')
+		const [header, ...rows] = layout.lines.map(text).filter((line) => line.startsWith('│'))
+		expect(rows).toHaveLength(2)
+		const separators = (line: string) =>
+			Array.from(line.matchAll(/│/g), (match) => stringWidth(line.slice(0, match.index)))
+		for (const row of rows) expect(separators(row)).toEqual(separators(header ?? ''))
+		expect(separators(header ?? '')).toEqual([0, 11, 19])
+	})
+
+	it.each([32, 120])('aligns Unicode table columns at %i cells', (width) => {
+		const layout = layoutTable(
+			table(
+				'| Dosya | Durum |\n|---|---|\n| ölçü.txt | Dosya salt okunur durumda |\n| 漢字 🎉 | Yazılabilir |',
+			),
+			width,
+		)
+		expect(layout.mode).toBe('grid')
+		const rows = layout.lines.map(text).filter((line) => line.startsWith('│'))
+		expect(rows.length).toBeGreaterThanOrEqual(3)
+		const dividerColumns = rows.map((row) => {
+			const [, first, second] = row.split('│')
+			return [stringWidth(`│${first}`), stringWidth(`│${first}│${second}`)]
+		})
+		for (const columns of dividerColumns) expect(columns).toEqual(dividerColumns[0])
+		for (const line of layout.lines) expect(cells(line)).toBeLessThanOrEqual(width)
+	})
+
+	it.each([32, 100])('aligns Unicode column borders at %i cells', (width) => {
+		const layout = layoutTable(
+			table('| Dosya | Sonuç |\n|---|---|\n| Çağrı 🎉 | 漢字 |\n| Ölçüm | tamam |'),
+			width,
+		)
+		expect(layout.mode).toBe('grid')
+		const rows = layout.lines.filter((line) => text(line).startsWith('│'))
+		expect(rows).toHaveLength(3)
+		const borders = rows.map((line) => {
+			const [, firstCell, secondCell] = text(line).split('│')
+			return [stringWidth(firstCell ?? ''), stringWidth(secondCell ?? '')]
+		})
+		expect(borders).toEqual([borders[0], borders[0], borders[0]])
+		for (const row of rows) expect(cells(row)).toBe(cells(layout.lines[0] ?? []))
 	})
 
 	it('never lets a grid row grow past the limit', () => {

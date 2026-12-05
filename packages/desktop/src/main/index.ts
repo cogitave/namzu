@@ -115,6 +115,7 @@ import {
 import { LocalSpeechRouting } from './local-speech-routing.js'
 import { LocalSpeechService } from './local-speech.js'
 import { applyLoginItem, loginItemAvailable, readLoginItem } from './login-item.js'
+import { openMainWindow, secondInstance } from './main-window-open.js'
 import { installMediaPermissions } from './media-permissions.js'
 import { MeteredWatch, windowsCostQuery } from './metered-network.js'
 import { nativeFailureBody } from './native-failure.js'
@@ -225,6 +226,9 @@ import {
 // One operator owns this profile's sessions and persistent view metadata.
 // Additional native views are created only through the authenticated workspace API.
 if (!app.requestSingleInstanceLock()) app.exit(0)
+// Windows shows a notification only under the identity the installer registered for the app; without
+// this, a toast is dropped or credited to the runtime instead of Namzu.
+if (process.platform === 'win32') app.setAppUserModelId('com.cogitave.namzu')
 
 const here = dirname(fileURLToPath(import.meta.url))
 // The scheme an extension's page is served from has to be known before the app is ready.
@@ -475,7 +479,6 @@ function finishWindowClose(id: string, window: BrowserWindow): void {
 		)
 	if (target || staysRunningWithoutWindows()) {
 		workspace.closeWindow(id, target?.[0])
-		windows.remove(id)
 		discardAbortedWindows()
 		allowNativeClose.add(id)
 		window.close()
@@ -497,17 +500,14 @@ function watchTransfer(id: string): void {
 	timer.unref()
 	transferTimers.set(id, timer)
 }
-app.on('second-instance', (_event, argv) => {
-	if (argv.includes(CONTINUE_SETUP_FLAG)) void palComputerSetup.continueAfterRestart()
-	const pending = new Set(workspace.pendingNativeWindows())
-	const target = windows
-		.entries()
-		.find(([id, window]) => !pending.has(id) && !window.isDestroyed())?.[1]
-	if (!target) return
-	if (target.isMinimized()) target.restore()
-	target.show()
-	target.focus()
-})
+app.on('second-instance', (_event, argv) =>
+	secondInstance(
+		argv,
+		CONTINUE_SETUP_FLAG,
+		() => void palComputerSetup.continueAfterRestart(),
+		showMainWindow,
+	),
+)
 const cliEntry =
 	process.env.NAMZU_DESKTOP_CLI ??
 	bundledCliEntry({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath })
@@ -1009,6 +1009,7 @@ const loginItemApi = {
 const canStartAtLogin = loginItemAvailable(process.platform, app.isPackaged)
 let loginItemProblem: string | undefined
 const trayController = new TrayController({
+	platform: process.platform,
 	// The installed app has no loose icon file; the system can hand back the executable's own.
 	loadIcon: async () => {
 		// Namzu's own mark in the tile that reads against the system's bar; never any extension state.
@@ -1203,11 +1204,7 @@ function openQuickEntry(): void {
 }
 /** Bring an app window forward and tell it something is waiting; a window not open yet asks on its own. */
 function deliverPending(): void {
-	const target = windows
-		.entries()
-		.map(([, window]) => window)
-		.find((window) => !window.isDestroyed())
-	showMainWindow()
+	const target = showMainWindow()
 	if (!target) return
 	try {
 		target.webContents.send('namzu:event', { kind: 'pending-entry' })
@@ -1232,22 +1229,23 @@ function syncShortcuts(): void {
 	const settings = settingsStore.get()
 	shortcuts.sync({ quickEntry: settings.quickEntryShortcut, voice: settings.voiceShortcut })
 }
-/** A window to the front: the first open one, or a new one from the saved layout when none is open. */
-function showMainWindow(): void {
-	const target = windows
-		.entries()
-		.map(([, window]) => window)
-		.find((window) => !window.isDestroyed())
-	if (target) {
-		if (target.isMinimized()) target.restore()
-		target.show()
-		target.focus()
-		return
-	}
-	const saved = workspace.snapshot().windows[0]
-	void createWindow(saved?.id, saved?.bounds).catch((error) =>
-		diagnostics.record('startup_failed', { error }),
-	)
+let canOpenMainWindow = false
+let lastFocusedWindowId: string | undefined
+
+/** Bring the last focused workspace forward, or reopen the saved workspace after close. */
+function showMainWindow(): BrowserWindow | undefined {
+	if (!canOpenMainWindow || quitting || stopped) return
+	return openMainWindow({
+		windows: windows.entries(),
+		pending: workspace.pendingNativeWindows(),
+		...(lastFocusedWindowId ? { preferred: lastFocusedWindowId } : {}),
+		create: () => {
+			const saved = workspace.persisted().windows[0]
+			void createWindow(saved?.id, saved?.bounds).catch((error) =>
+				diagnostics.record('startup_failed', { error }),
+			)
+		},
+	})
 }
 async function osState(): Promise<OsState> {
 	await trayController.settled()
@@ -1490,6 +1488,8 @@ function register(): void {
 		['renameConversation', 0],
 		['setConversationPinned', 0],
 		['forkConversation', 0],
+		['askSideChat', 0],
+		['cancelSideChat', 0],
 		['writeTerminal', 0],
 	])
 	const catalogueActions = new Set([
@@ -1892,6 +1892,9 @@ function register(): void {
 	handle('createSkill', (change: unknown, projectId?: string) =>
 		operator.createSkill(change, projectId),
 	)
+	handle('changeSkill', (change: unknown, projectId?: string) =>
+		operator.changeSkill(change, projectId),
+	)
 	handle('removeSkill', (name: unknown, tier: unknown, projectId?: string) =>
 		operator.removeSkill(name, tier, projectId),
 	)
@@ -2217,6 +2220,12 @@ function register(): void {
 	)
 	handle('setConversationPinned', (id: string, pinned: boolean) =>
 		operator.setConversationPinned(id, pinned),
+	)
+	handle('askSideChat', (id: string, request: import('../shared/protocol.js').SideChatRequest) =>
+		operator.askSideChat(id, request),
+	)
+	handle('cancelSideChat', (id: string, requestId: string) =>
+		operator.cancelSideChat(id, requestId),
 	)
 	handle('forkConversation', (id: string) => operator.forkConversation(id))
 	handle('conversationMarkdown', (id: string) => operator.conversationMarkdown(id))
@@ -2883,6 +2892,7 @@ async function createWindow(
 	window.on('restore', reconcileViewed)
 	// A focused window is the person looking; losing focus with something waiting signals again.
 	window.on('focus', () => {
+		lastFocusedWindowId = windowId
 		attention.refresh()
 		notices.focused()
 		bringBack.focused()
@@ -2966,17 +2976,10 @@ async function createWindow(
 	try {
 		await window.loadURL(page)
 	} catch {
-		// The window stays: did-fail-load has put the card in it, and Reload loads the page again.
-		// A load that failed without that event (the window was destroyed under it) has nothing to keep.
-		if (window.isDestroyed()) {
-			windows.remove(windowId)
-			workspace.closeWindow(windowId, windows.entries()[0]?.[0])
-		}
+		// The recovery card handles load failures. The closed event handles destroyed windows.
 	}
 }
-app.on('activate', () => {
-	if (!windows.entries().length) showMainWindow()
-})
+app.on('activate', showMainWindow)
 app.on('window-all-closed', () => {
 	if (!staysRunningWithoutWindows()) app.quit()
 })
@@ -3448,6 +3451,7 @@ void app
 			settle: (path) => operator.settleExpectedProject(path),
 			failed: (error) => diagnostics.record('project_restore_failed', { error }),
 		})
+		canOpenMainWindow = true
 		// Every window is made first and they load side by side; each is shown as soon as it paints.
 		if (saved.length)
 			await Promise.all(saved.map((layout) => createWindow(layout.id, layout.bounds)))

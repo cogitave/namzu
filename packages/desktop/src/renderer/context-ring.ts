@@ -73,14 +73,16 @@ export function contextRingModel(usage: ThreadUsage | undefined): ContextRingMod
 			'Namzu shortened this conversation, so this size is out of date until your next message.',
 		)
 	if (tone !== 'normal') lines.push('Older messages may be summarised to make room.')
-	if (usage?.cost !== undefined) lines.push(`Cost so far: ${formatCost(usage.cost)}`)
+	const cost =
+		usage?.costDescription ?? (usage?.cost === undefined ? undefined : formatCost(usage.cost))
+	if (cost !== undefined) lines.push(`Cost so far: ${cost}`)
 	return {
 		fraction,
 		percent,
 		tone,
-		label: `${percent}% of this conversation’s memory used, ${size}.${usage?.cost !== undefined ? ` Cost so far ${formatCost(usage.cost)}.` : ''}`,
+		label: `${percent}% of this conversation’s memory used, ${size}.${cost !== undefined ? ` Cost so far ${cost}.` : ''}`,
 		lines,
-		readout: `${percent}%${usage?.cost !== undefined ? ` · ${formatCostShort(usage.cost)}` : ''}`,
+		readout: `${percent}%${usage?.cost !== undefined ? ` · ${formatCostShort(usage.cost)}` : cost ? ` · ${cost}` : ''}`,
 	}
 }
 

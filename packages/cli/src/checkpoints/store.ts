@@ -83,6 +83,7 @@ export interface CheckpointTurn {
 	readonly status: TurnStatus
 	/** Host paths changed in this turn, first change first. */
 	readonly files: readonly string[]
+	readonly skipped?: readonly { readonly path: string; readonly reason: SkipReason }[]
 }
 
 export interface SkippedPath {
@@ -665,21 +666,28 @@ export class FileCheckpointStore {
 		return this.ready.get(this.currentRoot())
 	}
 
-	/** Turns of the current conversation that changed at least one file and can still be undone. */
-	list(): readonly CheckpointTurn[] {
+	/** Restorable turns, plus turns with skipped paths when requested by rewind. */
+	list({ includeSkipped = false } = {}): readonly CheckpointTurn[] {
 		const history = this.currentHistory()
 		if (!history) return []
-		return history.recs
-			.filter((r) => !r.m.pruned && r.m.status !== 'undone' && changedEntries(r.m).length > 0)
-			.map((r) => ({
-				index: r.m.seq,
-				turnId: r.m.turnId,
-				label: r.m.label,
-				...(r.m.promptOrdinal !== undefined ? { promptOrdinal: r.m.promptOrdinal } : {}),
-				startedAt: r.m.startedAt,
-				status: r.m.status,
-				files: changedEntries(r.m).map((e) => e.path),
-			}))
+		return history.recs.flatMap(({ m }) => {
+			const files =
+				m.pruned || m.status === 'undone' ? [] : changedEntries(m).map((entry) => entry.path)
+			const skipped = includeSkipped && m.skipped.length > 0 ? m.skipped : undefined
+			if (files.length === 0 && !skipped) return []
+			return [
+				{
+					index: m.seq,
+					turnId: m.turnId,
+					label: m.label,
+					...(m.promptOrdinal !== undefined ? { promptOrdinal: m.promptOrdinal } : {}),
+					startedAt: m.startedAt,
+					status: m.status,
+					files,
+					...(skipped ? { skipped } : {}),
+				},
+			]
+		})
 	}
 
 	/**
@@ -1228,7 +1236,7 @@ function firstLine(text: string): string {
 	return line.trim()
 }
 
-const SKIP_TEXT: Record<SkipReason, string> = {
+export const SKIP_TEXT: Readonly<Record<SkipReason, string>> = {
 	'too-large': 'too large',
 	'outside-cwd': 'outside the project folder',
 	sandbox: 'edited in the sandbox',

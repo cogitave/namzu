@@ -38,9 +38,10 @@ import { type PermissionEffect, isPermissionEffect } from '../permissions/rules.
 import { type SessionAllow, permissionsForAllows } from '../permissions/session-allow.js'
 import type { AttachedSkillHook } from '../skills/skill-hooks.js'
 import { CLI_VERSION } from '../version.js'
+import { widthOf } from './fullscreen/cells.js'
 import { displayPath, homePath, plural } from './person-terms.js'
 import { statusCard } from './status-card.js'
-import { terminalDisplayText } from './terminal-display.js'
+import { scriptText, terminalDisplayText } from './terminal-display.js'
 import { isToolServerTimeout } from './tool-server-rows.js'
 import {
 	TURN_LIMIT_FIELDS,
@@ -180,7 +181,7 @@ export type SlashAction =
 	| { kind: 'repick' }
 	/** Select how the next TUI turn resolves otherwise-undecided tool calls. */
 	| { kind: 'permission-mode'; mode: PermissionMode; thenPrompt?: string }
-	/** Answer a quick side question without writing it into the conversation. */
+	/** Open a temporary side chat. */
 	| { kind: 'side-question'; question: string }
 	/** Open the finite permission-mode chooser. */
 	| { kind: 'permission-mode-picker' }
@@ -497,6 +498,8 @@ export interface SlashContext {
 			readonly name: string
 			readonly reason: string
 		}[]
+		/** Shared servers awaiting the person's approval. */
+		readonly waiting?: readonly string[]
 		/** Tool servers still being reached. */
 		readonly pending?: readonly string[]
 	} | null
@@ -1127,16 +1130,13 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		modelRun: 'confirm',
 		immediate: true,
 		help: {
-			usage: ['/btw <question>'],
+			usage: ['/btw [question]'],
 			details: [
-				'Asks a quick side question while the main work goes on. The small model answers from the conversation so far and cannot read files or run commands; the question and the answer are shown once and are not added to the conversation.',
+				'Opens a temporary chat with the small model while the main work goes on. Ask follow-up questions in the panel. Esc closes it and discards its messages.',
 			],
 		},
-		description: 'Ask a quick side question; the work carries on.',
-		action: (_ctx, args) =>
-			args.length === 0
-				? { kind: 'message', role: 'system', content: 'Usage: /btw <question>' }
-				: { kind: 'side-question', question: args.join(' ') },
+		description: 'Open a temporary side chat.',
+		action: (_ctx, args) => ({ kind: 'side-question', question: args.join(' ') }),
 	},
 	{
 		name: 'plan',
@@ -2131,7 +2131,12 @@ export const CLI_LOCAL_COMMANDS: readonly SlashCommand[] = [
 		action: (ctx, args) =>
 			['prompts', 'prompt', 'resources', 'resource'].includes(args[0] ?? '')
 				? { kind: 'mcp-person', args }
-				: reportCommand('mcp', args, (details) => renderMcp(ctx.mcp(), details), 'tools'),
+				: reportCommand(
+						'mcp',
+						args,
+						(details) => renderMcp(ctx.mcp(), details, ctx.columns),
+						'tools',
+					),
 	},
 	{
 		name: 'diff',
@@ -3046,6 +3051,13 @@ export function contextCleanupLines(
 
 /** Keep unknown prices distinct from measured zero, in status and cost alike. */
 function costAmount(cost: CostInfo): string {
+	if (cost.includedTokens !== undefined) {
+		const { includedTokens, ...metered } = cost
+		const plan = `included in your plan (${includedTokens.toLocaleString('en-US')} tokens)`
+		return metered.totalCost === 0 && metered.unpricedTokens === 0
+			? plan
+			: `${costAmount(metered)} + ${plan}`
+	}
 	if (cost.unpricedTokens > 0) {
 		return cost.totalCost > 0 ? `at least $${cost.totalCost.toFixed(4)}` : 'not known'
 	}
@@ -3058,6 +3070,19 @@ export interface SessionSpend {
 	readonly tokens: number
 	readonly totalCost: number
 	readonly unpricedTokens: number
+	readonly includedTokens?: number
+	/**
+	 * Set when the figures began from the conversation's saved log (a resumed
+	 * conversation): `replies` then counts only the replies finished since.
+	 */
+	readonly resumed?: boolean
+	/** What the sub-agents this conversation started cost, from their logs; already part of the figures above. */
+	readonly agents?: {
+		readonly tokens: number
+		readonly totalCost: number
+		readonly unpricedTokens: number
+		readonly includedTokens?: number
+	}
 }
 
 /** Add one finished reply's own usage to a conversation's running total. */
@@ -3070,6 +3095,8 @@ export function addSessionSpend(
 		tokens: (total?.tokens ?? 0) + reply.totalTokens,
 		totalCost: (total?.totalCost ?? 0) + reply.cost.totalCost,
 		unpricedTokens: (total?.unpricedTokens ?? 0) + reply.cost.unpricedTokens,
+		...(total?.resumed ? { resumed: true } : {}),
+		...(total?.agents ? { agents: total.agents } : {}),
 	}
 }
 
@@ -3079,18 +3106,21 @@ export function renderCost(
 	details = false,
 	sessionSpend: SessionSpend | null = null,
 ): string {
-	if (usage === null) return 'No usage reported yet. Send a message to begin.'
-	const lines = [
-		'Latest reply',
-		`Tokens: ${usage.totalTokens.toLocaleString('en-US')}`,
-		`Cost: ${costAmount(usage.cost)}`,
-	]
-	if (usage.cost.unpricedTokens > 0) {
+	if (usage === null && sessionSpend === null) return 'No usage reported yet.'
+	const lines =
+		usage === null
+			? []
+			: [
+					'Latest reply',
+					`Tokens: ${usage.totalTokens.toLocaleString('en-US')}`,
+					`Cost: ${costAmount(usage.cost)}`,
+				]
+	if (usage && usage.cost.unpricedTokens > 0) {
 		lines.push(
 			`${usage.cost.unpricedTokens.toLocaleString('en-US')} tokens have no known price and are left out of the cost.`,
 		)
 	}
-	if (usage.budget) {
+	if (usage?.budget) {
 		lines.push(
 			`With the agents it started: ${usage.budget.treeTokens.toLocaleString('en-US')} tokens`,
 		)
@@ -3103,27 +3133,38 @@ export function renderCost(
 		if (usage.budget.poisoned)
 			lines.push('Further spending is blocked until usage for those requests is confirmed.')
 	}
-	if (sessionSpend !== null && sessionSpend.replies > 0) {
-		const total = { totalCost: sessionSpend.totalCost, unpricedTokens: sessionSpend.unpricedTokens }
+	if (sessionSpend !== null && (sessionSpend.replies > 0 || sessionSpend.tokens > 0)) {
+		const total = {
+			totalCost: sessionSpend.totalCost,
+			unpricedTokens: sessionSpend.unpricedTokens,
+			includedTokens: sessionSpend.includedTokens,
+		}
 		lines.push(
 			'',
-			`This conversation (${plural(sessionSpend.replies, 'finished reply', 'finished replies')})`,
+			sessionSpend.resumed
+				? 'This conversation'
+				: `This conversation (${plural(sessionSpend.replies, 'finished reply', 'finished replies')})`,
 			`Tokens: ${sessionSpend.tokens.toLocaleString('en-US')}`,
 			`Cost: ${costAmount({ ...total, cacheDiscount: 0 })}`,
 		)
+		if (sessionSpend.agents && sessionSpend.agents.tokens > 0) {
+			lines.push(
+				`With the agents it started: ${costAmount({ ...sessionSpend.agents, cacheDiscount: 0 })}, already counted above.`,
+			)
+		}
 	}
 	if (details) {
 		lines.push(
-			'Latest-reply figures cover that reply’s own model calls, excluding delegated work and earlier replies. The conversation figures add up the replies finished since it was opened here.',
+			'The conversation figures cover saved calls and include sub-agents. Calls awaiting a log write may still be missing.',
 		)
-		if (usage.cost.unpricedTokens > 0) {
+		if (usage && usage.cost.unpricedTokens > 0) {
 			lines.push('Missing prices do not mean those tokens were free.')
-		} else {
+		} else if (usage && usage.cost.includedTokens === undefined) {
 			lines.push('All reported tokens have a known rate.')
 		}
-		if (usage.cost.cacheDiscount > 0)
+		if (usage && usage.cost.cacheDiscount > 0)
 			lines.push(`Cache discount: $${usage.cost.cacheDiscount.toFixed(4)}`)
-		if (usage.context && usage.context.windowTokens > 0) {
+		if (usage?.context && usage.context.windowTokens > 0) {
 			lines.push('', ...contextMeasurement(usage, true), '/context details for automatic cleanup.')
 		}
 		if (compaction) lines.push(`Cleanup passes in this conversation: ${compaction.passes}.`)
@@ -3232,22 +3273,54 @@ function reviewTargetPrompt(target: readonly string[]): string {
 	].join('\n')
 }
 
-export function renderMcp(mcp: ReturnType<SlashContext['mcp']>, details = false): string {
+export function renderMcp(
+	mcp: ReturnType<SlashContext['mcp']>,
+	details = false,
+	columns?: number,
+): string {
 	if (mcp === null) return 'Not connected yet. Tool servers have not been checked.'
 	const pending = mcp.pending ?? []
-	if (mcp.connected.length === 0 && mcp.failed.length === 0 && pending.length === 0) {
-		return 'No tool servers configured. Add mcpServers to namzu.config.json.'
+	const waiting = mcp.waiting ?? []
+	if (
+		mcp.connected.length === 0 &&
+		mcp.failed.length === 0 &&
+		pending.length === 0 &&
+		waiting.length === 0
+	) {
+		return 'No tool servers configured. Try `namzu mcp add -s local filesystem -- npx -y @modelcontextprotocol/server-filesystem .`, or share a server in .mcp.json.'
+	}
+	const names = [...mcp.connected, ...mcp.failed]
+		.map((server) => server.name)
+		.concat(pending, waiting)
+	const nameWidth =
+		columns === undefined
+			? 0
+			: Math.max(
+					1,
+					Math.min(
+						Math.floor(columns / 3),
+						Math.max(...names.map((name) => widthOf(scriptText(name)))),
+					),
+				)
+	const row = (name: string, status: string): string => {
+		const label = scriptText(name, nameWidth ? { maxCells: nameWidth } : {})
+		const padding = ' '.repeat(Math.max(0, nameWidth - widthOf(label)))
+		return `${label}:${padding} ${status}`
 	}
 	const lines = [
 		`Tool servers: ${[
 			`${mcp.connected.length} connected`,
 			...(mcp.failed.length > 0 ? [`${mcp.failed.length} unavailable`] : []),
 			...(pending.length > 0 ? [`${pending.length} connecting`] : []),
+			...(waiting.length > 0 ? [`${waiting.length} waiting for approval`] : []),
 		].join(', ')}.`,
 	]
 	for (const server of mcp.connected) {
 		lines.push(
-			`${server.name}: connected, ${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`,
+			row(
+				server.name,
+				`connected, ${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`,
+			),
 		)
 		const drift = server.drift
 		if (drift) {
@@ -3269,9 +3342,10 @@ export function renderMcp(mcp: ReturnType<SlashContext['mcp']>, details = false)
 	}
 	for (const server of mcp.failed) {
 		const reason = isToolServerTimeout(server.reason) ? 'did not answer in time' : server.reason
-		lines.push(`${server.name}: unavailable — ${reason}`)
+		lines.push(row(server.name, `unavailable — ${reason}`))
 	}
-	for (const name of pending) lines.push(`${name}: connecting…`)
+	for (const name of pending) lines.push(row(name, 'connecting…'))
+	for (const name of waiting) lines.push(row(name, 'waiting for your approval'))
 	if (!details && mcp.connected.length > 0) lines.push('/mcp tools to list available tools.')
 	return lines.join('\n')
 }

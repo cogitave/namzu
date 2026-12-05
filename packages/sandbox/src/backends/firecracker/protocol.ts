@@ -15,6 +15,7 @@
  * these data events. HTTP uses endpoints; the framed guest uses dedicated ops.
  */
 
+import { SandboxLimitError } from '@namzu/sdk'
 import type { SandboxExecOptions, SandboxExecResult } from '@namzu/sdk'
 
 import { RemoteCommandError, RemoteProtocolError } from '../remote-execution-controller.js'
@@ -790,7 +791,19 @@ export class ExecResultAccumulator {
 	private readonly start: number
 	private readonly onOutput: SandboxExecOptions['onOutput']
 
-	constructor(start: number = Date.now(), onOutput?: SandboxExecOptions['onOutput']) {
+	private outputBytes = 0
+
+	constructor(
+		start: number = Date.now(),
+		onOutput?: SandboxExecOptions['onOutput'],
+		private readonly maxOutputBytes?: number,
+	) {
+		if (
+			maxOutputBytes !== undefined &&
+			(!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 0)
+		) {
+			throw new RangeError('maxOutputBytes must be a non-negative safe integer')
+		}
 		this.start = start
 		this.onOutput = onOutput
 	}
@@ -804,6 +817,15 @@ export class ExecResultAccumulator {
 	push(event: ExecEvent): boolean {
 		if (this.settled) {
 			throw new RemoteProtocolError('exec stream emitted data after its terminal event')
+		}
+		if (
+			this.maxOutputBytes !== undefined &&
+			(event.type === 'stdout_delta' || event.type === 'stderr_delta')
+		) {
+			this.outputBytes += Buffer.byteLength(event.data)
+			if (this.outputBytes > this.maxOutputBytes) {
+				throw new SandboxLimitError('exec-output', this.maxOutputBytes, this.outputBytes)
+			}
 		}
 		if (event.type === 'stdout_delta') {
 			this.stdout += event.data

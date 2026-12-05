@@ -327,6 +327,8 @@ export interface McpSkillsView {
 }
 
 export interface McpConnection {
+	/** Start a newly approved server and return its live roster entries. */
+	addServer?(name: string, spec: McpServerSpec): readonly Toolset[]
 	/** Current definitions from every connected server, read from its live toolsets. */
 	readonly tools: readonly ToolDefinition[]
 	/**
@@ -1115,6 +1117,7 @@ export function startMcpServers(
 	const skillListeners = new Set<() => void>()
 	const settledListeners = new Set<(name: string) => void>()
 	const jobs: Array<{ readonly remote: boolean; readonly run: () => Promise<void> }> = []
+	const names = new Set(entries.map(([name]) => name))
 
 	const finish = (name: string): void => {
 		pending.delete(name)
@@ -1127,7 +1130,7 @@ export function startMcpServers(
 		}
 	}
 
-	entries.forEach(([name, spec], index) => {
+	const prepare = (name: string, spec: McpServerSpec, index: number) => {
 		const shapeProblem = serverSpecProblem(spec)
 		if (shapeProblem) {
 			startupFailed.push({ name, reason: shapeProblem })
@@ -1379,7 +1382,11 @@ export function startMcpServers(
 				finish(name)
 			}
 		}
-		jobs.push({ remote: transport.type !== 'stdio', run })
+		return { remote: transport.type !== 'stdio', run }
+	}
+	entries.forEach(([name, spec], index) => {
+		const job = prepare(name, spec, index)
+		if (job) jobs.push(job)
 	})
 
 	// Two pools, so a few slow child processes never hold back the servers that
@@ -1489,6 +1496,16 @@ export function startMcpServers(
 	}
 
 	return {
+		addServer(name, spec) {
+			if (closed || names.has(name)) return []
+			names.add(name)
+			const index = live.push(undefined) - 1
+			const previous = slots.length
+			const job = prepare(name, spec, index)
+			if (job) void job.run()
+			else finish(name)
+			return slots.slice(previous)
+		},
 		skills: skillsView,
 		get tools() {
 			return roster().flatMap((entry) => entry.tools())

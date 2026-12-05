@@ -327,6 +327,7 @@ export async function execJson(
 		flags.mcpConfigs,
 		flags.strictMcpConfig,
 		ctx.config.plugins?.disableLaunchSources === true,
+		flags.strictConfig,
 	)
 	if ('error' in mcpServers) return fail(mcpServers.error)
 	// See exec.ts: nobody can be asked here, so say once that project servers are waiting.
@@ -749,7 +750,9 @@ export async function execJson(
 				...(limits ? { limits } : {}),
 			})) {
 				if (stopped) continue
-				if (event.kind === 'usage') openTurnUsd = event.cost.totalCost
+				const treeCost = 'budget' in event ? event.budget?.treeCost : undefined
+				if (treeCost) openTurnUsd = treeCost.totalCost
+				else if (event.kind === 'usage') openTurnUsd = event.cost.totalCost
 				if ('budget' in event && event.budget) budget = event.budget
 				if (event.kind === 'paused') paused = event
 				if (event.kind === 'error' && event.turnInProgress) {

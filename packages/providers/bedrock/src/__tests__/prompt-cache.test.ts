@@ -13,14 +13,14 @@ import { parseBedrockUsage } from '../client.js'
  */
 
 describe('cache counters are reported on their own axis', () => {
-	it('keeps reads out of the prompt count', () => {
+	it('includes reads in the prompt count', () => {
 		const usage = parseBedrockUsage({
 			inputTokens: 10,
 			outputTokens: 2,
 			cacheReadInputTokenCount: 900,
 		})
 
-		expect(usage.promptTokens).toBe(10)
+		expect(usage.promptTokens).toBe(910)
 		expect(usage.cachedTokens).toBe(900)
 	})
 
@@ -32,7 +32,7 @@ describe('cache counters are reported on their own axis', () => {
 		})
 
 		expect(usage.cacheWriteTokens).toBe(40)
-		expect(usage.promptTokens).toBe(10)
+		expect(usage.promptTokens).toBe(50)
 	})
 
 	it('reports both when both happen in one turn', () => {
@@ -55,16 +55,14 @@ describe('cache counters are reported on their own axis', () => {
 		expect(usage.cacheWriteTokens).toBe(0)
 	})
 
-	it('totals input and output, and nothing else', () => {
+	it('totals fresh input, cached input and output', () => {
 		const usage = parseBedrockUsage({
 			inputTokens: 10,
 			outputTokens: 2,
 			cacheReadInputTokenCount: 900,
 		})
 
-		// Cached reads are already counted upstream; adding them here would
-		// double-count the same tokens in the run's own ledger.
-		expect(usage.totalTokens).toBe(12)
+		expect(usage.totalTokens).toBe(912)
 	})
 
 	it('reads a missing usage payload as all zeros', () => {

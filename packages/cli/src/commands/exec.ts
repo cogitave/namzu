@@ -31,6 +31,7 @@ import {
 	turnOptionsFromConfig,
 } from '../config/session-options.js'
 import { unattendedTeams } from '../integrations/teams/unattended.js'
+import { renderHelpRows } from './action-help.js'
 
 import {
 	BOOT_EVENT_NAMES,
@@ -301,6 +302,7 @@ async function execPrint(
 		flags.mcpConfigs,
 		flags.strictMcpConfig,
 		ctx.config.plugins?.disableLaunchSources === true,
+		flags.strictConfig,
 	)
 	if ('error' in mcpServers) {
 		ctx.formatter.error({ message: mcpServers.error })
@@ -789,6 +791,8 @@ async function execPrint(
 		stop.failed = null
 		stop.paused = null
 		for await (const event of stream) {
+			const treeCost = 'budget' in event ? event.budget?.treeCost : undefined
+			if (treeCost) openTurnUsd = treeCost.totalCost
 			if (event.kind === 'delta') text += event.text
 			else if (event.kind === 'tool-start')
 				ctx.formatter.info(`Tool: ${event.toolName} ${event.summary}`)
@@ -816,7 +820,7 @@ async function execPrint(
 				if (event.kind === 'paused') stop.paused = event
 			} else if (event.kind === 'usage') {
 				measured.usage = event
-				openTurnUsd = event.cost.totalCost
+				openTurnUsd = (treeCost ?? event.cost).totalCost
 				if (event.budget) measured.budget = event.budget
 			} else if (event.kind === 'done') {
 				// Deltas include preliminary and rejected answers. Settlement
@@ -1116,11 +1120,8 @@ async function execPrint(
 export const AUTO_MODE_STOPPED_HEADLESS_NOTICE =
 	'auto mode could not get a safety decision three times in a row, so nothing more was run and the turn stopped'
 
-export const execCommand: CommandDef = {
-	name: 'exec',
-	description: 'Run a single prompt headlessly: print the reply, or stream events with --json',
-	passThrough: true,
-	help: [
+function renderExecHelp(): string {
+	return [
 		'Usage: namzu exec [options] <prompt...>',
 		'       echo "<prompt>" | namzu exec',
 		'       cat file.txt | namzu exec "summarise this"',
@@ -1135,82 +1136,105 @@ export const execCommand: CommandDef = {
 		'is about. `namzu exec -` reads the prompt from stdin explicitly.',
 		'',
 		'Options:',
-		'  --json                Stream one JSON event per line instead of the reply',
-		'  --print, -p           Explicit headless print mode (exec is already headless);',
-		'                        `namzu -p "<prompt>"` runs this command',
-		'  --output-format <f>   text | json (final result) | stream-json (same as --json)',
-		'  --input-format <f>    text | stream-json; explicit text stdin is prompt material.',
-		'                        stream-json requires streaming output; one native user',
-		'                        message per line: {"role":"user","content":"..."}.',
-		'                        Each line starts a turn as it arrives, before stdin EOF.',
-		'                        No prompt arguments; each turn ends with done.',
-		'  --output-schema <f>   Bind the final answer to the JSON Schema in file f,',
-		'                        using the provider’s native structured output',
-		'  --mcp-config <f>      Add the tool servers in file f (or inline JSON) for this run;',
-		'                        repeatable',
-		'  --strict-mcp-config   Use only the servers from --mcp-config, none configured',
-		'  --name, -n <name>     Name the conversation this run is kept in',
-		'  --system-prompt <text|@file>',
-		'                        Replace Namzu’s own system prompt text for this run',
-		'  --tools <list>        Offer only these tools to the model: "" none, "default" all,',
-		'                        else names such as "read edit bash"',
-		'  --bare                Minimal run: no hooks, plugins, project instruction files,',
-		'                        saved memory notes, learning, code index or update check',
-		'  --settings <f|json>   One more settings layer for this run, above your files',
-		'  --debug-file <path>   Write every log record, debug level included, to this file',
-		'  --cwd <path>          Directory the agent works in (default: this one)',
-		'  --add-dir <path>      Another folder the file tools may reach this run; repeatable.',
-		'                        It must exist and be a folder; permissions still apply in it',
-		'  --provider <id>       Provider to answer with',
-		'  --model <id>          Model to answer with',
-		'  --account <label>     Account to run under: a label from /auth, or provider:label',
-		'  --skills <a,b,c>      Load these skills as context for the turn',
-		'  --continue, -c        Resume the most recent conversation here',
-		'  --resume, -r <id>     Resume that conversation, and no other',
-		'  --fork-session        With --continue or --resume: carry on in a copy, leaving',
-		'                        the original as it was',
-		'  --hand-back           Let the model hand the task back to a person when it cannot be',
-		'                        done as specified (config: handBack.enabled). The command then',
-		'                        exits 3, and the result carries a handedBack key with --output-format json',
-		'  --browser             Offer the browser tools in this run (off otherwise: the saved browser',
-		'                        setting is for the terminal app and Desktop). Nobody is at the window:',
-		'                        it runs headless where it can, a sign-in page is not put to anyone, and a',
-		'                        site the rules would ask about is refused',
-		'  --no-session-persistence',
-		'                        Keep no record of this run; a resumed conversation is',
-		'                        worked on in memory and the original is not written to.',
-		'                        With --json: explicit stateless mode; refuses --session',
-		'  --session <id>        With --json: bind the turn to the host conversation',
-		'                        keyed by this id',
-		'  --gate <command>      Verify proposed answers with this command; repeatable',
-		'  --gate-retries <n>    Fix attempts a failing gate allows (default 3)',
-		'  --max-iterations <n>  Main-loop iteration limit (default 50; 0 unlimited)',
-		'  --token-budget <n>    Tree token limit (default unlimited; 0 removes a configured cap)',
-		'  --max-output-tokens <n> Per-call output allowance, including reasoning; overrides',
-		'                        NAMZU_MAX_OUTPUT_TOKENS and limits.maxResponseTokens',
-		'  --append-system-prompt <text|@file>',
-		'                        Add standing instructions for this run; @file reads them',
-		'                        from a file. They go after the cached part of the prompt.',
-		'  --max-budget-usd <n>  Stop when the priced spend reaches n dollars (checked between',
-		'                        model calls; each delegated agent is held to n on its own,',
-		'                        so total spend can be higher; config: limits.costLimitUsd)',
-		'  --allowed-tools <list>',
-		'                        Allow these tools without asking, e.g. "edit bash(git status*)";',
-		'                        repeatable. A deny rule still wins.',
-		'  --disallowed-tools <list>',
-		'                        Refuse these tools, e.g. "bash(rm *)"; repeatable',
-		'  --fallback-model <provider/model[,…]>',
-		'                        Models to fall over to, in order, when the first cannot',
-		'                        answer; replaces the saved fallbacks for this run',
-		'  --effort <level>      Explicit reasoning effort (supported levels depend on the model)',
-		'  --wait-for-provider <d>  Wait out provider pauses (a rate limit, an outage)',
-		'                        for up to this long in total — 90s, 30m, 2h — resuming',
-		'                        from the checkpoint each time (default: none; exit 75)',
-		'  --permission-mode <m> prompt | accept-edits | auto | strict | plan —',
-		'                        what happens to a call no [permissions] rule',
-		'                        decided (default: auto)',
-		'  --trust               Accept this folder for THIS turn',
-		'  --                    End of options; the rest is the prompt verbatim',
+		...renderHelpRows([
+			['--json', 'Stream one JSON event per line instead of the reply'],
+			[
+				'--print, -p',
+				'Explicit headless print mode (exec is already headless);\n`namzu -p "<prompt>"` runs this command',
+			],
+			['--output-format <f>', 'text | json (final result) | stream-json (same as --json)'],
+			[
+				'--input-format <f>',
+				'text | stream-json; explicit text stdin is prompt material.\nstream-json requires streaming output; one native user\nmessage per line: {"role":"user","content":"..."}.\nEach line starts a turn as it arrives, before stdin EOF.\nNo prompt arguments; each turn ends with done.',
+			],
+			[
+				'--output-schema <f>',
+				'Bind the final answer to the JSON Schema in file f,\nusing the provider’s native structured output',
+			],
+			[
+				'--mcp-config <f>',
+				'Add the tool servers in file f (or inline JSON) for this run;\nrepeatable',
+			],
+			['--strict-config', 'Fail on unknown or invalid settings in the files read'],
+			['--ignore-user-config', 'Skip the user config.yaml and keep project settings'],
+			['--strict-mcp-config', 'Use only the servers from --mcp-config, none configured'],
+			['--name, -n <name>', 'Name the conversation this run is kept in'],
+			['--system-prompt <text|@file>', 'Replace Namzu’s own system prompt text for this run'],
+			[
+				'--tools <list>',
+				'Offer only these tools to the model: "" none, "default" all,\nelse names such as "read edit bash"',
+			],
+			[
+				'--bare',
+				'Minimal run: no hooks, plugins, project instruction files,\nsaved memory notes, learning, code index or update check',
+			],
+			['--settings <f|json>', 'One more settings layer for this run, above your files'],
+			['--debug-file <path>', 'Write every log record, debug level included, to this file'],
+			['--cwd <path>', 'Directory the agent works in (default: this one)'],
+			[
+				'--add-dir <path>',
+				'Another folder the file tools may reach this run; repeatable.\nIt must exist and be a folder; permissions still apply in it',
+			],
+			['--provider <id>', 'Provider to answer with'],
+			['--model <id>', 'Model to answer with'],
+			['--account <label>', 'Account to run under: a label from /auth, or provider:label'],
+			['--skills <a,b,c>', 'Load these skills as context for the turn'],
+			['--continue, -c', 'Resume the most recent conversation here'],
+			['--resume, -r <id>', 'Resume that conversation, and no other'],
+			[
+				'--fork-session',
+				'With --continue or --resume: carry on in a copy, leaving\nthe original as it was',
+			],
+			[
+				'--hand-back',
+				'Let the model hand the task back to a person when it cannot be\ndone as specified (config: handBack.enabled). The command then\nexits 3, and the result carries a handedBack key with --output-format json',
+			],
+			[
+				'--browser',
+				'Offer the browser tools in this run (off otherwise: the saved browser\nsetting is for the terminal app and Desktop). Nobody is at the window:\nit runs headless where it can, a sign-in page is not put to anyone, and a\nsite the rules would ask about is refused',
+			],
+			[
+				'--no-session-persistence',
+				'Keep no record of this run; a resumed conversation is\nworked on in memory and the original is not written to.\nWith --json: explicit stateless mode; refuses --session',
+			],
+			['--session <id>', 'With --json: bind the turn to the host conversation\nkeyed by this id'],
+			['--gate <command>', 'Verify proposed answers with this command; repeatable'],
+			['--gate-retries <n>', 'Fix attempts a failing gate allows (default 3)'],
+			['--max-iterations <n>', 'Main-loop iteration limit (default 50; 0 unlimited)'],
+			['--token-budget <n>', 'Tree token limit (default unlimited; 0 removes a configured cap)'],
+			[
+				'--max-output-tokens <n> Per-call output allowance, including reasoning; overrides',
+				'NAMZU_MAX_OUTPUT_TOKENS and limits.maxResponseTokens',
+			],
+			[
+				'--append-system-prompt <text|@file>',
+				'Add standing instructions for this run; @file reads them\nfrom a file. They go after the cached part of the prompt.',
+			],
+			[
+				'--max-budget-usd <n>',
+				'Stop when the priced spend reaches n dollars (checked between\nmodel calls; each delegated agent is held to n on its own,\nso total spend can be higher; config: limits.costLimitUsd)',
+			],
+			[
+				'--allowed-tools <list>',
+				'Allow these tools without asking, e.g. "edit bash(git status*)";\nrepeatable. A deny rule still wins.',
+			],
+			['--disallowed-tools <list>', 'Refuse these tools, e.g. "bash(rm *)"; repeatable'],
+			[
+				'--fallback-model <provider/model[,…]>',
+				'Models to fall over to, in order, when the first cannot\nanswer; replaces the saved fallbacks for this run',
+			],
+			['--effort <level>', 'Explicit reasoning effort (supported levels depend on the model)'],
+			[
+				'--wait-for-provider <d>',
+				'Wait out provider pauses (a rate limit, an outage)\nfor up to this long in total — 90s, 30m, 2h — resuming\nfrom the checkpoint each time (default: none; exit 75)',
+			],
+			[
+				'--permission-mode <m> prompt | accept-edits | auto | strict | plan —',
+				'what happens to a call no [permissions] rule\ndecided (default: auto)',
+			],
+			['--trust', 'Accept this folder for THIS turn'],
+			['--', 'End of options; the rest is the prompt verbatim'],
+		]),
 		'',
 		'A folder has to be trusted before namzu will work in it, because namzu',
 		'reads its files, runs commands in it and executes its code. Run `namzu`',
@@ -1286,7 +1310,16 @@ export const execCommand: CommandDef = {
 		'--session <id>`; one interrupted before its first checkpoint is closed for',
 		'you and the new turn starts), and the error event carries code "turn_in_progress"; 77',
 		'when the folder has not been trusted, which only a person can change.',
-	].join('\n'),
+	].join('\n')
+}
+
+export const execCommand: CommandDef = {
+	name: 'exec',
+	description: 'Run a single prompt headlessly: print the reply, or stream events with --json',
+	passThrough: true,
+	get help() {
+		return renderExecHelp()
+	},
 	handler: withTerminationHandling(async (args, termination) => {
 		let flags: ExecFlags
 		try {

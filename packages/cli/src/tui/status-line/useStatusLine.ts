@@ -23,7 +23,9 @@ export interface UseStatusLineOptions {
 	readonly cwd: string
 	readonly columns: number
 	/** Builds the live inputs; called at run time. */
-	readonly read: () => Omit<StatusLinePayloadInput, 'gitWorktree' | 'repo' | 'now'>
+	readonly read: () =>
+		| Omit<StatusLinePayloadInput, 'gitWorktree' | 'repo' | 'now'>
+		| Promise<Omit<StatusLinePayloadInput, 'gitWorktree' | 'repo' | 'now'>>
 	readonly triggers: readonly unknown[]
 }
 
@@ -37,10 +39,11 @@ export function useStatusLine(options: UseStatusLineOptions): string | undefined
 			onText: setText,
 			run: async (signal, command) => {
 				const current = latest.current
-				const git: WorkspaceGit = await readWorkspaceGit(current.cwd).catch(() => ({}))
+				const [git, input]: [WorkspaceGit, Awaited<ReturnType<UseStatusLineOptions['read']>>] =
+					await Promise.all([readWorkspaceGit(current.cwd).catch(() => ({})), current.read()])
 				if (signal.aborted) return undefined
 				const payload = buildStatusLinePayload({
-					...current.read(),
+					...input,
 					...git,
 					now: Date.now(),
 				})

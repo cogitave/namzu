@@ -1,3 +1,4 @@
+import { SandboxLimitError } from '@namzu/sdk'
 import type { SandboxExecOptions, SandboxExecResult } from '@namzu/sdk'
 
 const CONTROL_REQUEST_TIMEOUT_MS = 2_000
@@ -273,6 +274,11 @@ export class RemoteExecutionController<Context = undefined> {
 		const startedAt = Date.now()
 		if (opts?.signal?.aborted) return cancelledBeforeStart(startedAt)
 
+		const limit = opts?.maxOutputBytes
+		if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
+			throw new RangeError('maxOutputBytes must be a non-negative safe integer')
+		}
+
 		let reservation: RemoteReservation
 		try {
 			reservation = parseReservation(
@@ -307,6 +313,7 @@ export class RemoteExecutionController<Context = undefined> {
 					),
 				)
 			} catch (error) {
+				if (error instanceof SandboxLimitError) throw error
 				lastError = error
 				const delayMs = Math.min(50, deadlineAt - Date.now())
 				if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs))
@@ -328,6 +335,7 @@ export class RemoteExecutionController<Context = undefined> {
 				async () => await pending,
 			)
 		} catch (error) {
+			if (error instanceof SandboxLimitError) throw error
 			if (error instanceof RemoteCommandError && cancelled.state === 'failed') throw error
 			throw resultIncomplete(error, cancelled)
 		}
@@ -406,11 +414,13 @@ export class RemoteExecutionController<Context = undefined> {
 					: result
 			}
 
+			if (first.error instanceof SandboxLimitError) throw first.error
 			startCancellation?.('reconcile')
 			let confirmed: RemoteCancellationAcknowledgement
 			try {
 				confirmed = await cancellation
 			} catch (cancelError) {
+				if (cancelError instanceof SandboxLimitError) throw cancelError
 				throw cancellationUnknown(cancelError)
 			}
 			if (first.error instanceof RemoteCommandError && confirmed.state === 'failed') {

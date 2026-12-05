@@ -11,7 +11,7 @@ import { CodexProvider } from '../index.js'
  * not be told from one the model wrote badly.
  */
 
-async function chunksOf(reason: 'max_output_tokens' | 'content_filter' | undefined) {
+async function chunksOf(reason: 'max_output_tokens' | 'content_filter' | undefined, api = false) {
 	const create = vi.fn(async () =>
 		(async function* () {
 			yield { type: 'response.created', response: { id: 'resp_1' } }
@@ -43,7 +43,11 @@ async function chunksOf(reason: 'max_output_tokens' | 'content_filter' | undefin
 			}
 		})(),
 	)
-	const provider = new CodexProvider({ accessToken: 'fixture', accountId: 'fixture', model: 'm' })
+	const provider = new CodexProvider(
+		api
+			? { responsesApi: true, apiKey: 'fixture', model: 'm' }
+			: { accessToken: 'fixture', accountId: 'fixture', model: 'm' },
+	)
 	;(provider as unknown as { client: unknown }).client = { responses: { create } }
 	const chunks: StreamChunk[] = []
 	for await (const chunk of provider.chatStream({
@@ -60,7 +64,7 @@ describe('Codex incomplete responses', () => {
 		const chunks = await chunksOf('max_output_tokens')
 		expect(chunks.at(-1)).toMatchObject({
 			finishReason: 'length',
-			usage: { promptTokens: 3, completionTokens: 64 },
+			usage: { promptTokens: 3, completionTokens: 64, billingRoute: 'subscription' },
 		})
 		expect(chunks.at(-1)).not.toHaveProperty('replayState')
 	})
@@ -79,4 +83,8 @@ describe('Codex incomplete responses', () => {
 	it('reports an incomplete response with no stated reason as length', async () => {
 		expect((await chunksOf(undefined)).at(-1)?.finishReason).toBe('length')
 	})
+})
+
+it('records the API-key route for the same response shape', async () => {
+	expect((await chunksOf('max_output_tokens', true)).at(-1)?.usage?.billingRoute).toBe('api')
 })

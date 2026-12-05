@@ -13,6 +13,7 @@ export interface UsageNotice {
 	contextMeasuredBy?: 'provider' | 'estimate'
 	/** Cost so far in US dollars; present only when every token was priced. */
 	cost?: number
+	costDescription?: string
 	compaction?: 'started' | 'finished' | 'failed'
 	tokensBefore?: number
 	tokensAfter?: number
@@ -46,6 +47,9 @@ export function readUsageNotice(value: unknown): UsageNotice | undefined {
 			? { contextMeasuredBy: raw.contextMeasuredBy }
 			: {}),
 		...(cost === undefined ? {} : { cost }),
+		...(typeof raw.costDescription === 'string' && raw.costDescription.length <= 200
+			? { costDescription: raw.costDescription }
+			: {}),
 		...(raw.compaction === 'started' || raw.compaction === 'finished' || raw.compaction === 'failed'
 			? { compaction: raw.compaction }
 			: {}),

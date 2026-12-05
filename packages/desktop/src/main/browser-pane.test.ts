@@ -9,13 +9,24 @@ type Before = (
 ) => void
 
 /** A page whose only job is to be a view with an id and a partition. */
+type OpenHandler = (details: { url: string }) => {
+	action: string
+	createWindow?: () => unknown
+}
+const openHandlers = new Map<number, OpenHandler>()
+const destroyedListeners = new Map<number, () => void>()
+
 function fakeView(id: number, partition: string): WebContentsView {
 	const contents = {
 		id,
 		partition,
 		getURL: () => '',
 		on: () => undefined,
-		setWindowOpenHandler: () => undefined,
+		setWindowOpenHandler: (handler: OpenHandler) => openHandlers.set(id, handler),
+		once: (event: string, listener: () => void) => {
+			if (event === 'destroyed') destroyedListeners.set(id, listener)
+		},
+		isDestroyed: () => false,
 		loadURL: () => Promise.resolve(),
 		close: () => undefined,
 		navigationHistory: { canGoBack: () => false, canGoForward: () => false },
@@ -168,5 +179,40 @@ describe('files on a partition that conversations share', () => {
 		// A request from no known tab may load no file; the web is open to all.
 		expect(answer('file:///work/a/index.html')).toBe(true)
 		expect(answer('https://example.com/', 1)).toBe(false)
+	})
+})
+
+describe('a page that opens a window', () => {
+	function opened() {
+		const pane = setup({})
+		pane.host.handle('a', { kind: 'new' })
+		const opener = openHandlers.get(1)
+		if (!opener) throw new Error('the first tab has no open handler')
+		return { pane, opener }
+	}
+
+	it('gets a tab that is the popup itself, so a sign-in page keeps its opener and its form', () => {
+		const { pane, opener } = opened()
+		for (const url of ['', 'about:blank', 'https://accounts.example.com/signin']) {
+			const answer = opener({ url })
+			expect(answer.action).toBe('allow')
+			expect(answer.createWindow?.()).toBe(pane.views[pane.views.length - 1]?.webContents)
+		}
+		expect(pane.views).toHaveLength(4)
+	})
+
+	it('is refused when the address is not a web address, with no tab made', () => {
+		const { pane, opener } = opened()
+		expect(opener({ url: 'javascript:alert(1)' }).action).toBe('deny')
+		expect(opener({ url: 'file:///etc/passwd' }).action).toBe('deny')
+		expect(pane.views).toHaveLength(1)
+	})
+
+	it('takes its tab away when the page closes its own window', () => {
+		const { pane, opener } = opened()
+		opener({ url: '' })
+		expect(pane.host.handle('a', { kind: 'state' }).tabs).toHaveLength(2)
+		destroyedListeners.get(2)?.()
+		expect(pane.host.handle('a', { kind: 'state' }).tabs).toHaveLength(1)
 	})
 })

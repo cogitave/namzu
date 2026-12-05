@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ToolResultObservation } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { git } from '../../__fixtures__/git-repo.js'
 
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { globToRegExp } from '../instruction-glob.js'
@@ -33,7 +34,8 @@ beforeEach(() => {
 	repo = join(base, 'repo')
 	pkg = join(repo, 'pkg')
 	home = join(base, 'home', '.namzu')
-	mkdirSync(join(repo, '.git'), { recursive: true })
+	mkdirSync(repo, { recursive: true })
+	git(repo, 'init', '-q')
 	mkdirSync(pkg, { recursive: true })
 	mkdirSync(home, { recursive: true })
 })

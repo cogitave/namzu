@@ -31,12 +31,21 @@ name rather than ignored. With `--output-schema <file>` the settled answer in
 `error` event and exit 0, because the caller can fix it. See
 [Exit codes of `namzu exec`](exec-exit-codes.md#a-structured-answer---output-schema).
 
+## Settings for unattended runs
+
+`namzu exec` and `namzu -p` accept two settings flags in every output mode.
+
+- `--strict-config` stops with exit status 78 when a loaded settings file contains an unknown key or an invalid value. The diagnostic goes to stderr and names the file, the setting, and how to fix it.
+- `--ignore-user-config` skips `$NAMZU_HOME/config.yaml`. Project and local project settings, managed settings, credentials, and saved sign-ins still apply.
+
+Combine the flags to validate the settings used by a run without loading your personal settings. Folder trust still comes from `$NAMZU_HOME/trust.json`. Pass `--trust` to accept the target folder for one run.
+
 ## Explicit input and output formats
 
 `namzu exec --print` (or `-p`) explicitly selects headless execution; `exec`
 is already headless. `--output-format text` prints the final text,
 `--output-format json` prints the native final-result JSON value (the same
-formatter as `namzu --format json exec`), and `--output-format stream-json`
+formatter as `namzu --format json exec` and `namzu --format json -p`), and `--output-format stream-json`
 is an alias for the existing `--json` event stream. Conflicting `--json` and
 non-streaming output formats are refused.
 
@@ -102,7 +111,7 @@ stream and a host can parse every stderr line as JSON.
 | `reasoning` | A reasoning block, when the model exposes one. |
 | `tool-start`, `tool-progress`, `tool-end` | Around each tool call, keyed by `toolUseId`. |
 | `tool-input-unreadable` | A tool call whose streamed arguments could not be read, before its `tool-start`: `toolUseId`, `turnId`, `inputError` (`reason` is `truncated`, cut off, or `malformed`, not valid JSON; with the other `ToolInputError` fields, see [Unreadable tool input](../sdk/unreadable-tool-input.md#what-a-host-sees)) and `partialArguments`, the first 16 384 characters of what arrived. The call is not run, and its `tool-end` is an error. |
-| `usage` | Token and cost totals, and the budget snapshot. Carries `sessionId` and `turnId`. `totalTokens` is the turn's spend so far, input plus output; `outputTokens`, `inputTokens`, `cacheReadTokens` and `cacheWriteTokens` split it, all cumulative for the turn. On a driver that reports cache tokens apart from input (Anthropic, Bedrock) `inputTokens` is only the uncached remainder, a handful on a warm cache, and what the model was sent is `inputTokens + cacheReadTokens + cacheWriteTokens`. `contextTokens` is the size of the context now, cache included, and not a spend. |
+| `usage` | Token and cost totals, and the budget snapshot. Carries `sessionId` and `turnId`. `totalTokens` is the turn's spend so far, input plus output; `outputTokens`, `inputTokens`, `cacheReadTokens` and `cacheWriteTokens` split it, all cumulative for the turn. `inputTokens` is the whole prompt on every driver, fresh input plus cache reads and cache writes, so the same prompt reads the same on Anthropic, Bedrock and Codex; `cacheReadTokens` and `cacheWriteTokens` are the parts of it served from, or written to, the cache and are not added on top. `contextTokens` is the size of the context now, cache included, and not a spend. |
 | `task`, `job`, `context` | Task-list changes, background jobs, and compaction. |
 | `provider-fallback`, `capability-warning`, `history-repair` | Notices about how the request was served. |
 | `notice` | Something the host should show but that is not a failure: a config notice, an MCP policy refusal or discovery change (including a changed definition held at its earlier version), or a turn that ran but could not be saved. MCP refusals are reported before the turn; changes discovered during it are reported before `done`. |

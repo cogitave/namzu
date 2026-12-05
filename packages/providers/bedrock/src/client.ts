@@ -415,17 +415,17 @@ export function parseBedrockUsage(raw?: RawBedrockUsage, requestedTtl?: '5m' | '
 			cacheWriteTokens: 0,
 		}
 	}
-	const input = raw.inputTokens ?? 0
+	const cached = raw.cacheReadInputTokenCount ?? 0
+	const written = raw.cacheWriteInputTokenCount ?? 0
+	const input = (raw.inputTokens ?? 0) + cached + written
 	const output = raw.outputTokens ?? 0
 	return {
 		promptTokens: input,
 		completionTokens: output,
-		totalTokens: raw.totalTokens ?? input + output,
-		cachedTokens: raw.cacheReadInputTokenCount ?? 0,
-		cacheWriteTokens: raw.cacheWriteInputTokenCount ?? 0,
-		// `inputTokens` excludes the cache reads and writes; the context is all three.
-		fullPromptTokens:
-			input + (raw.cacheReadInputTokenCount ?? 0) + (raw.cacheWriteInputTokenCount ?? 0),
+		totalTokens: input + output,
+		cachedTokens: cached,
+		cacheWriteTokens: written,
+		cacheTokensInPrompt: cached + written,
 		...cacheLifetime(raw, requestedTtl),
 	}
 }

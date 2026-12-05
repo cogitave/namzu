@@ -7,6 +7,7 @@ import { defineTool } from '../defineTool.js'
 import { resolveWithinAnyReal, toolRoots } from '../paths.js'
 import { resolveRetainedOutput } from '../retained-output.js'
 import { looksBinary } from '../text-window.js'
+import { toolIsAvailable } from '../tool-is-available.js'
 import { TEXT_MAX_INPUT_BYTES, readBoundedChunks, readBoundedFile } from './bounded-file-read.js'
 import { fingerprintContent } from './content-fingerprint.js'
 import {
@@ -89,6 +90,7 @@ export const ReadFileTool = defineTool({
 	},
 
 	async execute(input, context) {
+		const shellAvailable = toolIsAvailable(context, 'bash')
 		// This session's own retained tool output lives on the host, outside the
 		// roots and outside any sandbox. It is read here, as a plain window of text,
 		// because the result that named it told the model to.
@@ -105,7 +107,7 @@ export const ReadFileTool = defineTool({
 			)
 			const media = await readMediaFile(buffer, input.path, input, context, true)
 			if (media) return media
-			const binaryGuidance = describeStructuredBinaryRead(input.path)
+			const binaryGuidance = describeStructuredBinaryRead(input.path, shellAvailable)
 			if (binaryGuidance) {
 				return {
 					success: false,
@@ -124,7 +126,8 @@ export const ReadFileTool = defineTool({
 				}
 			}
 			const content = buffer.toString('utf-8')
-			if (looksBinary(content)) return unreadableAsText(input.path, buffer.length, true)
+			if (looksBinary(content))
+				return unreadableAsText(input.path, buffer.length, true, shellAvailable)
 			const capped = renderCappedRead(content, buffer.length, input, capOptions(input, context))
 			if (!capped.ok) return refusedRead(input.path, buffer.length, capped.message, true)
 			const rendered = capped.rendered
@@ -162,7 +165,7 @@ export const ReadFileTool = defineTool({
 		)
 		const media = await readMediaFile(buffer, filePath, input, context, false)
 		if (media) return media
-		const binaryGuidance = describeStructuredBinaryRead(filePath)
+		const binaryGuidance = describeStructuredBinaryRead(filePath, shellAvailable)
 		if (binaryGuidance) {
 			return {
 				success: false,
@@ -180,7 +183,8 @@ export const ReadFileTool = defineTool({
 			}
 		}
 		const content = buffer.toString('utf-8')
-		if (looksBinary(content)) return unreadableAsText(filePath, buffer.length, false)
+		if (looksBinary(content))
+			return unreadableAsText(filePath, buffer.length, false, shellAvailable)
 		const capped = renderCappedRead(content, buffer.length, input, capOptions(input, context))
 		if (!capped.ok) return refusedRead(filePath, buffer.length, capped.message, false)
 		const rendered = capped.rendered
@@ -337,10 +341,18 @@ function capOptions(
  * A file whose bytes are not text. The model gets a short note with the size
  * and the next step, never the numbered garbage a decode would produce.
  */
-function unreadableAsText(path: string, bytes: number, sandboxed: boolean) {
+function unreadableAsText(
+	path: string,
+	bytes: number,
+	sandboxed: boolean,
+	shellAvailable: boolean,
+) {
+	const hint = shellAvailable
+		? ' Inspect it with a shell command such as file or xxd, or use a tool made for its format.'
+		: ''
 	return {
 		success: false as const,
-		output: `This file is not readable as text (${humanBytes(bytes)} of binary or non-UTF-8 data). Inspect it with a shell command such as file or xxd, or use a tool made for its format.`,
+		output: `This file is not readable as text (${humanBytes(bytes)} of binary or non-UTF-8 data).${hint}`,
 		data: { path, binary: true, ...(sandboxed ? { sandboxed: true } : {}) },
 		facts: { kind: 'read' as const, path, binary: true, bytes },
 	}
@@ -463,17 +475,27 @@ function unchangedRead(
 	}
 }
 
-function describeStructuredBinaryRead(path: string): string | null {
+function describeStructuredBinaryRead(path: string, shellAvailable: boolean): string | null {
 	const ext = extname(path).toLowerCase()
-	if (ext === '.docx') return buildStructuredBinaryGuidance(path, 'DOCX', 'python-docx')
-	if (ext === '.pptx') return buildStructuredBinaryGuidance(path, 'PPTX', 'python-pptx')
-	if (ext === '.xlsx') return buildStructuredBinaryGuidance(path, 'XLSX', 'openpyxl')
+	if (ext === '.docx')
+		return buildStructuredBinaryGuidance(path, 'DOCX', 'python-docx', shellAvailable)
+	if (ext === '.pptx')
+		return buildStructuredBinaryGuidance(path, 'PPTX', 'python-pptx', shellAvailable)
+	if (ext === '.xlsx')
+		return buildStructuredBinaryGuidance(path, 'XLSX', 'openpyxl', shellAvailable)
 	return null
 }
 
-function buildStructuredBinaryGuidance(path: string, format: string, extractor: string): string {
+function buildStructuredBinaryGuidance(
+	path: string,
+	format: string,
+	extractor: string,
+	shellAvailable: boolean,
+): string {
+	const description = `The file "${path}" is a ${format} document package, not UTF-8 text.`
+	if (!shellAvailable) return description
 	return [
-		`The file "${path}" is a ${format} document package, not UTF-8 text.`,
+		description,
 		'Do not use the read/cat tools as evidence for this raw file.',
 		`Extract its text with shell/Python tooling already available in the sandbox (${extractor}), write the extracted text or summary under scratch, then read that text file.`,
 		'If extraction fails, report the exact filename and extraction error instead of claiming the attachment is unavailable.',

@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { removeTempDirs } from '../../../__fixtures__/temp-dir.js'
 import { MockLLMProvider, registerMock } from '../../../provider/index.js'
 import { testToolset } from '../../../test-support/toolset.js'
+import { EditTool } from '../../../tools/builtins/edit.js'
 import { defineTool } from '../../../tools/defineTool.js'
 import type { Toolset } from '../../../toolsets/types.js'
 import type { SessionId, TenantId } from '../../../types/ids/index.js'
@@ -138,7 +139,11 @@ async function run(opts: {
 async function runWithProvider(opts: {
 	readonly turns: readonly MockTurn[]
 	readonly toolset?: Toolset
-}): Promise<{ messages: readonly Message[]; provider: MockLLMProvider }> {
+}): Promise<{
+	result: Awaited<ReturnType<typeof drainQuery>>
+	messages: readonly Message[]
+	provider: MockLLMProvider
+}> {
 	const workingDirectory = await mkdtemp(join(tmpdir(), 'namzu-repeat-'))
 	dirs.push(workingDirectory)
 
@@ -163,7 +168,7 @@ async function runWithProvider(opts: {
 		projectId: 'f4feb4a0-1fe7-447e-a5bb-29988d224bb0' as ProjectId,
 		tenantId: '945ca78a-e487-433d-a206-e2b9c64485c9' as TenantId,
 	})
-	return { messages: result.messages, provider }
+	return { result, messages: result.messages, provider }
 }
 
 const toolText = (messages: readonly Message[]): string[] =>
@@ -185,6 +190,29 @@ const readableText = (message: Message): string => {
 
 const anyMessageContains = (messages: readonly Message[], needle: string): boolean =>
 	messages.some((m) => readableText(m).includes(needle))
+
+it('stops after four identical edit validation failures even as the arguments change', async () => {
+	const { messages, result } = await runWithProvider({
+		toolset: testToolset(EditTool),
+		turns: Array.from({ length: 8 }, (_, index) => ({
+			toolCalls: [
+				{
+					id: `edit-${index}`,
+					name: 'edit',
+					args: { path: 'readonly.txt', old_string: `attempt ${index}` },
+				},
+			],
+			finishReason: 'tool_calls',
+		})),
+	})
+
+	expect(result.status).toBe('failed')
+	expect(result.lastError).toContain('4 identical validation failures for "edit"')
+	expect(toolText(messages)).toHaveLength(4)
+	expect(
+		toolText(messages).every((text) => text.includes('Either new_string or newStr is required.')),
+	).toBe(true)
+})
 
 describe('a model repeating itself is told, not stopped', () => {
 	it('says nothing for the first two identical calls and speaks on the third', async () => {

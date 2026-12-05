@@ -22,6 +22,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { removeTempDirs } from '../../__fixtures__/temp-dir.js'
 import { NOOP_LOGGER } from '../../utils/log/create-logger.js'
+import { SandboxLimitError } from '../limit-error.js'
 import { LocalSandboxProvider } from '../provider/local.js'
 
 const workspaces: string[] = []
@@ -44,6 +45,36 @@ async function sandboxWithPayload() {
 }
 
 describe('a ranged readFile on the local provider', () => {
+	it('rejects command output over the combined byte budget', async () => {
+		const sandbox = await sandboxWithPayload()
+		try {
+			const result = sandbox.exec(
+				process.execPath,
+				['-e', 'process.stdout.write("ş"); process.stderr.write("🎉")'],
+				{
+					maxOutputBytes: 5,
+				},
+			)
+			await expect(result).rejects.toMatchObject({ kind: 'exec-output', limit: 5, actual: 6 })
+		} finally {
+			await sandbox.destroy()
+		}
+	})
+
+	it('refuses a slice over maxBytes and accepts one at the limit', async () => {
+		const sandbox = await sandboxWithPayload()
+		try {
+			const oversized = sandbox.readFile('payload.bin', { maxBytes: 32 })
+			await expect(oversized).rejects.toBeInstanceOf(SandboxLimitError)
+			await expect(oversized).rejects.toMatchObject({ kind: 'read-file', limit: 32, actual: 4096 })
+			await expect(
+				sandbox.readFile('payload.bin', { offset: 4080, maxBytes: 16 }),
+			).resolves.toEqual(PAYLOAD.subarray(4080))
+		} finally {
+			await sandbox.destroy()
+		}
+	})
+
 	it('returns exactly the bytes asked for, not the whole file', async () => {
 		const sandbox = await sandboxWithPayload()
 		try {

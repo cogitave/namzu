@@ -49,6 +49,7 @@ type ApprovalRead =
 	| {
 			readonly state: 'ok'
 			readonly folders: Readonly<Record<string, Readonly<Record<string, string>>>>
+			readonly declined: Readonly<Record<string, Readonly<Record<string, string>>>>
 			readonly plugins: Readonly<Record<string, Readonly<Record<string, string>>>>
 			readonly raw: Readonly<Record<string, unknown>>
 	  }
@@ -113,6 +114,7 @@ function readApprovals(namzuHome: string): ApprovalRead {
 	return {
 		state: 'ok',
 		folders: answersOf(parsed.folders),
+		declined: answersOf(parsed.declined),
 		plugins: answersOf(parsed.plugins),
 		raw: parsed,
 	}
@@ -120,11 +122,11 @@ function readApprovals(namzuHome: string): ApprovalRead {
 
 /** `{ key: { server: fingerprint } }` as understood; an entry that is not text is left out. */
 function answersOf(section: unknown): Record<string, Record<string, string>> {
-	const out: Record<string, Record<string, string>> = {}
+	const out: Record<string, Record<string, string>> = Object.create(null)
 	if (!isRecord(section)) return out
 	for (const [key, servers] of Object.entries(section)) {
 		if (!isRecord(servers)) continue
-		const kept: Record<string, string> = {}
+		const kept: Record<string, string> = Object.create(null)
 		for (const [name, print] of Object.entries(servers)) {
 			if (typeof print === 'string') kept[name] = print
 		}
@@ -162,7 +164,7 @@ export function splitProjectMcpServers(
 	// An unreadable file approves nothing: every server waits, none starts unasked.
 	const read = readApprovals(namzuHome)
 	const known = (read.state === 'ok' ? read.folders[folderKey(cwd)] : undefined) ?? {}
-	const approved: Record<string, unknown> = {}
+	const approved: Record<string, unknown> = Object.create(null)
 	const pending: string[] = []
 	for (const [name, entry] of Object.entries(servers ?? {})) {
 		if (known[name] === fingerprintMcpServer(entry)) approved[name] = entry
@@ -188,7 +190,7 @@ export function approveProjectMcpServers(
 	names?: readonly string[],
 ): readonly string[] {
 	const chosen = (names ?? Object.keys(servers)).filter((name) => Object.hasOwn(servers, name))
-	const prints: Record<string, string> = {}
+	const prints: Record<string, string> = Object.create(null)
 	for (const name of chosen) {
 		prints[name] = fingerprintMcpServer((servers as Record<string, unknown>)[name])
 	}
@@ -205,9 +207,29 @@ export function approveShownMcpServers(
 	cwd: string,
 	shown: readonly { readonly name: string; readonly fingerprint: string }[],
 ): readonly string[] {
-	const prints: Record<string, string> = {}
+	const prints: Record<string, string> = Object.create(null)
 	for (const { name, fingerprint } of shown) prints[name] = fingerprint
 	return recordApprovals(namzuHome, cwd, prints)
+}
+
+/** Suppress the prompt for an entry the person chose never to approve as shown. */
+export function declineShownMcpServer(
+	home: string,
+	cwd: string,
+	name: string,
+	fingerprint: string,
+): void {
+	recordIn(home, 'declined', folderKey(cwd), { [name]: fingerprint })
+}
+
+export function isProjectMcpServerDeclined(
+	home: string,
+	cwd: string,
+	name: string,
+	fingerprint: string,
+): boolean {
+	const read = readApprovals(home)
+	return read.state === 'ok' && read.declined[folderKey(cwd)]?.[name] === fingerprint
 }
 
 function recordApprovals(
@@ -221,7 +243,7 @@ function recordApprovals(
 /** Write `prints` under `section[key]`, keeping everything else in the file as it was. */
 function recordIn(
 	namzuHome: string,
-	section: 'folders' | 'plugins',
+	section: 'folders' | 'plugins' | 'declined',
 	key: string,
 	prints: Readonly<Record<string, string>>,
 ): readonly string[] {
@@ -236,8 +258,12 @@ function recordIn(
 		const rawSection = isRecord(raw[section]) ? (raw[section] as Record<string, unknown>) : {}
 		const current = rawSection[key]
 		const entry: Record<string, unknown> = isRecord(current) ? { ...current } : {}
-		for (const name of chosen) entry[name] = prints[name] as string
-		const next = { ...raw, version: FILE_VERSION, [section]: { ...rawSection, [key]: entry } }
+		const updates = Object.fromEntries(chosen.map((name) => [name, prints[name]]))
+		const next = {
+			...raw,
+			version: FILE_VERSION,
+			[section]: { ...rawSection, [key]: { ...entry, ...updates } },
+		}
 		saveStateFile(path, `${JSON.stringify(next, null, 2)}\n`, { home: namzuHome })
 	})
 	return chosen

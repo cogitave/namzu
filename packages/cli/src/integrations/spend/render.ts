@@ -1,5 +1,7 @@
 /** The spend report as plain text, for the terminal and for `namzu cost`. */
 
+import stringWidth from 'string-width'
+import { truncateChoiceText } from '../../tui/terminal-choice-text.js'
 import { terminalDisplayText } from '../../tui/terminal-display.js'
 import type { ModelSpend, SpendKindName, SpendReport, SpendTotals } from './report.js'
 
@@ -37,6 +39,11 @@ function conversationLabel(
 
 /** Unknown prices stay unknown: never a zero, and a floor when part is known. */
 export function costCell(totals: SpendTotals, local = false): string {
+	if (totals.includedTokens !== undefined && totals.includedTokens > 0) {
+		const { includedTokens, ...metered } = totals
+		const plan = `${tokens(includedTokens)} tokens included in your plan`
+		return includedTokens === totals.tokens ? plan : `${costCell(metered, local)} + ${plan}`
+	}
 	if (totals.unpricedTokens > 0) {
 		return totals.estimatedCostUsd > 0
 			? `at least ${dollars(totals.estimatedCostUsd)}`
@@ -67,17 +74,52 @@ function cells(totals: SpendTotals, local = false): string[] {
 	]
 }
 
-function table(heading: string, rows: readonly { label: string; cells: string[] }[]): string[] {
+function table(
+	heading: string,
+	rows: readonly { label: string; cells: string[] }[],
+	columns: number,
+): string[] {
 	if (rows.length === 0) return []
-	const labelWidth = Math.max(heading.length, ...rows.map((row) => row.label.length))
 	const widths = COLUMNS.map((name, i) =>
-		Math.max(name.length, ...rows.map((row) => (row.cells[i] as string).length)),
+		Math.min(
+			Math.max(1, columns - 5),
+			Math.max(stringWidth(name), ...rows.map((row) => stringWidth(row.cells[i] as string))),
+		),
 	)
-	const line = (label: string, values: readonly string[]) =>
-		`  ${label.padEnd(labelWidth)}  ${values
-			.map((v, i) => (i === values.length - 1 ? v : v.padStart(widths[i] as number)))
-			.join('  ')}`
-	return ['', line(heading, COLUMNS), ...rows.map((row) => line(row.label, row.cells))]
+	const fullWidth = widths.reduce((total, width) => total + width + 2, 2)
+	const minimumLabel = Math.max(8, Math.floor(columns / 4))
+	const groups: number[][] = [[]]
+	let remaining =
+		columns - (fullWidth + minimumLabel <= columns ? minimumLabel : Math.min(minimumLabel, 16)) - 2
+	for (const [i, width] of widths.entries()) {
+		let group = groups.at(-1) as number[]
+		if (group.length > 0 && width + 2 > remaining) {
+			group = []
+			groups.push(group)
+			remaining = columns - Math.min(minimumLabel, 16) - 2
+		}
+		group.push(i)
+		remaining -= width + 2
+	}
+	const idealLabel = Math.max(stringWidth(heading), ...rows.map((row) => stringWidth(row.label)))
+	return groups.flatMap((indices) => {
+		const used = indices.reduce((total, i) => total + (widths[i] as number) + 2, 2)
+		const labelWidth = Math.max(1, Math.min(idealLabel, columns - used))
+		const line = (label: string, values: readonly string[]) => {
+			const clipped = truncateChoiceText(label, labelWidth)
+			return `  ${clipped}${' '.repeat(labelWidth - stringWidth(clipped))}  ${indices
+				.map((i, offset) => {
+					const value = truncateChoiceText(values[i] as string, widths[i] as number)
+					return offset === indices.length - 1
+						? value
+						: `${' '.repeat((widths[i] as number) - stringWidth(value))}${value}`
+				})
+				.join('  ')}`
+		}
+		return ['', line(heading, COLUMNS), ...rows.map((row) => line(row.label, row.cells))].map(
+			(row) => (stringWidth(row) <= columns ? row : truncateChoiceText(row, columns)),
+		)
+	})
 }
 
 function modelLabel(model: ModelSpend): string {
@@ -85,7 +127,7 @@ function modelLabel(model: ModelSpend): string {
 	return terminalDisplayText(name)
 }
 
-export function renderSpend(report: SpendReport): string {
+export function renderSpend(report: SpendReport, columns = 120): string {
 	const { window, totals } = report
 	const lines: string[] = [
 		`Spend over the last ${window.days} day${window.days === 1 ? '' : 's'} (${window.from} to ${window.to}, ${terminalDisplayText(window.timeZone)})`,
@@ -99,6 +141,7 @@ export function renderSpend(report: SpendReport): string {
 		...table(
 			'Day',
 			report.days.map((day) => ({ label: day.date, cells: cells(day) })),
+			columns,
 		),
 		...table(
 			'Model',
@@ -106,6 +149,7 @@ export function renderSpend(report: SpendReport): string {
 				label: modelLabel(model),
 				cells: cells(model, model.billing === 'local' && model.priceKnown),
 			})),
+			columns,
 		),
 		...table(
 			'Project',
@@ -113,10 +157,12 @@ export function renderSpend(report: SpendReport): string {
 				label: terminalDisplayText(project.path ?? project.slug),
 				cells: cells(project),
 			})),
+			columns,
 		),
 		...table(
 			'Kind of work',
 			report.kinds.map((kind) => ({ label: KIND_LABEL[kind.kind], cells: cells(kind) })),
+			columns,
 		),
 	)
 	if (report.topConversations.length > 0) {
@@ -127,6 +173,7 @@ export function renderSpend(report: SpendReport): string {
 					label: `${conversationLabel(report, conversation)}${conversation.subagent === null ? '' : ' (sub-agent)'}`,
 					cells: cells(conversation),
 				})),
+				columns,
 			),
 		)
 	}

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { git } from '../__fixtures__/git-repo.js'
 import { removeTempDir } from '../__fixtures__/temp-dir.js'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -134,6 +135,27 @@ describe('discoverSkills', () => {
 	})
 })
 
+describe('roots that are one folder', () => {
+	it('does not report a skill as shadowing itself when the working folder is the home', () => {
+		const shared = join(home, '.agents')
+		writeSkill(shared, 'api-design', '---\nname: api-design\ndescription: shared\n---\nB')
+		const roster = discoverSkillRoster({ home, cwd: home, systemDir: system })
+		const found = roster.skills.filter((s) => s.name === 'api-design')
+		expect(found).toHaveLength(1)
+		expect(found[0]?.shadows).toBeUndefined()
+		expect(roster.shadowed).toEqual([])
+	})
+
+	it('still reports a real shadow between two different files', () => {
+		writeSkill(join(home, '.agents'), 'dup', '---\nname: dup\ndescription: shared\n---\nS')
+		writeSkill(join(cwd, '.agents'), 'dup', '---\nname: dup\ndescription: project\n---\nP')
+		const roster = discoverSkillRoster({ home, cwd, systemDir: system })
+		const dup = roster.skills.find((s) => s.name === 'dup')
+		expect(dup?.shadows).toHaveLength(1)
+		expect(roster.shadowed).toHaveLength(1)
+	})
+})
+
 describe('loadSkillBody', () => {
 	it('returns the body of a discovered skill', () => {
 		writeSkill(cwd, 'greet', '---\nname: greet\n---\nAlways greet warmly.')
@@ -168,7 +190,7 @@ describe('skill tiers', () => {
 	it('resolve one name through all six tiers, highest precedence winning', () => {
 		// A checkout root two levels above cwd, so the .agents walk has three stops.
 		const repo = cwd
-		mkdirSync(join(repo, '.git'))
+		git(repo, 'init', '-q')
 		const work = join(repo, 'pkg', 'app')
 		mkdirSync(work, { recursive: true })
 
@@ -228,7 +250,7 @@ describe('skill tiers', () => {
 	})
 
 	it('walk .agents/skills from the checkout root down, shallowest first', () => {
-		mkdirSync(join(cwd, '.git'))
+		git(cwd, 'init', '-q')
 		mkdirSync(join(cwd, 'a', 'b'), { recursive: true })
 		expect(agentsProjectSkillsDirs(join(cwd, 'a', 'b'))).toEqual([
 			join(cwd, '.agents', 'skills'),

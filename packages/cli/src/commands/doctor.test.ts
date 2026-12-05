@@ -95,6 +95,17 @@ describe('runDoctorCommand', () => {
 		).toBe(true)
 	})
 
+	it('the global json format prints the same report as --json', async () => {
+		const code = await runDoctorCommand(['--category', 'runtime'], {}, 'json')
+		expect([0, 1]).toContain(code)
+		expect(JSON.parse(captured).checks).toBeInstanceOf(Array)
+	})
+
+	it('the global yaml format prints the report as YAML', async () => {
+		await runDoctorCommand(['--category', 'runtime'], {}, 'yaml')
+		expect(captured).toMatch(/^checks:/m)
+	})
+
 	it('--category rejects an invalid name', async () => {
 		const code = await runDoctorCommand(['--category', 'sandbox,wat'])
 		expect(code).toBe(64)

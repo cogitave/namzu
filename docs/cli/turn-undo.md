@@ -79,6 +79,8 @@ Desktop's reply card offers Undo from `undo-status` and confirms from `undo-prev
 
 Shell commands (`bash`, jobs, `run_code`) change files the history cannot see. The terminal says so once, on the rewind screen (`/rewind`, `/undo`): `Changes made by shell commands or by hand are not tracked and cannot be undone.` It no longer says it under every turn. Sub-agent edits, files over 8 MiB, files outside the project and edits made inside a sandbox are recorded as skipped, with the path and the reason. Fork support exists in the store (a fork adopts its parent's manifests up to the fork point and hard-links the bodies) and is not yet wired to the fork commands.
 
+The terminal rewind picker counts recorded skipped files in the selected range. Its confirmation lists their paths and reasons, including sandboxed edits.
+
 ## Limits worth knowing
 
 - An edit that was in flight when the process crashed is settled on the next open from the file as it then is. If you changed that same file by hand between the crash and the next open, the undo cannot tell your change from the model's.

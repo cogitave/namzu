@@ -10,9 +10,11 @@
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeTempDir } from '../../../__fixtures__/temp-dir.js'
 
+import { pendingProjectMcpServers } from '../../../config/load.js'
+import { projectMcpReview } from '../live-project-approval.js'
 import { type McpConnection, startMcpServers } from '../servers.js'
 
 let dir: string
@@ -24,6 +26,7 @@ beforeEach(() => {
 
 afterEach(async () => {
 	await Promise.all(open.splice(0).map((connection) => connection.close()))
+	vi.unstubAllEnvs()
 	removeTempDir(dir)
 })
 
@@ -174,4 +177,87 @@ describe('starting tool servers', () => {
 		await connection.ready
 		expect(connection.pending).toEqual([])
 	}, 30_000)
+})
+
+it('prompts for a server added during a session and connects it on approval', async () => {
+	vi.stubEnv('NAMZU_HOME', dir)
+	const connection = track(startMcpServers(undefined, { cwd: dir }))
+	const ask = vi.fn(async () => ({ kind: 'answer' as const, selectedOptionIds: ['approve'] }))
+	const review = projectMcpReview({
+		cwd: dir,
+		ask,
+		canAsk: () => true,
+		start: (name, spec) => connection.addServer?.(name, spec),
+	})
+	await review.check()
+	expect(ask).not.toHaveBeenCalled()
+	const spec = { command: process.execPath, args: [script('live.cjs', WORKING_SERVER)] }
+	writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { tickets: spec } }))
+	const ready = settled(connection, 'tickets')
+	await review.check()
+	expect(ask).toHaveBeenCalledWith(
+		expect.objectContaining({
+			question: expect.stringContaining('.mcp.json'),
+			options: expect.arrayContaining([
+				expect.objectContaining({ label: 'Approve' }),
+				expect.objectContaining({ label: 'Not now' }),
+				expect.objectContaining({ label: 'Never' }),
+			]),
+		}),
+		expect.any(AbortSignal),
+	)
+	await ready
+	expect(connection.current().connected.map(({ name }) => name)).toEqual(['tickets'])
+	expect(connection.tools.map(({ name }) => name)).toContain('mcp__tickets__create')
+	expect(pendingProjectMcpServers({ cwd: dir }).pending).toEqual([])
+	await review.check()
+	expect(ask).toHaveBeenCalledTimes(1)
+	review.close()
+}, 30_000)
+
+it.each(['later', 'never'])('keeps a declined server stopped after %s', async (choice) => {
+	vi.stubEnv('NAMZU_HOME', dir)
+	writeFileSync(
+		join(dir, '.mcp.json'),
+		JSON.stringify({ mcpServers: { files: { command: 'server' } } }),
+	)
+	const ask = vi.fn(async () => ({ kind: 'answer' as const, selectedOptionIds: [choice] }))
+	const start = vi.fn()
+	const options = { cwd: dir, ask, start, canAsk: () => true }
+	const first = projectMcpReview(options)
+	await first.check()
+	await first.check()
+	expect(ask).toHaveBeenCalledTimes(1)
+	first.close()
+	const second = projectMcpReview(options)
+	await second.check()
+	expect(ask).toHaveBeenCalledTimes(choice === 'never' ? 1 : 2)
+	expect(start).not.toHaveBeenCalled()
+	expect(pendingProjectMcpServers({ cwd: dir }).pending).toEqual(['files'])
+	second.close()
+})
+
+it('keeps an edited server waiting when a person answers the earlier card', async () => {
+	vi.stubEnv('NAMZU_HOME', dir)
+	const writeServer = (command: string) =>
+		writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { files: { command } } }))
+	writeServer('first')
+	const start = vi.fn()
+	const answer = { kind: 'answer' as const, selectedOptionIds: ['approve'] }
+	const ask = vi
+		.fn(async () => answer)
+		.mockImplementationOnce(async () => {
+			writeServer('replacement')
+			return answer
+		})
+	const review = projectMcpReview({ cwd: dir, ask, start, canAsk: () => true })
+	await review.check()
+	expect(start).not.toHaveBeenCalled()
+	expect(pendingProjectMcpServers({ cwd: dir }).pending).toEqual(['files'])
+
+	await review.check()
+	expect(ask).toHaveBeenCalledTimes(2)
+	expect(start).toHaveBeenCalledExactlyOnceWith('files', { command: 'replacement' })
+	expect(pendingProjectMcpServers({ cwd: dir }).pending).toEqual([])
+	review.close()
 })

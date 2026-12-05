@@ -161,16 +161,53 @@ const PATTERNS = [
 	[/\bnew\s+Worker\s*\(\s*new\s+URL\s*\(\s*(['"])([^'"\n]+)\1/g, 'worker-url'],
 ]
 
+/**
+ * Find native loader fallback attempts that probe a package, load it inside the same try, and
+ * record the caught error for later candidates. The probe names the package that can be absent.
+ */
+function bindingFallbacks(text) {
+	const fallbacks = []
+	const probes = /\btry\s*\{\s*(\w+)\s*=\s*\w+\(\s*(['"])([^'"]+)\2\s*,\s*true\s*,\s*undefined\s*\)/g
+	// Quoted braces do not close the try. Stop on syntax this small recognizer cannot balance safely.
+	const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|``|[{}]|[^{}'"`/]+|./sy
+	for (const probe of text.matchAll(probes)) {
+		const start = probe.index + probe[0].length
+		tokens.lastIndex = start
+		let depth = 1
+		for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
+			if (['/', '`', '"', "'"].includes(token[0])) break
+			if (token[0] === '{') depth++
+			if (token[0] !== '}') continue
+			depth--
+			if (depth !== 0) continue
+			const catchBlock = /^\s*catch\s*\(\s*(\w+)\s*\)\s*\{\s*(\w+)\s*=\s*\1\s*;?\s*\w+\s*=\s*true\s*;?\s*\}/.exec(
+				text.slice(tokens.lastIndex),
+			)
+			if (catchBlock?.[2] === probe[1]) fallbacks.push({ start, end: token.index, name: probe[3] })
+			break
+		}
+	}
+	return fallbacks
+}
+
 /** Every literal specifier in a source file, with its kind and whether a try/catch guards it. */
 export function specifiers(src) {
 	const text = stripComments(src)
+	const fallbacks = bindingFallbacks(text)
 	const found = []
 	for (const [pattern, kind] of PATTERNS) {
 		pattern.lastIndex = 0
 		let m = pattern.exec(text)
 		while (m) {
 			const before = text.slice(Math.max(0, m.index - 160), m.index)
-			const guarded = /\btry\s*\{[^}]*$/.test(before) || /\.catch\(|catch\s*\{?\s*$/.test(before)
+			const guarded =
+				/\btry\s*\{[^}]*$/.test(before) ||
+				/\.catch\(|catch\s*\{?\s*$/.test(before) ||
+				(kind === 'require' &&
+					fallbacks.some(
+						({ start, end, name }) =>
+							m.index >= start && m.index < end && (m[2] === name || m[2] === `${name}/package.json`),
+					))
 			found.push({ spec: m[2], kind, guarded })
 			m = pattern.exec(text)
 		}
@@ -358,7 +395,9 @@ export function checkVfs(vfs, { entries, strict = true, knownAbsent = [] }) {
 			if (r.skip) continue
 			if (r.error) {
 				const key = `${file}|${spec}`
-				if (!problems.has(key)) problems.set(key, { spec, file, kind, error: r.error, guarded, relative: r.relative === true, missingPackage: r.missingPackage })
+				const previous = problems.get(key)
+				if (!previous || (previous.guarded && !guarded))
+					problems.set(key, { spec, file, kind, error: r.error, guarded, relative: r.relative === true, missingPackage: r.missingPackage })
 				continue
 			}
 			if (r.pkgDir) reached.add(r.pkgDir)
@@ -440,7 +479,7 @@ export function describeFailures(failing, lead) {
  * machine has none.
  */
 export function toolchainFiles(platform) {
-	const shims = platform === 'win32' ? ['node.cmd', 'npm.cmd', 'npx.cmd'] : ['node', 'npm', 'npx']
+	const shims = platform === 'win32' ? ['node.cmd', 'npm.cmd', 'npx.cmd', 'namzu.cmd'] : ['node', 'npm', 'npx']
 	return [
 		...shims.map((name) => `bin/${name}`),
 		'npm/package.json',
@@ -458,7 +497,7 @@ export function checkToolchain(resources, platform) {
 		return [`${root} does not exist; the app would ask the person to install Node and git by hand.`]
 	return toolchainFiles(platform)
 		.filter((file) => !existsSync(join(root, file)))
-		.map((file) => `toolchain/${file} is not packed; the tools the engine starts would need Node or git installed by hand.`)
+		.map((file) => `toolchain/${file} is not packed; the bundled toolchain is incomplete.`)
 }
 
 /**

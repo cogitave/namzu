@@ -1,9 +1,11 @@
 import type { DoctorCategory, DoctorCheckRecord, DoctorReport, DoctorStatus } from '@namzu/sdk'
+import { stringify as yamlStringify } from 'yaml'
 
 import type { NamzuCliConfig } from '../config/schema.js'
 import { buildDoctorRegistry } from '../doctor/live.js'
 import { type RunDoctorOptions, runDoctor } from '../doctor/registry.js'
 import { EXIT_USAGE } from '../exit-codes.js'
+import type { FormatName } from '../output/formatter.js'
 import { CLI_VERSION } from '../version.js'
 import type { CommandDef } from './types.js'
 
@@ -242,6 +244,8 @@ export async function runDoctorCommand(
 	 * loaded a file.
 	 */
 	config: NamzuCliConfig = {},
+	/** The global `--format`: `json` and `yaml` print the report as data, as `--json` does for json. */
+	format: FormatName = 'text',
 ): Promise<number> {
 	const parsed = parseArgs(args)
 	if (parsed.error) {
@@ -268,11 +272,13 @@ export async function runDoctorCommand(
 
 	const report = await runDoctor(opts)
 
-	if (parsed.json) {
-		process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
-	} else {
-		process.stdout.write(`${formatHumanReport(report, parsed.verbose)}\n`)
-	}
+	const text =
+		parsed.json || format === 'json'
+			? JSON.stringify(report, null, 2)
+			: format === 'yaml'
+				? yamlStringify(report).trimEnd()
+				: formatHumanReport(report, parsed.verbose)
+	process.stdout.write(`${text}\n`)
 
 	return report.exit
 }
@@ -286,5 +292,5 @@ export const doctorCommand: CommandDef = {
 	description: 'Run health checks against the local Namzu environment',
 	passThrough: true,
 	help: HELP.trimEnd(),
-	handler: async ({ rawArgs, ctx }) => runDoctorCommand(rawArgs, ctx.config),
+	handler: async ({ rawArgs, ctx }) => runDoctorCommand(rawArgs, ctx.config, ctx.formatter.name),
 }

@@ -68,6 +68,7 @@ export function listMcpServers(options: {
 	let declared: Record<string, unknown>
 	let pending: readonly string[]
 	let userNames: Set<string>
+	let localNames: Set<string>
 	try {
 		effective = (loadConfig({ cwd }).mcpServers ?? {}) as Record<string, unknown>
 		// Under the managed customisation lock the person's and the project's servers are not used,
@@ -77,6 +78,9 @@ export function listMcpServers(options: {
 		declared = split.declared as Record<string, unknown>
 		pending = split.pending
 		userNames = locked ? new Set() : new Set(readUserMcpServers().map((entry) => entry.name))
+		localNames = locked
+			? new Set()
+			: new Set(readUserMcpServers({ project: cwd }).map((entry) => entry.name))
 	} catch (error) {
 		return {
 			servers: [],
@@ -92,11 +96,13 @@ export function listMcpServers(options: {
 	const connected = new Set(live.connected)
 	const rows: McpServerRow[] = []
 	const origin = (name: string): McpServerOrigin =>
-		Object.hasOwn(declared, name) && !userNames.has(name)
-			? 'project-file'
-			: userNames.has(name)
-				? 'your-config'
-				: 'this-project'
+		localNames.has(name)
+			? 'this-project'
+			: Object.hasOwn(declared, name) && !userNames.has(name)
+				? 'project-file'
+				: userNames.has(name)
+					? 'your-config'
+					: 'this-project'
 	for (const [name, spec] of Object.entries(effective)) {
 		const detail = detailOf(name, spec)
 		const failure = failures.get(name)

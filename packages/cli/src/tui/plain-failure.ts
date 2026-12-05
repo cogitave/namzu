@@ -1,8 +1,10 @@
 import { isTurnInProgressError } from '@namzu/sdk'
+import { UserConfigWriteError } from '../config/user-config.js'
 import {
 	installWasReplaced,
 	replacedInstallLine,
 } from '../integrations/auto-update/replaced-install.js'
+import { CredentialStoreError } from '../integrations/providers/credential-store.js'
 import { StateFileBusyError, StateFileUnreadableError } from '../integrations/state/state-file.js'
 import { homePath } from './person-terms.js'
 import { debugRequested } from './plain-interruption.js'
@@ -65,6 +67,10 @@ export function explainFailure(
 	}
 	if (cause) return `${couldNot} ${cause}`
 	if (err instanceof StartupRefusal) return `${couldNot} ${err.message}`
+	// A settings file Windows would not let Namzu make private or replace: the reason and the step.
+	if (err instanceof UserConfigWriteError) return `${couldNot} ${err.sentence(homePath)}`
+	if (err instanceof CredentialStoreError)
+		return `${couldNot} Namzu could not confirm that the file is private to your account, so it did not write it${err.transient ? '; Windows did not answer, so try again in a moment' : '; another account has access that Namzu cannot remove'}. Details: ${homePath(err.message)}${/[.!?]$/.test(err.message) ? '' : '.'}`
 	// A state file that was refused, not replaced: where its copies are is the whole point.
 	if (err instanceof StateFileUnreadableError || err instanceof StateFileBusyError)
 		return `${couldNot} ${err.sentence(homePath)}`

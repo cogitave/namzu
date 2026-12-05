@@ -22,6 +22,11 @@ an account is refused instead of creating a second independent allowance.
 
 ## Accounting
 
+Prompt tokens include fresh input, cache reads and cache writes. Total tokens
+add completion tokens. Cache reads and writes remain available separately for
+pricing. `ownTokens` counts the turn’s calls and `treeTokens` includes
+descendants. Existing saved figures retain the counts recorded at the time.
+
 A root limit of `0` means unlimited. Every child reservation is a positive,
 finite safe integer. Reservations are synchronous, so two concurrent launches
 cannot both claim the same available tokens. They are persisted before the
@@ -216,9 +221,9 @@ after a limit is reached. No further request is admitted once the observed
 allowance is exhausted. Driver-internal retries are limited by the driver's
 reported usage; an unreported vendor charge cannot be inferred from a transcript.
 
-Token accounting does not establish dollar prices. `costInfo` and dollar limits
-remain local to a turn. When the ledger has measured usage newer than the restored
-message checkpoint, the missing price attribution is reported as unpriced tokens.
+Each turn’s `costInfo` covers its own calls. A dollar ceiling checks both own
+and descendant cost. The ledger keeps the latest measured cost across
+checkpoints. Usage without recorded prices contributes unpriced tokens.
 
 ## Unlimited child accounts
 

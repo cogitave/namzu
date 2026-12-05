@@ -1,8 +1,9 @@
 import type { ActionFlag, ActionHelp } from '../action-help.js'
 
 const SCOPE: ActionFlag = {
-	flag: '-s, --scope <user|project>',
-	description: 'Where to write (default user); a project server waits for namzu mcp approve.',
+	flag: '-s, --scope <user|local|project>',
+	description:
+		'User applies everywhere (default), local is private to this folder, and project is shared and requires your approval.',
 }
 
 export const MCP_ACTIONS: readonly ActionHelp[] = [
@@ -43,7 +44,7 @@ export const MCP_ACTIONS: readonly ActionHelp[] = [
 					'Header for an HTTP server; repeat. The value must be ${ENV_VAR} or Bearer ${ENV_VAR}.',
 			},
 		],
-		example: 'namzu mcp add files -e ROOT=/tmp -- npx -y some-files-server',
+		example: 'namzu mcp add -s local files -- npx -y some-files-server',
 	},
 	{
 		path: ['remove'],

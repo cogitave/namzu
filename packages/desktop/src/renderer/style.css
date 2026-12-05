@@ -1848,3 +1848,54 @@ pre {
 	font-size: var(--text-small);
 	line-height: var(--leading-small);
 }
+
+.workspace[data-side-chat] {
+	--side-chat-width: clamp(14rem, 36%, 26rem);
+}
+.workspace[data-pane-id][data-side-chat] > .chat-stage {
+	width: max(0px, calc(100% - var(--pane-reserved, 0px) - var(--side-chat-width)));
+}
+.temporary-side-chat {
+	position: absolute;
+	inset-block: var(--frame-header-height, 3rem) 0;
+	inset-inline-end: var(--pane-reserved, 0px);
+	width: var(--side-chat-width);
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	padding: 1rem;
+	border-inline-start: 1px solid var(--border);
+	background: var(--background);
+	z-index: 2;
+}
+.temporary-side-chat-heading,
+.temporary-side-chat form {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+}
+.temporary-side-chat-messages {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+}
+.temporary-side-chat-message p {
+	margin-block: 0.25rem 0.75rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.temporary-side-chat textarea {
+	flex: 1;
+	min-width: 0;
+	resize: vertical;
+}
+@container workspace (max-width: 36rem) {
+	.temporary-side-chat {
+		inset-inline: 0;
+		width: auto;
+	}
+	.workspace[data-pane-id][data-side-chat] > .chat-stage {
+		width: calc(100% - var(--pane-reserved, 0px));
+	}
+}

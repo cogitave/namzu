@@ -166,6 +166,7 @@ export interface ThreadUsage {
 	sizeOutOfDate?: boolean
 	/** Cost so far in US dollars, only when every token was priced. */
 	cost?: number
+	costDescription?: string
 }
 export interface ProviderWait {
 	/** When the host saw the failed attempt; the wait ends `delayMs` after it. */
@@ -478,6 +479,13 @@ function settledAnswer(
 		selected.slice(1),
 	)
 }
+/** The card for a project's tool server waiting for approval, which belongs to no running turn. */
+export function isHostCard(request: {
+	question?: { questions: readonly { id: string }[] }
+}): boolean {
+	return request.question?.questions[0]?.id === 'project-mcp-approval'
+}
+
 export function applyEvent(previous: ThreadState, event: DesktopEvent): ThreadState {
 	if (event.kind === 'usage' || event.kind === 'outcome') {
 		// These notices are stamped like every other event: one seen twice (a buffered copy replayed
@@ -534,7 +542,8 @@ function applyUsage(
 	const hasUsage =
 		event.contextTokens !== undefined ||
 		event.contextWindowTokens !== undefined ||
-		event.cost !== undefined
+		event.cost !== undefined ||
+		event.costDescription !== undefined
 	// Each notice is the whole picture the engine has: a figure it left out is gone, not kept.
 	const usage: ThreadUsage | undefined = hasUsage
 		? {
@@ -544,6 +553,7 @@ function applyUsage(
 					: { contextWindowTokens: event.contextWindowTokens }),
 				...(event.contextMeasuredBy ? { measuredBy: event.contextMeasuredBy } : {}),
 				...(event.cost === undefined ? {} : { cost: event.cost }),
+				...(event.costDescription === undefined ? {} : { costDescription: event.costDescription }),
 			}
 		: thread.usage
 	const compaction: ThreadState['compaction'] =
@@ -771,8 +781,13 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 		if (thread.settledPermissions?.includes(event.request.id)) return thread
 		const index = thread.permissions.findIndex((permission) => permission.id === event.request.id)
 		const permissions = [...thread.permissions]
-		if (index < 0) permissions.push(event.request)
-		else permissions[index] = event.request
+		if (index < 0) {
+			// A project tool server's approval card is the host's, not the turn's: the turn's own
+			// permissions and questions are shown before it, whenever each arrived.
+			const firstHost = isHostCard(event.request) ? -1 : permissions.findIndex(isHostCard)
+			if (firstHost < 0) permissions.push(event.request)
+			else permissions.splice(firstHost, 0, event.request)
+		} else permissions[index] = event.request
 		// The first open request starts a wait: the turn's clock stops counting from here.
 		const at = timestamp(event.at)
 		const state = thread.turns[thread.turn]
