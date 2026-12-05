@@ -3364,6 +3364,7 @@ export interface AgentSessionOptions {
 	 * model is given.
 	 */
 	readonly readComputerUseTimings?: () => boolean
+	readonly onComputerStartup?: (sessionId: string, starting: boolean) => void
 	readonly onComputerBackend?: (sessionId: string, notice: ComputerUseBackendNotice) => void
 	readonly onComputerObservation?: (observation: ComputerUseObservation) => void
 	/**
@@ -4576,6 +4577,7 @@ export async function createAgentSession(
 				},
 				windows: { onNotice: (notice) => computerUseNotices.push(notice) },
 			})
+			options.onComputerStartup?.(scope.sessionId, true)
 			try {
 				await candidate.initialize()
 				const advisor = createPickAdvisor(decisionPoints)
@@ -4651,6 +4653,7 @@ export async function createAgentSession(
 				})
 				throw failed
 			} finally {
+				options.onComputerStartup?.(scope.sessionId, false)
 				for (const listener of changeListeners) listener()
 			}
 		}

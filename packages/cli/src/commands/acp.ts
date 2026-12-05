@@ -168,6 +168,7 @@ import {
 	commitMessageBody,
 } from './desktop-commit.js'
 import {
+	ACTIVITY_NOTIFICATION,
 	COMPUTER_BACKEND_NOTIFICATION,
 	COMPUTER_FRAME_NOTIFICATION,
 } from './desktop-computer-feed.js'
@@ -960,6 +961,14 @@ export function createCliAcpRuntime(
 	// Cold undo stores of one conversation run one at a time: two stores over one
 	// directory would each sweep and write from a stale picture of the other.
 	const undoTails = new Map<string, Promise<void>>()
+	const announceActivity = (sessionId: string, phase: 'model' | 'computer-start' | 'preparing') => {
+		if (runtimeOptions.computerUse === true)
+			runtimeOptions.announce?.(ACTIVITY_NOTIFICATION, { sessionId, phase })
+	}
+	const observeActivity = (sessionId: string, event: SessionEvent) => {
+		if (event.type === 'message_started') announceActivity(sessionId, 'model')
+		if (event.type === 'message_completed') announceActivity(sessionId, 'preparing')
+	}
 	// The questions the agent puts to the person, for the desktop only: said to the app as a
 	// notification, answered by an extension call (`answerQuestion`), closed when the turn stops.
 	const questionRelay = runtimeOptions.announce
@@ -1439,6 +1448,8 @@ export function createCliAcpRuntime(
 					...capabilityOptionsFromConfig(projectCtx.config, host, liveConfig),
 					...(host === HOSTS.acpDesktop && runtimeOptions.announce
 						? {
+								onComputerStartup: (sessionId, starting) =>
+									announceActivity(sessionId, starting ? 'computer-start' : 'preparing'),
 								onComputerBackend: (sessionId, notice) =>
 									runtimeOptions.announce?.(COMPUTER_BACKEND_NOTIFICATION, {
 										sessionId,
@@ -1688,6 +1699,7 @@ export function createCliAcpRuntime(
 				activeRecord = record
 				try {
 					onEvent(event)
+					observeActivity(sessionId, event)
 				} finally {
 					activeRecord = outer
 				}
@@ -1983,6 +1995,7 @@ export function createCliAcpRuntime(
 				activeRecord = record
 				try {
 					onEvent(event)
+					observeActivity(sessionId, event)
 				} finally {
 					activeRecord = outer
 				}

@@ -23,6 +23,7 @@ import {
 } from '../shared/commit-protocol.js'
 import { resolveComposerSendOptions } from '../shared/composer-send-options.js'
 import {
+	ACTIVITY_NOTIFICATION,
 	COMPUTER_BACKEND_NOTIFICATION,
 	COMPUTER_FRAME_NOTIFICATION,
 	readComputerBackend,
@@ -8539,6 +8540,19 @@ export class Operator {
 				(!session.view.harness || session.view.harness === 'namzu')
 			)
 				this.emit({ ...notice, kind: 'usage', sessionId: session.view.id })
+		} else if (frame.method === ACTIVITY_NOTIFICATION) {
+			const params = frame.params as { sessionId?: unknown; phase?: unknown } | undefined
+			const phase = params?.phase
+			const session =
+				typeof params?.sessionId === 'string'
+					? this.runtimeSession(project, params.sessionId)
+					: undefined
+			if (
+				session?.running &&
+				(!session.view.harness || session.view.harness === 'namzu') &&
+				(phase === 'model' || phase === 'computer-start' || phase === 'preparing')
+			)
+				this.emit({ kind: 'activity', sessionId: session.view.id, phase, at: Date.now() })
 		} else if (frame.method === COMPUTER_BACKEND_NOTIFICATION) {
 			const on = readComputerBackend(frame.params)
 			const session = on ? this.runtimeSession(project, on.sessionId) : undefined

@@ -156,6 +156,7 @@ export function keepFrames(
 }
 
 export const COMPUTER_BACKEND_NOTIFICATION = 'namzu/session/computer-backend'
+export const ACTIVITY_NOTIFICATION = 'namzu/session/activity'
 
 export interface ComputerBackendView {
 	sessionId: string

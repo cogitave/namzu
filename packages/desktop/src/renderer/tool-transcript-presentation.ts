@@ -852,6 +852,13 @@ export function toolTranscriptPresentation(
 	const callCaption = caption(tool.callView)
 	const title = nonBlank(tool.title)
 	let label = callCaption || caption(view) || title || 'Tool action'
+	if (title === 'search_tools' && state !== 'running' && state !== 'waiting')
+		label =
+			state === 'completed'
+				? (view.kind === 'generic' && view.presentation !== 'activity'
+						? caption(view)
+						: undefined) || 'Loaded tools'
+				: 'Tool lookup'
 	let detailView: ToolCallView | undefined = view
 	let kind: ActionKind = 'other'
 	let lead: string | undefined

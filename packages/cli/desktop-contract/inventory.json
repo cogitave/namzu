@@ -326,6 +326,10 @@
         "from": "cli COMPUTER_FRAME_NOTIFICATION"
       },
       {
+        "name": "namzu/session/activity",
+        "from": "cli ACTIVITY_NOTIFICATION"
+      },
+      {
         "name": "namzu/session/title",
         "from": "cli TITLE_NOTIFICATION"
       },

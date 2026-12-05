@@ -57,6 +57,7 @@ import {
 	liveStep,
 	liveStepMs,
 	narrationBeingWritten,
+	slowStepLabel,
 	transcriptEntryKey,
 	turnActiveMs,
 	turnActivityLabel,
@@ -479,7 +480,7 @@ function TurnActivity({
 	const step = liveLine ? liveStep(thread, entries) : undefined
 	// A finished turn's line says what the work was, then the time apart from it.
 	const fold = ownsTurnSummary && !live && !liveLine ? foldParts(thread, turn) : undefined
-	const label = liveLine
+	const baseLabel = liveLine
 		? (step?.label ?? stage?.text ?? 'Working')
 		: ownsTurnSummary
 			? live
@@ -502,6 +503,7 @@ function TurnActivity({
 	const elapsed = activeMs === undefined ? undefined : elapsedLabel(activeMs)
 	// The step on its own clock, beside the total; a wait for the person has none.
 	const stepMs = liveLine && step?.state !== 'waiting' ? liveStepMs(thread, now) : undefined
+	const label = slowStepLabel(baseLabel, stepMs, step?.state === 'running')
 	const savedTime = ownsTurnSummary
 		? (thread.turns[turn]?.startedTime ??
 			(thread.turns[turn]?.startedAt === undefined
@@ -700,13 +702,16 @@ function LiveStatus({
 }) {
 	const phase = threadPhase(thread)
 	// With no work header above it, a running action is named in the status itself.
-	const label =
+	const step =
 		phase === 'tools' && !visuallyHidden
-			? (liveStep(
+			? liveStep(
 					thread,
 					thread.timeline.filter((entry) => entry.turn === thread.turn),
-				)?.label ?? livePhaseLabel(thread))
-			: livePhaseLabel(thread)
+				)
+			: undefined
+	const stepMs = liveStepMs(thread, now)
+	const baseLabel = step?.label ?? livePhaseLabel(thread)
+	const label = baseLabel && slowStepLabel(baseLabel, stepMs, step?.state === 'running')
 	const provider = useContext(ProviderNameContext)
 	const wait = thread.running && thread.stopReason === undefined ? thread.providerWait : undefined
 	const retained = useRef(label)
@@ -716,10 +721,10 @@ function LiveStatus({
 		if (label) retained.current = label
 	}, [label])
 	const total = turnActiveMs(thread, thread.turn, now)
-	const stepMs = liveStepMs(thread, now)
 	// While the first step is the whole turn so far, its clock is the total's twin: show one.
 	const stepClock =
-		stepMs === undefined || (total !== undefined && elapsedLabel(stepMs) === elapsedLabel(total))
+		stepMs === undefined ||
+		(showElapsed && total !== undefined && elapsedLabel(stepMs) === elapsedLabel(total))
 			? undefined
 			: elapsedLabel(stepMs)
 	if (wait)
