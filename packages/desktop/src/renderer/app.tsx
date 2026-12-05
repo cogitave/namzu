@@ -91,7 +91,7 @@ import {
 	conversationSources,
 	lastReplyText,
 } from './conversation-actions.js'
-import { ConversationBar, PaneButtons, ViewOptionsMenu } from './conversation-bar.js'
+import { ConversationBar, PaneButtons } from './conversation-bar.js'
 import { compareConversationRecency } from './conversation-order.js'
 import {
 	blankConversationTabs,
@@ -7234,23 +7234,18 @@ export function App({
 					}}
 					mac={macPlatform}
 					disabled={loading || harnessBusy || frozen}
-					more={
-						<ViewOptionsMenu
-							mac={macPlatform}
-							onSideChat={
-								api.forkConversation && !palConversation
-									? () => runConversationAction('side-chat', conversation, null)
-									: undefined
-							}
-							sideChatReason={
-								loading || harnessBusy || frozen ? 'Wait for the reply to finish.' : undefined
-							}
-						>
-							{sessionId && api.keepAwake && !palConversation ? (
+					viewOptions={{
+						onSideChat:
+							api.forkConversation && !palConversation
+								? () => runConversationAction('side-chat', conversation, null)
+								: undefined,
+						sideChatReason:
+							loading || harnessBusy || frozen ? 'Wait for the reply to finish.' : undefined,
+						children:
+							sessionId && api.keepAwake && !palConversation ? (
 								<KeepAwakeItem api={api} sessionId={sessionId} />
-							) : null}
-						</ViewOptionsMenu>
-					}
+							) : null,
+					}}
 				/>
 			</div>
 		) : null
