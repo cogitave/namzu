@@ -1364,8 +1364,17 @@ Settings ▸ Models the free tier is listed as "Free models, experimental. Zen m
 **Add key** and **Get a free key** (opens opencode.ai/zen). Zen may decline a free request; see
 [What a failed reply says](#what-a-failed-reply-says).
 
+Choose **Sign in** on a provider that offers it in **Settings ▸ Models**. Desktop opens
+your browser and shows what you need to finish. For a device code, copy the code and enter
+it in the browser. For a browser sign-in that returns a code or a finished address, paste
+it into the same provider row and choose **Finish sign-in**. The row shows the time left.
+Choose **Cancel** to stop the attempt or **Retry** to get a fresh one. When the provider
+connects, the row shows **Connected via sign-in**. New conversations can use it at once,
+and a running reply keeps its provider. External engines that manage their own accounts
+still give you their own terminal sign-in instructions.
+
 **Settings ▸ Models** lists every provider this build can drive, connected ones first. A row says in
-plain words how it is connected ("Connected with the key you saved", "…with your Codex sign-in",
+plain words how it is connected ("Connected with the key you saved", "Connected via sign-in",
 "…a key from your computer's settings"; the variable's name is only the status line's tooltip) and offers **Add key** or **Replace key**
 (a password-type field, focused, Esc cancels and returns focus to the button that opened it),
 **Check**, and **Remove key** for a key Namzu holds. A provider that signs in rather than takes a key

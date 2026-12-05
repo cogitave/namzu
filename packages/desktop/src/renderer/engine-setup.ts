@@ -34,7 +34,10 @@ export function engineSetup(engine: ExternalEngine, platform: SetupPlatform): En
 			name: 'Codex',
 			program: 'codex',
 			install: [{ label: 'With npm', command: 'npm install -g @openai/codex' }],
-			signIn: { command: 'codex login', hint: 'Follow the steps it shows.' },
+			signIn: {
+				command: 'codex login',
+				hint: 'Finish signing in with the external engine in your terminal.',
+			},
 		}
 	return {
 		name: 'Claude Code',
@@ -47,7 +50,7 @@ export function engineSetup(engine: ExternalEngine, platform: SetupPlatform): En
 		],
 		signIn: {
 			command: 'claude',
-			hint: 'It asks you to sign in the first time you run it.',
+			hint: 'The external engine asks you to sign in the first time you run it in your terminal.',
 		},
 	}
 }

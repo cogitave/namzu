@@ -30,6 +30,38 @@ const render = (over?: Partial<ProviderConnectionsControls>) =>
 	renderToStaticMarkup(createElement(ModelsSection, { connections: controls(over) }))
 
 describe('Settings ▸ Models', () => {
+	it('offers account sign-in only on rows from a host that supports it', () => {
+		vi.stubGlobal('window', {
+			namzu: {
+				startProviderSignIn: vi.fn(),
+				providerSignInStatus: vi.fn(),
+				cancelProviderSignIn: vi.fn(),
+				completeProviderSignIn: vi.fn(),
+			},
+		})
+		try {
+			const html = render({
+				rows: [
+					row({ id: 'account', label: 'Account provider', canSignIn: true }),
+					row({ id: 'older', label: 'Older host' }),
+					row({
+						id: 'connected',
+						label: 'Connected provider',
+						canSignIn: true,
+						state: 'connected',
+						how: 'namzu-sign-in',
+					}),
+				],
+			})
+			expect(html).toContain('aria-label="Sign in to Account provider"')
+			expect(html).toContain('Connected via sign-in')
+			expect(html).not.toContain('Sign in to Older host')
+			expect(html).not.toContain('Sign in to Connected provider')
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+
 	it('tells a first-timer what to do and offers Add key on each provider that takes one', () => {
 		const html = render({
 			rows: [

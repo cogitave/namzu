@@ -27,6 +27,13 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 		'namzu/providers/test',
 		'namzu/providers/refresh',
 	],
+	providerSignIn: [
+		'namzu/providers/signin/available',
+		'namzu/providers/signin/start',
+		'namzu/providers/signin/status',
+		'namzu/providers/signin/cancel',
+		'namzu/providers/signin/complete',
+	],
 	projectGit: ['namzu/project/git'],
 	limits: ['namzu/limits/refresh'],
 	projectCommit: ['namzu/project/commit-preview', 'namzu/project/commit'],
