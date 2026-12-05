@@ -675,8 +675,10 @@ manifest budget for a particular model window. The estimate follows the
 catalog's precedence order and stops admitting entries at its first overflow;
 all overflowing skills remain loadable by name. The total is a potential
 cost before per-turn required-tool gating. Plugin skills and their cost depend
-on the session and are not included. `namzu --format json skills --audit`
-returns the same statuses and counts as structured data.
+on the session and are not included. Both `namzu skills list --audit --json`
+and `namzu --format json skills list --audit` return the audit report as JSON,
+including findings with a `status` and the status counts. Both exit `1` if
+any enabled winner is invalid.
 
 ## Source
 

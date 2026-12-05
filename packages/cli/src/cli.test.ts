@@ -515,6 +515,41 @@ describe('runCli', () => {
 		expect(stdout).toContain('has no YAML frontmatter')
 	})
 
+	it.each([
+		{ prefix: [], suffix: ['--json'] },
+		{ prefix: ['--format', 'json'], suffix: [] },
+	])(
+		'skills --audit reports invalid findings as JSON with $prefix $suffix',
+		async ({ prefix, suffix }) => {
+			const cwd = mkdtempSync(join(tmpdir(), 'namzu-cli-skills-'))
+			tempRoots.push(cwd)
+			const skill = join(cwd, '.namzu', 'skills', 'bad')
+			mkdirSync(skill, { recursive: true })
+			writeFileSync(join(skill, 'SKILL.md'), 'Body without frontmatter.')
+			expect(
+				await invoke([...prefix, 'skills', 'list', '--cwd', cwd, '--trust', '--audit', ...suffix]),
+			).toBe(1)
+			expect(JSON.parse(stdout)).toMatchObject({
+				invalid: 1,
+				findings: expect.arrayContaining([
+					expect.objectContaining({ name: 'bad', status: 'invalid' }),
+				]),
+			})
+		},
+	)
+
+	it('skills list --json keeps the host skill array without --audit', async () => {
+		const cwd = skillProject(
+			'---\nname: release\ndescription: prepare a release\n---\n\nDo the work.',
+		)
+		expect(await invoke(['skills', 'list', '--cwd', cwd, '--json'])).toBe(0)
+		expect(JSON.parse(stdout)).toContainEqual({
+			name: 'release',
+			description: 'prepare a release',
+			source: 'project',
+		})
+	})
+
 	it('skills --audit reports the selected window budget as data', async () => {
 		const cwd = skillProject(
 			'---\nname: release\ndescription: prepare a verified release\n---\n\nDo the work.',
