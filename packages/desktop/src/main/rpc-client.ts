@@ -149,6 +149,10 @@ export class RuntimeClient extends EventEmitter {
 	supportsSkillsManage(): boolean {
 		return this.skillsManage
 	}
+	private skillsChange = false
+	supportsSkillsChange(): boolean {
+		return this.skillsChange
+	}
 	private pluginsManage = false
 	/** A host that predates installing plugins does not list the marketplace and plugin methods. */
 	supportsPluginsManage(): boolean {
@@ -455,6 +459,7 @@ export class RuntimeClient extends EventEmitter {
 		this.skillsList = offers('skillsList')
 		this.skillsCatalog = offers('skillsCatalog')
 		this.skillsManage = offers('skillsManage')
+		this.skillsChange = offers('skillsChange')
 		this.pluginsManage = offers('pluginsManage')
 		this.marketplaceReview = offers('marketplaceReview')
 		this.browserStatus = offers('browserStatus')

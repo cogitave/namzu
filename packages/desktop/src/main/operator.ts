@@ -59,6 +59,7 @@ import {
 	type PluginUpdateCheckView,
 	type PluginUpdateView,
 	type SkillCatalogView,
+	type SkillChangeView,
 	type SkillCreateView,
 	type SkillFileTextView,
 	type SkillFilesView,
@@ -82,6 +83,7 @@ import {
 	readPluginUpdate,
 	readPluginUpdateCheck,
 	readSkillCatalog,
+	readSkillChange,
 	readSkillCreate,
 	readSkillFileText,
 	readSkillFiles,
@@ -1477,7 +1479,11 @@ export class Operator {
 		if (!skills) return null
 		const result = await skills.client.request('namzu/skills/catalog', {})
 		return skills.current()
-			? { ...readSkillCatalog(result), canManage: skills.client.supportsSkillsManage() }
+			? {
+					...readSkillCatalog(result),
+					canManage: skills.client.supportsSkillsManage(),
+					canChange: skills.client.supportsSkillsChange(),
+				}
 			: null
 	}
 	/** The files in one skill's folder. */
@@ -1567,6 +1573,19 @@ export class Operator {
 		if (!skills) return null
 		const result = await skills.client.request('namzu/skills/create', row)
 		return skills.current() ? readSkillCreate(result) : null
+	}
+	async changeSkill(change: unknown, projectId?: unknown): Promise<SkillChangeView | null> {
+		if (!change || typeof change !== 'object' || Array.isArray(change))
+			throw new Error('Invalid skill change.')
+		if (projectId != null && this.project(projectId).view.palId)
+			throw new Error('Pals do not change the host skills.')
+		const skills = await this.skillsClient(projectId)
+		if (!skills?.client.supportsSkillsChange() || !skills.current()) return null
+		const result = await skills.client.request(
+			'namzu/skills/change',
+			change as Record<string, unknown>,
+		)
+		return skills.current() ? readSkillChange(result) : null
 	}
 	/** Moves a skill the person added into the engine's backups folder. */
 	async removeSkill(

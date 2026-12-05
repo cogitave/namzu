@@ -107,6 +107,7 @@
       "namzu/skills/files",
       "namzu/skills/read_file"
     ],
+    "skillsChange": ["namzu/skills/change"],
     "skillsManage": [
       "namzu/skills/stage",
       "namzu/skills/install",

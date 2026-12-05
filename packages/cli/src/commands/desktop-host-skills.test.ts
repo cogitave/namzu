@@ -522,3 +522,74 @@ describe('namzu/skills/remove', () => {
 		)
 	})
 })
+
+describe('namzu/skills/change', () => {
+	it('copies the complete skill and edits only the selected copy', async () => {
+		const { methods } = actions()
+		const original = md('weekly-report', 'Özet 🌿 東京')
+		const source = userSkill('weekly-report')
+		const assets = join(source, '..', 'references')
+		mkdirSync(assets, { recursive: true })
+		writeFileSync(source, original)
+		writeFileSync(join(assets, 'notes.txt'), 'Keep this file.')
+		const change = methods['namzu/skills/change']
+		await expect(
+			change({
+				action: 'copy',
+				tier: 'user',
+				name: 'weekly-report',
+				copyName: 'weekly-copy',
+			}),
+		).resolves.toMatchObject({ outcome: 'copied' })
+		const target = { tier: 'user', name: 'weekly-copy' }
+		const opened = await change({ action: 'read', ...target })
+		expect(opened).toMatchObject({ outcome: 'read', markdown: md('weekly-copy', 'Özet 🌿 東京') })
+		const markdown = md('weekly-copy', 'Updated instructions.')
+		await expect(
+			change({ action: 'edit', ...target, revision: opened.revision, markdown }),
+		).resolves.toMatchObject({ outcome: 'edited' })
+		expect(readFileSync(source, 'utf8')).toBe(original)
+		expect(readFileSync(userSkill('weekly-copy'), 'utf8')).toBe(markdown)
+		expect(
+			readFileSync(join(userSkill('weekly-copy'), '..', 'references', 'notes.txt'), 'utf8'),
+		).toBe('Keep this file.')
+		await expect(
+			change({
+				action: 'copy',
+				tier: 'user',
+				name: 'weekly-report',
+				copyName: 'weekly-copy',
+			}),
+		).rejects.toThrow(/already/)
+		await expect(
+			change({ action: 'edit', ...target, revision: opened.revision, markdown }),
+		).rejects.toThrow(/changed/)
+	})
+
+	it('refuses untrusted project changes and protects an occupied copy destination', async () => {
+		const { methods } = actions()
+		const source = projectSkill('project-notes')
+		mkdirSync(join(source, '..'), { recursive: true })
+		writeFileSync(source, md('project-notes'))
+		const change = methods['namzu/skills/change']
+		const target = { tier: 'project', name: 'project-notes' }
+		trusted = false
+		await expect(change({ action: 'read', ...target })).rejects.toThrow(SKILL_TRUST_MESSAGE)
+		trusted = true
+		const request = { action: 'copy', ...target, copyName: 'project-copy' }
+		const results = await Promise.allSettled([change(request), change(request)])
+		expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+		expect(readFileSync(projectSkill('project-copy'), 'utf8')).toBe(md('project-copy'))
+
+		const opened = await change({ action: 'read', ...target })
+		await expect(
+			change({
+				action: 'edit',
+				...target,
+				revision: opened.revision,
+				markdown: md('different-name'),
+			}),
+		).rejects.toThrow(/Keep the skill name/)
+		expect(readFileSync(source, 'utf8')).toBe(md('project-notes'))
+	})
+})

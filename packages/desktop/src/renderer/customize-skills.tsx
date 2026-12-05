@@ -32,10 +32,14 @@ import {
 import {
 	ChevronDownIcon,
 	ChevronRightIcon,
+	CircleCheckIcon,
+	CircleOutlineIcon,
 	CodeIcon,
 	ConversationIcon,
+	CopyIcon,
 	EyeIcon,
 	FileIcon,
+	PencilIcon,
 	TrashIcon,
 } from './icons.js'
 import { MarkdownContent } from './message.js'
@@ -45,6 +49,7 @@ import { useSkillFileText } from './use-customize-skills.js'
 
 const toggleEntry = (skill: SkillRowModel, onToggle: (on: boolean) => void): MenuEntry => ({
 	label: skill.state === 'off' ? 'Turn on' : 'Turn off',
+	icon: skill.state === 'off' ? CircleOutlineIcon : CircleCheckIcon,
 	onSelect: () => onToggle(skill.state === 'off'),
 })
 
@@ -52,13 +57,22 @@ const toggleEntry = (skill: SkillRowModel, onToggle: (on: boolean) => void): Men
 export const skillCanBeRemoved = (skill: SkillRowModel): boolean =>
 	!skill.basic && (skill.tier === 'user' || skill.tier === 'project')
 
+type SkillChangeAction = (skill: SkillRowModel, action: 'edit' | 'copy') => void
+
 const menuFor = (
 	skill: SkillRowModel,
 	onToggle: (on: boolean) => void,
 	onRemove?: (skill: SkillRowModel) => void,
+	onChange?: SkillChangeAction,
 ): MenuEntry[] => [
-	toggleEntry(skill, onToggle),
-	...(onRemove && skillCanBeRemoved(skill)
+	...(skillHasMenu(skill) ? [toggleEntry(skill, onToggle)] : []),
+	...(onChange && skillCanBeRemoved(skill)
+		? [
+				{ label: 'Edit', icon: PencilIcon, onSelect: () => onChange(skill, 'edit') },
+				{ label: 'Copy', icon: CopyIcon, onSelect: () => onChange(skill, 'copy') },
+			]
+		: []),
+	...(onRemove && skillHasMenu(skill) && skillCanBeRemoved(skill)
 		? [
 				{
 					label: 'Remove',
@@ -77,12 +91,14 @@ export function SkillsList({
 	onOpen,
 	onToggle,
 	onRemove,
+	onChange,
 }: {
 	groups: readonly SkillGroupModel[]
 	now: number
 	onOpen: (name: string) => void
 	onToggle: (skill: SkillRowModel, on: boolean) => void
 	onRemove?: (skill: SkillRowModel) => void
+	onChange?: SkillChangeAction
 }) {
 	return (
 		<div className="customize-groups">
@@ -118,10 +134,10 @@ export function SkillsList({
 										{shortUpdated(skillUpdatedAt(skill), now)}
 									</span>
 								</button>
-								{skillHasMenu(skill) && (
+								{(skillHasMenu(skill) || (onChange && skillCanBeRemoved(skill))) && (
 									<MoreMenu
 										label={`Actions for ${skill.name}`}
-										items={menuFor(skill, (on) => onToggle(skill, on), onRemove)}
+										items={menuFor(skill, (on) => onToggle(skill, on), onRemove, onChange)}
 									/>
 								)}
 							</li>
@@ -168,6 +184,7 @@ export function SkillDetail({
 	switchDisabled,
 	contents,
 	onRemove,
+	onChange,
 }: {
 	skill: SkillRowModel
 	now: number
@@ -181,6 +198,7 @@ export function SkillDetail({
 	/** What the Contents tab shows; absent when the engine cannot read the folder. */
 	contents?: React.ReactNode
 	onRemove?: (skill: SkillRowModel) => void
+	onChange?: SkillChangeAction
 }) {
 	const on = skill.state !== 'off'
 	const lock = switchDisabled ?? skill.locked
@@ -188,7 +206,7 @@ export function SkillDetail({
 	const updated = longUpdated(skillUpdatedAt(skill), now)
 	const showContents = Boolean(contents) && skill.fileCount > 0
 	const shown: SkillDetailTab = showContents ? tab : 'overview'
-	const menu = skillHasMenu(skill)
+	const menu = menuFor(skill, onToggle, onRemove, onChange)
 	return (
 		<DetailFrame
 			backLabel="Your skills"
@@ -203,12 +221,7 @@ export function SkillDetail({
 						<ConversationIcon aria-hidden="true" />
 						Try in chat
 					</button>
-					{menu && (
-						<MoreMenu
-							label={`Actions for ${skill.name}`}
-							items={menuFor(skill, onToggle, onRemove)}
-						/>
-					)}
+					{menu.length > 0 && <MoreMenu label={`Actions for ${skill.name}`} items={menu} />}
 					<Switch
 						label={`Use ${skill.name}`}
 						checked={on}
