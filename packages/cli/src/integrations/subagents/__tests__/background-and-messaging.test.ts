@@ -2,12 +2,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+	BackgroundJobRegistry,
 	type ChatCompletionParams,
 	type LLMProvider,
 	MockLLMProvider,
 	type ToolContext,
 	type Toolset,
-	BackgroundJobRegistry,
 	TurnCancelled,
 	cancelCauseOf,
 	createUserMessage,
@@ -510,9 +510,7 @@ it('moves a running command to the background before queueing a message for the 
 		await turn.fourthRequestOrStop
 		const taskId = turn.taskId()
 		expect(taskId).toBeDefined()
-		const row = turn.runtime.activity
-			.getSnapshot()
-			.find((entry) => entry.taskId === taskId)
+		const row = turn.runtime.activity.getSnapshot().find((entry) => entry.taskId === taskId)
 		if (!row) throw new Error('the launched child never reached the monitor')
 		const reasons: string[] = []
 		const withdraw = registry.registerForeground(childJobOwner(row.viewId), {

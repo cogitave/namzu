@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Delegated work](cli/delegated-work.md): a message to a running agent moves that agent's open foreground command to the background as a job instead of waiting for it to return, so the agent reads the message at its next turn; the reply says the command was moved, not stopped. `.changeset/hand-over-command-for-a-message.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
