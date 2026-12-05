@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { constants, accessSync, existsSync, realpathSync } from 'node:fs'
-import { readFile as fsReadFile, open, readdir, rm, stat } from 'node:fs/promises'
+import { readFile as fsReadFile, open, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import { NAMZU } from '../../constants/telemetry/index.js'
@@ -216,6 +216,7 @@ export interface LimitedSpawnRequest {
 	readonly rootDir: string
 	/** Bound read-write beside the root; see `SandboxCreateConfig.additionalDirectories`. */
 	readonly additionalDirectories?: readonly string[]
+	readonly darwinUserTempDir?: string
 	readonly memoryLimitMb?: number
 	readonly maxProcesses?: number
 }
@@ -285,7 +286,11 @@ export function buildLimitedSpawn(request: LimitedSpawnRequest): {
 		case 'macos-seatbelt':
 			return {
 				spawnCommand: requiredWrapper(request),
-				spawnArgs: [...buildSeatbeltArgs(rootDir, request.additionalDirectories), '--', ...inner],
+				spawnArgs: [
+					...buildSeatbeltArgs(rootDir, request.additionalDirectories, request.darwinUserTempDir),
+					'--',
+					...inner,
+				],
 			}
 
 		case 'basic': {
@@ -474,7 +479,27 @@ function seatbeltString(value: string): string {
 	return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 
-export function buildSeatbeltProfile(additionalDirectories: readonly string[] = []): string {
+const DARWIN_USER_TEMP_DIR = /^\/private\/var\/folders\/[a-z0-9_]+\/[a-z0-9_]+\/T$/
+
+async function resolveDarwinUserTempDir(): Promise<string | undefined> {
+	const result = spawnSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' })
+	if (result.status !== 0 || !isAbsolute(result.stdout.trim())) return undefined
+	return realpath(result.stdout.trim()).catch(() => undefined)
+}
+
+export function buildSeatbeltProfile(
+	additionalDirectories: readonly string[] = [],
+	darwinUserTempDir?: string,
+): string {
+	// The system mktemp can prefer confstr() to TMPDIR. Match its generated
+	// names (including contents of mktemp -d), without granting the whole T tree.
+	const nativeTempRules =
+		darwinUserTempDir !== undefined && DARWIN_USER_TEMP_DIR.test(darwinUserTempDir)
+			? ['file-read*', 'file-write*'].map(
+					(operation) =>
+						`(allow ${operation} (regex #"^${darwinUserTempDir}/[^/]*[.]([A-Za-z0-9]{8}|[A-Za-z0-9]{10})(/.*)?$"))`,
+				)
+			: []
 	return [
 		'(version 1)',
 		'(deny default)',
@@ -538,6 +563,7 @@ export function buildSeatbeltProfile(additionalDirectories: readonly string[] = 
 		'(allow file-read* (subpath "/private/var/tmp"))',
 		'(allow file-write* (subpath "/private/tmp"))',
 		'(allow file-write* (subpath "/private/var/tmp"))',
+		...nativeTempRules,
 
 		// --- File metadata — needed for realpath() traversal ---
 		'(allow file-read-metadata)',
@@ -582,10 +608,11 @@ export function buildSeatbeltProfile(additionalDirectories: readonly string[] = 
 function buildSeatbeltArgs(
 	sandboxRoot: string,
 	additionalDirectories: readonly string[] = [],
+	darwinUserTempDir?: string,
 ): string[] {
 	return [
 		'-p',
-		buildSeatbeltProfile(additionalDirectories),
+		buildSeatbeltProfile(additionalDirectories, darwinUserTempDir),
 		`-DNAMZU_SANDBOX_ROOT=${canonicalizePath(sandboxRoot)}`,
 	]
 }
@@ -665,6 +692,7 @@ class LocalSandbox implements Sandbox {
 		private readonly wrapperCommand: string | undefined,
 		private readonly removeRootOnDestroy: boolean,
 		private readonly seatbeltTempDir: string | undefined,
+		private readonly darwinUserTempDir: string | undefined,
 		config: SandboxCreateConfig,
 		log: Logger,
 	) {
@@ -974,6 +1002,9 @@ class LocalSandbox implements Sandbox {
 			args,
 			rootDir: this.rootDir,
 			additionalDirectories,
+			...(this.darwinUserTempDir !== undefined
+				? { darwinUserTempDir: this.darwinUserTempDir }
+				: {}),
 			...(this.config.memoryLimitMb !== undefined
 				? { memoryLimitMb: this.config.memoryLimitMb }
 				: {}),
@@ -1292,12 +1323,14 @@ export class LocalSandboxProvider implements SandboxProvider {
 			removeRootOnDestroy = true
 		}
 		let seatbeltTempDir: string | undefined
+		let darwinUserTempDir: string | undefined
 		try {
 			config?.signal?.throwIfAborted()
 			if (this.environment === 'macos-seatbelt') {
 				// Keep scratch outside caller-owned workspaces, which may be read-only
 				// on the host and outlive this sandbox.
 				seatbeltTempDir = canonicalizePath(await createTempDir('namzu-seatbelt-'))
+				darwinUserTempDir = await resolveDarwinUserTempDir()
 			}
 			config?.signal?.throwIfAborted()
 
@@ -1313,6 +1346,7 @@ export class LocalSandboxProvider implements SandboxProvider {
 				this.wrapperCommand,
 				removeRootOnDestroy,
 				seatbeltTempDir,
+				darwinUserTempDir,
 				config ?? {},
 				this.log,
 			)
