@@ -628,7 +628,7 @@ export function parseExecFlags(rawArgs: readonly string[]): ExecFlags {
 			out.skipPermissions = true
 			continue
 		}
-		if (a.startsWith('--')) {
+		if (a.startsWith('--') || /^-[A-Za-z]/.test(a)) {
 			out.unknown.push(a.split('=')[0])
 			continue
 		}
@@ -800,6 +800,7 @@ const GLOBAL_ONLY_OPTIONS: ReadonlySet<string> = new Set([
 	'--log-format',
 	'-f',
 	'--format',
+	'-V',
 ])
 
 /** The `--flags` refusal message both commands use, so they word it the same. */
