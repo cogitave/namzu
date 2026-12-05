@@ -230,6 +230,33 @@ describe('the session scratch folder', () => {
 		expect(prompt).not.toContain('scratch folder')
 	})
 
+	it('keeps the default cached wording when the full file and shell roster is explicit', () => {
+		expect(stable(facts)).toMatchInlineSnapshot(`
+			"## Environment
+
+			This session has a private scratch folder, named in the environment facts and available to shell commands as \`$NAMZU_SCRATCH\`, which the file tools can write to without asking. Keep temporary files there rather than in the shared temporary folder."
+		`)
+		expect(stable({ ...facts, tools: ['read', 'grep', 'glob', 'write', 'edit', 'bash'] })).toBe(
+			stable(facts),
+		)
+	})
+
+	it('gives file writers a scratch path without shell guidance', () => {
+		const writeOnly = { ...facts, tools: ['write'] }
+		expect(stable(writeOnly)).toContain('the file tools can write to without asking')
+		expect(stable(writeOnly)).not.toContain('NAMZU_SCRATCH')
+		expect(stable(writeOnly)).toBe(stable({ ...writeOnly, scratchpadDirectory: '/other' }))
+		expect(environmentFactLines(writeOnly).at(-1)).toBe(
+			`The session's scratch folder is \`${path}\`.`,
+		)
+	})
+
+	it('gives bash the scratch variable without implying file tools are available', () => {
+		const bashOnly = { ...facts, tools: ['bash'] }
+		expect(stable(bashOnly)).toContain('$NAMZU_SCRATCH')
+		expect(stable(bashOnly)).not.toContain('file tools')
+	})
+
 	it('is left out when the session has none', () => {
 		expect(stable({ today: '2026-11-04', branch: 'main', isRepository: true })).not.toContain(
 			'scratch folder',

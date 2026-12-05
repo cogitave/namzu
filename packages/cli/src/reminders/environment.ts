@@ -1,6 +1,6 @@
 import type { Message } from '@namzu/sdk'
 
-import { type EnvironmentFacts, environmentFactLines } from '../context/environment.js'
+import { type EnvironmentReminderFacts, environmentFactLines } from '../context/environment.js'
 import { frameReminder, reminderKindOf } from './frame.js'
 
 /**
@@ -16,10 +16,7 @@ import { frameReminder, reminderKindOf } from './frame.js'
  */
 export interface EnvironmentReminderInput {
 	readonly messages: readonly Message[]
-	readonly facts: Pick<
-		EnvironmentFacts,
-		'today' | 'branch' | 'isRepository' | 'scratchpadDirectory' | 'gitOmitted'
-	>
+	readonly facts: EnvironmentReminderFacts
 }
 
 const FIRST =

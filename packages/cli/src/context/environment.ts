@@ -52,6 +52,7 @@ import {
 } from '@namzu/sdk'
 
 import type { PermissionMode } from '../permissions/mode.js'
+import { toolOnOffer } from '../permissions/tool-flags.js'
 import { namedZone } from './message-time.js'
 import { configuredTimeZone, promptSettings } from './prompt-settings.js'
 
@@ -218,6 +219,8 @@ export function wslSystem32(mountRoot: string = DEFAULT_WSL_MOUNT_ROOT): string 
 export interface EnvironmentFacts {
 	/** ISO calendar date, `YYYY-MM-DD`, in the machine's own timezone. */
 	readonly today: string
+	/** Session tool roster, including deferred tools. Omit for the default guidance. */
+	readonly tools?: readonly string[] | undefined
 	/** Directories besides the working directory the file tools may reach, absolute. */
 	readonly additionalDirectories?: readonly string[]
 	/**
@@ -373,13 +376,26 @@ export interface EnvironmentPromptOptions {
 	readonly stable?: boolean
 }
 
-/** Date and repository facts that can change under a running session. */
-export function environmentFactLines(
-	facts: Pick<
-		EnvironmentFacts,
-		'today' | 'branch' | 'isRepository' | 'linkedWorktree' | 'scratchpadDirectory' | 'gitOmitted'
-	>,
-): string[] {
+const FILE_WRITERS = ['edit', 'write']
+const FILE_TOOLS = ['read', 'grep', 'glob', ...FILE_WRITERS]
+
+function hasFileWriter(tools: EnvironmentFacts['tools']): boolean {
+	return FILE_WRITERS.some((name) => toolOnOffer(tools, name))
+}
+
+export type EnvironmentReminderFacts = Pick<
+	EnvironmentFacts,
+	| 'today'
+	| 'branch'
+	| 'isRepository'
+	| 'linkedWorktree'
+	| 'scratchpadDirectory'
+	| 'gitOmitted'
+	| 'tools'
+>
+
+/** Date, repository and scratch facts that can change under a running session. */
+export function environmentFactLines(facts: EnvironmentReminderFacts): string[] {
 	const lines = [`Today's date is ${facts.today}.`]
 	if (facts.gitOmitted) {
 		// The person turned the repository facts off: say nothing about branches or worktrees.
@@ -397,9 +413,14 @@ export function environmentFactLines(
 			'This is a linked git worktree: it has its own working files and HEAD, but shares repository history with other worktrees.',
 		)
 	}
-	if (facts.scratchpadDirectory) {
+	const shell = toolOnOffer(facts.tools, 'bash')
+	if (facts.scratchpadDirectory && (shell || hasFileWriter(facts.tools))) {
 		lines.push(
-			`The session's scratch folder is \`${facts.scratchpadDirectory}\`. In shell commands, \`$NAMZU_SCRATCH\` is a short path to the same folder; use it rather than typing the long one.`,
+			`The session's scratch folder is \`${facts.scratchpadDirectory}\`.${
+				shell
+					? ' In shell commands, `$NAMZU_SCRATCH` is a short path to the same folder; use it rather than typing the long one.'
+					: ''
+			}`,
 		)
 	}
 	return lines
@@ -443,17 +464,20 @@ export function composeEnvironmentPrompt(
 	options: EnvironmentPromptOptions = {},
 ): string {
 	const stable = options.stable === true
+	const shellOffered = toolOnOffer(facts.tools, 'bash')
+	const filesOffered = FILE_TOOLS.some((name) => toolOnOffer(facts.tools, name))
+	const fileWriter = hasFileWriter(facts.tools)
 	// The framing line leads the block, so the facts below are read as facts.
 	const lines = stable ? [] : [FACTS_FRAMING, ...environmentFactLines(facts)]
-	if (facts.additionalDirectories && facts.additionalDirectories.length > 0) {
+	if ((filesOffered || shellOffered) && facts.additionalDirectories?.length) {
 		lines.push(
-			`Besides the working directory, the file tools may reach these directories, by absolute path: ${facts.additionalDirectories.map((d) => `\`${d}\``).join(', ')}. Relative paths still resolve against the working directory.`,
+			`Besides the working directory, ${filesOffered ? 'the file tools' : 'shell commands'} may reach these directories, by absolute path: ${facts.additionalDirectories.map((d) => `\`${d}\``).join(', ')}. Relative paths still resolve against the working directory.`,
 		)
 	}
-	if (facts.scratchpadDirectory && !facts.boundary?.sandbox) {
+	if (facts.scratchpadDirectory && !facts.boundary?.sandbox && (shellOffered || fileWriter)) {
 		lines.push(
 			// No path here: it differs for every session, and this block is in the cached prefix. The path is one of the environment facts.
-			'This session has a private scratch folder, named in the environment facts and available to shell commands as `$NAMZU_SCRATCH`, which the file tools can write to without asking. Keep temporary files there rather than in the shared temporary folder.',
+			`This session has a private scratch folder, named in the environment facts${shellOffered ? ' and available to shell commands as `$NAMZU_SCRATCH`' : ''}${fileWriter ? ', which the file tools can write to without asking' : ''}. Keep temporary files there rather than in the shared temporary folder.`,
 		)
 	}
 	if (facts.language) {
@@ -461,8 +485,9 @@ export function composeEnvironmentPrompt(
 			`Write your replies, explanations and questions to the person in ${facts.language}. Code, commands, file names and quoted tool output stay as they are.`,
 		)
 	}
-	if (facts.osVersion) lines.push(`Host OS version: ${facts.osVersion}.`)
-	if (facts.executionShell) {
+	if (facts.osVersion && facts.tools?.length !== 0)
+		lines.push(`Host OS version: ${facts.osVersion}.`)
+	if (shellOffered && facts.executionShell) {
 		const shell = facts.executionShell
 		lines.push(
 			`Host execution shell: ${shell.path ? `\`${shell.path}\`` : 'the platform command shell'} (${shell.dialect} dialect).`,
@@ -478,19 +503,23 @@ export function composeEnvironmentPrompt(
 			)
 		}
 	}
-	if (facts.nodeDirectory) {
+	if (shellOffered && facts.nodeDirectory) {
 		lines.push(
 			`No \`node\` is on the user's PATH. Shell commands still find the runtime's own \`node\` because its directory, \`${facts.nodeDirectory}\`, is added at the end of their PATH; so are the tools beside it. Use that one rather than searching the machine for another.`,
 		)
 	}
-	if (facts.boundary) lines.push(...boundaryLines(facts.boundary, stable))
-	if (facts.wsl) lines.push(...wslLines(facts.wsl, facts.boundary))
-	if (facts.host === 'desktop') lines.push(DESKTOP_PREVIEW_FACT)
-	if (facts.skills) lines.push(...skillFactLines(facts.skills.save))
-	if (facts.monitorOff) lines.push(MONITOR_OFF_FACT)
-	else if (facts.singleShot) lines.push(SINGLE_SHOT_WAIT_FACT)
-	if (facts.computerUseOffer) lines.push(COMPUTER_USE_OFFER_FACT)
-	if (facts.computerUseOffer && facts.computerUseFailure)
+	if (facts.boundary && (shellOffered || filesOffered))
+		lines.push(...boundaryLines(facts.boundary, stable, shellOffered, filesOffered))
+	if (facts.wsl && shellOffered) lines.push(...wslLines(facts.wsl, facts.boundary, filesOffered))
+	if (facts.host === 'desktop' && (shellOffered || fileWriter)) lines.push(DESKTOP_PREVIEW_FACT)
+	if (facts.skills && facts.tools?.length !== 0) lines.push(...skillFactLines(facts.skills.save))
+	if (toolOnOffer(facts.tools, 'wait_for_job')) {
+		if (facts.monitorOff) lines.push(MONITOR_OFF_FACT)
+		else if (facts.singleShot) lines.push(SINGLE_SHOT_WAIT_FACT)
+	}
+	const computerUseOffer = facts.computerUseOffer && facts.tools?.length !== 0
+	if (computerUseOffer) lines.push(COMPUTER_USE_OFFER_FACT)
+	if (computerUseOffer && facts.computerUseFailure)
 		lines.push(
 			`Computer use is on, but it could not start: ${facts.computerUseFailure} Tell the person; it is tried again after they turn it off and on in /config.`,
 		)
@@ -536,7 +565,12 @@ export function permissionSentence(boundary: ExecutionBoundary, stable = false):
 }
 
 /** The boundary, and the way past it, in the words the model acts on. */
-function boundaryLines(boundary: ExecutionBoundary, stable = false): string[] {
+function boundaryLines(
+	boundary: ExecutionBoundary,
+	stable: boolean,
+	shellOffered: boolean,
+	filesOffered: boolean,
+): string[] {
 	if (!boundary.sandbox) {
 		const outside =
 			boundary.outsideRoot === 'refuse'
@@ -547,8 +581,14 @@ function boundaryLines(boundary: ExecutionBoundary, stable = false): string[] {
 						? 'A path anywhere else is not refused outright: the user is asked to approve that call first, every time — in plan mode too, for a read; the strict permission mode refuses it. When you need a directory repeatedly, suggest the user add it with `/add dir <path>`.'
 						: 'A path anywhere else is refused in this session, because it needs a person to approve it and nobody is at the terminal. If you need one, say which directory and why, so the user can add it (`--add-dir <path>`) and run again.'
 		return [
-			`Tools run on this machine, not in a sandbox. ${permissionSentence(boundary, stable)}`,
-			`The file tools reach the working directory and any added directories directly. ${outside} A refusal that remains is a decision, not a missing file; say so rather than retrying another spelling.`,
+			`Tools run on this machine, not in a sandbox. ${shellOffered ? permissionSentence(boundary, stable) : 'File tool calls go through the permission settings.'}`,
+			`${filesOffered ? 'The file tools reach' : 'Shell commands can reach'} the working directory and any added directories directly. ${outside} A refusal that remains is a decision, not a missing file; say so rather than retrying another spelling.`,
+		]
+	}
+	if (!shellOffered) {
+		return [
+			'The file tools reach only the working directory and the added directories.',
+			directoryAccessLine(boundary),
 		]
 	}
 	const { environment, enforced } = boundary.sandbox
@@ -569,17 +609,23 @@ function boundaryLines(boundary: ExecutionBoundary, stable = false): string[] {
 		? ' Inside it, commands can read and write the working directory and the added directories; the system directories programs need are readable, /tmp is private to the command, and the rest of this machine (the home directory, other projects, other mounts) cannot be reached from it, so no spelling of such a path will be found.'
 		: ' It does not confine the file system here, so commands can still see files outside the working directory.'
 	return [
-		`Shell commands run in a sandbox (${environment}${enforced.length > 0 ? `, enforcing ${enforced.join(', ')}` : ', enforcing nothing on this platform'}).${files}${network} The file tools reach only the working directory and the added directories.`,
-		`${
-			boundary.delegated
-				? 'To reach another directory, name it in your summary; the session that started you decides whether to add it.'
-				: 'To reach another directory, ask the user to add it with `/add dir <path>` (the next turn binds it).'
-		} ${escapeRoute}`,
+		`Shell commands run in a sandbox (${environment}${enforced.length > 0 ? `, enforcing ${enforced.join(', ')}` : ', enforcing nothing on this platform'}).${files}${network}${filesOffered ? ' The file tools reach only the working directory and the added directories.' : ''}`,
+		`${directoryAccessLine(boundary)} ${escapeRoute}`,
 	]
 }
 
+function directoryAccessLine(boundary: ExecutionBoundary): string {
+	return boundary.delegated
+		? 'To reach another directory, name it in your summary; the session that started you decides whether to add it.'
+		: 'To reach another directory, ask the user to add it with `/add dir <path>` (the next turn binds it).'
+}
+
 /** WSL: where the Windows side is, and how to reach it from here. */
-function wslLines(wsl: WslFacts, boundary: ExecutionBoundary | undefined): string[] {
+function wslLines(
+	wsl: WslFacts,
+	boundary: ExecutionBoundary | undefined,
+	filesOffered: boolean,
+): string[] {
 	// Only a sandbox that confines the file system hides the drives; one that
 	// does not leaves them visible to commands, like the host.
 	const sandboxed = boundary?.sandbox?.enforced.includes('filesystem') === true
@@ -600,7 +646,9 @@ function wslLines(wsl: WslFacts, boundary: ExecutionBoundary | undefined): strin
 			: `No Windows drive is mounted under \`${root === '/' ? '/' : root.slice(0, -1)}\` right now.`
 	const reach = sandboxed
 		? 'They are outside the sandbox, so a command there needs `/add dir` or the sandbox escape.'
-		: `They are outside the working directory, so ${fileTools}.`
+		: filesOffered
+			? `They are outside the working directory, so ${fileTools}.`
+			: 'They are outside the working directory.'
 	const interop = wsl.interop
 		? `Windows programs start from the shell through WSL interop, by their \`.exe\` name: \`powershell.exe -NoProfile -Command ...\`, \`cmd.exe /c ...\`, \`explorer.exe .\` (it exits 1 even when it succeeds). A Windows program with a window does not return until it is closed, so open one detached, as \`cmd.exe /c start "" <path>\`, or run it in the background. After opening a program or file for the person, do not check or focus its window with the screen tools unless asked. \`cmd.exe\` started from a Linux directory warns that UNC paths are unsupported and falls back to C:\\Windows, so \`cd\` under \`${root}c\` first or use \`powershell.exe\`. If a name is not found, the Windows side of \`PATH\` was not appended; \`cmd.exe\` is under \`${wslSystem32(root)}\` and \`powershell.exe\` under its \`WindowsPowerShell/v1.0\`.${sandboxed ? ' The sandbox does not mount the Windows drives those programs live on, so running one needs the sandbox escape.' : ''}`
 		: 'WSL interop is off here, so Windows `.exe` programs cannot be started from the shell.'

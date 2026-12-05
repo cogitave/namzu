@@ -5404,9 +5404,10 @@ export async function createAgentSession(
 			// Same argument as the instructions, one step further: a sub-agent that
 			// does not know what day it is dates a changelog entry from a training
 			// cut-off, and the parent reports the delegation as successful.
-			readEnvironment: async (childCwd) =>
+			readEnvironment: async (childCwd, tools) =>
 				composeEnvironmentPrompt({
 					...(await readEnvironmentFacts(childCwd)),
+					tools,
 					// A sub-agent writes into the parent's scratch folder; an ephemeral
 					// session's children are not given one, and a sandbox does not
 					// have the host folder.
@@ -6468,6 +6469,8 @@ export async function createAgentSession(
 	// The same toolsets with the agent and workflow tools loaded, for a turn that
 	// is running or about to run delegated work. Built only when first needed.
 	let busySessionToolsets: readonly Toolset[] | undefined
+	// The environment describes session capabilities, including deferred tools.
+	const environmentTools = sessionToolsets.flatMap((ts) => ts.tools().map((tool) => tool.name))
 	// The memory section is written only for a session that holds the tool
 	// it teaches: a run that withholds `save_memory` would be told to use it.
 	// The answer is fixed at boot, so the prompt prefix stays byte-stable.
@@ -7041,6 +7044,7 @@ export async function createAgentSession(
 			const curatedMemoryPrompt = composeMemoryPrompt(curatedMemory)
 			const environmentPrompt = composeEnvironmentPrompt({
 				...(await readEnvironmentFacts(cwd)),
+				tools: environmentTools,
 				additionalDirectories: [...directories],
 				...scratchpadFact(paths, entry.sessionId),
 				boundary: boundaryFor(false),
@@ -8579,6 +8583,7 @@ export async function createAgentSession(
 						const environmentPrompt = composeEnvironmentPrompt(
 							{
 								...environmentFacts,
+								tools: environmentTools,
 								additionalDirectories: [...directories],
 								...scratchpadFact(paths, turnScope.sessionId),
 								boundary: boundaryFor(opts?.onPermission !== undefined, undefined),
@@ -8812,6 +8817,7 @@ export async function createAgentSession(
 							...{
 								environment: () => ({
 									...environmentFacts,
+									tools: environmentTools,
 									// The sandbox does not have the folder (see the environment block).
 									...(sandbox.provider && sandbox.environment
 										? {}
