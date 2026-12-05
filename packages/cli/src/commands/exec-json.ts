@@ -601,8 +601,14 @@ export async function execJson(
 		write({ kind: 'notice', message: notice })
 	}
 	const reportedMcpDiscoveries = new Set<string>()
+	const reportMcpNotice = (message: string) => {
+		if (reportedMcpDiscoveries.has(message)) return
+		reportedMcpDiscoveries.add(message)
+		write({ kind: 'notice', message })
+	}
 	const reportMcpDiscoveries = () => {
 		for (const server of session.mcpStatus?.().connected ?? session.mcpConnected) {
+			for (const warning of server.nameWarnings ?? []) reportMcpNotice(warning)
 			const notices = [
 				...(server.drift?.added.map((name) => `tool added: ${name}`) ?? []),
 				...(server.drift?.removed.map((name) => `tool removed: ${name}`) ?? []),
@@ -612,12 +618,7 @@ export async function execJson(
 					(item) => `${item.kind} name refused by policy: ${item.name} (${item.reason})`,
 				) ?? []),
 			]
-			for (const detail of notices) {
-				const message = `tool server "${server.name}": ${detail}`
-				if (reportedMcpDiscoveries.has(message)) continue
-				reportedMcpDiscoveries.add(message)
-				write({ kind: 'notice', message })
-			}
+			for (const detail of notices) reportMcpNotice(`tool server "${server.name}": ${detail}`)
 		}
 	}
 	reportMcpDiscoveries()

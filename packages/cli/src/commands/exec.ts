@@ -642,6 +642,7 @@ async function execPrint(
 	}
 	for (const s of session.mcpConnected) {
 		ctx.formatter.info(`tool server ${s.name} · ${s.toolCount} tools`)
+		for (const warning of s.nameWarnings ?? []) ctx.formatter.info(warning)
 	}
 	ctx.formatter.info(
 		`namzu · ${session.providerSummary}${session.modelSummary ? ` · ${session.modelSummary}` : ''}`,
