@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Cancellation and timeouts](sdk/cancellation-and-timeouts.md#7-two-idle-timeout-mechanisms-no-shared-documentation) explains how the opt-in Anthropic stream watchdog reports a stalled read.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

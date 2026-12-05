@@ -1482,11 +1482,12 @@ export class AnthropicProvider implements LLMProvider {
 		const requestedSpeed = createParams.speed === 'fast' ? ('fast' as const) : undefined
 		const signal = params.signal
 
-		const open = async (body: Record<string, unknown>): Promise<AsyncIterable<StreamEvent>> => {
+		type MessageStream = AsyncIterable<StreamEvent> & { controller?: AbortController }
+		const open = async (body: Record<string, unknown>): Promise<MessageStream> => {
 			try {
 				return (await this.createRaw(body, {
 					signal,
-				})) as AsyncIterable<StreamEvent>
+				})) as MessageStream
 			} catch (err) {
 				// The vendor SDK builds its error message FROM the response body, so a
 				// credential the upstream echoed back is already inside `err.message`
@@ -1498,7 +1499,7 @@ export class AnthropicProvider implements LLMProvider {
 				throw providerVendorError({ providerId: 'anthropic', error: err })
 			}
 		}
-		const stream = await open(createParams)
+		let stream = await open(createParams)
 
 		// A server tool (hosted search) can stop a response with `pause_turn`
 		// before the answer exists. The documented way on is to send what came
@@ -1566,7 +1567,7 @@ export class AnthropicProvider implements LLMProvider {
 		// `streamIdleTimeoutMs`; otherwise the request timeout and caller
 		// AbortSignal own lifecycle cancellation.
 		const streamIdleTimeoutMs = this.config.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS
-		let iter = (stream as AsyncIterable<StreamEvent>)[Symbol.asyncIterator]()
+		let iter = stream[Symbol.asyncIterator]()
 		const nextWithIdleTimeout = async (): Promise<IteratorResult<StreamEvent>> => {
 			if (!Number.isFinite(streamIdleTimeoutMs) || streamIdleTimeoutMs <= 0) {
 				return iter.next()
@@ -1584,6 +1585,7 @@ export class AnthropicProvider implements LLMProvider {
 									detail: `stream idle for ${Math.round(streamIdleTimeoutMs / 1000)}s — aborting so the turn lifecycle can emit turn_failed`,
 								}),
 							)
+							stream.controller?.abort()
 						}, streamIdleTimeoutMs)
 					}),
 				])
@@ -1869,8 +1871,9 @@ export class AnthropicProvider implements LLMProvider {
 								if (next.diagnostics !== undefined) {
 									next.diagnostics = { previous_message_id: responseId || null }
 								}
-								await iter.return?.().catch(() => undefined)
-								iter = (await open(next))[Symbol.asyncIterator]()
+								void iter.return?.().catch(() => undefined)
+								stream = await open(next)
+								iter = stream[Symbol.asyncIterator]()
 								break
 							}
 							// Only a whole, final response is named by the next request;
@@ -1925,12 +1928,9 @@ export class AnthropicProvider implements LLMProvider {
 			if (isProviderRequestError(err)) throw err
 			throw providerVendorError({ providerId: 'anthropic', error: err })
 		} finally {
-			// Always release the underlying HTTP/2 connection — both on
-			// idle-timeout rejection (bubbling up) and on normal stream
-			// end (`message_stop` returned out of the loop). Leaving
-			// the SSE connection open until OS-level timeout was the
-			// gap this return closes.
-			await iter.return?.().catch(() => undefined)
+			// A stalled next() can keep return() queued indefinitely. Let cleanup
+			// proceed independently so the consumer receives the timeout error.
+			void iter.return?.().catch(() => undefined)
 		}
 	}
 
