@@ -1138,6 +1138,7 @@ export const execCommand: CommandDef = {
 		'  --json                Stream one JSON event per line instead of the reply',
 		'  --print, -p           Explicit headless print mode (exec is already headless);',
 		'                        `namzu -p "<prompt>"` runs this command',
+		'  -w, --worktree [name] Run in a managed Git worktree (name generated if omitted)',
 		'  --output-format <f>   text | json (final result) | stream-json (same as --json)',
 		'  --input-format <f>    text | stream-json; explicit text stdin is prompt material.',
 		'                        stream-json requires streaming output; one native user',
