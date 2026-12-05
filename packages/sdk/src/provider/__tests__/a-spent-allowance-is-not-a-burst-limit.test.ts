@@ -59,6 +59,35 @@ describe('a spent allowance reported as a throttle', () => {
 		expect(classified.retryable).toBe(false)
 	})
 
+	it('reads the credit requirement from the provider’s 429 body', () => {
+		const body = {
+			type: 'error',
+			error: {
+				type: 'rate_limit_error',
+				message: 'Usage credits are required for this model.',
+				details: { error_code: 'credits_required', can_user_purchase_credits: true },
+			},
+		}
+		const vendor = vendorFailure(429, body, { error: body })
+		const wrapped = providerVendorError({ providerId: 'anthropic', error: vendor })
+		expect(wrapped.providerCode).toBe('credits_required')
+		expect(classifyProviderError(wrapped)).toMatchObject({
+			code: 'usage_limit',
+			retryable: false,
+			status: 429,
+		})
+	})
+
+	it('recognises a credit requirement from the provider’s message alone', () => {
+		const error = new ProviderRequestError({
+			kind: 'throttle',
+			providerId: 'anthropic',
+			status: 429,
+			detail: 'Usage credits are required for this model.',
+		})
+		expect(classifyProviderError(error)).toMatchObject({ code: 'usage_limit', retryable: false })
+	})
+
 	it('leaves an ordinary burst limit retryable', () => {
 		const vendor = vendorFailure(429, {
 			type: 'error',

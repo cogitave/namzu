@@ -45,6 +45,20 @@ describe('provider replies', () => {
 		expect(failure.text).toBe(text)
 	})
 
+	it.each(['Usage credits are required for this model.', 'error_code: credits_required'])(
+		'explains a model’s credit requirement (%s)',
+		(detail) => {
+			const failure = describeFailure(
+				`anthropic (HTTP 429) — rate limited by the provider: ${detail}`,
+			)
+			expect(failure).toMatchObject({
+				kind: 'out-of-credit',
+				text: 'This model requires usage credits. Add credits or choose another model.',
+				actions: ['settings'],
+			})
+		},
+	)
+
 	it('does not blame the key for a model the account cannot use', () => {
 		const failure = describeFailure(cases[0]?.[0] ?? '')
 		expect(failure.text).not.toMatch(/key/i)

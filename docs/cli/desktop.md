@@ -1408,6 +1408,7 @@ removed, key-shaped text hidden, at most 500 characters): `src/renderer/friendly
 | 408 / timeout | OpenAI took too long to answer. Try again. | Retry |
 | 413 | This message is too large for OpenAI. Shorten it or remove an attachment, then send again. | none |
 | 429, out of credit | Your OpenAI account is out of credit. Add credit in your OpenAI billing page, then send again. | Open model settings |
+| 429, usage credits required | This model requires usage credits. Add credits or choose another model. | Open model settings |
 | 429 | OpenAI asked Namzu to slow down… (and, while waiting, the countdown below) | Retry |
 | A reply with no usage or unreadable | OpenAI sent a reply Namzu couldn't read. Try again. | Retry |
 | 5xx | OpenAI had a problem on its side. Your message is saved. | Retry |

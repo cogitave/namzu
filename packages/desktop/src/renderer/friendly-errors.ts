@@ -86,6 +86,7 @@ const MODEL_ACCESS = /(?:access to|use|allowed to use) (?:the )?model[ :`'"]*([\
 /** A quota the account has used up. A free-tier rate limit that merely suggests a payment method is not this. */
 const OUT_OF_CREDIT =
 	/insufficient[_ ]quota|exceeded your current quota|out of credit|credit balance is too low/i
+const CREDITS_REQUIRED = /\bcredits[_ ]required\b|\bcredits are required\b/i
 const KEY_PROBLEM = /api key|invalid[_ ]key|unauthori[sz]ed|authentication/i
 
 const PROVIDER_FAILURE = /^([a-z0-9][a-z0-9-]*)(?: \(HTTP (\d{3})\))? — ([^:]+?)(?:: ([\s\S]*))?$/i
@@ -355,11 +356,14 @@ export function describeFailure(raw: string, providerLabel?: string): FriendlyFa
 			)
 		}
 		if (sentence.includes('rate limited')) {
-			if (OUT_OF_CREDIT.test(body))
+			const creditsRequired = CREDITS_REQUIRED.test(body)
+			if (creditsRequired || OUT_OF_CREDIT.test(body))
 				return withDetails(
 					{
 						kind: 'out-of-credit',
-						text: `Your ${name} account is out of credit. Add credit in your ${name} billing page, then send again.`,
+						text: creditsRequired
+							? 'This model requires usage credits. Add credits or choose another model.'
+							: `Your ${name} account is out of credit. Add credit in your ${name} billing page, then send again.`,
 						actions: ['settings'],
 					},
 					message,

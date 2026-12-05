@@ -46,6 +46,7 @@
 - **Update** [OpenAI reasoning effort](sdk/openai-reasoning.md#output-ceiling-sampling-and-the-responses-route) documents named tool choices and the error for stop sequences on API-key Responses requests. `.changeset/openai-responses-tool-choice.md`.
 - **Update** [Model refusals](sdk/model-refusal.md) and [Exec output](cli/exec-json.md) describe streamed refusal explanations and the refused result.
 - **Update** [Cancellation and timeouts](sdk/cancellation-and-timeouts.md#7-two-idle-timeout-mechanisms-no-shared-documentation) explains how the opt-in Anthropic stream watchdog reports a stalled read.
+- **Update** [Desktop](cli/desktop.md#what-a-failed-reply-says) offers model settings when a model requires usage credits, and the [SDK](sdk/accounts.md#usage_limit) treats the response as a non-retryable usage limit. `.changeset/model-usage-credits.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.
