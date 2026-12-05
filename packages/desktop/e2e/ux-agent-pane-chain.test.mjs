@@ -37,8 +37,46 @@ const WELCOME =
 	'<title>Welcome back</title><body style="font-family:sans-serif;margin:24px"><h1>Welcome back</h1><p>You are signed in to the fixture.</p></body>';
 
 async function site() {
+	const reorder = Promise.withResolvers();
+	const reordered = Promise.withResolvers();
+	const clicks = [];
 	const server = createServer((request, response) => {
 		const path = request.url ?? "/";
+		if (path === "/reorder") {
+			response.setHeader("content-type", "text/html");
+			response.end(`<title>Changing list</title>
+				<ul id="items">
+					<li><button onclick="record('first')">Add item</button></li>
+					<li><button onclick="record('second')">Keep item</button></li>
+				</ul>
+				<script>
+					function record(item) {
+						document.title = "Clicked " + item;
+						fetch("/click/" + item);
+					}
+					fetch("/reorder-barrier").then(() => {
+						const items = document.querySelector("#items");
+						items.firstElementChild.firstElementChild.textContent = "Delete item";
+						items.prepend(items.lastElementChild);
+						return fetch("/reordered");
+					});
+				</script>`);
+			return;
+		}
+		if (path === "/reorder-barrier") {
+			void reorder.promise.then(() => response.end());
+			return;
+		}
+		if (path === "/reordered") {
+			reordered.resolve();
+			response.end();
+			return;
+		}
+		if (path.startsWith("/click/")) {
+			clicks.push(path);
+			response.end();
+			return;
+		}
 		response.statusCode = path.startsWith("/login") ? 401 : 200;
 		response.setHeader("content-type", "text/html");
 		response.end(
@@ -51,7 +89,14 @@ async function site() {
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const base = `http://127.0.0.1:${server.address().port}`;
-	return { server, base, host: `127.0.0.1:${server.address().port}` };
+	return {
+		server,
+		base,
+		host: `127.0.0.1:${server.address().port}`,
+		releaseReorder: reorder.resolve,
+		reordered: reordered.promise,
+		clicks,
+	};
 }
 
 const requestText = (request) => JSON.stringify(request.messages ?? []);
@@ -305,6 +350,7 @@ function chain(name, options, body) {
 			);
 			failed = false;
 		} finally {
+			fixture.releaseReorder();
 			fixture.server.close();
 			await dispose(world, { failed });
 		}
@@ -490,6 +536,51 @@ chain(
 		await pictures(w, "chain-continued");
 	},
 );
+
+{
+	const snapshotReceived = Promise.withResolvers();
+	chain(
+		"the agent's stale ref cannot click a renamed control in a reordered list",
+		(fixture) => ({
+			seed: (world) => writeFileSync(
+				join(world.home, "config.yaml"),
+				`browser:\n  sites:\n    "${fixture.base}": act\n`,
+			),
+			rules: [{
+				match: /check the changing list/i,
+				steps: [
+					{ tool: "search_tools", args: { query: "browser navigate snapshot browser_act click" } },
+					{ tool: "browser", args: { action: "navigate", url: `${fixture.base}/reorder` } },
+					{ tool: "browser", args: { action: "snapshot" } },
+					{
+						tool: "browser_act",
+						hold: "attempt-click",
+						args: (messages) => {
+							const snapshot = messages.filter((message) => message.role === "tool").at(-1);
+							const ref = /Add item[^\n]*?\[ref=([\w-]+)\]/.exec(JSON.stringify(snapshot))?.[1];
+							snapshotReceived.resolve(ref);
+							return { action: "click", origin: fixture.base, ref };
+						},
+					},
+					{ text: "The changing list was checked." },
+				],
+			}],
+		}),
+		async (w, fixture) => {
+			await send(w, "check the changing list");
+			assert.ok(await snapshotReceived.promise, "the model received the Add item ref");
+			fixture.releaseReorder();
+			await fixture.reordered;
+			w.model.release("attempt-click");
+			await expect(w.page.getByText("The changing list was checked.").first())
+				.toBeVisible({ timeout: T });
+			assert.match(requestText(w.model.requests.at(-1)), /Nothing was done.*Take a new snapshot/);
+			assert.deepEqual(fixture.clicks, []);
+			const tabs = await paneTabs(w, await conversationId(w));
+			assert.equal(tabs.find((tab) => tab.owner === "agent")?.title, "Changing list");
+		},
+	);
+}
 
 chain(
 	"with the setting on a window of its own the app offers no pane, and the engine says so on the card",
