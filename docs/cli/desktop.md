@@ -4761,6 +4761,10 @@ the state slot, that the buttons are evenly spaced and end on the row's edge, an
 "Conversation archived. Find it with the archive button next to Recents." and stays 20 seconds with
 **Undo**; the Undo works at once, without opening the archived list first, and archiving
 another conversation while it shows turns it into "*N* conversations archived" with one Undo for all.
+Undo and Restore bring back unsent text, draft message settings and file attachments when you reopen the
+conversation, including after restarting Desktop. Removing a project or permanently removing its conversation
+also removes its archived draft. The [idle sweep](session-storage.md#archiving-idle-conversations) skips
+pinned conversations, conversations open in any window's tabs, and conversations with unsent text or attachments.
 
 **Folder trust.** The folder's path is shown with `~` for home and a middle ellipsis, the full path as the
 tooltip. **Details** lists what the folder can run under short headings (Commands that run by themselves,
@@ -5750,7 +5754,7 @@ ACP methods and are not automatically installed in embedded SDK servers.
 | `namzu/hooks/list` | none | what runs by itself in the host's folder ([Hook events](../sdk/hooks.md#what-runs-by-itself-here-one-answer-for-a-program)); optional group `hooksView`. The Settings view asks it of the project's host, or of the app's own host when no project is open |
 | `namzu/project/trust` | exact `cwd`, `confirmed: true` | updated trust; client must require an operator confirmation |
 | `namzu/project/untrust` | exact `cwd`, `confirmed: true` | `{cwd, removed, trusted, stillTrustedBy?}`; removes only the trust entry that names exactly this folder. `trusted` stays `true` with `stillTrustedBy` set when an ancestor entry still covers it. Used by [Removing a project](#removing-a-project); a host that does not advertise it is simply not asked |
-| `namzu/conversations/list` | none | up to 100 recent project conversations |
+| `namzu/conversations/list` | optional `protect`, `idleArchivedRows`, `archivedDraftIds` | up to 100 recent project conversations, plus requested [idle archive and missing draft notices](session-storage.md#archiving-idle-conversations) |
 | `namzu/conversations/history` | `sessionId` | bounded text messages, text `partial`, and optional ordinary `work` v1 display snapshot |
 | `namzu/conversations/archive` | exact `sessionId` | strict captured-project archive; `{sessionId, archived: true}` only for a confirmed archived journal, or `{sessionId, archived: false, missing: true}` for confirmed absence. A journal recorded under a different Namzu identity (regenerated `identity.json`) is refused with `This conversation was saved by a different Namzu identity.` and left untouched; the Desktop operator drops that sidebar row, and any restored or catalogue-only row the host reports missing, without archiving |
 | `namzu/conversations/archived` | `{}` | the project's archived conversations, newest first, as rows shaped like `namzu/conversations/list`; empty in a Pal workspace; requires folder trust |

@@ -31,6 +31,25 @@ describe('archiving idle conversations', () => {
 		expect(archive).toHaveBeenCalledWith('old')
 	})
 
+	it('skips protected ids without recording a refusal or using a sweep slot', async () => {
+		const archive = vi.fn(async () => ({ archived: true }))
+		const refused = new Map<string, number>()
+		const protectedIds = ['pinned', 'open', 'draft']
+		expect(
+			await archiveIdleConversations({
+				candidates: [...protectedIds, 'idle'].map((id) => ({ id, updatedAt: ago(2) })),
+				protect: new Set(protectedIds),
+				afterMs: DAY,
+				now: NOW,
+				limit: 1,
+				refused,
+				archive,
+			}),
+		).toEqual(['idle'])
+		expect(archive.mock.calls).toEqual([['idle']])
+		expect(refused.size).toBe(0)
+	})
+
 	it('does nothing when the setting is never', async () => {
 		const archive = vi.fn(async () => ({ archived: true }))
 		const done = await archiveIdleConversations({

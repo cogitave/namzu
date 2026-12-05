@@ -708,11 +708,19 @@ it('archives an idle conversation when it lists, and names it so the app drops i
 		)
 		// Eight days on: archived, and listed only as a name with the mark for an app that asks.
 		clock.mockReturnValue(now + 8 * 24 * 60 * 60 * 1000)
+		expect(await host['namzu/conversations/list']({ protect: [sessionId] })).toContainEqual(
+			expect.objectContaining({ id: sessionId, title: expect.any(String) }),
+		)
 		const rows = await host['namzu/conversations/list']({ idleArchivedRows: true })
 		expect(rows).toEqual([{ id: sessionId, idleArchived: true }])
 		expect(
 			(await host['namzu/conversations/archived']()).map((row: { id: string }) => row.id),
 		).toContain(sessionId)
+		expect(await host['namzu/conversations/list']({ archivedDraftIds: [sessionId] })).toEqual([])
+		rmSync(state.paths.sessionLog({ sessionId }))
+		expect(await host['namzu/conversations/list']({ archivedDraftIds: [sessionId] })).toEqual([
+			{ id: sessionId, archivedDraftMissing: true },
+		])
 	} finally {
 		closeSessions(state)
 		await owner.close()

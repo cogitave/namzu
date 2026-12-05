@@ -1498,14 +1498,34 @@ export function createDesktopHostExtensions(
 					now: Date.now(),
 					archive: archiveConversationById,
 					refused: refusedIdleArchives,
+					protect: new Set(Array.isArray(params?.protect) ? params.protect : []),
 				})
 				const kept = archived.length === 0 ? pool : pool.filter((row) => !archived.includes(row.id))
 				const rows = await conversationRows(state, kept.slice(0, 100))
 				// The app may still hold a row it drew earlier for a conversation just archived: naming it
 				// lets the app drop that row the way it drops one the person archived. Only an app that asks
 				// for these names gets them; an older one would draw each as an empty row.
-				if (params?.idleArchivedRows !== true || archived.length === 0) return rows
-				return [...rows, ...archived.map((id) => ({ id, idleArchived: true as const }))]
+				const missingDrafts: { id: string; archivedDraftMissing: true }[] = []
+				// The bounded archive listing cannot prove deletion. Check the journal itself in
+				// this project's storage and preserve drafts whenever absence is uncertain.
+				if (Array.isArray(params?.archivedDraftIds)) {
+					for (const id of new Set(params.archivedDraftIds.slice(0, 16_384))) {
+						if (typeof id !== 'string' || !isEntityId(id, 'session')) continue
+						try {
+							await lstat(state.paths.sessionLog({ sessionId: asSessionId(id) }))
+						} catch (error) {
+							if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+								missingDrafts.push({ id, archivedDraftMissing: true })
+						}
+					}
+				}
+				return [
+					...rows,
+					...(params?.idleArchivedRows === true
+						? archived.map((id) => ({ id, idleArchived: true as const }))
+						: []),
+					...missingDrafts,
+				]
 			}),
 		/**
 		 * Full-text search over what a conversation said and did (replies and tool output), through

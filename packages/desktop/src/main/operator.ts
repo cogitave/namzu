@@ -242,6 +242,7 @@ import { ConversationUnread } from './conversation-unread.js'
 import {
 	type DesktopConversationSnapshot,
 	DesktopConversationStore,
+	type SavedArchivedDraft,
 	type SavedLastModel,
 } from './desktop-conversation-store.js'
 import type { DesktopDiagnosticSink } from './diagnostics.js'
@@ -734,6 +735,7 @@ export class Operator {
 		respectGitignore: () => this.respectGitignore(),
 	})
 	/** Archived rows last shown per project, so a restore knows which project owns the id. */
+	private readonly archivedDrafts = new Map<string, SavedArchivedDraft>()
 	private readonly archivedOwners = new Map<string, string>()
 	private readonly projects = new Map<string, Project>()
 	private readonly removingProjects = new Set<string>()
@@ -780,6 +782,7 @@ export class Operator {
 			projectNames?: ProjectNameStore
 			/** The conversations some open window is showing right now. */
 			viewedConversations?: () => ReadonlySet<string>
+			openConversationTabs?: () => ReadonlySet<string>
 			/** The conversations that need the person changed; called with every one that does. */
 			attentionChanged?: (
 				ids: string[],
@@ -836,6 +839,8 @@ export class Operator {
 			this.unreadConversations = new ConversationUnread(readUnreadFile(registryDirectory))
 			try {
 				this.savedDesktop = this.desktopStore.read()
+				for (const item of this.savedDesktop?.archivedDrafts ?? [])
+					this.archivedDrafts.set(item.sessionId, item)
 				for (const item of this.savedDesktop?.projectDrafts ?? [])
 					this.projectDrafts.set(item.ownerId, {
 						draft: item.draft,
@@ -989,6 +994,7 @@ export class Operator {
 			version: 1,
 			projects: [...projects.values()],
 			conversations: [...conversations.values()],
+			archivedDrafts: [...this.archivedDrafts.values()],
 			projectDrafts: [...this.projectDrafts].map(([ownerId, item]) => ({
 				ownerId,
 				...structuredClone(item),
@@ -2319,7 +2325,10 @@ export class Operator {
 			this.palRecords.delete(id)
 			this.unreadPals.delete(id)
 			for (const sessionId of scope.sessionIds) this.backgroundWork.invalidate(sessionId)
-			for (const projectId of scope.projectIds) this.projects.delete(projectId)
+			for (const projectId of scope.projectIds) {
+				this.dropProjectArchivedDrafts(projectId)
+				this.projects.delete(projectId)
+			}
 			for (const projectId of scope.projectIds) this.undoRetries.drop(projectId)
 			this.endPanes(scope.sessionIds)
 			for (const sessionId of scope.sessionIds) {
@@ -3074,6 +3083,7 @@ export class Operator {
 			this.attachmentPreviews.forget(id)
 		}
 		this.attentionChanged()
+		this.dropProjectArchivedDrafts(projectId)
 		this.forgetFolderRecord(missing.path)
 		this.missingProjects.delete(projectId)
 		this.unopenedProjects.delete(projectId)
@@ -3470,6 +3480,36 @@ export class Operator {
 			this.diagnostics?.record('ipc_failed', { operation: 'folderFingerprint', error })
 		}
 	}
+	private idleArchiveProtection(project: Project): string[] {
+		const protect = new Set(this.options.openConversationTabs?.())
+		for (const view of project.conversationCatalogue?.values() ?? [])
+			if (view.pinned) protect.add(view.id)
+		for (const { view, draft, runtimeSessionId } of this.savedDesktop?.conversations ?? [])
+			if (view.pinned || draft || protect.has(view.id)) {
+				protect.add(view.id)
+				protect.add(runtimeSessionId)
+			}
+		for (const file of this.attachmentFiles.values()) if (file.draft) protect.add(file.ownerId)
+		for (const { view, draft, runtimeSessionId } of this.conversations.values())
+			if (view.pinned || draft || protect.has(view.id)) {
+				protect.add(view.id)
+				protect.add(runtimeSessionId)
+			}
+		return [...protect]
+	}
+
+	private dropArchivedDraft(sessionId: string): void {
+		this.archivedDrafts.delete(sessionId)
+		this.archivedOwners.delete(sessionId)
+		for (const [attachmentId, file] of this.attachmentFiles)
+			if (file.ownerId === sessionId) this.attachmentFiles.delete(attachmentId)
+	}
+
+	private dropProjectArchivedDrafts(projectId: string): void {
+		for (const draft of this.archivedDrafts.values())
+			if (draft.projectId === projectId) this.dropArchivedDraft(draft.sessionId)
+	}
+
 	async listConversations(id: string): Promise<ConversationView[]> {
 		const known = this.projects.get(id)
 		if (known?.view.status === 'error')
@@ -3479,9 +3519,18 @@ export class Operator {
 		const project = this.project(id)
 		if (!project.view.trusted) return []
 		const assertCurrent = this.metadataRead(project)
+		const archivedDrafts = new Map(
+			[...this.archivedDrafts].filter(([, draft]) => draft.projectId === id),
+		)
 		const rows = (await project.client.request(
 			project.view.palId ? 'namzu/pals/conversations/list' : 'namzu/conversations/list',
-			project.view.palId ? { palId: project.view.palId } : { idleArchivedRows: true },
+			project.view.palId
+				? { palId: project.view.palId }
+				: {
+						idleArchivedRows: true,
+						protect: this.idleArchiveProtection(project),
+						archivedDraftIds: [...archivedDrafts.keys()],
+					},
 		)) as {
 			id: string
 			title: string
@@ -3489,9 +3538,21 @@ export class Operator {
 			harness?: ConversationView['harness']
 			palGreeting?: ConversationView['palGreeting']
 			replied?: unknown
+			archivedDraftMissing?: true
 		}[]
 		assertCurrent()
 		if (!Array.isArray(rows)) throw new Error('Namzu returned an invalid conversation list.')
+		let forgotDraft = false
+		for (const row of rows)
+			if (
+				row.archivedDraftMissing === true &&
+				archivedDrafts.has(row.id) &&
+				this.archivedDrafts.get(row.id) === archivedDrafts.get(row.id)
+			) {
+				this.dropArchivedDraft(row.id)
+				forgotDraft = true
+			}
+		if (forgotDraft) this.persistDesktop(true)
 		// Conversations the engine archived for being idle: dropped the way a person's archive is, so a
 		// row this window still holds goes with it and no one is left on an archived conversation.
 		const swept = rows.filter((row) => (row as { idleArchived?: unknown }).idleArchived === true)
@@ -3503,6 +3564,7 @@ export class Operator {
 			}
 		}
 		const views = rows
+			.filter((row) => !row.archivedDraftMissing)
 			.filter(
 				(row) =>
 					!this.removedConversations.has(row.id) &&
@@ -3698,7 +3760,26 @@ export class Operator {
 			}
 			this.removedConversations.set(sessionId, archived)
 			// An archive can be undone straight away, without the archived list being opened first.
-			if (archived) this.archivedOwners.set(sessionId, view.projectId)
+			if (archived) {
+				this.archivedOwners.set(sessionId, view.projectId)
+				const source =
+					session ?? this.savedDesktop?.conversations.find((item) => item.view.id === sessionId)
+				const draft = source?.draft ?? ''
+				const draftSettings = source?.draftSettings
+				if (
+					draft ||
+					draftSettings ||
+					[...this.attachmentFiles.values()].some(
+						(file) => file.ownerId === sessionId && file.draft,
+					)
+				)
+					this.archivedDrafts.set(sessionId, {
+						sessionId,
+						projectId: view.projectId,
+						draft,
+						draftSettings,
+					})
+			}
 			this.pendingConversationRemovals.delete(sessionId)
 			this.backgroundWork.invalidate(sessionId)
 			this.endPanes([sessionId])
@@ -3707,8 +3788,10 @@ export class Operator {
 			this.attentionChanged()
 			this.attachmentPreviews.forget(sessionId)
 			if (this.unreadConversations.forget([sessionId])) this.unreadChanged()
-			for (const [attachmentId, file] of this.attachmentFiles)
-				if (file.ownerId === sessionId) this.attachmentFiles.delete(attachmentId)
+			if (!archived) this.dropArchivedDraft(sessionId)
+			else
+				for (const [attachmentId, file] of this.attachmentFiles)
+					if (file.ownerId === sessionId && !file.draft) this.attachmentFiles.delete(attachmentId)
 			project.conversationCatalogue?.delete(sessionId)
 			if (this.savedDesktop)
 				this.savedDesktop = {
@@ -3902,6 +3985,7 @@ export class Operator {
 				if (retiredOwners.has(file.ownerId)) this.attachmentFiles.delete(attachmentId)
 			for (const [id, owner] of this.archivedOwners)
 				if (owner === projectId) this.archivedOwners.delete(id)
+			this.dropProjectArchivedDrafts(projectId)
 			this.projectFiles.invalidate(view.path)
 			if (this.savedDesktop)
 				this.savedDesktop = withoutProject(
@@ -4779,6 +4863,8 @@ export class Operator {
 			throw new ExpectedHostAnswer(
 				'This project’s connection changed while restoring the conversation.',
 			)
+		const archivedDraft = this.archivedDrafts.get(sessionId)
+		this.archivedDrafts.delete(sessionId)
 		this.archivedOwners.delete(sessionId)
 		this.removedConversations.delete(sessionId)
 		const view: ConversationView = {
@@ -4799,7 +4885,8 @@ export class Operator {
 				client,
 				running: false,
 				queue: [],
-				draft: '',
+				draft: archivedDraft?.draft ?? '',
+				draftSettings: archivedDraft?.draftSettings,
 				projection: emptyThread(),
 				permissions: new Map(),
 			})
