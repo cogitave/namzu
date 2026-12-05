@@ -12603,6 +12603,7 @@ function AppBody({
 					// A turn stopped by a refusal or a missing verdict has no closing text
 					// from the model: say what was done and what is left.
 					if (stoppedByReview && event.stopReason === 'cancelled') {
+						st.queuePauseOutcome = 'stopped'
 						pushSystem(
 							'notice',
 							stoppedTurnLine({ outcome: event.outcome, notRun: callsNotRunRef.current }),
@@ -13167,16 +13168,17 @@ function AppBody({
 				  }
 				| undefined
 			const markNonGoalAbnormal = () => {
+				const outcome = st.queuePauseOutcome ?? st.outcome
 				if (
 					prompt.kind === 'goal' ||
 					abnormalTerminal !== undefined ||
-					(st.outcome !== 'failed' && st.outcome !== 'stopped')
+					(outcome !== 'failed' && outcome !== 'stopped' && outcome !== 'paused')
 				)
 					return
 				abnormalTerminal = {
 					token: turnToken,
 					continuationEpoch: roundQueueRef.current.epoch(),
-					outcome: st.queuePauseOutcome ?? st.outcome,
+					outcome,
 				}
 			}
 			abortRef.current = ac

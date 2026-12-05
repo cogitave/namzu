@@ -9,6 +9,8 @@ import type { LivePeersOptions, PeerMail } from '../../integrations/peers/runtim
 import type { Preferences } from '../../integrations/providers/index.js'
 import { genericPresenter } from '../__fixtures__/generic-presenter.js'
 import type { AgentEvent, AgentSession } from '../agent.js'
+import { APPROVAL_SETTLE_MS } from '../consent-timing.js'
+import { rowWidth } from '../paint/cells.js'
 import type { TuiContext } from '../types.js'
 import { renderToScreen } from './support/screen.js'
 
@@ -27,6 +29,7 @@ let peerOptions: LivePeersOptions | undefined
 const peerInbox: PeerMail[] = []
 let peerEnabled = true
 let successfulTurn = false
+let askFirstTurnPermission = false
 const roleCalls: (string | null)[][] = []
 const networkCalls: unknown[][] = []
 let roleText: string | undefined
@@ -223,7 +226,28 @@ vi.mock('../agent.js', async (importOriginal) => {
 					kind: 'delta',
 					text: turn === 0 ? 'first answer\n\n' : 'queued answer\n\n',
 				}
-				if (turn === 0) await firstTurnGate
+				if (turn === 0) {
+					await firstTurnGate
+					if (askFirstTurnPermission) {
+						const decision = await options?.onPermission?.({
+							perCall: true,
+							toolCalls: [
+								{
+									id: 'call-1',
+									name: 'bash',
+									input: { command: "printf 'İş 📦 東京'" },
+									isDestructive: false,
+								},
+							],
+						})
+						if (decision?.kind === 'reject' && decision.endTurn) {
+							yield { kind: 'done', stopReason: 'cancelled' }
+							turnFinished.resolve()
+							return
+						}
+						expect(decision?.kind).toBe('approve')
+					}
+				}
 				hostContexts.push([...(options?.hostContext?.() ?? [])])
 				const live = options?.inboundMessages?.() ?? []
 				delivered.push([...live])
@@ -268,6 +292,7 @@ beforeEach(() => {
 	peerInbox.length = 0
 	peerEnabled = true
 	successfulTurn = false
+	askFirstTurnPermission = false
 	roleCalls.length = 0
 	networkCalls.length = 0
 	roleText = undefined
@@ -429,6 +454,68 @@ it('wakes an idle App for a person’s message from another terminal and records
 			'Message from another terminal of this account: stop after this step',
 		)
 	} finally {
+		await screen.unmount()
+	}
+})
+
+it.each([
+	{ cols: 60, answer: 'decline' },
+	{ cols: 120, answer: 'decline' },
+	{ cols: 60, answer: 'approve' },
+	{ cols: 120, answer: 'approve' },
+])('handles peer mail on $answer at $cols columns', async ({ cols, answer }) => {
+	askFirstTurnPermission = true
+	successfulTurn = true
+	const screen = await renderToScreen(<App ctx={ctx} />, { cols, rows: 40 })
+	try {
+		await peerOpened.promise
+		await screen.waitForRender()
+		vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+		await typeAndPress(screen, 'use a tool', '\r')
+		await turnStarted.promise
+		releaseFirstTurn()
+		await screen.waitForRender()
+
+		const rows = screen.viewport()
+		expect(rows.join('\n')).toContain('İş 📦 東京')
+		const yes = rows.find((row) => row.includes('1. Yes')) ?? ''
+		const no = rows.find((row) => /[23]\. No,/.test(row)) ?? ''
+		expect(yes).toContain('Yes')
+		expect(no).toContain('No,')
+		expect(rowWidth(yes.split('Yes')[0] ?? '')).toBe(rowWidth(no.split('No,')[0] ?? ''))
+
+		const mail = 'queued during approval'
+		enqueuePeer(mail, 'person')
+		await screen.waitForRender()
+		expect(peerInbox.map((item) => item.text)).toEqual([mail])
+		expect(delivered).toEqual([])
+		expect(sent).toHaveLength(1)
+
+		await vi.advanceTimersByTimeAsync(APPROVAL_SETTLE_MS)
+		screen.press(answer === 'approve' ? 'y' : '\u001b')
+		await vi.advanceTimersByTimeAsync(APPROVAL_SETTLE_MS)
+		await turnFinished.promise
+		await screen.waitForRender()
+
+		expect(sent).toHaveLength(1)
+		if (answer === 'decline') {
+			expect(peerInbox.map((item) => item.text)).toEqual([mail])
+			expect(delivered).toEqual([])
+			turnFinished = deferred<void>()
+			await typeAndPress(screen, 'continue with a different approach', '\r')
+			await turnFinished.promise
+			await screen.waitForRender()
+			expect(sent).toHaveLength(2)
+		}
+		expect(peerInbox).toHaveLength(0)
+		expect(delivered).toHaveLength(1)
+		expect(delivered[0]).toHaveLength(1)
+		expect(delivered[0]?.[0]).toMatchObject({
+			content: expect.stringContaining(mail),
+			source: { type: 'runtime-context', kind: 'person-message' },
+		})
+	} finally {
+		vi.useRealTimers()
 		await screen.unmount()
 	}
 })
