@@ -391,6 +391,7 @@ function SettingsContent(
 	}, [focusId, section, searching, props.request, config.view !== undefined])
 	return (
 		<section
+			key={section}
 			ref={page}
 			id="settings-content"
 			className="settings-page"
