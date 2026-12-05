@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Updates](cli/updates.md) shares the terminal binding loader with [Workspaces](cli/workspaces.md), verifies that the installed binding can spawn a child, and repairs macOS helper permissions when loading the fallback. `.changeset/cli-pty-start-check.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
