@@ -23,6 +23,7 @@ import { PlanBox, PlanRow, PlanTouched } from './plan-row-view.js'
 import { isTaskEntry, latestPlanTurn, planSummary } from './plan-row.js'
 import { ProviderNameContext } from './provider-name-context.js'
 import { renderedEqual } from './rendered-equal.js'
+import { useSavedToolOutput } from './saved-tool-output.js'
 import { toolTranscriptPresentation } from './tool-transcript-presentation.js'
 import { ToolTranscriptRow, actionIcon } from './tool-transcript-row.js'
 import {
@@ -754,6 +755,7 @@ function LiveStatus({
 }
 
 interface TurnGroupProps {
+	readSavedOutput?: ActivityActions['readSavedOutput']
 	thread: ThreadState
 	group: ReturnType<typeof transcriptTurns>[number]
 	/** Entry key to the time of the date separator drawn above that entry. */
@@ -858,6 +860,7 @@ function TurnFoot({
  */
 const TurnGroupView = memo(function TurnGroupView({
 	thread,
+	readSavedOutput,
 	group,
 	separators,
 	actions,
@@ -886,8 +889,9 @@ const TurnGroupView = memo(function TurnGroupView({
 			projectRoot,
 			onOpenTurnChanges: onOpenTurnChanges && ((path) => onOpenTurnChanges(path, group.turn)),
 			onOpenChangedFile,
+			readSavedOutput,
 		}),
-		[changes, projectRoot, onOpenTurnChanges, onOpenChangedFile, group.turn],
+		[changes, projectRoot, onOpenTurnChanges, onOpenChangedFile, readSavedOutput, group.turn],
 	)
 	const clock = replyClock(thread, group, live)
 	return (
@@ -1004,6 +1008,7 @@ function turnGroupPropsEqual(previous: TurnGroupProps, next: TurnGroupProps): bo
 		previous.now !== next.now ||
 		previous.changes !== next.changes ||
 		previous.projectRoot !== next.projectRoot ||
+		previous.readSavedOutput !== next.readSavedOutput ||
 		previous.workDisclosures !== next.workDisclosures ||
 		// The caller builds this record anew on every render.
 		!shallowEqual(previous.undoKept, next.undoKept) ||
@@ -1030,6 +1035,7 @@ function turnGroupPropsEqual(previous: TurnGroupProps, next: TurnGroupProps): bo
 
 export function Transcript({
 	thread,
+	sessionId,
 	animate = false,
 	renderMessageAction,
 	workDisclosures,
@@ -1052,6 +1058,7 @@ export function Transcript({
 	onPendingEditingChange,
 }: {
 	thread: ThreadState
+	sessionId?: string
 	animate?: boolean
 	renderMessageAction?: (message: ChatMessage, key: string) => ReactNode
 	workDisclosures?: WorkDisclosureChoices
@@ -1095,6 +1102,7 @@ export function Transcript({
 	pendingEditing?: string | null
 	onPendingEditingChange?: (id: string | null) => void
 }) {
+	const readSavedOutput = useSavedToolOutput(sessionId)
 	const ref = useRef<HTMLDivElement>(null)
 	useTranscriptEntryMotion(ref, thread, animate)
 	// The caller builds these handlers anew on every render. A settled turn must not redraw for
@@ -1201,6 +1209,7 @@ export function Transcript({
 				return (
 					<TurnGroupView
 						key={group.turn}
+						readSavedOutput={readSavedOutput}
 						thread={thread}
 						group={group}
 						separators={groupSeparators}

@@ -5,11 +5,13 @@ import {
 	DiskTaskStore,
 	MESSAGES_WITHDRAWN_DETAIL,
 	type PalComputerInput,
+	SessionEvidenceOffsetError,
 	type SessionRecord,
 	type ToolCallView,
 	type ToolFacts,
 	admitToolFacts,
 	asSessionId,
+	createSessionTextEvidenceSource,
 	isEntityId,
 } from '@namzu/sdk'
 import { checkSetting, readSettings, writeSetting } from '../config/desktop-settings.js'
@@ -44,6 +46,7 @@ import {
 	type CliSessionScope,
 	archiveConversation,
 	closeSessions,
+	conversationLogPath,
 	displayTitleOf,
 	forkConversation,
 	listArchived,
@@ -427,6 +430,7 @@ interface HistoryTurnView {
 	outcome?: SavedTurnOutcome | undefined
 }
 interface HistoryToolView {
+	outputClipped?: true
 	turnId: string
 	toolUseId: string
 	name: string
@@ -844,6 +848,9 @@ function historyWork(
 			status,
 			...(presentation ? { presentation } : { detailUnavailable: true as const }),
 			...(facts ? { facts } : {}),
+			...(latest.type === 'tool_completed' && latest.toolName === 'bash' && latest.outputTruncated
+				? { outputClipped: true as const }
+				: {}),
 			...(durationMs === undefined ? {} : { durationMs }),
 			...(call.startedAt === undefined ? {} : { startedAt: call.startedAt }),
 			...(latest.type !== 'tool_completed' || recordedAt(latest) === undefined
@@ -1602,6 +1609,87 @@ export function createDesktopHostExtensions(
 						'The conversation was restored but is not in the recent list yet; refresh the list.',
 					)
 				return (await conversationRows(state, [row]))[0]
+			})
+		},
+		'namzu/tools/output': async (params: Record<string, unknown>) => {
+			if (
+				Object.keys(params).some(
+					(key) => !['sessionId', 'turnId', 'toolCallId', 'byteOffset'].includes(key),
+				)
+			)
+				throw new Error('Invalid output parameters.')
+			const turnId = undoTurnId(params)
+			const toolCallId = text(params, 'toolCallId')
+			if (/[\p{Cc}]/u.test(toolCallId)) throw new Error('Invalid tool call.')
+			const byteOffset = params.byteOffset === undefined ? 0 : params.byteOffset
+			if (typeof byteOffset !== 'number' || !Number.isSafeInteger(byteOffset) || byteOffset < 0)
+				throw new Error('Invalid byte offset.')
+			return withReadScope(async (state) => {
+				const sessionId = asSessionId(await ownedSessionIn(params, state))
+				const journal = await readConversationRecords(state, sessionId, 'tolerant')
+				let tool: Extract<SessionRecord, { type: 'tool_completed' }> | undefined
+				for (const record of journal?.records ?? []) {
+					if (
+						record.type === 'tool_completed' &&
+						record.turnId === turnId &&
+						record.toolUseId === toolCallId &&
+						record.toolName === 'bash'
+					)
+						tool = record
+				}
+				const expired = {
+					text: '',
+					totalBytes: 0,
+					nextByteOffset: null,
+					completeness: 'expired' as const,
+				}
+				if (!tool || tool.skipped) return expired
+				const source = createSessionTextEvidenceSource({
+					scope: { sessionId, turnId, tenantId: state.tenantId, projectId: state.projectId },
+					logPath: conversationLogPath(state, sessionId),
+					consistency: 'snapshot',
+				})
+				try {
+					const query = { seq: tool.seq, part: 0, limit: 1 }
+					let batch = await source.search(query)
+					while (!batch.matches.length && batch.nextCursor) {
+						// A bounded index page can end before reaching this record.
+						// A refused read with no index progress cannot advance.
+						if (!batch.cacheHit && batch.indexedRecords === 0) return expired
+						batch = await source.search({ ...query, cursor: batch.nextCursor })
+					}
+					const match = batch.matches[0]
+					if (!match) return expired
+					let next: number | null = byteOffset
+					let text = ''
+					let bytes = 0
+					let totalBytes = 0
+					let partial =
+						/truncated by the sandbox output cap|host output cap|maxBuffer length exceeded/i.test(
+							tool.result,
+						)
+					while (next !== null && bytes < 64 * 1024) {
+						const page = await source.read({ address: match.address, byteOffset: next })
+						const size = Buffer.byteLength(page.text)
+						if (bytes + size > 64 * 1024) break
+						text += page.text
+						bytes += size
+						next = page.nextByteOffset
+						totalBytes = page.totalBytes
+						partial ||=
+							page.retained === 'preview' ||
+							(tool.facts?.kind === 'command' && tool.facts.background === true)
+					}
+					return {
+						text,
+						nextByteOffset: next,
+						totalBytes,
+						completeness: partial ? 'partial' : 'full',
+					}
+				} catch (error) {
+					if (error instanceof SessionEvidenceOffsetError) throw error
+					return expired
+				}
 			})
 		},
 		'namzu/conversations/history': async (params: Record<string, unknown>) => {

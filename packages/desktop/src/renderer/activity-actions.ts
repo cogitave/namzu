@@ -1,5 +1,5 @@
 import { createContext } from 'react'
-import type { JobView } from '../shared/protocol.js'
+import type { JobView, SavedToolOutput } from '../shared/protocol.js'
 import type { TurnChanges } from './turn-changes.js'
 
 /**
@@ -14,6 +14,11 @@ export interface ActivityActions {
 	projectRoot?: string
 	onOpenTurnChanges?: (path?: string) => void
 	onOpenChangedFile?: (path: string) => void
+	readSavedOutput?: (
+		turnId: string,
+		toolCallId: string,
+		offset?: number,
+	) => Promise<SavedToolOutput>
 }
 
 /** What to open in the Background tasks pane: one task by its id, or the Finished section. */

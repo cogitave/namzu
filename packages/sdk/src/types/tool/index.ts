@@ -1100,10 +1100,18 @@ export interface ToolContext {
 	report?: (message: string, fraction?: number, details?: ToolProgressDetails) => void
 }
 
+/** A bounded snapshot of a running command's recent plain-text output. */
+export interface ToolOutputWindow {
+	readonly sequence: number
+	readonly stdout: { readonly lines: readonly string[]; readonly omitted: number }
+	readonly stderr: { readonly lines: readonly string[]; readonly omitted: number }
+}
+
 /** Facts a tool can attach to a progress report besides its words. */
 export interface ToolProgressDetails {
 	/** Lines of output the call has produced so far, counted by the tool itself (never by a renderer from what it was shown). */
 	readonly outputLines?: number
+	readonly output?: ToolOutputWindow
 }
 
 export interface ToolResult {

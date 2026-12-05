@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type UIEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
 	EARLIER_NOT_SHOWN,
 	type TailResult,
@@ -13,6 +13,23 @@ const FALLBACK: Record<'loading' | 'unavailable' | 'too-large' | 'empty', string
 	unavailable: 'Output unavailable',
 	'too-large': 'Output too large to show here',
 	empty: 'No output yet',
+}
+
+/** Keep a scrollable output at its end until the reader moves away. */
+export function useOutputFollow(revision: unknown, enabled = true) {
+	const box = useRef<HTMLPreElement>(null)
+	const follow = useRef(true)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: new output is what moves the end
+	useLayoutEffect(() => {
+		const node = box.current
+		if (enabled && node && follow.current) node.scrollTop = node.scrollHeight
+	}, [revision, enabled])
+	return {
+		ref: box,
+		onScroll: ({ currentTarget: node }: UIEvent<HTMLPreElement>) => {
+			follow.current = followsEnd(node.scrollHeight, node.scrollTop, node.clientHeight)
+		},
+	}
 }
 
 /**
@@ -34,8 +51,6 @@ export function TaskOutput({
 	runningRef.current = running
 	const readRef = useRef(read)
 	readRef.current = read
-	const box = useRef<HTMLPreElement>(null)
-	const follow = useRef(true)
 
 	useEffect(() => {
 		return startTailPoll({
@@ -57,26 +72,17 @@ export function TaskOutput({
 	}, [running])
 
 	const view: TailView = tailView(command, result)
-	const text = view.kind === 'text' ? view.text : ''
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the text is what moves the end
-	useLayoutEffect(() => {
-		const node = box.current
-		if (node && follow.current) node.scrollTop = node.scrollHeight
-	}, [text, view.kind])
+	const scroll = useOutputFollow(view.kind === 'text' ? view.text : view.kind)
 
 	return (
 		<pre
-			ref={box}
+			{...scroll}
 			className="task-output"
 			// A scrollable region is reachable by keyboard and named for what it holds.
 			// biome-ignore lint/a11y/noNoninteractiveTabindex: scrolling the output needs the keyboard
 			tabIndex={0}
 			aria-label={`Output of ${command}`}
 			data-testid="task-output"
-			onScroll={(event) => {
-				const node = event.currentTarget
-				follow.current = followsEnd(node.scrollHeight, node.scrollTop, node.clientHeight)
-			}}
 		>
 			{'command' in view ? (
 				<span className="task-output-command">{`$ ${view.command}\n`}</span>

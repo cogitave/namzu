@@ -8712,6 +8712,7 @@ export function App({
 																<Transcript
 																	key={sessionId || 'blank'}
 																	thread={thread}
+																	sessionId={sessionId || undefined}
 																	pending={pendingMessages(thread)}
 																	pendingActions={pendingActions}
 																	pendingEditing={

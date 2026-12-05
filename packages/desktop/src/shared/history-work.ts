@@ -34,6 +34,7 @@ export interface HistoryTurn {
 	outcome?: TurnOutcomeSummary
 }
 export interface HistoryTool {
+	outputClipped?: true
 	turnId: string
 	toolUseId: string
 	name: string
@@ -403,6 +404,7 @@ export function restoreHistoryWork(
 						: 'completed',
 			view,
 			...(facts ? { facts } : {}),
+			...(tool.outputClipped === true ? { outputClipped: true as const } : {}),
 			...(unsaved ? { detailUnavailable: true as const } : {}),
 			...(count(tool.durationMs) ? { durationMs: tool.durationMs } : {}),
 			...(journalTime(tool.startedAt) ? { startedTime: journalTime(tool.startedAt) } : {}),

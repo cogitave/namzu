@@ -191,6 +191,9 @@
     "abandonPaused": [
       "namzu/sessions/abandon-paused"
     ],
+    "toolOutput": [
+      "namzu/tools/output"
+    ],
     "turnUndo": [
       "namzu/turns/undo-status",
       "namzu/turns/undo-preview",
