@@ -4,6 +4,7 @@ import {
 	baseRows,
 	chipLabel,
 	compareHint,
+	describeCompare,
 	effectiveBase,
 	matchBranches,
 	matchCommits,
@@ -16,7 +17,7 @@ const repo: BaseContext = { repository: true, defaultBranch: 'main' }
 describe('the base in effect', () => {
 	it('reads the conversation’s own edits without a repository', () => {
 		const none: BaseContext = { repository: false, defaultBranch: null }
-		expect(effectiveBase({ kind: 'all' }, none)).toBe('conversation')
+		expect(effectiveBase({ kind: 'all' }, none)).toEqual({ kind: 'conversation' })
 		expect(sourceOf({ kind: 'uncommitted' }, none)).toEqual({ via: 'receipts' })
 		expect(chipLabel({ kind: 'all' }, none).text).toBe('Conversation edits')
 	})
@@ -48,10 +49,6 @@ describe('the chip', () => {
 	it('names base and working tree, or the short hash of a commit', () => {
 		expect(chipLabel({ kind: 'all' }, repo)).toMatchObject({ from: 'main', to: 'working tree' })
 		expect(chipLabel({ kind: 'branch', ref: 'origin/dev' }, repo).from).toBe('origin/dev')
-		expect(
-			chipLabel({ kind: 'commit', sha: 'abc1234def', subject: 'Fix the thing' }, repo).text,
-		).toBe('abc1234 → working tree')
-		expect(chipLabel({ kind: 'commit', sha: 'abc1234' }, repo).from).toBe('abc1234')
 		expect(compareHint({ kind: 'branch', ref: 'dev' }, repo)).toBe('dev')
 		expect(compareHint({ kind: 'commit', sha: 'abc1234def' }, repo)).toBe('abc1234')
 		expect(compareHint({ kind: 'all' }, repo)).toBeNull()
@@ -70,13 +67,17 @@ describe('the menu rows', () => {
 		expect(rows).toEqual([
 			{ id: 'all', label: 'All changes', hint: 'vs main', checked: true },
 			{ id: 'uncommitted', label: 'Uncommitted changes', checked: false },
+			{ id: 'conversation', label: 'Conversation edits', checked: false },
 		])
 	})
 
 	it('drops All changes when there is no usual branch, and Compare against without a repository', () => {
 		expect(
 			baseRows({ kind: 'uncommitted' }, { repository: true, defaultBranch: null }).rows,
-		).toEqual([{ id: 'uncommitted', label: 'Uncommitted changes', checked: true }])
+		).toEqual([
+			{ id: 'uncommitted', label: 'Uncommitted changes', checked: true },
+			{ id: 'conversation', label: 'Conversation edits', checked: false },
+		])
 		expect(baseRows({ kind: 'all' }, { repository: false, defaultBranch: null }).compare).toBe(
 			false,
 		)
@@ -104,5 +105,33 @@ describe('branch and commit search', () => {
 		expect(matchCommits(commits, 'b1c')).toHaveLength(1)
 		expect(matchCommits(commits, 'zzz')).toHaveLength(0)
 		expect(matchCommits(commits, '')).toHaveLength(2)
+	})
+})
+
+it.each([repo, { repository: false, defaultBranch: null }])(
+	'uses captured edits for the conversation scope in context %j',
+	(context) => {
+		const base = { kind: 'conversation' } as const
+		expect(effectiveBase(base, context)).toEqual(base)
+		expect(normaliseChoice(base, context)).toEqual(base)
+		expect(compareHint(base, context)).toBeNull()
+		expect(sourceOf(base, context)).toEqual({ via: 'receipts' })
+		expect(chipLabel(base, context).text).toBe('Conversation edits')
+		expect(baseRows(base, context).rows.find((row) => row.checked)?.id).toBe('conversation')
+	},
+)
+
+it('describes the branch and uncommitted requests alongside their labels', () => {
+	expect(describeCompare({ kind: 'all' }, repo)).toEqual({
+		source: { via: 'compare', base: { kind: 'branch', ref: 'main' } },
+		label: { from: 'main', to: 'working tree', text: 'main → working tree' },
+	})
+	expect(describeCompare({ kind: 'branch', ref: 'topic' }, repo)).toEqual({
+		source: { via: 'compare', base: { kind: 'branch', ref: 'topic' } },
+		label: { from: 'topic', to: 'working tree', text: 'topic → working tree' },
+	})
+	expect(describeCompare({ kind: 'uncommitted' }, repo)).toEqual({
+		source: { via: 'host' },
+		label: { from: 'HEAD', to: 'working tree', text: 'HEAD → working tree' },
 	})
 })

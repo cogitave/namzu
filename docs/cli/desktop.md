@@ -3488,22 +3488,29 @@ panes) are the last rows of this menu, under a rule (`pane-menu-context.tsx` han
 draws its own "…" only for a pane that does not). A narrow pane shortens the chip (the working-tree side first); the icons
 never shrink.
 
-**The base.** The chip's menu has **All changes** (hint "vs main": the working tree against the point where this
-branch left the usual branch), **Uncommitted changes** (against HEAD) and **Compare against** (a list of branches, the
-usual and current ones first, and the newest 50 commits; a commit shows that commit's own change). After a pick the chip reads the base ("master → working tree", or the
-commit's short hash), "Compare against" names the picked branch or short hash at its right with a check, and
-picking the usual branch is the same as All changes, which stays the checked row. A new conversation starts on All changes; the choice is kept for as long as the pane
-shows that conversation. The usual branch is `origin/HEAD`, else the first of `main`, `master`, `trunk`, `develop`
-that exists; with none, All changes is not offered and the pane reads Uncommitted changes. Uncommitted changes read the
-host's [`projectChanges` and `projectDiff`](#working-tree-changes). Every other base is read by Desktop's own
-read-only git calls in the main process (`main/project-compare.ts`, one bridge call `projectCompare` with the
-requests `branches`, `commits`, `changes` and `diff`): only for a trusted, ordinary project, in the folder the operator
-holds, with no shell and no repository hook, a timeout and an output cap; a branch or commit from the renderer is
-checked before it reaches git (a name of letters, digits, `.`, `_`, `/` and `-`, never starting with `-` or
-holding `..`; a hash of 7 to 40 hex characters), and a path is confined to the project folder and refused if it
-reaches `.git`. Each git call has its own 10-second bound; one that is killed by it is answered as `{ op: 'slow' }`, not thrown (an expected condition for a large repository or a busy machine, and a rejected handler is logged as a host error), and the renderer (`compare-reply.ts`) turns it back into the failure the pane always showed: "Reading the changes took too long.", asked again on the next refresh. A bad request or a git fault still throws. There is no engine or SDK change. A folder that is not a repository (or a conversation without a
-project) shows the conversation's own edits under the chip "Conversation edits", and the menu has that one row.
-Where the app has no `projectCompare` (the browser preview), the pane keeps to the host's Uncommitted changes.
+**The base.** The chip's menu offers **All changes** (the working tree against the point where the
+current branch left the usual branch), **Uncommitted changes** (against HEAD), and **Conversation
+edits** (file changes captured from this conversation). Conversation edits shows the net patch
+from the first captured before-state to the last captured after-state for each file. Writes made
+by shell commands can fall outside that capture, and the pane notes this when a command ran
+without a file receipt. Outside a repository, Conversation edits is the only choice.
+
+**Compare against** lists branches and the newest 50 commits. The usual and current branches are
+listed first. The usual branch is `origin/HEAD`, else the first of `main`, `master`, `trunk`, and
+`develop` that exists. Choosing it is the same as choosing All changes. A branch chip reads
+`branch → working tree`. A commit chip reads `parent → commit` with short hashes, or
+`empty → commit` for the first commit. The commit view shows changes made by that commit.
+A new conversation starts on All changes when a usual branch exists and Uncommitted changes
+otherwise. Without the Desktop comparison bridge, the pane can still read Uncommitted changes
+through the host.
+
+Uncommitted changes reads the host's [working-tree changes](#working-tree-changes). Desktop's Git
+comparison uses read-only calls in the main process through `projectCompare` (`branches`,
+`commits`, `resolve`, `changes`, and `diff`) for trusted project folders. The main process uses
+the operator's project folder and checks branch names, commit hashes, and paths before reading.
+Paths must stay inside the project folder and away from `.git`. Each Git call runs without a shell
+or repository hook and has a 10-second bound and an output cap. A slow read shows
+“Reading the changes took too long.” and can be retried.
 
 **Search is Go to file** (Ctrl+P, Cmd+P on a Mac, from anywhere in the pane, the diff included, and from the conversation while the pane is open, unless the message box has text selected; a terminal keeps its own Ctrl+P), not a filter: a popover with
 "Search changed files", the changed files with the matching letters marked and their counts, at most 100 rows
@@ -3535,19 +3542,17 @@ the viewed mark, Open file, "…") over its diff. Notes: "New file", "Deleted fi
 its text when it is open and within 400 px of the scroll, at most three reads at a time, and says "Reading the file…" until then.
 The **viewed mark** (a circle that becomes a check) is a review aid kept on this machine by conversation and base; it
 changes nothing in git. A viewed file whose counts or text change shows "Changed since you viewed it". The file's "…" menu
-holds Open in editor, Show in file manager, Copy path, Copy relative path, Copy file name and Copy diff. An edit of one
-file more than once in the conversation's own edits keeps its "Edit 1 of 2" blocks. A gated file shows its note and
+holds Open in editor, Show in file manager, Copy path, Copy relative path, Copy file name and Copy diff. A gated file shows its note and
 "Show full diff anyway".
 
 **States:** "Loading changes", "Couldn’t load the changes" with the plain reason and **Try again**, "No uncommitted changes" and
 "No changes to show". A list cut at 2,000 files says "Only the first changed files are shown."
 
-**A reply's change row** (the result line, a row of its card, a path in the transcript) opens the pane if it is
-closed and scrolls to that file, opening its section; it does not change the base and there is no reply filter. If the
-file is only in All changes while the pane is on Uncommitted changes (the reply was probably committed), the pane
-widens to All changes once to find it. Undo stays on the reply. The
-files are `changes-review/{review,base,base-menu,view-menu,go-to-file,go-to-file-popover,file-section,file-kind,viewed,settings,header-store}`;
-the chip and buttons are published to the pane's header through `header-store.tsx`.
+**A reply's change row** opens Changes on **Conversation edits** and opens the named file at its
+captured patch for that reply, so the patch is available after a commit or another edit. Undo stays
+on the reply. Each conversation remembers its base, expanded and collapsed file sections, and
+last selected file when you switch conversations or restart normally. A saved branch or commit
+that has disappeared falls back to the default scope.
 
 Up to 12 files are listed flat in the file list, by name (the folder is added only where two share a name), each with
 `+N −M` ("binary" for a binary one, a struck-through name for a deleted one, and "old → new" in the tooltip of a

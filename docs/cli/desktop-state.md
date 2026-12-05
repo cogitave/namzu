@@ -68,10 +68,14 @@ the time it was written.
   `legacyImported`, and the page deletes the keys main took. It is idempotent: a second window
   repeating it changes nothing. A file written by a newer Namzu is read-only here and never
   overwritten; an unreadable file is moved to `view-state.json.unreadable`.
-- **Removing a conversation** drops its per-conversation keys (presentation, panel tabs).
+- **Removing a conversation** drops its per-conversation keys, including review position.
 - **Window mode.** A window's maximized and full-screen flags are written by the main process
   (`window.mode:<window id>`) and applied when the window is created; the saved bounds are clamped
   to a connected display as before.
+
+| Key | Scope | Contents | Bounds | Restore |
+|---|---|---|---|---|
+| `namzu.changes.position.<conversationId>` | Conversation | Diff scope (branch name or commit hash for a comparison), file expansion choices, and the selected file | 200 expansion choices, 64 KiB per conversation, 500 conversations | Soft |
 
 ## How it was closed
 

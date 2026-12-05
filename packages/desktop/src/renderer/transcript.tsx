@@ -774,7 +774,7 @@ interface TurnGroupProps {
 	undoKept?: Record<string, number>
 	/** Absent when the caller offers nothing to do; the same function for the life of the transcript. */
 	onWorkDisclosureChange?: (key: string, open: boolean) => void
-	onOpenTurnChanges?: (path?: string) => void
+	onOpenTurnChanges?: (path: string | undefined, turn: number) => void
 	onOpenChangedFile?: (path: string) => void
 	/** Leads from a "sent to a Pal" line to that Pal's messages; the same function for the life of the transcript. */
 	onOpenPalInbox?: (palName: string) => void
@@ -881,8 +881,13 @@ const TurnGroupView = memo(function TurnGroupView({
 	clockShownBelow,
 }: TurnGroupProps) {
 	const actionsValue = useMemo<ActivityActions>(
-		() => ({ changes, projectRoot, onOpenTurnChanges, onOpenChangedFile }),
-		[changes, projectRoot, onOpenTurnChanges, onOpenChangedFile],
+		() => ({
+			changes,
+			projectRoot,
+			onOpenTurnChanges: onOpenTurnChanges && ((path) => onOpenTurnChanges(path, group.turn)),
+			onOpenChangedFile,
+		}),
+		[changes, projectRoot, onOpenTurnChanges, onOpenChangedFile, group.turn],
 	)
 	const clock = replyClock(thread, group, live)
 	return (
@@ -968,7 +973,7 @@ const TurnGroupView = memo(function TurnGroupView({
 						thread={thread}
 						turn={group.turn}
 						changes={onOpenTurnChanges ? changes : undefined}
-						onOpen={onOpenTurnChanges}
+						onOpen={actionsValue.onOpenTurnChanges}
 						onOpenFile={onOpenChangedFile}
 						onCopy={onCopySummary}
 						{...turnUndo(thread, group.turn, onUndoTurn, undoKept)}
@@ -1042,7 +1047,7 @@ export function Transcript({
 	workDisclosures?: WorkDisclosureChoices
 	onWorkDisclosureChange?: (key: string, open: boolean) => void
 	/** Receipt ids of the edits one reply made; without it no per-reply edit card shows. */
-	onOpenTurnChanges?: (path?: string) => void
+	onOpenTurnChanges?: (path: string | undefined, turn: number) => void
 	/** Shows an edited file in the side panel; absent when the project's files are not available. */
 	onOpenChangedFile?: (path: string) => void
 	/** Opens a Pal's messages by its name, from the line that says a message was sent to it. */
@@ -1106,7 +1111,8 @@ export function Transcript({
 		() => ({
 			onWorkDisclosureChange: (key: string, open: boolean) =>
 				handlers.current.onWorkDisclosureChange?.(key, open),
-			onOpenTurnChanges: (path?: string) => handlers.current.onOpenTurnChanges?.(path),
+			onOpenTurnChanges: (path: string | undefined, turn: number) =>
+				handlers.current.onOpenTurnChanges?.(path, turn),
 			onOpenChangedFile: (path: string) => handlers.current.onOpenChangedFile?.(path),
 			onOpenPalInbox: (palName: string) => handlers.current.onOpenPalInbox?.(palName),
 			onUndoTurn: (turnId: string) => handlers.current.onUndoTurn?.(turnId),
