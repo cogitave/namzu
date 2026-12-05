@@ -529,7 +529,10 @@ expiry, as before. The place does not separate a cloned VM (it copies the machin
 container checkpoint that keeps the host name and the namespace; the fence
 would still refuse that writer's appends, but its turn would be broken while it
 ran. The CLI applies this rule when it is asked whether a conversation can go
-on (see [Agent Client Protocol](agent-client-protocol.md)).
+on (see [Agent Client Protocol](agent-client-protocol.md)), both for a turn the
+host left unfinished and for a lease a killed host kept after its last record,
+which it takes as of its own expiry and gives straight back so the next message
+is not refused as "leased by another writer".
 
 ## The answer, and the fold
 
