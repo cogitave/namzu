@@ -1,45 +1,5 @@
 # @namzu/cli
 
-## 65.1.0
-
-### Minor Changes
-
-- 4c45d48: The Desktop Browser pane can recover from a failed open and supports additional agent tabs within the conversation's cap. When a pane open fails and the engine opens its own browser, the first result carries a typed reason and Desktop shows a notice.
-- 4c45d48: See which computer-use backend started, why it fell back and how long it spent on each stage. Set `computerUse.timings` to false to hide the timing summary in tool reports.
-- 4c45d48: Desktop restores unsent text, draft message settings and file attachments when a conversation comes back from the archive, including after a restart. The conversation list accepts optional `protect` IDs so the idle sweep can skip pinned, open and draft-bearing conversations, and optional `archivedDraftIds` to report journals removed from storage.
-- 4c45d48: Show delegated work in Desktop with live activity, a read-only child transcript, and a child-specific stop action. ACP hosts can use the optional child identity and status on delegation updates and the conversation-scoped `namzu/agents/*` methods.
-- 4c45d48: Desktop conversations in Plan only show the finished plan above the message box. Choose how to continue, or send feedback to keep planning. If the plan changes, review the updated version before approving. ACP clients can opt in to the plan card by advertising `namzu/plan-approval-card`.
-- 4c45d48: Sign in to supported providers in Desktop’s Models settings. Follow the browser instructions, then see the connection update in the same row. The CLI host offers sign-in methods and stores credentials in the existing private store.
-- 4c45d48: Desktop can follow a running shell command, open saved output in pages, and copy the command, visible output or error. Hosts can read the optional ACP progress window and opt into the `namzu/tools/output` method when the CLI advertises it.
-- 4c45d48: A message written while an approval, a question or a plan is waiting for the person now settles it, so the reply no longer runs beside a request nobody will answer. In the Desktop app and the terminal, the approval card comes down, the call is answered to the model as not run ("Nobody refused it, so this is not the user's decision") and the message follows it; a question is answered "talk it over" and a plan is kept open for approval again. New in `@namzu/sdk`: `ResumeContext.waitForOperator`, `ToolReviewRequest.signal` on every review request when a host supplies it (it was only set for per-call review), and `AcpPermissionRequest.signal`; the ACP server sends `$/cancel_request` when it takes a request back, which a client that does not know the notice ignores. Nothing a caller does has to change; a host that supplies `waitForOperator` gets the new behaviour. The "Turn on computer use?" question closed by a message is no longer remembered as a no, and no longer expires after five minutes. In Desktop, a message that cannot reach the running reply (an engine that takes no new message, a Pal, an attachment) is queued behind it, the request stays open, and the empty bar and the queued row say so; a request that cannot be shown is answered to the model as not shown instead of as a refusal.
-- 4c45d48: Undo can restore files changed by foreground commands and blocking child agents in a Git checkout. Desktop shows the reply result line and Undo for such replies, shows which changes came from commands or delegated work and lists files Undo could not save. Workspace capture is enabled by default. Set `NAMZU_CHECKPOINT_WORKSPACE=0` before starting Namzu to disable it.
-
-### Patch Changes
-
-- 4c45d48: A browser result that says the engine fell back from the Browser pane now reaches the app while the turn runs, so Desktop shows its notice beside the call, not only after a restore. `tabs select` and `tabs close` no longer ask a person on every call under the default site rules: the rule that was meant to allow them never matched `select`, a shell keyword, and a tab id now allows both.
-- ba2d6b2: `namzu --version` and `namzu --help` start faster. The text-width tables and the grapheme splitter are now built the first time a string needs them, and plain text is measured without them. The output of `--version`, `--help` and every command's help is unchanged, byte for byte, including the alignment of Turkish letters, emoji and wide characters. Nothing to do on upgrade.
-- 7d6240d: A message sent right after Namzu's engine was killed or crashed no longer fails with "leased by another writer". When the engine died in the instant after it finished a reply and before it gave the conversation back, the next engine now sees that the process named in the lease is gone and frees the conversation, instead of refusing for up to five minutes. A lease held by a live process, or written in another place, is still left to run out. Nothing to change on your side.
-- 4c45d48: Fork a Desktop conversation from a prompt to copy the preceding history and open a new tab with the selected prompt saved as a draft.
-- 4c45d48: If the Desktop window keeps failing, choose **Restart without extensions** on the recovery card. Namzu skips optional installed extensions for that launch and uses your saved choices again when you open it normally.
-- Updated dependencies [4c45d48]
-- Updated dependencies [4c45d48]
-- Updated dependencies [4c45d48]
-- Updated dependencies [4c45d48]
-- Updated dependencies [4c45d48]
-- Updated dependencies [4c45d48]
-- Updated dependencies [4c45d48]
-- Updated dependencies [7e95c57]
-- Updated dependencies [4c45d48]
-  - @namzu/sdk@76.0.0
-  - @namzu/browser@3.3.0
-  - @namzu/computer-use@4.8.0
-  - @namzu/anthropic@7.3.2
-  - @namzu/deepseek@2.5.4
-  - @namzu/openrouter@4.0.1
-  - @namzu/ollama@2.4.1
-  - @namzu/openai@5.0.1
-  - @namzu/sandbox@51.0.0
-
 ## 65.0.1
 
 ### Patch Changes

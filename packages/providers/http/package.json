@@ -1,6 +1,6 @@
 {
   "name": "@namzu/http",
-  "version": "6.0.1",
+  "version": "6.0.0",
   "description": "LLM provider for HTTP endpoints that implement the Chat Completions or Messages dialect.",
   "license": "FSL-1.1-MIT",
   "engines": {
