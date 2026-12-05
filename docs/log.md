@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop](cli/desktop.md#what-a-failed-reply-says) offers model settings when a model requires usage credits, and the [SDK](sdk/accounts.md#usage_limit) treats the response as a non-retryable usage limit. `.changeset/model-usage-credits.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
