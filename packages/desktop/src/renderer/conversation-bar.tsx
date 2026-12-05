@@ -8,7 +8,10 @@ import {
 	useRef,
 	useState,
 } from 'react'
+import { commandBindings } from '../shared/commands.js'
+import { type CommandShortcuts, commandHint } from '../shared/commands.js'
 import { formatLineCount } from './changes-totals.js'
+import { useCommandShortcuts } from './command-shortcuts-context.js'
 import {
 	CheckIcon,
 	FileDiffIcon,
@@ -24,6 +27,7 @@ import {
 import type { PaneKind } from './pane-grid.js'
 import { Button } from './ui/button.js'
 import { Tooltip, TooltipPopup, TooltipTrigger } from './ui/tooltip.js'
+import { acceleratorLabel } from './window-menu-labels.js'
 import './conversation-bar.css'
 import { MENU_OFFSET } from './menu-metrics.js'
 
@@ -227,11 +231,13 @@ export function ConversationBar({
 }
 
 /** The keys that toggle a pane, as the tooltip says them; the window listens for the same chords. */
-export function paneShortcut(kind: PaneKind, mac: boolean): string | undefined {
-	const primary = mac ? 'Cmd' : 'Ctrl'
-	if (kind === 'terminal') return `${primary}+'`
-	if (kind === 'browser') return `${primary}+Shift+B`
-	if (kind === 'files') return `${primary}+Shift+F`
+export function paneShortcut(
+	kind: PaneKind,
+	mac: boolean,
+	overrides?: CommandShortcuts,
+): string | undefined {
+	if (kind === 'terminal' || kind === 'browser' || kind === 'files')
+		return commandHint(`toggle-${kind}`, mac, overrides)
 	return undefined
 }
 
@@ -245,8 +251,13 @@ const PANE_WORD: Record<PaneKind, string> = {
 }
 
 /** "Show terminal (Ctrl+')" while it is closed, "Hide terminal (Ctrl+')" while it is open. */
-export function paneTooltip(kind: PaneKind, open: boolean, mac: boolean): string {
-	const keys = paneShortcut(kind, mac)
+export function paneTooltip(
+	kind: PaneKind,
+	open: boolean,
+	mac: boolean,
+	overrides?: CommandShortcuts,
+): string {
+	const keys = paneShortcut(kind, mac, overrides)
 	return `${open ? 'Hide' : 'Show'} ${PANE_WORD[kind]}${keys ? ` (${keys})` : ''}`
 }
 
@@ -336,6 +347,7 @@ export function PaneButtons({
 	disabled,
 	viewOptions,
 }: PaneButtonsProps) {
+	const shortcuts = useCommandShortcuts()
 	const toolbar = useRef<HTMLDivElement>(null)
 	const [compact, setCompact] = useState(false)
 	useLayoutEffect(() => {
@@ -372,7 +384,7 @@ export function PaneButtons({
 				controls.map(({ kind, reason, running, name, Icon }) => (
 					<Fragment key={kind}>
 						<PaneButtonTip
-							tip={reason ?? paneTooltip(kind, open[kind], mac)}
+							tip={reason ?? paneTooltip(kind, open[kind], mac, shortcuts)}
 							plain={Boolean(reason) || Boolean(disabled)}
 						>
 							<Button
@@ -443,6 +455,11 @@ function ViewOptionsMenu({
 	paneItems,
 	children,
 }: ViewOptionsProps) {
+	const shortcuts = useCommandShortcuts()
+	const sideChatBindings = commandBindings('side-chat', mac, shortcuts)
+	const sideChatBinding = sideChatBindings[1] ?? sideChatBindings[0]
+	const sideChatHint =
+		sideChatBinding && acceleratorLabel(sideChatBinding.replace('Super', 'Cmd'), mac)
 	return (
 		<Menu.Root>
 			<PaneButtonTip tip="View options" plain={false}>
@@ -476,12 +493,14 @@ function ViewOptionsMenu({
 								className="conversation-actions-item"
 								disabled={Boolean(sideChatReason)}
 								title={sideChatReason}
-								aria-keyshortcuts={mac ? 'Meta+;' : 'Control+;'}
+								aria-keyshortcuts={sideChatBinding
+									?.replace('Super', 'Meta')
+									.replace('Ctrl', 'Control')}
 								onClick={onSideChat}
 							>
 								<SideChatIcon aria-hidden="true" />
 								<span className="conversation-actions-label">Side chat</span>
-								<kbd className="conversation-actions-keys">{mac ? '⌘;' : 'Ctrl+;'}</kbd>
+								{sideChatHint && <kbd className="conversation-actions-keys">{sideChatHint}</kbd>}
 							</Menu.Item>
 						)}
 						{onSideChat && children && (

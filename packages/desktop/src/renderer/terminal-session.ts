@@ -4,6 +4,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
+import { type CommandShortcuts, commandPressed } from '../shared/commands.js'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalTabView } from '../shared/terminal-tabs.js'
 import type {
@@ -31,6 +32,7 @@ export interface TerminalSessionApi {
 	onTerminalEvent(listener: (event: TerminalEvent) => void): () => void
 	openExternal?(url: string): Promise<void>
 	copyText?(text: string): Promise<void>
+	pasteTerminal?(): Promise<void>
 }
 
 export interface TerminalSessionState {
@@ -278,11 +280,18 @@ export class TerminalSession {
 		void this.attach({ fromOffset: this.feed.next, force: true })
 	}
 
+	private shortcuts?: CommandShortcuts
+
+	setShortcuts(shortcuts: CommandShortcuts | undefined): void {
+		this.shortcuts = shortcuts
+	}
+
 	private key(event: KeyboardEvent): boolean {
 		if (event.type !== 'keydown') return true
 		const action = terminalKeyAction(event, {
 			hasSelection: this.term.hasSelection(),
 			mac: this.options.mac,
+			overrides: this.shortcuts,
 		})
 		switch (action) {
 			case 'copy':
@@ -290,6 +299,10 @@ export class TerminalSession {
 				void this.copySelection()
 				return false
 			case 'paste':
+				if (!commandPressed('terminal-paste', event, this.options.mac)) {
+					event.preventDefault()
+					void this.api.pasteTerminal?.().catch(() => undefined)
+				}
 				// The browser pastes into the input and the emulator sends it, bracketed when the program asks.
 				return false
 			case 'find':

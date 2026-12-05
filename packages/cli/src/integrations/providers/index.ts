@@ -78,6 +78,7 @@ export {
 	CredentialRefreshRejectedError,
 	CredentialWithdrawnError,
 	type CredentialOrigin,
+	ensureFreshAnthropicCredential,
 	ensureFreshAnthropicToken,
 	type OAuthMetadata,
 	readSubscriptionCredential,

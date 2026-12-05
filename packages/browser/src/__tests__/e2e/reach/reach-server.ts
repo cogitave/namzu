@@ -19,6 +19,14 @@ const shell = (title: string, body: string, style = ''): string =>
 
 function pages(innerOrigin: string): Record<string, string> {
 	return {
+		'/ordinary-field': shell(
+			'Ordinary field',
+			'<form><input aria-label="Value" value="ordinary"><button>Send value</button></form>',
+		),
+		'/protected-field': shell(
+			'Protected field',
+			'<form><input aria-label="Value" type="password" value="held-secret"><button>Send value</button></form>',
+		),
 		// A wide section whose only text is the menu title; the menu opens on :hover.
 		'/hover': shell(
 			'Hover menu',

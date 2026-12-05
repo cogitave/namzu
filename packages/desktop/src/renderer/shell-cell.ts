@@ -1,3 +1,4 @@
+import type { AcpSessionUpdate } from '@namzu/sdk'
 import type { JobView } from '../shared/protocol.js'
 import { backgroundNote, movedByLimitText } from './background-tasks-model.js'
 import type { StreamText } from './tool-transcript-presentation.js'
@@ -12,6 +13,8 @@ export interface ShellCellData {
 	stderr?: StreamText
 	/** The command ended badly: its preview is longer. */
 	failed: boolean
+	command?: string
+	clipped?: boolean
 	/** How it ended, once: "Exit code 3", "Timed out", "Stopped before it finished". */
 	status?: string
 	/** The command was handed to a background job. */
@@ -113,4 +116,28 @@ export function shellCellRows(
 	if (cell.status) return { lines, hidden, note: cell.status, noteTone: 'err' }
 	if (lines.length === 0) return { lines, hidden, note: '(No output)', noteTone: 'dim' }
 	return { lines, hidden }
+}
+
+export type ShellOutputWindow = NonNullable<
+	NonNullable<Extract<AcpSessionUpdate, { kind: 'tool_call' }>['progress']>['output']
+>
+
+export function liveShellRows(output: ShellOutputWindow): ShellCellRows {
+	const lines: ShellLine[] = []
+	for (const [stream, tone] of [
+		[output.stdout, 'out'],
+		[output.stderr, 'err'],
+	] as const) {
+		if (stream.omitted > 0)
+			lines.push({
+				tone: 'gap',
+				text: `… ${stream.omitted.toLocaleString('en')} earlier lines not shown`,
+			})
+		for (const text of stream.lines) lines.push({ tone, text })
+	}
+	return { lines, hidden: 0 }
+}
+
+export function shellOutputClipped(cell: ShellCellData): boolean {
+	return Boolean(cell.stdout?.omitted || cell.stderr?.omitted || cell.clipped)
 }

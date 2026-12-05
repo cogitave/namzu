@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -708,11 +709,19 @@ it('archives an idle conversation when it lists, and names it so the app drops i
 		)
 		// Eight days on: archived, and listed only as a name with the mark for an app that asks.
 		clock.mockReturnValue(now + 8 * 24 * 60 * 60 * 1000)
+		expect(await host['namzu/conversations/list']({ protect: [sessionId] })).toContainEqual(
+			expect.objectContaining({ id: sessionId, title: expect.any(String) }),
+		)
 		const rows = await host['namzu/conversations/list']({ idleArchivedRows: true })
 		expect(rows).toEqual([{ id: sessionId, idleArchived: true }])
 		expect(
 			(await host['namzu/conversations/archived']()).map((row: { id: string }) => row.id),
 		).toContain(sessionId)
+		expect(await host['namzu/conversations/list']({ archivedDraftIds: [sessionId] })).toEqual([])
+		rmSync(state.paths.sessionLog({ sessionId }))
+		expect(await host['namzu/conversations/list']({ archivedDraftIds: [sessionId] })).toEqual([
+			{ id: sessionId, archivedDraftMissing: true },
+		])
 	} finally {
 		closeSessions(state)
 		await owner.close()
@@ -1265,6 +1274,61 @@ it("refuses durable Pal history without that Pal's claim", async () => {
 			'This conversation is not claimed by this Pal.',
 		)
 		expect(opened).toHaveBeenCalledTimes(1)
+	} finally {
+		closeSessions(state)
+		await owner.close()
+	}
+})
+
+it('forks before the selected prompt and refuses stale or malformed requests before creating a log', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	host['namzu/project/trust']({ confirmed: true, cwd })
+	const { state, sessionId } = await seeded('First prompt')
+	const fork = host['namzu/conversations/fork']
+	try {
+		for (const prompt of ['Second prompt', 'Third prompt']) {
+			await recordTurn(state, sessionId, [
+				createUserMessage(prompt),
+				createAssistantMessage(`Reply to ${prompt}`),
+			])
+		}
+		const source = await loadConversation(state, sessionId)
+		const empty = await fork({ sessionId, userOrdinal: 0, expectedText: 'First prompt' })
+		expect(await loadConversation(state, asSessionId(empty.id))).toEqual([])
+		const prefix = await fork({ sessionId, userOrdinal: 2, expectedText: 'Third prompt' })
+		const messages = await loadConversation(state, asSessionId(prefix.id))
+		expect(messages.map((message) => [message.role, message.content])).toEqual(
+			source.slice(0, 4).map((message) => [message.role, message.content]),
+		)
+
+		const forkHistory = await host['namzu/conversations/history']({
+			sessionId: prefix.id,
+			includeForkPositions: true,
+		})
+		expect(forkHistory.messages[2]).toMatchObject({
+			messageId: expect.stringMatching(/^summary:1:/),
+			text: 'Second prompt',
+			userOrdinal: 1,
+		})
+
+		const directory = dirname(state.paths.sessionLog({ sessionId }))
+		const before = readdirSync(directory).sort()
+		await expect(fork({ sessionId, userOrdinal: 2, expectedText: 'Old prompt' })).rejects.toThrow(
+			'The conversation changed after the prompt was selected.',
+		)
+		for (const params of [
+			{ userOrdinal: 0 },
+			{ expectedText: 'First prompt' },
+			{ userOrdinal: -1, expectedText: 'First prompt' },
+			{ userOrdinal: 0, expectedText: 'First prompt', extra: true },
+		]) {
+			await expect(fork({ sessionId, ...params })).rejects.toThrow(
+				'Invalid conversation fork request.',
+			)
+		}
+		expect(readdirSync(directory).sort()).toEqual(before)
+		expect(await loadConversation(state, sessionId)).toEqual(source)
 	} finally {
 		closeSessions(state)
 		await owner.close()
@@ -2314,6 +2378,141 @@ it('keeps idempotent archive retries behind an existing writer lease', async () 
 	} finally {
 		vi.useRealTimers()
 		await log.release(held!)
+		closeSessions(state)
+		await owner.close()
+	}
+})
+
+it('validates delegated work requests and checks project and child ownership', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	const list = host['namzu/agents/list']
+	const read = host['namzu/agents/read']
+	const stop = host['namzu/agents/stop']
+	const unknown = generateSessionId()
+	await expect(list({ sessionId: unknown })).rejects.toThrow('Trust this folder')
+	host['namzu/project/trust']({ confirmed: true, cwd })
+	const { state, sessionId } = await seeded()
+	try {
+		expect(() => list({ sessionId, extra: true })).toThrow('Invalid delegated work request')
+		expect(() => read({ sessionId, childSessionId: '../child' })).toThrow(
+			'Invalid delegated work request',
+		)
+		expect(() => read({ sessionId, childSessionId: unknown, cursor: -1 })).toThrow(
+			'Invalid delegated work request',
+		)
+		expect(() => stop({ sessionId, childSessionId: unknown, cursor: 0 })).toThrow(
+			'Invalid delegated work request',
+		)
+		await expect(list({ sessionId: unknown })).rejects.toThrow('does not belong')
+		await expect(read({ sessionId, childSessionId: unknown })).rejects.toThrow('No saved agent')
+		await expect(stop({ sessionId, childSessionId: unknown })).resolves.toEqual({ stopped: false })
+	} finally {
+		closeSessions(state)
+		await owner.close()
+	}
+})
+
+it('pages a cold shell result by owned turn and UTF-8 byte offset', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	const read = host['namzu/tools/output']!
+	const state = await openSessions(cwd)
+	const sessionId = await startConversation(state)
+	const partial = '[stdout was truncated by the sandbox output cap.]'
+	const output = '😀 İstanbul 東京\n'.repeat(6000)
+	try {
+		await recordTurn(
+			state,
+			sessionId,
+			Array.from({ length: 70 }, (_, index) => createUserMessage(`Earlier record ${index}`)),
+		)
+		const bash = getBuiltinTools().find((tool) => tool.name === 'bash')!
+		await drainQuery({
+			provider: new MockLLMProvider({
+				turns: [
+					{
+						toolCalls: [
+							{ name: 'bash', args: { command: 'printf full' } },
+							{ name: 'bash', args: { command: 'printf partial' } },
+						],
+					},
+					{ text: 'Done.' },
+				],
+			}),
+			messages: [createUserMessage('Print the fixture')],
+			toolsets: [
+				toolset('fixture', [
+					{
+						...bash,
+						execute: async (input) => ({
+							success: true,
+							output: (input as { command: string }).command === 'printf full' ? output : partial,
+						}),
+					},
+				]),
+			],
+			agentId: 'fixture',
+			agentName: 'Fixture',
+			sessionLog: DiskSessionLog.at(state.paths, { sessionId }),
+			sessionId,
+			tenantId: state.tenantId,
+			projectId: state.projectId,
+			topicId: state.topicId,
+			workingDirectory: cwd,
+			turnConfig: { model: 'mock', maxIterations: 3, tokenBudget: 100_000, timeoutMs: 30_000 },
+		})
+		const journal = await sessionStorage.readConversationRecords(state, sessionId)
+		const result = journal?.records.find(
+			(record) =>
+				record.type === 'tool_completed' &&
+				record.toolName === 'bash' &&
+				Boolean(record.outputSpillPath),
+		)
+		if (result?.type !== 'tool_completed' || !result.outputSpillPath)
+			throw new Error('Expected retained shell output')
+		const params = { sessionId, turnId: result.turnId, toolCallId: result.toolUseId }
+		await expect(read(params)).rejects.toThrow(/trust/i)
+		host['namzu/project/trust']({ confirmed: true, cwd })
+		await expect(read({ ...params, sessionId: generateSessionId() })).rejects.toThrow(
+			/does not belong/,
+		)
+		await expect(read({ ...params, byteOffset: -1 })).rejects.toThrow(/Invalid byte offset/)
+		await expect(read({ ...params, byteOffset: 1 })).rejects.toThrow(/UTF-8 character/)
+		let recovered = ''
+		let offset: number | null = 0
+		while (offset !== null) {
+			const page = (await read({ ...params, byteOffset: offset })) as {
+				text: string
+				totalBytes: number
+				nextByteOffset: number | null
+				completeness: string
+			}
+			expect(page.completeness).toBe('full')
+			expect(page.totalBytes).toBe(Buffer.byteLength(output))
+			expect(Buffer.byteLength(page.text)).toBeLessThanOrEqual(65536)
+			if (page.nextByteOffset !== null) expect(page.nextByteOffset).toBeGreaterThan(offset)
+			recovered += page.text
+			offset = page.nextByteOffset
+		}
+		expect(recovered).toBe(output)
+		const clipped = journal?.records.find(
+			(record) => record.type === 'tool_completed' && record.result === partial,
+		)
+		if (clipped?.type !== 'tool_completed') throw new Error('Expected partial shell output')
+		await expect(
+			read({ sessionId, turnId: clipped.turnId, toolCallId: clipped.toolUseId }),
+		).resolves.toMatchObject({
+			text: partial,
+			completeness: 'partial',
+			nextByteOffset: null,
+		})
+		rmSync(result.outputSpillPath)
+		await expect(read(params)).resolves.toMatchObject({
+			completeness: 'expired',
+			nextByteOffset: null,
+		})
+	} finally {
 		closeSessions(state)
 		await owner.close()
 	}

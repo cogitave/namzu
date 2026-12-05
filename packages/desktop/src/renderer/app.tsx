@@ -6,17 +6,33 @@ import {
 	freshBackgroundWorkStatus,
 } from '../shared/background-work-protocol.js'
 import { MAX_BROWSER_TABS } from '../shared/browser-pane.js'
+import {
+	COMMANDS,
+	type CommandId,
+	commandHint,
+	commandKeyAllowed,
+	commandPressed,
+} from '../shared/commands.js'
 import { resolveComposerSendOptions } from '../shared/composer-send-options.js'
 import { applyOrdered, hasGap, rebase } from '../shared/event-order.js'
 import type { LimitsNotification } from '../shared/limits-protocol.js'
 import { duplicatePalNameMessage, isDuplicatePalName } from '../shared/pal-name.js'
+import {
+	BROWSER_PANE_FOCUS_EVENT,
+	PANE_FOCUS_ACTIONS,
+	type PaneFocusAction,
+	paneChord,
+	paneFocusChord,
+} from '../shared/pane-keys.js'
 import { type ThreadState, applyEvent, emptyThread, restoreMessages } from '../shared/projection.js'
 import type {
+	ChatMessage,
 	ComposerModelSettings,
 	PalComputerView as ComputerState,
 	ConversationView,
 	DesktopEvent,
 	DraftSettings,
+	ForkPrompt,
 	HarnessView,
 	HumanComputerView,
 	JobView,
@@ -37,7 +53,11 @@ import { dictationPressed } from '../shared/shortcuts.js'
 import type { SidebarSnapshot } from '../shared/sidebar-snapshot.js'
 import { PROMPT_NOT_PASSED, TERMINAL_ENGINE_LABELS } from '../shared/terminal-tabs.js'
 import type { UpdateState } from '../shared/update-protocol.js'
-import { BackgroundJobsContext, BackgroundWorkContext } from './activity-actions.js'
+import {
+	BackgroundJobsContext,
+	BackgroundWorkContext,
+	type DelegationActions,
+} from './activity-actions.js'
 import {
 	ADD_PROJECT_LABEL,
 	AddProjectMenu,
@@ -58,6 +78,7 @@ import {
 	type TasksFocus,
 	useTaskChoices,
 } from './background-tasks-pane.js'
+import { type LinkClick, decideBrowserLink, matchingPersonTab } from './browser-link-routing.js'
 import { createCatalogueWait } from './catalogue-wait.js'
 import { ChangesPanel } from './changes-panel.js'
 import { ChangesHeaderSlot } from './changes-review/header-store.js'
@@ -65,6 +86,7 @@ import { type ChangeTotals, changeTotals, receiptOf } from './changes-totals.js'
 import { ChatErrorBanner } from './chat-error-banner.js'
 import { applyClosedTabEvent } from './closed-tab.js'
 import { CommandPalette, type CommandPaletteItem } from './command-palette.js'
+import { CommandShortcutsContext } from './command-shortcuts-context.js'
 import { CommitDialog } from './commit-dialog.js'
 import { changedPaths, commitButtonState } from './commit-model.js'
 import { unlessSlow } from './compare-reply.js'
@@ -89,6 +111,7 @@ import {
 	conversationActionGroups,
 	conversationShortcut,
 	conversationSources,
+	forkBlockedReason,
 	lastReplyText,
 } from './conversation-actions.js'
 import { ConversationBar, PaneButtons } from './conversation-bar.js'
@@ -109,6 +132,7 @@ import { useConversationUnread } from './conversation-unread-store.js'
 import { copyPlainText } from './copy-button.js'
 import type { CustomizeTab } from './customize-model.js'
 import { CustomizePage } from './customize-page.js'
+import { DelegationPane, useBackgroundAgents } from './delegation-pane.js'
 import { holdsDiscardableDraft } from './discard-draft.js'
 import { signInHelpFor } from './engine-setup.js'
 import { setEngineSignedOut } from './engine-sign-in.js'
@@ -131,7 +155,7 @@ import {
 import { type FileMark, FileTree } from './file-panel/file-tree.js'
 import { useEditors } from './file-panel/open-in.js'
 import { ProjectFilesContext } from './file-panel/project-files.js'
-import { createLinkCache } from './file-panel/project-refs.js'
+import { createLinkCache, parentOf } from './file-panel/project-refs.js'
 import { FolderAccessDialog } from './folder-access-dialog.js'
 import {
 	combineStopped,
@@ -164,7 +188,7 @@ import { KeepAwakeItem } from './keep-awake.js'
 import { LinkRoutedToasts } from './link-route.js'
 import { LocalSpeechReadAloud } from './local-speech-settings.js'
 import { requestAddConnector } from './mcp-servers-model.js'
-import { MessageActions } from './message-actions.js'
+import { ForkMessageAction, MessageActions } from './message-actions.js'
 import {
 	invalidateModelCatalogueDisplayCache,
 	modelCatalogueDisplayCacheForApi,
@@ -228,7 +252,7 @@ import { unreadAfterOpen, unreadAfterSends } from './pal-unread.js'
 import { PalCustomizeDialog, type PalOpening, PalSidebarSection, PalsPage } from './pals-page.js'
 import { BrowserBody, BrowserTabs, PaneTabs, fileTabItem, useBrowserPane } from './pane-bodies.js'
 import { readLayout, writeLayout } from './pane-grid-state.js'
-import { type PaneContent, PaneGrid } from './pane-grid-view.js'
+import { type PaneContent, PaneGrid, focusGridPane } from './pane-grid-view.js'
 import {
 	type GridKind,
 	type PaneKind,
@@ -236,11 +260,11 @@ import {
 	closePane,
 	columnCapacity,
 	hasPane,
+	openKinds,
 	placePane,
 	setMaximised,
 	setSessionWanted,
 } from './pane-grid.js'
-import { paneChord } from './pane-keys.js'
 import { type PasteRange, addPaste, confirmedRanges, trackEdit } from './paste-ranges.js'
 import { pendingMessages } from './pending-messages.js'
 import type { PendingActions } from './pending-tail.js'
@@ -259,6 +283,7 @@ import {
 	projectHomeHeading,
 	projectHomeHeadingParts,
 } from './project-home.js'
+import { refreshAllFiles, refreshChangedFiles } from './project-refresh.js'
 import { projectStage } from './project-stage.js'
 import { ProjectConnecting, ProjectFolderMissing, ProjectOpenError } from './project-views.js'
 import { ProviderNameContext } from './provider-name-context.js'
@@ -729,6 +754,30 @@ export function App({
 	useEffect(() => {
 		setSideChat((current) => (current?.sessionId === sessionId ? current : undefined))
 	}, [sessionId])
+	const [agentEngine, setAgentEngine] = useState('')
+	const [agentPane, setAgentPane] = useState<{ owner: string; child: string; label: string }>()
+	useEffect(() => {
+		if (!sessionId || !api.agentSupport) return
+		let current = true
+		void api.agentSupport(sessionId).then(
+			(supported) => {
+				if (current) setAgentEngine(supported ? sessionId : '')
+			},
+			() => {
+				if (current) setAgentEngine('')
+			},
+		)
+		return () => {
+			current = false
+		}
+	}, [api, sessionId])
+	const readDelegation = useCallback(
+		(cursor?: number) => {
+			if (!api.readAgent || !agentPane) return Promise.reject(new Error('Transcript unavailable.'))
+			return api.readAgent(agentPane.owner, agentPane.child, cursor)
+		},
+		[api, agentPane],
+	)
 
 	useEffect(() => {
 		if (projectId) return
@@ -851,6 +900,7 @@ export function App({
 	const activeSession = useRef('')
 	activeSession.current = sessionId
 	const activeProjectId = useRef('')
+	const engineTimeoutNotices = useRef(new Map<string, string>())
 	activeProjectId.current = projectId
 	const editingQueue = useRef(new Set<string>())
 	const [, setQueueEditing] = useState<Record<string, boolean>>({})
@@ -962,31 +1012,6 @@ export function App({
 		const control = document.querySelector<HTMLButtonElement>('button[aria-label="Toggle sidebar"]')
 		control?.focus({ preventScroll: true })
 	}, [sideCollapsed])
-	useEffect(() => {
-		const key = (event: KeyboardEvent) => {
-			if (
-				!context.current.focused ||
-				context.current.frozen ||
-				event.isComposing ||
-				event.keyCode === 229 ||
-				event.defaultPrevented
-			)
-				return
-			if (commandOpen || settingsOpenRef.current) return
-			// Ctrl+Shift+B is the Browser pane's.
-			if (
-				(event.ctrlKey || event.metaKey) &&
-				event.key.toLowerCase() === 'b' &&
-				!event.altKey &&
-				!event.shiftKey
-			) {
-				event.preventDefault()
-				toggleSidebar()
-			}
-		}
-		window.addEventListener('keydown', key)
-		return () => window.removeEventListener('keydown', key)
-	}, [toggleSidebar, commandOpen])
 	const setAppearance = onAppearanceChange
 	/** The task the Scheduled page opens as soon as its list has it (the created card's link). */
 	const [scheduledFocus, setScheduledFocus] = useState<string>()
@@ -1007,6 +1032,7 @@ export function App({
 	const [customizeTab, setCustomizeTab] = useState<CustomizeTab>('skills')
 	// Read at all times: it decides whether the strip of tabs or the bar stands above the conversation.
 	const desktopSettings = useDesktopSettings(api, true)
+	const commandShortcuts = desktopSettings.settings?.commandShortcuts
 	useAppearancePrefs(desktopSettings.settings)
 	const tabsHint = useMemo(() => readShowTabsHint(viewState), [])
 	const showTabs = desktopSettings.settings?.showConversationTabs ?? tabsHint
@@ -1056,15 +1082,16 @@ export function App({
 	// Tied to its conversation, so a switch never shows another conversation's file for a frame.
 	const [changesFocusState, setChangesFocusState] = useState<{
 		sessionId: string
-		focus: { path: string }
+		focus: { path?: string; turn: number }
 	}>()
 	const changesFocus =
 		changesFocusState?.sessionId === sessionId ? changesFocusState.focus : undefined
 	const focusChangesFile = useCallback(
-		(path: string | undefined) =>
-			setChangesFocusState(path ? { sessionId, focus: { path } } : undefined),
+		(path: string | undefined, turn: number) =>
+			setChangesFocusState({ sessionId, focus: { path, turn } }),
 		[sessionId],
 	)
+	const clearChangesFocus = useCallback(() => setChangesFocusState(undefined), [])
 	// The drawer opens from the details popover, so closing it returns focus to the popover's icon.
 	const [limitsView, setLimitsViewState] = useState<LimitsNotification | undefined>(() =>
 		readStoredLimits(viewState, Date.now()),
@@ -1196,6 +1223,38 @@ export function App({
 	const speech = useLocalSpeech(api, sessionId || undefined)
 	const historyPending = historyDisplay?.sessionId === sessionId && !!historyDisplay.pending
 	const thread = historyPending ? emptyThread() : (threads[sessionId] ?? emptyThread())
+	const backgroundDelegation = Object.values(thread.tools)
+		.filter(
+			(tool) =>
+				tool.status === 'completed' &&
+				!tool.historicalStatus &&
+				tool.facts?.kind === 'delegate' &&
+				(tool.facts.childStatus === 'running' || tool.facts.childStatus === 'pending'),
+		)
+		.at(-1)
+	const backgroundAgents = useBackgroundAgents(
+		api,
+		sessionId,
+		agentEngine === sessionId ? backgroundDelegation?.toolCallId : undefined,
+	)
+	const delegationActions = useMemo<DelegationActions | undefined>(
+		() =>
+			agentEngine === sessionId && sessionId
+				? {
+						live: backgroundAgents,
+						open: (child, label) => setAgentPane({ owner: sessionId, child, label }),
+						stop: async (child) => {
+							try {
+								const result = await api.stopAgent?.(sessionId, child)
+								if (!result?.stopped) notify('This agent is no longer running.')
+							} catch (failure) {
+								showError(failure, 'stop delegated work')
+							}
+						},
+					}
+				: undefined,
+		[agentEngine, sessionId, backgroundAgents, api, showError],
+	)
 	const listening = useLocalListening(api)
 	// Conversations whose running reply was started by voice: its answer is read aloud when it ends.
 	const voiceStarted = useRef(new Set<string>())
@@ -1360,7 +1419,10 @@ export function App({
 		[sessionId],
 	)
 	// A conversation that cannot show files never lists file tabs, though it keeps them stored.
-	const filesTabs = filesEnabled ? filePaths(panelTabs) : []
+	const filesTabs = useMemo(
+		() => (filesEnabled ? filePaths(panelTabs) : []),
+		[filesEnabled, panelTabs],
+	)
 	const activePath = filesEnabled ? activeFilePath(panelTabs) : undefined
 	// What the conversation wrote, from the receipts the Changes panel reads.
 	const outputsEnabled = Boolean(api.readSessionOutput && !palConversation && sessionId)
@@ -1390,11 +1452,6 @@ export function App({
 	const browserPane = useBrowserPane(api, sessionId)
 	const browserActRef = useRef(browserPane?.act)
 	browserActRef.current = browserPane?.act
-	const browserTabCountRef = useRef(browserPane?.state?.tabs.length)
-	// The person's own tabs are the ones the cap counts; the agent's have a cap of their own.
-	browserTabCountRef.current = browserPane?.state?.tabs.filter(
-		(tab) => tab.owner !== 'agent',
-	).length
 	// The first time Namzu opens a tab of its own in a conversation, the Browser pane shows (as the Files
 	// pane does for a page a turn wrote). It is only laid out: nothing takes focus from the composer.
 	const agentTabsSeen = useRef(new Map<string, Set<string>>())
@@ -1433,17 +1490,28 @@ export function App({
 	// A link in a reply opens in the Browser pane while the setting is on and the pane can take it.
 	const openLinksInBrowser = desktopSettings.settings?.openLinksInBrowser ?? true
 	const routeLink = useCallback(
-		(url: string): boolean => {
+		(url: string, click?: LinkClick): boolean => {
 			const act = browserActRef.current
-			if (!openLinksInBrowser || !act) return false
-			// A pane that is full refuses a new tab, so the link goes to the system browser instead.
-			if ((browserTabCountRef.current ?? 0) >= MAX_BROWSER_TABS) return false
-			act({ kind: 'new', address: url })
+			if (!act) return false
+			const tabs = browserStateRef.current?.tabs ?? []
+			const match = matchingPersonTab(tabs, url)
+			const atCap = tabs.filter((tab) => tab.owner === 'person').length >= MAX_BROWSER_TABS
+			const decision = decideBrowserLink(click, openLinksInBrowser, atCap, !!match)
+			if (decision === 'external') return false
+			if (decision === 'switchTab' && match) act({ kind: 'switch', tabId: match.id })
+			else act({ kind: 'new', address: url })
 			openPaneRef.current('browser')
 			return true
 		},
 		[openLinksInBrowser],
 	)
+	const openFileInBrowser = useCallback((path: string) => {
+		const act = browserActRef.current
+		if (!act) return
+		act({ kind: 'open', path })
+		openPaneRef.current('browser')
+	}, [])
+	const canOpenFileInBrowser = !!browserPane
 	const madeOutputs = useMemo(() => outputs.filter((file) => file.made), [outputs])
 	// A document a card or a link names opens in the Files pane, which reads Markdown as a page.
 	const openOutputBeside = useCallback(
@@ -1464,11 +1532,10 @@ export function App({
 	const openOutput = useCallback(
 		(file: OutputFile) => {
 			if (outputOpensInBrowser(file) && browserActRef.current) {
-				browserActRef.current({ kind: 'open', path: file.path })
-				openPaneRef.current('browser')
+				openFileInBrowser(file.path)
 			} else openOutputBeside(file.path)
 		},
-		[openOutputBeside],
+		[openFileInBrowser, openOutputBeside],
 	)
 	const outputCardsValue = useMemo<OutputCardsContextValue | undefined>(
 		() =>
@@ -1500,10 +1567,9 @@ export function App({
 		for (const file of outputs) seen.set(file.path, file.version)
 		if (!news) return
 		if (opensInBrowser(news.kind)) {
-			browserActRef.current?.({ kind: 'open', path: news.path })
-			openPaneRef.current('browser')
+			openFileInBrowser(news.path)
 		} else openChangedFileRef.current(news.path)
-	}, [sessionId, outputs, thread.running, historyPending])
+	}, [sessionId, outputs, thread.running, historyPending, openFileInBrowser])
 	/** Opens a pane (the panes are showing from here on) where the layout puts it. */
 	const openPane = useCallback(
 		(kind: GridKind) => {
@@ -1548,9 +1614,18 @@ export function App({
 				? {
 						resolve: (refs: readonly string[]) => linkCache.resolve(filesProjectId, refs),
 						open: openProjectFile,
+						openInBrowser: canOpenFileInBrowser ? openFileInBrowser : undefined,
 					}
 				: null,
-		[filesEnabled, filesProjectId, api, linkCache, openProjectFile],
+		[
+			filesEnabled,
+			filesProjectId,
+			api,
+			linkCache,
+			openProjectFile,
+			canOpenFileInBrowser,
+			openFileInBrowser,
+		],
 	)
 	// The working tree is read through the host, for a trusted, ready project the person opened.
 	const workingTree = useMemo(
@@ -1754,6 +1829,8 @@ export function App({
 		project && !palConversation && !project.isChat && project.trusted && project.status === 'ready'
 			? project.id
 			: undefined
+	const openedAgent =
+		agentPane?.owner === sessionId && agentEngine === sessionId ? agentPane : undefined
 	// The session panel reads the project's tool servers only while it is open.
 	const sessionPanelActive = sessionPanelOpen && !palConversation && Boolean(sessionId)
 	const mcp = useMcpServers(api, sessionPanelActive ? gitProjectId : undefined)
@@ -1878,11 +1955,55 @@ export function App({
 	const turnRunning = thread.running
 	const undoKept = useUndoKept(api.undoPreview, sessionId, thread.undo)
 	// A settled turn may have written files; the open file and the tree read the disk again.
-	const [filesRefresh, setFilesRefresh] = useState(0)
+	const [{ tree: filesRefresh, preview: previewRefresh }, setFilesRefresh] = useState({
+		tree: 0,
+		preview: 0,
+	})
 	// What a change in the working tree shows beside the file in the Files pane: U for a file git has not
 	// seen yet, M for one it has. Read when that pane is open, and again after each turn settles.
 	const [fileMarks, setFileMarks] = useState<{ projectId: string; marks: Map<string, FileMark> }>()
 	const filesPaneOpen = detailsOpen && hasPane(paneLayout, 'files')
+	const changesPaneOpen = detailsOpen && hasPane(paneLayout, 'changes')
+	const watchedProject =
+		filesEnabled && (filesPaneOpen || changesPaneOpen) ? filesProjectId : undefined
+	const [expandedFileTree, setExpandedFileTree] = useState<{
+		sessionId: string
+		folders: readonly string[]
+	}>()
+	const setExpandedFileFolders = useCallback(
+		(folders: readonly string[]) => setExpandedFileTree({ sessionId, folders }),
+		[sessionId],
+	)
+	const watchFolders = useMemo(() => {
+		const fileFolders = filesPaneOpen ? filesTabs.map(parentOf) : []
+		const treeFolders =
+			filesPaneOpen && expandedFileTree?.sessionId === sessionId ? expandedFileTree.folders : []
+		return [...new Set([...fileFolders, ...treeFolders])]
+	}, [filesPaneOpen, filesTabs, expandedFileTree, sessionId])
+	useLayoutEffect(() => {
+		if (!watchedProject) return
+		return api.onEvent((event) => {
+			if (event.kind !== 'project-files-changed') return
+			setFilesRefresh((value) =>
+				refreshChangedFiles(
+					value,
+					watchedProject,
+					activePath,
+					event,
+					/Win/.test(navigator.platform),
+				),
+			)
+		})
+	}, [api, watchedProject, activePath])
+	useEffect(() => {
+		void api.watchProjectFiles?.(watchedProject, watchFolders).catch(() => {})
+	}, [api, watchedProject, watchFolders])
+	useEffect(
+		() => () => {
+			void api.watchProjectFiles?.().catch(() => {})
+		},
+		[api],
+	)
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a settled turn (filesRefresh) reads the tree again.
 	useEffect(() => {
 		if (!filesPaneOpen || !workingTree) return
@@ -1905,7 +2026,7 @@ export function App({
 	}, [filesPaneOpen, workingTree, filesRefresh])
 	const wasRunning = useRef(false)
 	useEffect(() => {
-		if (wasRunning.current && !turnRunning) setFilesRefresh((value) => value + 1)
+		if (wasRunning.current && !turnRunning) setFilesRefresh(refreshAllFiles)
 		wasRunning.current = turnRunning
 	}, [turnRunning])
 	// Read when the popover opens, and again if a turn ends while it is open. The host caches briefly.
@@ -2364,6 +2485,13 @@ export function App({
 		},
 		[showError],
 	)
+	const restartProject = useCallback(
+		(id: string) => {
+			if (context.current.frozen) return
+			void api.restartProject(id).catch((failure) => showError(failure, 'restart the engine'))
+		},
+		[api, showError],
+	)
 	const runJobAction = async <T,>(owner: string, generation: number, action: () => Promise<T>) => {
 		const current = () =>
 			mounted.current && activeSession.current === owner && navigation.current === generation
@@ -2535,7 +2663,7 @@ export function App({
 			return
 		}
 		return api.onEvent((event: DesktopEvent) => {
-			if (event.kind === 'workspace') return
+			if (event.kind === 'workspace' || event.kind === 'project-files-changed') return
 			if (event.kind === 'pending-entry') {
 				pullPendingRef.current()
 				return
@@ -2696,7 +2824,24 @@ export function App({
 				upsertConversation(event.view)
 				return
 			}
+			if (event.kind === 'project-request-timeout') {
+				if (activeProjectId.current === event.projectId) {
+					const id = event.projectId
+					const notice = notify(`The engine for “${event.projectName}” did not answer.`, {
+						tone: 'error',
+						action: { label: 'Restart engine', onClick: () => restartProject(id) },
+						onClose: () => engineTimeoutNotices.current.delete(id),
+					})
+					engineTimeoutNotices.current.set(id, notice)
+				}
+				return
+			}
 			if (event.kind === 'connection') {
+				if (event.project.status === 'ready') {
+					const notice = engineTimeoutNotices.current.get(event.project.id)
+					if (notice) dismissNotice(notice)
+					engineTimeoutNotices.current.delete(event.project.id)
+				}
 				// A message about a dropped connection ends with the drop: once Namzu is back it is stale.
 				if (event.project.lost) lostProjects.current.add(event.project.id)
 				else if (lostProjects.current.delete(event.project.id) && event.project.status === 'ready')
@@ -2886,6 +3031,7 @@ export function App({
 		upsertConversation,
 		attached.reload,
 		api,
+		restartProject,
 		invalidateComputerInput,
 		showError,
 		setLimitsView,
@@ -4436,6 +4582,17 @@ export function App({
 			else notify('That file is not in this project.', { tone: 'warning' })
 		})
 	}
+	const openFork = async (view: ConversationView, before?: ForkPrompt) => {
+		const copy = await api.forkConversation?.(view.id, before)
+		if (!copy) return
+		const { composerText, ...fork } = copy
+		if (composerText !== undefined) {
+			draftsRef.current[fork.id] = composerText
+			setDrafts((all) => ({ ...all, [fork.id]: composerText }))
+		}
+		upsertConversation(fork)
+		await openConversation(fork)
+	}
 	const copyToClipboard = async (text: string, done: string) => {
 		await copyPlainText(text)
 		notify(done, { tone: 'success' })
@@ -4478,12 +4635,7 @@ export function App({
 				return
 			case 'fork':
 				if (!api.forkConversation) return
-				void act(async () => {
-					const copy = await api.forkConversation?.(view.id)
-					if (!copy) return
-					upsertConversation(copy)
-					await openConversation(copy)
-				})
+				void act(() => openFork(view))
 				return
 			case 'side-chat':
 				if (api.askSideChat && view.id === sessionId)
@@ -5993,6 +6145,27 @@ export function App({
 					? 'Update Namzu to try this saved message again.'
 					: thread.retryLastTurnUnavailable
 	const stopTime = turnEndTime(thread, thread.turn) ?? thread.messages.at(-1)?.time
+	const promptForkInput = conversation ? conversationActionInput(conversation) : undefined
+	const promptForkReason =
+		promptForkInput &&
+		(forkBlockedReason(promptForkInput) ??
+			(promptForkInput.permissions ? 'Answer the pending approval first.' : undefined) ??
+			(promptForkInput.queued ? 'Clear the queued messages first.' : undefined))
+	const renderPromptAction =
+		conversation &&
+		promptForkInput?.can.fork &&
+		!promptForkInput.isPal &&
+		(!conversation.harness || conversation.harness === 'namzu')
+			? ({ messageId }: ChatMessage, userOrdinal: number) => (
+					<ForkMessageAction
+						key={`${userOrdinal}:${messageId}`}
+						reason={promptForkReason ?? (!messageId ? 'Open the conversation again.' : undefined)}
+						onFork={() => {
+							if (messageId) void act(() => openFork(conversation, { userOrdinal, messageId }))
+						}}
+					/>
+				)
+			: undefined
 	const putMessageBack = (text: string) => {
 		draftsRef.current[sessionId] = text
 		setDrafts((all) => ({ ...all, [sessionId]: text }))
@@ -6430,19 +6603,66 @@ export function App({
 		else if (!loading) void act(newConversation)
 	}, [noticeConversation, conversations, projectsLoaded, frozen, loading, act, newConversation])
 
+	const runPaneFocus = useCallback(
+		(action: PaneFocusAction, from: Element | null) => {
+			const host = paneRoot.current
+			if (!host || !headerActionsVisibleRef.current) return false
+			if (action === 'focus-conversation') {
+				if (!input.current) return false
+				if (host.dataset.paneMode === 'overlay' || host.dataset.paneMode === 'maximised') {
+					closeDetails()
+					requestAnimationFrame(() => input.current?.focus())
+				} else input.current.focus()
+				return true
+			}
+			return focusGridPane(host, action === 'next-pane' ? 1 : -1, from)
+		},
+		[closeDetails],
+	)
+
 	useEffect(() => {
-		const onKey = (event: KeyboardEvent) => {
+		const onBrowserFocus = (event: Event) => {
 			if (
 				!context.current.focused ||
 				context.current.frozen ||
-				event.isComposing ||
-				event.keyCode === 229
+				settingsOpenRef.current ||
+				commandOpen ||
+				creatingPal ||
+				editingPal ||
+				renamingConversation ||
+				removingConversation
 			)
 				return
+			const action = PANE_FOCUS_ACTIONS.find(({ id }) => id === (event as CustomEvent).detail)
+			const browser = paneRoot.current?.querySelector('.pane-tile[data-pane="browser"]')
+			if (action && browser) runPaneFocus(action.id, browser)
+		}
+		window.addEventListener(BROWSER_PANE_FOCUS_EVENT, onBrowserFocus)
+		return () => window.removeEventListener(BROWSER_PANE_FOCUS_EVENT, onBrowserFocus)
+	}, [
+		commandOpen,
+		creatingPal,
+		editingPal,
+		renamingConversation,
+		removingConversation,
+		runPaneFocus,
+	])
+
+	useEffect(() => {
+		const onKey = (event: KeyboardEvent) => {
+			if (!context.current.focused || context.current.frozen || !commandKeyAllowed(event)) return
 			if (event.defaultPrevented) return
 			// The dialog owns the keyboard while it is open: nothing behind it reacts.
 			if (settingsOpenRef.current) return
-			if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+			const target = event.target instanceof HTMLElement ? event.target : undefined
+			const typing = target?.isContentEditable || target?.matches('input, textarea, select')
+			const terminalInput = target?.classList.contains('xterm-helper-textarea')
+			const acceptsWindowChord =
+				!typing || terminalInput || event.ctrlKey || event.metaKey || event.altKey
+			const pressed = (id: CommandId) =>
+				(acceptsWindowChord || commandShortcuts?.[id] === undefined) &&
+				commandPressed(id, event, macPlatform, commandShortcuts)
+			if (pressed('command-palette')) {
 				event.preventDefault()
 				if (commandOpen) setCommandOpen(false)
 				else openCommands()
@@ -6450,38 +6670,43 @@ export function App({
 			}
 			// Modal dismissal must never become a cancellation of the underlying turn.
 			if (commandOpen || creatingPal || editingPal) return
-			const pane = paneChord(event, macPlatform)
+			const paneFocus = paneFocusChord(event, macPlatform)
+			if (
+				paneFocus &&
+				!renamingConversation &&
+				!removingConversation &&
+				runPaneFocus(paneFocus, document.activeElement)
+			) {
+				event.preventDefault()
+				return
+			}
+			if (pressed('toggle-sidebar')) {
+				event.preventDefault()
+				toggleSidebar()
+				return
+			}
+			const pane = acceptsWindowChord ? paneChord(event, macPlatform, commandShortcuts) : undefined
 			if (pane && headerActionsVisibleRef.current) {
 				event.preventDefault()
 				togglePaneRef.current(pane)
 				return
 			}
-			if (
-				(event.metaKey || event.ctrlKey) &&
-				event.shiftKey &&
-				!event.altKey &&
-				(event.code === 'Backquote' || event.key === '`' || event.key === '~')
-			) {
+			if (pressed('new-terminal')) {
 				event.preventDefault()
 				void act(() => openShellRef.current())
 				return
 			}
-			const tabAction = tabChord(event, { mac: macPlatform })
-			if (tabAction && runTabChordRef.current(tabAction)) {
+			const tabAction = tabChord(event, { mac: macPlatform, overrides: commandShortcuts })
+			if (tabAction && acceptsWindowChord && runTabChordRef.current(tabAction)) {
 				event.preventDefault()
 				return
 			}
-			if (
-				(event.metaKey || event.ctrlKey) &&
-				!event.altKey &&
-				!event.shiftKey &&
-				event.key === ','
-			) {
+			if (pressed('open-settings')) {
 				event.preventDefault()
 				openSettingsRef.current()
 				return
 			}
-			if (event.key === 'Escape') {
+			if (pressed('dismiss-or-cancel')) {
 				if (computerPage) {
 					showPalChat()
 					return
@@ -6497,31 +6722,26 @@ export function App({
 			// Dialogs own the keyboard, and a chord only means an action when it is not AltGr or IME input.
 			const shortcut =
 				sessionId && !renamingConversation && !removingConversation
-					? conversationShortcut(event, macPlatform)
+					? conversationShortcut(event, macPlatform, commandShortcuts, Boolean(typing))
 					: null
 			if (shortcut && shortcutRunner.current(shortcut)) {
 				event.preventDefault()
 				return
 			}
-			if (
-				(event.metaKey || event.ctrlKey) &&
-				!event.altKey &&
-				!event.shiftKey &&
-				event.key.toLowerCase() === 'o'
-			) {
+			if (api.openDataFolder && pressed('open-support-logs')) {
+				event.preventDefault()
+				void act(() => api.openDataFolder?.('diagnostics') ?? Promise.resolve())
+				return
+			}
+			if (pressed('open-project')) {
 				event.preventDefault()
 				if (!loading) void act(openProject)
 			}
-			if (
-				(event.metaKey || event.ctrlKey) &&
-				!event.altKey &&
-				!event.shiftKey &&
-				event.key.toLowerCase() === 'n'
-			) {
+			if (pressed('new-conversation')) {
 				event.preventDefault()
 				if (!loading) void act(newConversation)
 			}
-			if (event.altKey && event.key === 'ArrowUp' && sessionId && !pageOpen) {
+			if (pressed('edit-queued') && sessionId && !pageOpen) {
 				event.preventDefault()
 				void act(() => editQueued())
 			}
@@ -6552,8 +6772,11 @@ export function App({
 		renamingConversation,
 		removingConversation,
 		macPlatform,
+		runPaneFocus,
+		commandShortcuts,
+		toggleSidebar,
 	])
-	const shortcutModifier = /Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl'
+	const paletteKeys = (id: CommandId) => commandHint(id, macPlatform, commandShortcuts)?.split('+')
 	// Conversations that were never written in are left out, and each one is listed once: the
 	// newest few as "Recent", the rest under "Conversations".
 	const paletteConversations = [
@@ -6572,7 +6795,22 @@ export function App({
 	const frontConversation = conversations.find((item) => item.id === sessionId)
 	const conversationChordReady =
 		Boolean(frontConversation) && !palConversation && !loading && !restoringTabs
+	const headerActionsVisible =
+		!palConversation && Boolean(sessionId && conversation && !activeTerminal)
+	headerActionsVisibleRef.current = headerActionsVisible
+	const canCyclePanes = detailsOpen && openKinds(paneLayout).length > 0
 	const commandItems: CommandPaletteItem[] = [
+		...PANE_FOCUS_ACTIONS.map(({ id, label, key }) => ({
+			id,
+			label,
+			group: 'Actions',
+			shortcut: [macPlatform ? 'Cmd' : 'Ctrl', 'Shift', key],
+			disabled: !headerActionsVisible || (id !== 'focus-conversation' && !canCyclePanes),
+			onAction: () => {
+				const from = commandTrigger.current
+				requestAnimationFrame(() => runPaneFocus(id, from))
+			},
+		})),
 		...paletteConversations.map((view, index) => {
 			const owner = projects.find((item) => item.id === view.projectId)
 			return {
@@ -6590,7 +6828,7 @@ export function App({
 			label: 'New conversation',
 			group: 'Actions',
 			icon: <SquarePenIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, 'N'],
+			shortcut: paletteKeys('new-conversation'),
 			disabled: loading,
 			onAction: () => void act(newConversation),
 		},
@@ -6599,7 +6837,7 @@ export function App({
 			label: 'New terminal',
 			group: 'Actions',
 			icon: <TerminalIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, 'Shift', '`'],
+			shortcut: paletteKeys('new-terminal'),
 			keywords: ['shell', 'command line', 'console', 'cli'],
 			disabled: loading || !terminalReady,
 			onAction: () => void act(openShellTerminal),
@@ -6609,11 +6847,19 @@ export function App({
 			label: 'New terminal to the right',
 			group: 'Actions',
 			icon: <SplitRightIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, 'Shift', '\\'],
+			shortcut: paletteKeys('terminal-right'),
 			keywords: ['split', 'beside', 'side by side', 'shell'],
 			disabled: loading || !terminalReady,
 			onAction: () => newTabMenuAction('terminal-right'),
 		},
+		...(['terminal', 'browser', 'files'] as const).map((pane) => ({
+			id: `toggle-${pane}`,
+			label: COMMANDS[`toggle-${pane}`].label,
+			group: 'Actions',
+			shortcut: paletteKeys(`toggle-${pane}`),
+			disabled: !headerActionsVisibleRef.current,
+			onAction: () => togglePaneRef.current(pane),
+		})),
 		{
 			id: 'terminal-below',
 			label: 'New terminal below',
@@ -6648,7 +6894,7 @@ export function App({
 						label: 'Find in terminal',
 						group: 'Actions',
 						icon: <SearchIcon aria-hidden="true" />,
-						shortcut: [shortcutModifier, 'F'],
+						shortcut: paletteKeys('find-in-terminal'),
 						keywords: ['search', 'terminal'],
 						onAction: () => openTerminalFind(activeTerminal.id),
 					},
@@ -6658,7 +6904,7 @@ export function App({
 			id: 'rename-conversation',
 			label: 'Rename conversation',
 			group: 'Actions',
-			shortcut: [shortcutModifier, 'Alt', 'R'],
+			shortcut: paletteKeys('rename-conversation'),
 			disabled: !conversationChordReady,
 			onAction: () => void shortcutRunner.current('rename'),
 		},
@@ -6666,7 +6912,7 @@ export function App({
 			id: 'pin-conversation',
 			label: frontConversation?.pinned ? 'Unpin conversation' : 'Pin conversation',
 			group: 'Actions',
-			shortcut: [shortcutModifier, 'Alt', 'P'],
+			shortcut: paletteKeys('pin-conversation'),
 			disabled: !conversationChordReady,
 			onAction: () => void shortcutRunner.current('pin'),
 		},
@@ -6674,7 +6920,7 @@ export function App({
 			id: 'archive-conversation',
 			label: 'Archive conversation',
 			group: 'Actions',
-			shortcut: [shortcutModifier, 'Shift', 'A'],
+			shortcut: paletteKeys('archive-conversation'),
 			disabled: !conversationChordReady,
 			onAction: () => void shortcutRunner.current('archive'),
 		},
@@ -6695,8 +6941,7 @@ export function App({
 			id: 'close-tab',
 			label: 'Close tab',
 			group: 'Tabs',
-			shortcut: [shortcutModifier, 'W'],
-			meta: 'In a terminal: Ctrl+F4',
+			shortcut: paletteKeys('close-tab'),
 			keywords: ['tab', 'close'],
 			disabled: !frontTabId,
 			onAction: () => void runTabChord({ kind: 'close' }),
@@ -6713,8 +6958,7 @@ export function App({
 			id: 'next-tab',
 			label: 'Next tab',
 			group: 'Tabs',
-			shortcut: ['Ctrl', 'Tab'],
-			meta: `${shortcutModifier}+1 to 9 picks a tab`,
+			shortcut: paletteKeys('next-tab'),
 			keywords: ['switch', 'tab'],
 			disabled: stripIds.length < 2,
 			onAction: () => void runTabChord({ kind: 'next' }),
@@ -6723,7 +6967,7 @@ export function App({
 			id: 'previous-tab',
 			label: 'Previous tab',
 			group: 'Tabs',
-			shortcut: ['Ctrl', 'Shift', 'Tab'],
+			shortcut: paletteKeys('previous-tab'),
 			keywords: ['switch', 'tab'],
 			disabled: stripIds.length < 2,
 			onAction: () => void runTabChord({ kind: 'previous' }),
@@ -6732,7 +6976,7 @@ export function App({
 			id: 'move-tab-left',
 			label: 'Move tab left',
 			group: 'Tabs',
-			shortcut: ['Ctrl', 'Shift', 'PageUp'],
+			shortcut: paletteKeys('move-tab-left'),
 			keywords: ['reorder', 'tab'],
 			disabled: stripIds.length < 2,
 			onAction: () => void runTabChord({ kind: 'move', delta: -1 }),
@@ -6741,7 +6985,7 @@ export function App({
 			id: 'move-tab-right',
 			label: 'Move tab right',
 			group: 'Tabs',
-			shortcut: ['Ctrl', 'Shift', 'PageDown'],
+			shortcut: paletteKeys('move-tab-right'),
 			keywords: ['reorder', 'tab'],
 			disabled: stripIds.length < 2,
 			onAction: () => void runTabChord({ kind: 'move', delta: 1 }),
@@ -6751,7 +6995,7 @@ export function App({
 			label: 'Settings',
 			group: 'Actions',
 			icon: <SettingsIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, ','],
+			shortcut: paletteKeys('open-settings'),
 			keywords: [
 				'preferences',
 				'options',
@@ -6776,7 +7020,7 @@ export function App({
 			label: `Add project: ${USE_EXISTING_FOLDER_LABEL.toLowerCase()}`,
 			group: 'Actions',
 			icon: <FolderIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, 'O'],
+			shortcut: paletteKeys('open-project'),
 			keywords: ['new project', 'open folder'],
 			disabled: loading,
 			onAction: () => void act(openProject),
@@ -6949,9 +7193,6 @@ export function App({
 					: ''
 			return { id, title: held ? `New conversation · ${held}` : 'New conversation' }
 		})
-	const headerActionsVisible =
-		!palConversation && Boolean(sessionId && conversation && !activeTerminal)
-	headerActionsVisibleRef.current = headerActionsVisible
 	// What the message box's "/" list can run in this conversation. A command that cannot run here has
 	// no handler, so it is not listed; none of them starts a reply.
 	const slashHandlers: SlashHandlers = {}
@@ -7042,8 +7283,11 @@ export function App({
 	}
 	// What the grid draws: with the panes hidden (a conversation switch clears them) nothing of the layout shows.
 	const shownPaneLayout = useMemo<PaneLayout>(
-		() => (detailsOpen ? paneLayout : { ...paneLayout, columns: [], maximised: undefined }),
-		[detailsOpen, paneLayout],
+		() => ({
+			...(detailsOpen ? paneLayout : { ...paneLayout, columns: [], maximised: undefined }),
+			sessionWanted: Boolean(openedAgent) || paneLayout.sessionWanted,
+		}),
+		[detailsOpen, openedAgent, paneLayout],
 	)
 	const darkTheme =
 		appearance === 'dark' ||
@@ -7156,6 +7400,7 @@ export function App({
 						tools={thread.tools}
 						timeline={thread.timeline}
 						focus={changesFocus}
+						onFocusHandled={clearChangesFocus}
 						scopeKey={sessionId}
 						projectRoot={project?.path}
 						source={workingTree}
@@ -7216,6 +7461,7 @@ export function App({
 				project && filesEnabled ? (
 					activePath ? (
 						<FilePanelBody
+							key={sessionId}
 							api={api}
 							projectId={project.id}
 							projectName={project.name}
@@ -7226,13 +7472,19 @@ export function App({
 							wide={false}
 							browsing={false}
 							onOpenPath={openProjectFile}
+							onOpenInBrowser={canOpenFileInBrowser ? openFileInBrowser : undefined}
 							onNotice={announce}
 							refreshToken={filesRefresh}
+							previewRefreshToken={previewRefresh}
+							onExpandedFolders={setExpandedFileFolders}
+							marks={fileMarks?.projectId === project.id ? fileMarks.marks : undefined}
 						/>
 					) : (
 						<div className="file-panel" data-wide data-files-home>
 							<FileTree
+								key={sessionId}
 								api={api}
+								onExpandedFolders={setExpandedFileFolders}
 								projectId={project.id}
 								home
 								onOpen={(path) => openProjectFile(path)}
@@ -7467,7 +7719,7 @@ export function App({
 		const live = pals.find((item) => item.id === waiting.id)
 		if (live) void act(() => openPalRef.current(live))
 	}, [palsLoading, pals, act, navigationSuperseded])
-	return (
+	const content = (
 		<LinkRoutedToasts route={routeLink} focused={focused} pane={paneRoot}>
 			{focused &&
 				shell &&
@@ -7662,7 +7914,7 @@ export function App({
 									)
 									// The files moved: the open file, the tree and the Changes view read the disk again.
 									if (result.status !== 'plan-changed') {
-										setFilesRefresh((value) => value + 1)
+										setFilesRefresh(refreshAllFiles)
 										const summary = undoNotice(result)
 										notify(summary.text, {
 											tone: summary.tone,
@@ -7864,6 +8116,7 @@ export function App({
 							open={sideOpen}
 							onRemoveProject={api.removeProject ? requestProjectRemoval : undefined}
 							onRenameProject={api.renameProject ? requestProjectRename : undefined}
+							onRestartProject={restartProject}
 							onLocateProject={
 								api.locateProject ? (value) => void act(() => locateProject(value)) : undefined
 							}
@@ -8109,6 +8362,15 @@ export function App({
 						}}
 						focusId={settingsFocus}
 						request={settingsRequest}
+						modelSettingsTarget={
+							!pal && project?.trusted && project.status === 'ready'
+								? {
+										projectId,
+										sessionId: permissionEngine === 'namzu' ? undefined : sessionId || undefined,
+										engine: permissionEngine,
+									}
+								: undefined
+						}
 						engineTarget={{
 							groupId: group.id,
 							...(projectId ? { projectId } : {}),
@@ -8530,6 +8792,8 @@ export function App({
 																<Transcript
 																	key={sessionId || 'blank'}
 																	thread={thread}
+																	delegation={delegationActions}
+																	sessionId={sessionId || undefined}
 																	pending={pendingMessages(thread)}
 																	pendingActions={pendingActions}
 																	pendingEditing={
@@ -8547,8 +8811,8 @@ export function App({
 																	onWorkDisclosureChange={(key, open) =>
 																		onWorkDisclosureChange(sessionId, key, open)
 																	}
-																	onOpenTurnChanges={(path) => {
-																		focusChangesFile(path)
+																	onOpenTurnChanges={(path, turn) => {
+																		focusChangesFile(path, turn)
 																		openPane('changes')
 																	}}
 																	onOpenChangedFile={projectFiles ? openChangedFile : undefined}
@@ -8583,6 +8847,7 @@ export function App({
 																			: undefined
 																	}
 																	stopShownBelow={stopShownBelow}
+																	renderPromptAction={renderPromptAction}
 																	renderMessageAction={(message, key) => (
 																		<MessageActions
 																			text={message.text}
@@ -8740,6 +9005,7 @@ export function App({
 											throw new Error('This window cannot answer a question.')
 										await api.answerQuestion(permission.sessionId, permission.id, response)
 										delivered = true
+										if (permission.planApproval) await savedSettings.refresh(permission.sessionId)
 									})
 									return delivered
 								}}
@@ -8983,9 +9249,18 @@ export function App({
 						onShow={setOverlayPane}
 						onHide={closeDetails}
 						onClosed={focusPaneButton}
-						onCloseSession={() => setSessionPanelOpen(false)}
+						onCloseSession={() =>
+							openedAgent ? setAgentPane(undefined) : setSessionPanelOpen(false)
+						}
 						session={
-							sessionPanelActive && sessionPanelSummary ? (
+							openedAgent ? (
+								<DelegationPane
+									key={openedAgent.child}
+									label={openedAgent.label}
+									read={readDelegation}
+									close={() => setAgentPane(undefined)}
+								/>
+							) : sessionPanelActive && sessionPanelSummary ? (
 								<SessionPanel
 									summary={sessionPanelSummary}
 									chatOnly={!project || Boolean(project.isChat)}
@@ -9024,6 +9299,7 @@ export function App({
 											: undefined
 									}
 									apps={thread.computerApps}
+									computerBackend={thread.computerBackend}
 									onRevokeApp={
 										api.revokeComputerApp && sessionId
 											? (app) =>
@@ -9079,5 +9355,10 @@ export function App({
 				)}
 			</main>
 		</LinkRoutedToasts>
+	)
+	return (
+		<CommandShortcutsContext.Provider value={commandShortcuts}>
+			{content}
+		</CommandShortcutsContext.Provider>
 	)
 }

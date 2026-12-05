@@ -5,6 +5,7 @@ import {
 	FEEDBACK_NOTE_MAX,
 	appAccessNote,
 	approvalDetails,
+	approvalRuleDraft,
 	approvalWarning,
 	baseName,
 	browserWindowNote,
@@ -520,5 +521,72 @@ describe('a browser application request', () => {
 		})
 		expect(card.title).toBe('Allow Namzu to use Notepad in this conversation?')
 		expect(card.appAccess).toEqual({ apps: ['Notepad'] })
+	})
+})
+
+describe('rules from reviewed approvals', () => {
+	it('keeps the whole literal command and URL', () => {
+		for (const [name, input, pattern] of [
+			['bash', { command: 'touch özet.txt' }, 'touch özet.txt'],
+			['web_fetch', { url: 'https://example.test/docs/page' }, 'https://example.test/docs/page'],
+		] as const) {
+			expect(approvalRuleDraft(request([call(name, input)]))).toEqual({
+				tool: name,
+				pattern,
+				target: pattern,
+			})
+		}
+	})
+
+	it('anchors a reviewed file to its absolute path in user settings', () => {
+		const write = call(
+			'write',
+			{ path: 'özet 文.txt' },
+			{
+				preview: { path: '/work/özet 文.txt', before: null, after: 'text' },
+			},
+		)
+		expect(approvalRuleDraft(request([write]), '/work')).toEqual({
+			tool: 'write',
+			pattern: '//work/özet 文.txt',
+			target: '/work/özet 文.txt',
+		})
+		const windowsWrite = {
+			...write,
+			preview: { path: 'C:\\work\\özet 文.txt', before: null, after: 'text' },
+		}
+		expect(approvalRuleDraft(request([windowsWrite]), 'C:\\work')?.pattern).toBe(
+			'C:/work/özet 文.txt',
+		)
+		expect(approvalRuleDraft(request([write]), '/different')).toBeUndefined()
+		expect(approvalRuleDraft(request([write]))).toBeUndefined()
+	})
+
+	it.each([
+		call('bash', { command: 'touch *.txt' }),
+		call('bash', { command: 'touch a && touch b' }),
+		call('bash', { command: 'touch a' }, { alwaysAsk: true }),
+		call('bash', { command: 'touch a' }, { isDestructive: true }),
+		call('bash', { command: 'touch a', dangerously_disable_sandbox: true }),
+		call('web_fetch', { url: 'https://example.test/path?token=value' }),
+		call('web_fetch', { url: 'https://user:secret@example.test/path' }),
+		call(
+			'write',
+			{ path: '[ab].txt' },
+			{
+				preview: { path: '/work/[ab].txt', before: null, after: 'text' },
+			},
+		),
+		call('some_tool', {}),
+	])('withholds a persistent rule for unrepresentable or one-time input ($name)', (single) => {
+		expect(approvalRuleDraft(request([single]), '/work')).toBeUndefined()
+	})
+
+	it('withholds a rule when one approval covers a batch', () => {
+		expect(
+			approvalRuleDraft(
+				request([call('bash', { command: 'touch a' }), call('bash', { command: 'touch b' })]),
+			),
+		).toBeUndefined()
 	})
 })

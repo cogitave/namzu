@@ -1,4 +1,6 @@
 import type { ToolPresenter } from '../../registry/tool/presentation.js'
+import { admitToolFacts } from '../../tools/admit-facts.js'
+import { limitOutputWindow } from '../../tools/shell-output-window.js'
 import type { AcpSessionUpdate, AcpStopReason } from '../../types/acp/index.js'
 import type { SessionEvent } from '../../types/session/events.js'
 import type { StopReason } from '../../types/session/stop-reason.js'
@@ -157,13 +159,16 @@ export function toAcpSessionUpdate(
 				title: event.toolName,
 				status: 'pending',
 				view: { kind: 'generic', label: event.toolName },
+				...childFields(event),
 				progress: {
 					message: event.message,
+					...(event.output ? { output: limitOutputWindow(event.output) } : {}),
 					...(event.fraction === undefined ? {} : { fraction: event.fraction }),
 				},
 			}
 
-		case 'tool_completed':
+		case 'tool_completed': {
+			const facts = event.facts?.kind === 'delegate' ? admitToolFacts(event.facts) : event.facts
 			return {
 				kind: 'tool_call',
 				toolCallId: event.toolUseId,
@@ -172,7 +177,8 @@ export function toAcpSessionUpdate(
 				// data. Older producers may only carry text; keep that fallback.
 				status: event.isError === true ? 'failed' : 'completed',
 				...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }),
-				...(event.facts === undefined ? {} : { facts: event.facts }),
+				...(facts?.kind === 'delegate' ? childFields(facts) : {}),
+				...(facts === undefined ? {} : { facts }),
 				view:
 					event.presentation ??
 					presenter.presentResult(event.toolName, undefined, {
@@ -180,6 +186,7 @@ export function toAcpSessionUpdate(
 						output: typeof event.result === 'string' ? event.result : String(event.result ?? ''),
 					}),
 			}
+		}
 
 		case 'hosted_tool': {
 			// This is provider-executed activity, not a local tool request. Reuse
@@ -266,4 +273,18 @@ export function toAcpSessionUpdate(
 			// client's screen that nothing there knows how to lay out.
 			return null
 	}
+}
+
+function childFields(value: { childSessionId?: string; childStatus?: string }) {
+	const facts = admitToolFacts({
+		kind: 'delegate',
+		childSessionId: value.childSessionId,
+		childStatus: value.childStatus,
+	})
+	return facts?.kind === 'delegate'
+		? {
+				...(facts.childSessionId ? { childSessionId: facts.childSessionId } : {}),
+				...(facts.childStatus ? { childStatus: facts.childStatus } : {}),
+			}
+		: {}
 }

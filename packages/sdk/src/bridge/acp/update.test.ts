@@ -329,6 +329,30 @@ describe('progress and failure details', () => {
 			status: 'pending',
 			progress: { message: 'Compiled 4 of 8 files', fraction: 0.5 },
 		})
+		expect(update).not.toHaveProperty('progress.output')
+	})
+	it('caps each projected output stream', () => {
+		const lines = Array.from({ length: 210 }, () => 'ğ界😀'.repeat(100))
+		const update = toAcpSessionUpdate(
+			{
+				type: 'tool_progress',
+				sessionId: SID,
+				turnId: TID,
+				toolUseId: 'p',
+				toolName: 'bash',
+				message: 'Running',
+				output: { sequence: 3, stdout: { lines, omitted: 2 }, stderr: { lines, omitted: 0 } },
+			} as SessionEvent,
+			presenter,
+		)
+		if (update?.kind !== 'tool_call') throw new Error('Expected tool call')
+		expect(update.progress?.output?.sequence).toBe(3)
+		for (const stream of [update.progress?.output?.stdout, update.progress?.output?.stderr]) {
+			expect(stream?.lines).toHaveLength(36)
+			expect(Buffer.byteLength(stream?.lines.join('\n') ?? '')).toBeLessThanOrEqual(32768)
+		}
+		expect(update.progress?.output?.stdout.omitted).toBe(176)
+		expect(Buffer.byteLength(JSON.stringify(update))).toBeLessThan(70 * 1024)
 	})
 	it('carries the actual turn failure to a peer', () => {
 		expect(
@@ -685,4 +709,49 @@ describe('the stop-reason table', () => {
 			expect(toAcpStopReason(spelling)).toBe('cancelled')
 		}
 	})
+})
+
+it('projects bounded child identity and status on tool updates', () => {
+	const childSessionId = fixtureId.session('delegated-child')
+	const event = {
+		sessionId: SID,
+		turnId: TID,
+		toolUseId: 'delegation',
+		toolName: 'Agent',
+	}
+	expect(
+		toAcpSessionUpdate(
+			{
+				...event,
+				type: 'tool_progress',
+				message: 'Running read',
+				childSessionId,
+				childStatus: 'running',
+			},
+			presenter,
+		),
+	).toMatchObject({ childSessionId, childStatus: 'running' })
+	expect(
+		toAcpSessionUpdate(
+			{
+				...event,
+				type: 'tool_completed',
+				result: '',
+				isError: true,
+				facts: { kind: 'delegate', childSessionId, childStatus: 'canceled' },
+			},
+			presenter,
+		),
+	).toMatchObject({ childSessionId, childStatus: 'canceled' })
+	expect(
+		toAcpSessionUpdate(
+			{
+				...event,
+				type: 'tool_progress',
+				message: 'Running read',
+				childSessionId: 'x'.repeat(4_000),
+			},
+			presenter,
+		),
+	).not.toHaveProperty('childSessionId')
 })

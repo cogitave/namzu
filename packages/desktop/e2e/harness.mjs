@@ -184,6 +184,9 @@ export async function launch(world) {
 	// the window shows the app's own card, a navigation Playwright's lifecycle events for the first
 	// frame may never report as loaded. That flow awaits the card from the main process instead.
 	if (!world.pageNeverLoads) await page.waitForLoadState("domcontentloaded");
+	// Playwright's actions (click, fill, press) wait without a limit by default; a hang inside one then shows only as the
+	// test's own timeout, with no line saying which step. Bounded, the step that never became actionable names itself.
+	page.setDefaultTimeout(60000);
 	world.page = page;
 	world.faults = [];
 	page.on("pageerror", (e) => world.faults.push(e.message));
@@ -259,7 +262,25 @@ export async function dispose(world, { failed = false, allow } = {}) {
 	const wasFailed = failed;
 	const opts = { allow };
 	if (failed) await shoot(world, "failure");
-	await world.app?.close().catch(() => undefined);
+	// A quit that never completes (a native error dialog held open in the main process, a shutdown that never
+	// ends) used to hold the whole flow until the runner's own limit, with no word about it. The app is closed
+	// by its own quit; if that has not finished by the limit, the process is killed and the flow fails saying so.
+	let quitStuck = false;
+	if (world.app) {
+		// A flow that already closed the app (to relaunch it, or to check what outlives it) leaves an object
+		// whose process can no longer be asked for; closing it again is a no-op.
+		let proc;
+		try {
+			proc = world.app.process();
+		} catch {}
+		const closed = world.app.close().then(() => true, () => true);
+		const limit = new Promise((resolve) => setTimeout(resolve, 60000, false).unref());
+		if (!(await Promise.race([closed, limit]))) {
+			quitStuck = true;
+			proc?.kill("SIGKILL");
+			await closed;
+		}
+	}
 	// The app's stderr is complete only once its pipe has closed; judge after that, not after the close call returns.
 	await Promise.all(world.logsSettled ?? []);
 	await world.model?.close().catch(() => undefined);
@@ -271,6 +292,10 @@ export async function dispose(world, { failed = false, allow } = {}) {
 		if (world.logs) checkLogs(world, opts?.allow);
 	} catch (error) {
 		logError = error;
+		failed = true;
+	}
+	if (quitStuck) {
+		logError ??= new Error("the app did not finish quitting within 60 s (killed); see the kept artifacts");
 		failed = true;
 	}
 	if (failed) console.error(`e2e artifacts kept: ${world.root}`);

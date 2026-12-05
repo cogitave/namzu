@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { type ComputerFrameView, MAX_COMPUTER_FRAMES } from './computer-protocol.js'
+import {
+	type ComputerFrameView,
+	MAX_COMPUTER_FRAMES,
+	readComputerBackend,
+} from './computer-protocol.js'
 import { applyEvent, emptyThread } from './projection.js'
 
 const frame = (n: number): ComputerFrameView => ({
@@ -31,4 +35,19 @@ it('holds the applications a conversation allowed and used', () => {
 		used: ['Notepad', 'Edge'],
 	})
 	expect(thread.computerApps).toEqual({ granted: ['Notepad'], used: ['Notepad', 'Edge'] })
+})
+
+it('keeps validated backend details for the session panel', () => {
+	const backend = readComputerBackend({
+		sessionId: 's',
+		backend: 'powershell',
+		version: '5.1',
+		fallbackReason: 'Pinned build unavailable',
+		capabilities: { windowInput: false, uiTree: false, regionCapture: false },
+	})
+	expect(backend?.fallbackReason).toBe('Pinned build unavailable')
+	if (!backend) throw new Error('backend notice did not parse')
+	const thread = applyEvent(emptyThread(), { kind: 'computer-backend', sessionId: 's', backend })
+	expect(thread.computerBackend).toEqual(backend)
+	expect(readComputerBackend({ ...backend, capabilities: {} })).toBeUndefined()
 })

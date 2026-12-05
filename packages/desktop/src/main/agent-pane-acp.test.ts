@@ -12,6 +12,7 @@ import { RelayError } from './agent-pane-relay.js'
 
 const relay = () => ({
 	open: vi.fn(async () => ({ tabId: 't1', targetInfo: {} })),
+	newTab: vi.fn(async () => ({ tabId: 't2', targetInfo: {} })),
 	cdp: vi.fn(async () => undefined),
 	close: vi.fn(),
 	releaseConversation: vi.fn(),
@@ -28,7 +29,7 @@ it('offers the pane only when the setting leaves it there and a window or displa
 	expect(hasDisplay('darwin', {})).toBe(true)
 })
 
-it('knows the three requests of the engine and no other', () => {
+it('knows the pane requests of the engine and no other', () => {
 	for (const name of Object.values(AGENT_PANE_REQUESTS)) expect(isAgentPaneRequest(name)).toBe(true)
 	expect(isAgentPaneRequest(AGENT_PANE_NOTIFICATIONS.event)).toBe(false)
 	expect(isAgentPaneRequest('session/request_permission')).toBe(false)
@@ -54,6 +55,29 @@ it('serves a call for the conversation it was given, whatever else the request n
 		conversationId: 'mine',
 		tabId: 't1',
 		method: 'Page.enable',
+	})
+})
+
+it('serves a new tab with the mapped conversation and validates the optional address', async () => {
+	const r = relay()
+	const request = AGENT_PANE_REQUESTS.newTab
+	expect(
+		await serveAgentPane(
+			r,
+			'mine',
+			request,
+			{ tabId: 't1', url: 'https://fixture.invalid/' },
+			() => true,
+		),
+	).toMatchObject({ ok: true, result: { tabId: 't2' } })
+	expect(r.newTab).toHaveBeenCalledExactlyOnceWith({
+		conversationId: 'mine',
+		tabId: 't1',
+		url: 'https://fixture.invalid/',
+	})
+	expect(await serveAgentPane(r, 'mine', request, { url: 1 }, () => true)).toMatchObject({
+		ok: false,
+		reason: 'method-refused',
 	})
 })
 

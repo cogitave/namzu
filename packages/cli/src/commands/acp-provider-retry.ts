@@ -127,6 +127,10 @@ export async function settleTurnOfGoneHost(
 	const id = asSessionId(sessionId)
 	const facts = await readConversationFacts(state, id)
 	const active = facts?.activeTurn
+	if (facts && !active) {
+		await freeLeaseOfGoneHost(state, id, isGone)
+		return false
+	}
 	if (!active || active.paused) return false
 	// A turn that was paused or resumed once has a checkpoint and a person's choice behind it; it is
 	// closed by that choice, never from here.
@@ -159,6 +163,36 @@ export async function settleTurnOfGoneHost(
 		return false
 	}
 	return true
+}
+
+/**
+ * A host killed in the instant after it wrote its turn's last record and before it gave the writer
+ * lease back leaves a conversation with no active turn and a lease that still reads as live for
+ * its whole term, so the next message is refused as "leased by another writer" for minutes. The
+ * same proof as above (a turn-shaped holder, this place, no process behind the id) says nobody
+ * holds it: it is taken as of its own expiry and given straight back. A lease held by a live
+ * process, by another place, or under another kind of name is left to run out.
+ */
+async function freeLeaseOfGoneHost(
+	state: CliSessionScope,
+	id: ReturnType<typeof asSessionId>,
+	isGone: (holder: string, turnId: string) => boolean,
+): Promise<void> {
+	const log = DiskSessionLog.at(state.paths, { sessionId: id })
+	const held = await log.lease()
+	if (!held || held.holder === '' || held.expiresAt <= Date.now()) return
+	const parsed = parseTurnHolder(held.holder)
+	if (!parsed || !isGone(held.holder, parsed.turnId)) return
+	try {
+		const lease = await log.claim({
+			holder: turnHolder(id),
+			ttlMs: 30_000,
+			now: held.expiresAt,
+		})
+		if (lease) await log.release(lease).catch(() => undefined)
+	} catch {
+		// Another host took the conversation between the read and the claim: it is theirs now.
+	}
 }
 
 /** Strict durable eligibility; no provider call, writer claim or budget mutation. */

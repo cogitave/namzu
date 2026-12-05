@@ -1,4 +1,6 @@
 import type { CodeThemeKey } from './code-themes.js'
+import { type CommandShortcuts, readCommandShortcuts } from './commands.js'
+import type { RememberedModel } from './model-memory.js'
 /**
  * Desktop preferences the main process acts on. Renderer-only cosmetic ones (theme, sidebar
  * width) stay in the renderer's own storage; nothing here is a secret or a path.
@@ -24,6 +26,8 @@ export type BannerLevel = 'off' | 'banner'
 export type NoticeSound = 'system' | 'none'
 
 export interface DesktopSettings {
+	newConversationModel: RememberedModel | null
+	commandShortcuts: CommandShortcuts
 	/** What the app shows when it starts. */
 	startup: StartupBehavior
 	/** Ask again before a trusted project's automatic settings are loaded after they changed. */
@@ -161,6 +165,13 @@ export function desktopSettingsPatch(value: unknown): Partial<DesktopSettings> {
 	const patch: Record<string, unknown> = {}
 	for (const key of Object.keys(record)) {
 		if (!(KEYS as string[]).includes(key)) throw new Error('Unknown setting.')
+		if (key === 'commandShortcuts') {
+			const shortcuts = record[key]
+			if (!shortcuts || typeof shortcuts !== 'object' || Array.isArray(shortcuts))
+				throw new Error('Invalid command shortcuts.')
+			patch[key] = readCommandShortcuts(shortcuts)
+			continue
+		}
 		if (!valid(key as keyof DesktopSettings, record[key])) throw new Error('Invalid setting value.')
 		patch[key] = record[key]
 	}
@@ -181,6 +192,7 @@ export function storedDesktopSettings(value: unknown): DesktopSettings {
 	const settings: DesktopSettings = { ...DEFAULT_DESKTOP_SETTINGS }
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return settings
 	const record = withLegacyNotices(value as Record<string, unknown>)
+	settings.commandShortcuts = readCommandShortcuts(record.commandShortcuts)
 	for (const key of KEYS)
 		if (valid(key, record[key])) (settings as unknown as Record<string, unknown>)[key] = record[key]
 	return settings

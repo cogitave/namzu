@@ -152,6 +152,7 @@ export function FileSection({
 	onToggle,
 	onToggleViewed,
 	onRead,
+	readVersion,
 }: {
 	file: ReviewFile
 	body: DiffBody | undefined
@@ -166,15 +167,17 @@ export function FileSection({
 	onToggleViewed?: () => void
 	/** The section is open and within reach of the scroll: its text may be read now. */
 	onRead: () => void
+	readVersion: string
 }) {
 	const ref = useRef<HTMLElement>(null)
 	// The latest callback, so the observer is made once.
 	const read = useRef(onRead)
 	read.current = onRead
 	const [reached, setReached] = useState(false)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new version reads a reached section again.
 	useEffect(() => {
 		if (reached && open) read.current()
-	}, [reached, open])
+	}, [reached, open, readVersion])
 	useEffect(() => {
 		const el = ref.current
 		if (!el) return

@@ -19,10 +19,12 @@ it('asks the window to run the matching tab action', () => {
 	expect(send.mock.calls).toEqual([['close'], ['next'], ['previous']])
 })
 
-it('only shows the shortcut on Windows and Linux, so a terminal can hand the key on', () => {
+it('lets the renderer handle shortcuts on every platform', () => {
 	for (const platform of ['win32', 'linux'] as const)
 		expect(tabMenuItems(platform, () => {}).every((item) => !item.registerAccelerator)).toBe(true)
-	expect(tabMenuItems('darwin', () => {}).every((item) => item.registerAccelerator)).toBe(true)
+	const [close] = tabMenuItems('darwin', () => {})
+	expect(close).toMatchObject({ label: 'Close tab (Cmd+W)', registerAccelerator: false })
+	expect(close?.accelerator).toBeUndefined()
 })
 
 it('offers a checkbox for the tab strip that reports the new state', () => {

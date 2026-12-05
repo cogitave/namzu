@@ -1,6 +1,6 @@
 import { getFiletypeFromFileName, getSharedHighlighter } from '@pierre/diffs'
 import { CodeView, File } from '@pierre/diffs/react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import type { DesktopApi, ProjectFileContent } from '../../shared/protocol.js'
 import { type CodePrefs, useCodePrefs } from '../code-prefs.js'
 import { CopyButton } from '../copy-button.js'
@@ -27,24 +27,24 @@ export function useProjectFile(
 	path: string,
 	refreshToken = 0,
 ): FileLoad {
-	const [state, setState] = useState<FileLoad>({ path, status: 'loading' })
-	const shown = useRef<string | undefined>(undefined)
+	const [state, setState] = useState<{ projectId: string; load: FileLoad }>()
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new token reads the file again.
 	useEffect(() => {
 		let current = true
 		// A refresh of the file already on screen keeps it there until the new text arrives.
-		if (shown.current !== path) setState({ path, status: 'loading' })
-		shown.current = path
+		const show = (load: FileLoad) => {
+			if (current) setState({ projectId, load })
+		}
 		const read = api.readProjectFile
 		if (!read) {
-			setState({ path, status: 'error', message: 'Files cannot be read in this version of Namzu.' })
+			show({ path, status: 'error', message: 'Files cannot be read in this version of Namzu.' })
 			return
 		}
 		read(projectId, path).then(
-			(content) => current && setState({ path, status: 'ready', content }),
+			(content) => show({ path, status: 'ready', content }),
 			(failure) =>
-				current &&
-				setState({
+				show({
 					path,
 					status: 'error',
 					message: plainErrorText(failure, 'read the file'),
@@ -54,7 +54,9 @@ export function useProjectFile(
 			current = false
 		}
 	}, [api, projectId, path, refreshToken])
-	return state.path === path ? state : { path, status: 'loading' }
+	return state?.projectId === projectId && state.load.path === path
+		? state.load
+		: { path, status: 'loading' }
 }
 
 function Metadata({ rows }: { rows: { key: string; value: string }[] }) {
@@ -234,7 +236,7 @@ export function FileView({
 	onOpenInEditor,
 	refreshToken,
 }: {
-	/** Changes when the agent may have written files; the open file is read again. */
+	/** Changes when this preview should read the file again. */
 	refreshToken?: number
 	api: DesktopApi
 	projectId: string

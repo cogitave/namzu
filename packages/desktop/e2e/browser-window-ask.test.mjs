@@ -45,13 +45,13 @@ async function settled(w) {
 		.catch(() => {});
 }
 
-function flow(name, setting, body) {
+function flow(name, setting, body, fallback) {
 	test(name, { timeout: 240000 }, async () => {
 		const world = await createWorld({
 			providers: [{ id: "anthropic", model: "claude-sonnet-5-5" }],
 			messagesRules: [
 				{
-					match: /Brave/i,
+					match: fallback ? /Inspect computer use/i : /Brave/i,
 					steps: [
 						{ tool: "search_tools", args: { query: "select:computer_use" } },
 						{ tool: "computer_use", args: { type: "list_windows" } },
@@ -72,6 +72,7 @@ function flow(name, setting, body) {
 		world.env = {
 			NAMZU_E2E_BROWSER_COMPUTER: "1",
 			NAMZU_E2E_BROWSER_LOG: world.log,
+			...(fallback ? { NAMZU_E2E_COMPUTER_FALLBACK: fallback, NAMZU_NETWORK: "off" } : {}),
 		};
 		writeFileSync(
 			join(world.home, "config.yaml"),
@@ -237,3 +238,16 @@ flow("act clicks with no question", "act", async (w) => {
 	assert.equal(await questionCard(w).count(), 0);
 	assert.equal(clicks(w).length, 1);
 });
+
+for (const fallback of ["yes", "no"]) {
+	flow(`computer use details show the backend (fallback ${fallback})`, "look", async (w) => {
+		await send(w, "Inspect computer use");
+		await acceptUntil(w, finished(w));
+		await w.page.getByRole("button", { name: "Session", exact: true }).click();
+		const backend = fallback === "yes" ? "powershell 5.1" : "cua-driver 0.38.0";
+		await expect(w.page.getByText(backend, { exact: true })).toBeVisible();
+		const notice = w.page.getByTestId("computer-backend-fallback");
+		if (fallback === "yes") await expect(notice).toHaveText("Pinned build unavailable in fixture");
+		else await expect(notice).toHaveCount(0);
+	}, fallback);
+}

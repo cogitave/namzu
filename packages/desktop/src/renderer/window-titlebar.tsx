@@ -1,5 +1,6 @@
 import { Menu } from '@base-ui/react/menu'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { commandHint } from '../shared/commands.js'
 import type {
 	WindowChrome,
 	WindowMenu,
@@ -7,6 +8,7 @@ import type {
 	WindowMenuModel,
 } from '../shared/protocol.js'
 import { START_FROM_SCRATCH_LABEL, USE_EXISTING_FOLDER_LABEL } from './add-project-menu.js'
+import { useCommandShortcuts } from './command-shortcuts-context.js'
 import {
 	ArrowLeftIcon,
 	ArrowRightIcon,
@@ -64,6 +66,12 @@ export function WindowTitlebar({
 	newConversationDisabled?: boolean
 	onError: (message: string) => void
 }) {
+	const shortcuts = useCommandShortcuts()
+	const sidebarKeys = commandHint(
+		'toggle-sidebar',
+		typeof navigator !== 'undefined' && /Mac/.test(navigator.platform),
+		shortcuts,
+	)
 	const [chrome, setChrome] = useState<WindowChrome>(() => ({
 		platform: guessChromePlatform(typeof navigator === 'undefined' ? '' : navigator.platform),
 		height: 36,
@@ -122,7 +130,7 @@ export function WindowTitlebar({
 					size="icon-sm"
 					className="window-titlebar-button"
 					aria-label="Toggle sidebar"
-					title="Toggle sidebar · Ctrl/Cmd+B"
+					title={sidebarKeys ? `Toggle sidebar · ${sidebarKeys}` : 'Toggle sidebar'}
 					aria-controls="namzu-sidebar"
 					aria-expanded={sidebarExpanded}
 					onClick={onToggleSidebar}
@@ -283,6 +291,9 @@ function ApplicationMenu({
 				.runWindowMenuItem(entry.id)
 				.catch((error: unknown) => onError(plainErrorText(error, 'run the command')))
 		})
+	const shortcuts = useCommandShortcuts()
+	const newKeys = commandHint('new-conversation', mac, shortcuts)
+	const openKeys = commandHint('open-project', mac, shortcuts)
 	const file: ReactNode = (
 		<>
 			<Menu.Item
@@ -291,7 +302,7 @@ function ApplicationMenu({
 				disabled={newConversationDisabled}
 			>
 				<span>New conversation</span>
-				<kbd>{acceleratorLabel('CmdOrCtrl+N', mac)}</kbd>
+				{newKeys && <kbd>{acceleratorLabel(newKeys, mac)}</kbd>}
 			</Menu.Item>
 			{onCreateProject && (
 				<Menu.Item className="window-titlebar-item" onClick={() => run(onCreateProject)}>
@@ -300,7 +311,7 @@ function ApplicationMenu({
 			)}
 			<Menu.Item className="window-titlebar-item" onClick={() => run(onOpenProject)}>
 				<span>{USE_EXISTING_FOLDER_LABEL}</span>
-				<kbd>{acceleratorLabel('CmdOrCtrl+O', mac)}</kbd>
+				{openKeys && <kbd>{acceleratorLabel(openKeys, mac)}</kbd>}
 			</Menu.Item>
 		</>
 	)

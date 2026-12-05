@@ -494,3 +494,32 @@ export const logoutCommand: CommandDef = {
 		return EXIT_OK
 	},
 }
+
+export type ProviderSignInFlow =
+	| { kind: 'url'; url: string; complete: (code: string) => Promise<Pick<LoginOutcome, 'ok'>> }
+	| {
+			kind: 'device-code'
+			url: string
+			code: string
+			wait: () => Promise<Pick<LoginOutcome, 'ok'>>
+	  }
+
+const SUBSCRIPTION_ID = 'anthropic'
+const DEVICE_ID = 'codex'
+
+/** Account flows usable by a surface that owns browser launch and cancellation. */
+export const providerSignInDrivers = {
+	[SUBSCRIPTION_ID]: async (signal: AbortSignal): Promise<ProviderSignInFlow> => {
+		const login = await beginSubscriptionLogin({ signal })
+		return { kind: 'url', url: login.url, complete: login.completeWithPastedCode }
+	},
+	[DEVICE_ID]: async (signal: AbortSignal): Promise<ProviderSignInFlow> => {
+		const login = await beginCodexDeviceLogin({ signal })
+		return {
+			kind: 'device-code',
+			url: login.url,
+			code: login.userCode,
+			wait: login.waitForCompletion,
+		}
+	},
+}

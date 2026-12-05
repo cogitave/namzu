@@ -86,6 +86,7 @@ vi.mock('./harness-credentials.js', async (importOriginal) => {
 	}
 })
 
+import { createCurrentCredentialReader } from './current-credential.js'
 import {
 	CredentialPublicationError,
 	CredentialRefreshRejectedError,
@@ -94,6 +95,7 @@ import {
 	readSubscriptionCredential,
 	refreshAgentOAuthToken,
 } from './oauth.js'
+import { PROVIDER_REGISTRY } from './registry.js'
 
 function mockFetch(impl: typeof fetch): void {
 	vi.stubGlobal('fetch', impl)
@@ -103,6 +105,8 @@ afterEach(() => {
 	vi.useRealTimers()
 	vi.unstubAllGlobals()
 	vi.clearAllMocks()
+	readKeychain.mockReset()
+	readKeychain.mockReturnValue(null)
 	claudeOwner.current = null
 })
 
@@ -156,7 +160,7 @@ describe('a refreshed credential is written back to its own store', () => {
 
 	it('keeps a borrowed Keychain refresh session-local because its owner cannot join our CAS', async () => {
 		respondWithFreshToken()
-		readKeychain.mockReturnValueOnce({
+		readKeychain.mockReturnValue({
 			accessToken: 'cc-stale',
 			refreshToken: 'rt',
 			expiresAt: 0,
@@ -208,7 +212,7 @@ describe('a refreshed credential is written back to its own store', () => {
 
 	it('also leaves the borrowed Keychain untouched when an older caller omits origin', async () => {
 		respondWithFreshToken()
-		readKeychain.mockReturnValueOnce({
+		readKeychain.mockReturnValue({
 			accessToken: 'cc-stale',
 			refreshToken: 'rt',
 			expiresAt: Date.now() - 1000,
@@ -222,12 +226,19 @@ describe('a refreshed credential is written back to its own store', () => {
 	})
 
 	it('uses a borrowed credential its owner rotated while the refresh was pending', async () => {
-		respondWithFreshToken()
 		readKeychain.mockReturnValueOnce({
-			accessToken: 'cc-keychain-winner',
-			refreshToken: 'rt-keychain-winner',
-			expiresAt: 99_999,
+			accessToken: 'cc-stale',
+			refreshToken: 'rt',
+			expiresAt: 0,
 		} as never)
+		mockFetch(async () => {
+			readKeychain.mockReturnValueOnce({
+				accessToken: 'cc-keychain-winner',
+				refreshToken: 'rt-keychain-winner',
+				expiresAt: 99_999,
+			} as never)
+			return new Response(JSON.stringify({ access_token: 'cc-fresh' }))
+		})
 
 		const token = await ensureFreshAnthropicToken('cc-stale', {
 			refreshToken: 'rt',
@@ -593,7 +604,7 @@ describe('ensureFreshAnthropicToken', () => {
 
 	it('refreshes an expired token', async () => {
 		const expiresAt = Date.now() - 1000
-		readKeychain.mockReturnValueOnce({
+		readKeychain.mockReturnValue({
 			accessToken: 'cc-stale',
 			refreshToken: 'rt',
 			expiresAt,
@@ -621,6 +632,12 @@ describe('ensureFreshAnthropicToken', () => {
 	})
 
 	it('does not turn invalid_grant into permission to use the stale token', async () => {
+		const expiresAt = 0
+		readKeychain.mockReturnValue({
+			accessToken: 'cc-stale',
+			refreshToken: 'rt',
+			expiresAt,
+		} as never)
 		mockFetch(
 			(async () =>
 				new Response(JSON.stringify({ error: 'invalid_grant' }), {
@@ -631,9 +648,130 @@ describe('ensureFreshAnthropicToken', () => {
 		await expect(
 			ensureFreshAnthropicToken('cc-stale', {
 				refreshToken: 'rt',
-				expiresAt: Date.now() - 1000,
+				expiresAt,
 			}),
 		).rejects.toBeInstanceOf(CredentialRefreshRejectedError)
+	})
+
+	it('adopts a rotation already published before refresh without spending a grant', async () => {
+		vi.useFakeTimers()
+		vi.setSystemTime(100_000)
+		const fetchSpy = vi.fn()
+		mockFetch(fetchSpy)
+		claudeOwner.current = {
+			accessToken: 'new-access',
+			refreshToken: 'new-grant',
+			expiresAt: 3_700_000,
+		}
+		const token = await ensureFreshAnthropicToken('old-access', {
+			refreshToken: 'old-grant',
+			expiresAt: 0,
+			origin: 'claude-file',
+			sourcePath: '/device/session.json',
+		})
+		expect(token === claudeOwner.current.accessToken).toBe(true)
+		expect(fetchSpy).not.toHaveBeenCalled()
+	})
+
+	it('uses the expired grant already published before refresh as the CAS baseline', async () => {
+		claudeOwner.current = {
+			accessToken: 'new-access',
+			refreshToken: 'new-grant',
+			expiresAt: 0,
+		}
+		const fetchSpy = vi.fn<typeof fetch>(async (_url, init) => {
+			expect(JSON.parse(String(init?.body)).refresh_token === 'new-grant').toBe(true)
+			return new Response(JSON.stringify({ access_token: 'renewed-access', expires_in: 3600 }))
+		})
+		mockFetch(fetchSpy)
+		const token = await ensureFreshAnthropicToken('old-access', {
+			refreshToken: 'old-grant',
+			expiresAt: 0,
+			origin: 'claude-file',
+			sourcePath: '/device/session.json',
+		})
+		expect(token === 'renewed-access').toBe(true)
+		expect(claudeOwner.current?.accessToken === token).toBe(true)
+		expect(fetchSpy).toHaveBeenCalledTimes(1)
+	})
+
+	it.each(['fresh', 'expired', 'rejected again'] as const)(
+		'rechecks a rejected grant when its replacement is %s',
+		async (replacement) => {
+			vi.useFakeTimers()
+			vi.setSystemTime(100_000)
+			const original = { accessToken: 'old-access', refreshToken: 'old-grant', expiresAt: 0 }
+			claudeOwner.current = original
+			const reject = () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })
+			const fetchSpy = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+				claudeOwner.current = {
+					accessToken: 'new-access',
+					refreshToken: 'new-grant',
+					expiresAt: replacement === 'fresh' ? 3_700_000 : 0,
+				}
+				return reject()
+			})
+			fetchSpy.mockImplementationOnce(async (_url, init) => {
+				expect(JSON.parse(String(init?.body)).refresh_token === 'new-grant').toBe(true)
+				if (replacement === 'rejected again') {
+					claudeOwner.current = {
+						accessToken: 'third-access',
+						refreshToken: 'third-grant',
+						expiresAt: 0,
+					}
+					return reject()
+				}
+				return new Response(JSON.stringify({ access_token: 'renewed-access', expires_in: 3600 }))
+			})
+			mockFetch(fetchSpy)
+			const pending = ensureFreshAnthropicToken(original.accessToken, {
+				...original,
+				origin: 'claude-file',
+				sourcePath: '/device/session.json',
+			})
+			if (replacement === 'rejected again') {
+				await expect(pending).rejects.toBeInstanceOf(CredentialRefreshRejectedError)
+			} else {
+				const token = await pending
+				expect(token === claudeOwner.current?.accessToken).toBe(true)
+				expect(token === (replacement === 'fresh' ? 'new-access' : 'renewed-access')).toBe(true)
+			}
+			expect(fetchSpy).toHaveBeenCalledTimes(replacement === 'fresh' ? 1 : 2)
+		},
+	)
+
+	it('returns an adopted access token with its own refresh metadata to auxiliary clients', async () => {
+		vi.useFakeTimers()
+		vi.setSystemTime(100_000)
+		const original = { accessToken: 'old-access', refreshToken: 'old-grant', expiresAt: 0 }
+		const winner = {
+			accessToken: 'new-access',
+			refreshToken: 'new-grant',
+			expiresAt: 3_700_000,
+			scopes: ['account:read'],
+		}
+		claudeOwner.current = original
+		mockFetch(async () => {
+			claudeOwner.current = winner
+			return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })
+		})
+		const path = '/device/session.json'
+		const result = await createCurrentCredentialReader()({
+			entry: PROVIDER_REGISTRY.anthropic,
+			apiKey: original.accessToken,
+			source: { kind: 'claude-file', path },
+			oauth: {
+				origin: 'claude-file',
+				sourcePath: path,
+				refreshToken: original.refreshToken,
+				expiresAt: original.expiresAt,
+			},
+			alternatives: [],
+		})
+
+		expect(result?.apiKey === winner.accessToken).toBe(true)
+		expect(result?.oauth?.refreshToken === winner.refreshToken).toBe(true)
+		expect(result?.oauth?.expiresAt).toBe(winner.expiresAt)
 	})
 
 	it('rechecks ownership after exchange resolution and before durable publication', async () => {

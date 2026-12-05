@@ -1,4 +1,8 @@
+import { ContextMenu } from '@base-ui/react/context-menu'
+import { Globe } from 'lucide-react'
 import { type ReactNode, createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { isHtmlPage } from '../outputs-model.js'
+import '../conversation-actions-menu.css'
 import { FileIcon } from './file-icons.js'
 import { type ResolvedRefs, pathCandidates } from './project-refs.js'
 
@@ -6,6 +10,7 @@ import { type ResolvedRefs, pathCandidates } from './project-refs.js'
 export interface ProjectFiles {
 	resolve(refs: readonly string[]): Promise<ResolvedRefs>
 	open(path: string, line?: number): void
+	openInBrowser?: (path: string) => void
 }
 
 /** Absent in a chat without a project and in a Pal conversation, so nothing there becomes a link. */
@@ -51,7 +56,7 @@ export function ProjectFileLink({
 	const files = useContext(ProjectFilesContext)
 	const inside = useContext(InsideFileLinkContext)
 	if (inside) return <>{children}</>
-	return (
+	const link = (
 		<button
 			type="button"
 			className="message-file-link"
@@ -63,5 +68,25 @@ export function ProjectFileLink({
 				<InsideFileLinkContext.Provider value={true}>{children}</InsideFileLinkContext.Provider>
 			</span>
 		</button>
+	)
+	const openInBrowser = files?.openInBrowser
+	if (!openInBrowser || !isHtmlPage(hit.path)) return link
+	return (
+		<ContextMenu.Root>
+			<ContextMenu.Trigger render={link} />
+			<ContextMenu.Portal>
+				<ContextMenu.Positioner className="conversation-actions-positioner">
+					<ContextMenu.Popup className="conversation-actions-popup" aria-label="File actions">
+						<ContextMenu.Item
+							className="conversation-actions-item"
+							onClick={() => openInBrowser(hit.path)}
+						>
+							<Globe className="size-4" aria-hidden="true" />
+							<span className="conversation-actions-label">Open in Browser</span>
+						</ContextMenu.Item>
+					</ContextMenu.Popup>
+				</ContextMenu.Positioner>
+			</ContextMenu.Portal>
+		</ContextMenu.Root>
 	)
 }

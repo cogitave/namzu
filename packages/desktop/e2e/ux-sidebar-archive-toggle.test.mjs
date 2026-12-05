@@ -4,9 +4,10 @@
 // Scripted model, no paid call, no owner data.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test e2e/ux-sidebar-archive-toggle.test.mjs
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { createWorld, dispose, expect, launch, openProject, send } from "./harness.mjs";
 
 const T = 60000;
@@ -300,5 +301,100 @@ flow(
 			emptyLeft !== null && Math.abs(emptyLeft - titleLeft) <= 1,
 			`the empty note starts at ${emptyLeft}, the row title at ${titleLeft}`,
 		);
+	},
+);
+
+const composer = (w) => w.page.getByRole("textbox", { name: "Message Namzu" });
+const localDraft = "Çalışma taslağı 📝 東京";
+const noteFile = "notlar.txt";
+
+for (const restart of [false, true]) {
+	flow(
+		restart ? "Restore after restart recovers the draft and file" : "Undo recovers the draft and file",
+		{ rules: CHATS, env: { NAMZU_NETWORK: "off" } },
+		async (w) => {
+			await openProject(w);
+			await chat(w, "alpha chat", "Reply alpha.");
+			await composer(w).fill(localDraft);
+			const path = join(w.root, noteFile);
+			writeFileSync(path, "unsent notes");
+			await w.app.evaluate((_electron, file) => {
+				globalThis.__e2eDialog.open = [file];
+			}, path);
+			await w.page.getByRole("button", { name: "Add", exact: true }).click();
+			await w.page.getByRole("menuitem", { name: /Add files or photos/ }).click();
+			await expect(w.page.getByText(noteFile, { exact: true })).toBeVisible();
+			await projectRow(w, "alpha chat").hover();
+			await projectRow(w, "alpha chat").getByRole("button", { name: "Archive", exact: true }).click();
+			await expect(projectRow(w, "alpha chat")).toHaveCount(0, { timeout: T });
+
+			if (restart) {
+				await w.app.close();
+				await launch(w);
+				await section(w).getByRole("button", { name: "Show archived conversations" }).click({ timeout: T });
+				const archived = archivedRow(w, "alpha chat");
+				await archived.hover();
+				await archived.getByRole("button", { name: "Restore alpha chat" }).click();
+				await section(w).getByRole("button", { name: "Back to recents" }).click();
+			} else {
+				await w.page.getByRole("button", { name: "Undo", exact: true }).click();
+			}
+			await projectRow(w, "alpha chat").getByRole("button", { name: "alpha chat", exact: true }).click({ timeout: T });
+			await expect(composer(w)).toHaveValue(localDraft, { timeout: T });
+			await expect(w.page.getByText(noteFile, { exact: true })).toBeVisible();
+		},
+	);
+}
+
+flow(
+	"an idle sweep leaves pinned, open and draft-bearing conversations alone",
+	{
+		rules: ["alpha", "beta", "draft", "idle"].map((word) => ({
+			match: new RegExp(word),
+			steps: [{ text: `Reply to ${word}.` }],
+		})),
+		env: {
+			NAMZU_NETWORK: "off",
+			NAMZU_E2E_CLOCK_PRELOAD: fileURLToPath(new URL("./engine-clock.cjs", import.meta.url)),
+			NAMZU_E2E_CLOCK_AT: "2026-11-01T12:00:00Z",
+		},
+	},
+	async (w) => {
+		await openProject(w);
+		for (const word of ["alpha", "idle", "draft", "beta"]) {
+			if (word !== "alpha")
+				await w.page.getByRole("button", { name: "New conversation tab" }).click();
+			await chat(w, `${word} chat`, `Reply to ${word}.`);
+			if (word === "alpha") {
+				await projectRow(w, "alpha chat").click({ button: "right" });
+				await w.page.getByRole("menuitem", { name: "Pin", exact: true }).click();
+			}
+			if (word === "draft") await composer(w).fill(localDraft);
+		}
+		for (const word of ["alpha", "idle", "draft"]) {
+			// The strip clips with four tabs, so each is made active from its sidebar row first.
+			await projectRow(w, `${word} chat`).getByRole("button", { name: `${word} chat`, exact: true }).click();
+			await expect(w.page.locator('.conversation-tab[data-active="true"]')).toContainText(`${word} chat`);
+			await w.page.keyboard.press("Control+w");
+			await expect(w.page.locator(".conversation-tab", { hasText: `${word} chat` })).toHaveCount(0);
+		}
+		await expect(w.page.locator(".conversation-tab", { hasText: "beta chat" })).toBeVisible();
+		await w.app.close();
+		writeFileSync(join(w.home, "config.yaml"), "archiveInactive: 1d\n");
+		w.env = { ...w.env, NAMZU_E2E_CLOCK_AT: "2026-11-04T12:00:00Z" };
+		await launch(w);
+		// The idle conversation leaves the sidebar; the three the sweep must spare stay listed.
+		for (const word of ["alpha", "beta", "draft"])
+			await expect(w.page.locator("li[data-thread-item]", { hasText: `${word} chat` }).first()).toBeVisible();
+		await expect(projectRow(w, "idle chat")).toHaveCount(0, { timeout: T });
+		const projects = join(w.home, "projects");
+		const logs = readdirSync(projects).flatMap((dir) =>
+			readdirSync(join(projects, dir))
+				.filter((name) => name.endsWith(".jsonl"))
+				.map((name) => readFileSync(join(projects, dir, name), "utf8")),
+		);
+		const archived = logs.filter((log) => log.includes('"archived":true'));
+		assert.equal(archived.length, 1, "exactly one conversation was archived");
+		assert.match(archived[0], /idle chat/);
 	},
 );

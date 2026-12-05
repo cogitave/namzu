@@ -98,12 +98,30 @@ export interface ScheduleReviewCard {
 export const SCHEDULE_REVIEW_QUESTION_ID = 'schedule-review'
 export type ScheduleReviewChoice = 'cancel' | 'confirm'
 
+export const PLAN_APPROVAL_CAPABILITY = 'namzu/plan-approval-card'
+
+export type PlanApprovalMode = 'classify' | 'accept-edits' | 'bypass' | 'prompt'
+
+export interface PlanApprovalCard {
+	name: 'the plan'
+	plan: string
+	revision: string
+	modes: { mode: PlanApprovalMode; label: string }[]
+}
+
+export function isPlanApprovalMode(value: unknown): value is PlanApprovalMode {
+	return (
+		value === 'classify' || value === 'accept-edits' || value === 'bypass' || value === 'prompt'
+	)
+}
+
 export interface QuestionNotice {
 	sessionId: string
 	requestId: string
 	questions: QuestionItem[]
 	skillSave?: SkillSaveCard
 	scheduleReview?: ScheduleReviewCard
+	planApproval?: PlanApprovalCard
 }
 
 export interface QuestionClosedNotice {
@@ -356,6 +374,35 @@ export function readScheduleReviewCard(value: unknown): ScheduleReviewCard | und
 	}
 }
 
+function readPlanApprovalCard(value: unknown): PlanApprovalCard | undefined {
+	if (
+		!record(value) ||
+		value.name !== 'the plan' ||
+		typeof value.plan !== 'string' ||
+		!value.plan.trim() ||
+		typeof value.revision !== 'string' ||
+		!/^[0-9a-f]{64}$/.test(value.revision) ||
+		!Array.isArray(value.modes) ||
+		value.modes.length === 0 ||
+		value.modes.length > 4
+	)
+		return undefined
+
+	const modes: PlanApprovalCard['modes'] = []
+	for (const row of value.modes) {
+		if (!record(row) || !isPlanApprovalMode(row.mode)) return undefined
+		const label = text(row.label, MAX_LABEL)
+		if (!label || modes.some(({ mode }) => mode === row.mode)) return undefined
+		modes.push({ mode: row.mode, label })
+	}
+	return {
+		name: 'the plan',
+		plan: value.plan,
+		revision: value.revision,
+		modes,
+	}
+}
+
 export function readQuestionNotice(params: unknown): QuestionNotice | undefined {
 	if (!record(params)) return undefined
 	const sessionId = id(params.sessionId)
@@ -372,6 +419,12 @@ export function readQuestionNotice(params: unknown): QuestionNotice | undefined 
 	if (params.scheduleReview !== undefined) {
 		const scheduleReview = readScheduleReviewCard(params.scheduleReview)
 		return scheduleReview ? { sessionId, requestId, questions, scheduleReview } : undefined
+	}
+	if (params.planApproval !== undefined) {
+		const planApproval = readPlanApprovalCard(params.planApproval)
+		return planApproval && questions.length === 1 && questions[0]?.id === planApproval.revision
+			? { sessionId, requestId, questions, planApproval }
+			: undefined
 	}
 	return { sessionId, requestId, questions }
 }

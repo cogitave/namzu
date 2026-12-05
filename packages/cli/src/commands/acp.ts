@@ -133,6 +133,7 @@ import { buildSaveSkillTool } from '../skills/save.js'
 import { type TerminalHost, createTerminalHost } from '../terminal/host.js'
 import {
 	type AgentSession,
+	type SendOptions,
 	createAgentSession,
 	describeProviderModels,
 	describeProviderReasoning,
@@ -147,7 +148,12 @@ import {
 	createAcpPaneLink,
 	paneSiteRules,
 } from './acp-browser-pane.js'
-import { type QuestionRelay, createQuestionRelay, routeQuestions } from './acp-desktop-question.js'
+import {
+	PLAN_APPROVAL_CAPABILITY,
+	type QuestionRelay,
+	createQuestionRelay,
+	routeQuestions,
+} from './acp-desktop-question.js'
 import { withCliHarnesses } from './acp-harness.js'
 import {
 	type ProviderRetryStatus,
@@ -160,7 +166,10 @@ import {
 	type CommitMessageRequest,
 	commitMessageBody,
 } from './desktop-commit.js'
-import { COMPUTER_FRAME_NOTIFICATION } from './desktop-computer-feed.js'
+import {
+	COMPUTER_BACKEND_NOTIFICATION,
+	COMPUTER_FRAME_NOTIFICATION,
+} from './desktop-computer-feed.js'
 import {
 	type ContextDetail,
 	type ContextReport,
@@ -334,6 +343,8 @@ type AcpLiveSession = Pick<
 	| 'jobs'
 	| 'readJob'
 	| 'stopJob'
+	| 'stopSubagent'
+	| 'subagents'
 	| 'monitors'
 	| 'plugins'
 	| 'reasoningEffortLevels'
@@ -671,12 +682,24 @@ export interface CliAcpRuntime {
 	 * The person's answer to a question the agent put to them, from the desktop. Throws when the
 	 * question is no longer open (the turn stopped, it was answered, it is another conversation's).
 	 */
-	answerQuestion?(sessionId: string, requestId: string, answer: unknown): void
+	answerQuestion?(
+		sessionId: string,
+		requestId: string,
+		answer: unknown,
+	): Promise<{ permissionMode?: PermissionMode }> | undefined
 	/**
 	 * Takes back the person's click-and-type yes for a browser in this conversation, after they
 	 * revoked it in the desktop, so the engine asks again. Returns whether it was held.
 	 */
 	revokeBrowserGrant?(sessionId: string, app: string): boolean
+	liveAgents?(sessionId: string): readonly {
+		sessionId?: string
+		status: string
+		completedAt?: number
+		latestActivity?: string
+		toolUseId?: string
+	}[]
+	stopAgent?(sessionId: string, childSessionId: string): boolean
 	jobs(sessionId: string): readonly import('@namzu/sdk').BackgroundJob[]
 	readJob(sessionId: string, jobId: string): unknown
 	stopJob(sessionId: string, jobId: string): Promise<unknown>
@@ -951,6 +974,43 @@ export function createCliAcpRuntime(
 			questionRelay?.forTurn(sessionId, signal),
 		)
 		return onQuestion ? { onQuestion } : {}
+	}
+	const offersPlanApproval = () =>
+		questionRelay !== undefined && runtimeOptions.clientOffers?.(PLAN_APPROVAL_CAPABILITY) === true
+	const applyPermissionMode = async (
+		record: AcpRuntimeRecord,
+		turn: NonNullable<AcpRuntimeRecord['liveMode']>,
+		mode: PermissionMode,
+	) => {
+		assertModeAllowed(record, mode)
+		turn.mode = mode
+		await record.session.setPermissionMode?.(mode)
+	}
+	const planOptionsOf = (sessionId: string, record: AcpRuntimeRecord, signal: AbortSignal) => {
+		const relay = questionRelay
+		if (!relay || !offersPlanApproval() || record.ownedPal) return {}
+		const bypassAvailable = () =>
+			bypassOptedIn(record.permissionSettings) &&
+			!launchRefusal('bypass', { settings: record.permissionSettings })
+		const onPlanExit: NonNullable<SendOptions['onPlanExit']> = (request, callerSignal) => {
+			const turn = record.liveMode
+			if (!turn || turn.mode !== 'plan') return Promise.resolve({ kind: 'keep-planning' })
+			return relay.planApproval(sessionId, signal, async (mode) => {
+				if (record.liveMode !== turn || turn.mode !== 'plan')
+					throw new Error('This conversation is no longer planning.')
+				await applyPermissionMode(record, turn, mode)
+			})(
+				{
+					...request,
+					bypassAvailable: bypassAvailable(),
+					autoAvailable:
+						record.session.autoMode?.available === true &&
+						!launchRefusal('classify', { settings: record.permissionSettings }),
+				},
+				callerSignal,
+			)
+		}
+		return { onPlanExit, bypassAvailable }
 	}
 	const titleFeed = runtimeOptions.announce
 		? createTitleFeed({
@@ -1263,6 +1323,7 @@ export function createCliAcpRuntime(
 					// question tool, its guidance and a tool server's request for input: none of what the
 					// terminal's "somebody is typing" brings with it.
 					...(questionRelay && !palEnvironment ? { questions: true } : {}),
+					...(!palEnvironment && offersPlanApproval() ? { planApproval: true } : {}),
 					// The desktop can save a skill the model drafted: the same tool the terminal has, its
 					// confirmation drawn as a card by the app. Never answered by a permission mode. The
 					// model may also propose a job that runs later; the app draws the whole job on a card
@@ -1373,6 +1434,15 @@ export function createCliAcpRuntime(
 					// Computer use, browser windows and image generation, from the host's descriptor and
 					// read live, so a change in Settings applies on the next turn.
 					...capabilityOptionsFromConfig(projectCtx.config, host, liveConfig),
+					...(host === HOSTS.acpDesktop && runtimeOptions.announce
+						? {
+								onComputerBackend: (sessionId, notice) =>
+									runtimeOptions.announce?.(COMPUTER_BACKEND_NOTIFICATION, {
+										sessionId,
+										...notice,
+									}),
+							}
+						: {}),
 					...(host === HOSTS.acpDesktop && runtimeOptions.observeComputer
 						? {
 								onComputerObservation: (seen: ComputerUseObservation) =>
@@ -1779,6 +1849,7 @@ export function createCliAcpRuntime(
 					// The screen question is the person's yes on its own card, never a standing one;
 					// every other question goes to the app as a card of its own.
 					...onQuestionOf(sessionId, ask, signal),
+					...planOptionsOf(sessionId, record, signal),
 					...(monitorSnapshot.text ? { hostContext: () => [monitorSnapshot.text as string] } : {}),
 					...(inputInbox
 						? {
@@ -1806,7 +1877,11 @@ export function createCliAcpRuntime(
 						stopReason = signal.aborted ? 'cancelled' : 'error'
 						if (event.kind === 'error' && !signal.aborted) failureMessage = event.message
 						if (event.kind === 'paused') {
-							record.retrySettings = { ...original, turnId: event.turnId }
+							record.retrySettings = {
+								...original,
+								turnId: event.turnId,
+								settings: { ...settings, permissionMode: turn.mode },
+							}
 							// A browser with no window is closed so `namzu browser login` can take its profile.
 							const browser = record.session.browser
 							if (event.handoff && browser?.status().headless && browser.status().where !== 'pane')
@@ -1891,7 +1966,13 @@ export function createCliAcpRuntime(
 				}
 			}
 			record.route = routedEvent
-			if (!handoff) retriedOn.set(turnId, { provider: record.provider, model: record.model })
+			const turn = { mode: settings.permissionMode }
+			record.liveMode = turn
+			if (!handoff)
+				retriedOn.set(turnId, {
+					provider: record.provider,
+					model: record.model,
+				})
 			try {
 				let stopReason: string | undefined
 				let failureMessage: string | undefined
@@ -1907,6 +1988,7 @@ export function createCliAcpRuntime(
 					...(note ? { systemNote: note } : {}),
 					signal,
 					permissionMode: settings.permissionMode,
+					currentPermissionMode: () => turn.mode,
 					...(record.ownedPal
 						? { assertExecutionAllowed: () => assertRetryComputer(record, original) }
 						: {}),
@@ -1917,6 +1999,7 @@ export function createCliAcpRuntime(
 						...(settings.effort ? { effort: settings.effort } : {}),
 					},
 					...onQuestionOf(sessionId, ask, signal),
+					...planOptionsOf(sessionId, record, signal),
 					onPermission: async (request) => {
 						const teammate = record.session.teammateAsking?.(request)
 						const outcome = await ask({
@@ -1945,7 +2028,11 @@ export function createCliAcpRuntime(
 					if (event.kind === 'done') stopReason = event.stopReason
 					if (event.kind === 'paused') {
 						stopReason = 'paused'
-						record.retrySettings = { ...original, turnId: event.turnId, settings }
+						record.retrySettings = {
+							...original,
+							turnId: event.turnId,
+							settings: { ...settings, permissionMode: turn.mode },
+						}
 					}
 					if (event.kind === 'error') {
 						stopReason = 'error'
@@ -1960,6 +2047,7 @@ export function createCliAcpRuntime(
 				}
 			} finally {
 				if (record.route === routedEvent) record.route = undefined
+				if (record.liveMode === turn) record.liveMode = undefined
 			}
 		},
 	}
@@ -2162,8 +2250,9 @@ export function createCliAcpRuntime(
 			if (closed) throw new Error('The connection is closed.')
 			if (!questionRelay || !records.has(sessionId))
 				throw new Error('This question is no longer open.')
-			if (!questionRelay.answer(sessionId, requestId, answer))
-				throw new Error('This question is no longer open.')
+			const result = questionRelay.answer(sessionId, requestId, answer)
+			if (!result) throw new Error('This question is no longer open.')
+			return result === true ? undefined : result
 		},
 		revokeBrowserGrant: (sessionId, app) => {
 			if (closed) throw new Error('The connection is closed.')
@@ -2178,8 +2267,7 @@ export function createCliAcpRuntime(
 			if (!turn) return { mode, applied: 'next-message' }
 			// The turn reads its mode at every decision; the log and the model hear of the change
 			// before a call is decided under it.
-			turn.mode = mode
-			await record.session.setPermissionMode?.(mode)
+			await applyPermissionMode(record, turn, mode)
 			return { mode, applied: 'now' }
 		},
 		liveInputStatus: async (sessionId, scopeId, scope) => {
@@ -2754,6 +2842,18 @@ export function createCliAcpRuntime(
 				gathering,
 			})
 		},
+		liveAgents: (sessionId) =>
+			records
+				.get(sessionId)
+				?.session.subagents?.getSnapshot()
+				.filter((child) => !child.replayed) ?? [],
+		stopAgent: (sessionId, childSessionId) => {
+			const session = records.get(sessionId)?.session
+			const child = session?.subagents
+				?.getSnapshot()
+				.find((child) => !child.replayed && child.sessionId === childSessionId)
+			return child ? (session?.stopSubagent?.(child.viewId) ?? false) : false
+		},
 		jobs: (sessionId) => records.get(sessionId)?.session.jobs?.() ?? [],
 		readJob: (sessionId, jobId) => {
 			const session = records.get(sessionId)?.session
@@ -2958,6 +3058,7 @@ export async function runAcpCommand(
 		process.stderr.write(`${refusal}\n`)
 		return 1
 	}
+	const startExtensions = desktop && env.NAMZU_DESKTOP_SAFE_START !== '1'
 	const transport = new ServerStdioTransport()
 	// Desktop only: how full each conversation is, and when it is being compacted.
 	// The shared bridge carries neither, so the host announces them itself.
@@ -3081,7 +3182,7 @@ export async function runAcpCommand(
 						palInboxStart,
 						terminals,
 						limitsFeed,
-						undefined,
+						startExtensions ? undefined : {},
 						paneLink,
 						announce,
 					),
@@ -3090,7 +3191,7 @@ export async function runAcpCommand(
 	})
 
 	await server.start()
-	if (desktop) {
+	if (startExtensions) {
 		startDesktopExtensions((method, params) => {
 			if (announcing) void transport.send({ jsonrpc: '2.0', method, params })
 		})
@@ -3121,7 +3222,7 @@ export async function runAcpCommand(
 		paneLink?.close('The app closed its connection to this engine.')
 		usageFeed?.close()
 		try {
-			if (desktop) await stopDesktopExtensions()
+			if (startExtensions) await stopDesktopExtensions()
 			await terminals?.close()
 			await palInboxStart?.close()
 		} finally {

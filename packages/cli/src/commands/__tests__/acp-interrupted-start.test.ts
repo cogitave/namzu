@@ -222,6 +222,105 @@ describe('a reply whose host went away in its first instant', () => {
 		}
 	})
 
+	describe('a reply that finished while its host was killed before giving the conversation back', () => {
+		/** The turn is closed and the lease, named by `holder`, is still held and unexpired. */
+		async function finishedButHeld(holder: (turnId: string) => string) {
+			const f = await interruptedAtStart(state)
+			const closer = await f.log.claim({ holder: 'closer', ttlMs: 60_000 })
+			if (!closer) throw new Error('Fixture writer unavailable')
+			await f.log.abandonTurn(closer, f.turnId, 'closed for the test')
+			await f.log.release(closer)
+			expect(await f.log.activeTurn()).toBeNull()
+			// The host that ran the reply took the lease for its last records and never gave it back.
+			const lease = await f.log.claim({ holder: holder(f.turnId), ttlMs: 5 * 60_000 })
+			if (!lease) throw new Error('Fixture writer unavailable')
+			return { ...f, lease }
+		}
+
+		it('is free again as soon as the next host asks, not after the lease runs out', async () => {
+			const pid = await deadPid()
+			const f = await finishedButHeld((turnId) => turnHolder(turnId, { pid }))
+			// Before: the killed host's lease reads as live, so the next writer is refused.
+			expect(await f.log.claim({ holder: 'next-host', ttlMs: 60_000 })).toBeNull()
+			const host = runtime()
+			try {
+				expect(await host.providerRetryStatus?.(f.sessionId, root)).toEqual({})
+				const lease = await f.log.claim({ holder: 'next-host', ttlMs: 60_000 })
+				expect(lease).not.toBeNull()
+			} finally {
+				await host.close()
+			}
+		})
+
+		it('is free again for a message sent to a host that never asked', async () => {
+			const pid = await deadPid()
+			const f = await finishedButHeld((turnId) => turnHolder(turnId, { pid }))
+			const send = vi.fn((_messages: unknown, _options: unknown) =>
+				(async function* () {
+					yield { kind: 'done', stopReason: 'end_turn' } as const
+				})(),
+			)
+			const host = runtime(
+				vi.fn(async () => ({
+					hasProvider: true,
+					errorHint: null,
+					mcpFailed: [],
+					close: async () => {},
+					send,
+					reasoningEffortLevels: [],
+					reasoningEffortDefault: undefined,
+					presenter: {
+						presentCall: () => ({ kind: 'generic', label: 'Fixture' }),
+						presentResult: () => ({ kind: 'generic', label: 'Fixture' }),
+					},
+				})),
+			)
+			try {
+				await host.gateway.prompt({
+					sessionId: f.sessionId,
+					cwd: root,
+					signal: new AbortController().signal,
+					onEvent: () => {},
+					ask: async () => ({ kind: 'reject' as const }),
+					history: [],
+					filesystem: undefined,
+					prompt: 'Carry on',
+				})
+				expect(send).toHaveBeenCalledTimes(1)
+				expect(await f.log.claim({ holder: 'next-host', ttlMs: 60_000 })).not.toBeNull()
+			} finally {
+				await host.close()
+			}
+		})
+
+		it('is left held while the process named in the lease is still alive', async () => {
+			const f = await finishedButHeld((turnId) => turnHolder(turnId, { pid: process.ppid }))
+			const host = runtime()
+			try {
+				await host.providerRetryStatus?.(f.sessionId, root)
+				expect(await f.log.claim({ holder: 'next-host', ttlMs: 60_000 })).toBeNull()
+			} finally {
+				await f.log.release(f.lease)
+				await host.close()
+			}
+		})
+
+		it('is left held when the dead process id was issued in another place', async () => {
+			const pid = await deadPid()
+			const f = await finishedButHeld((turnId) =>
+				turnHolder(turnId, { pid, place: 'ffffffffffff' }),
+			)
+			const host = runtime()
+			try {
+				await host.providerRetryStatus?.(f.sessionId, root)
+				expect(await f.log.claim({ holder: 'next-host', ttlMs: 60_000 })).toBeNull()
+			} finally {
+				await f.log.release(f.lease)
+				await host.close()
+			}
+		})
+	})
+
 	it('reads a holder as gone only for a turn-shaped name, in this place, with no process behind it', () => {
 		const here = currentPlace()
 		const dead = () => false

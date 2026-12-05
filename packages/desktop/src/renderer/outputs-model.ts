@@ -40,8 +40,10 @@ const HTML = /\.html?$/i
 const MARKDOWN = /\.(md|markdown)$/i
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i
 
+export const isHtmlPage = (path: string): boolean => HTML.test(path)
+
 export function previewKind(path: string): PreviewKind {
-	return HTML.test(path)
+	return isHtmlPage(path)
 		? 'html'
 		: MARKDOWN.test(path)
 			? 'markdown'

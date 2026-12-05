@@ -420,6 +420,44 @@ describe('one session publishes refresh state in order', () => {
 		expect(runCalls.resumes).toEqual([])
 	})
 
+	it('caches a refused retry for the replacement grant and adopts the next rotation', async () => {
+		const reject = () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })
+		const fetchSpy = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+			stored.current = {
+				accessToken: 'rotated-access',
+				refreshToken: 'rotated-grant',
+				expiresAt: 0,
+			}
+			return reject()
+		})
+		fetchSpy.mockImplementation(async () => reject())
+		vi.stubGlobal('fetch', fetchSpy)
+		const agent = await session()
+		const send = () =>
+			agent
+				.send([createUserMessage('use subscription')])
+				[Symbol.asyncIterator]()
+				.next()
+
+		await expect(send()).rejects.toBeInstanceOf(CredentialRefreshRejectedError)
+		await expect(send()).rejects.toBeInstanceOf(CredentialRefreshRejectedError)
+		expect(fetchSpy).toHaveBeenCalledTimes(2)
+
+		stored.current = {
+			accessToken: 'fresh-access',
+			refreshToken: 'fresh-grant',
+			expiresAt: Number.MAX_SAFE_INTEGER,
+		}
+		await agent.resumeDurable({
+			entry: durableEntry('after-rotation'),
+			sessionLog: emptySessionLog(undefined),
+			checkpointStore: {} as never,
+		})
+
+		expect(fetchSpy).toHaveBeenCalledTimes(2)
+		expect(runCalls.resumes.map(providerToken)[0] === stored.current.accessToken).toBe(true)
+	})
+
 	it('lets a fresh authoritative credential bypass an older permanent refusal', async () => {
 		const fetchSpy = vi.fn(
 			async () =>
@@ -649,7 +687,7 @@ describe('one session publishes refresh state in order', () => {
 		await Promise.all([first, second])
 
 		expect(fetchSpy).toHaveBeenCalledTimes(1)
-		expect(readStored).toHaveBeenCalledTimes(2)
+		expect(readStored).toHaveBeenCalledTimes(4)
 		expect(stored.current?.accessToken).toBe('cc-fresh')
 		expect(constructedTokens).toEqual(['cc-old', 'cc-fresh'])
 		expect(runCalls.resumes.map(providerToken)).toEqual(['cc-fresh', 'cc-fresh'])
@@ -704,7 +742,7 @@ describe('one session publishes refresh state in order', () => {
 		await Promise.all([first, third])
 
 		expect(fetchSpy).toHaveBeenCalledTimes(1)
-		expect(readStored).toHaveBeenCalledTimes(2)
+		expect(readStored).toHaveBeenCalledTimes(4)
 		expect(runCalls.resumes.map(providerToken)).toEqual(['cc-fresh', 'cc-fresh'])
 	})
 })

@@ -347,7 +347,9 @@ describe('structural host errors', () => {
 			origin: 'https://shop.example.com',
 		})
 		expect(result.success).toBe(false)
-		expect(result.error).toMatch(/element e9 is not on the page any more.*Take a new snapshot/)
+		expect(result.error).toMatch(
+			/element e9 no longer matches.*Nothing was done.*Take a new snapshot/,
+		)
 		expect(result.data).toEqual({ code: 'browser_stale_ref', ref: 'e9' })
 	})
 
@@ -483,6 +485,20 @@ describe('structural host errors', () => {
 		expect(browserHostErrorOf({ code: 'other', message: 'x' })).toBeUndefined()
 		expect(browserHostErrorOf(null)).toBeUndefined()
 		expect(browserHostErrorOf('browser_stale_ref')).toBeUndefined()
+	})
+})
+
+it('exposes the pane fallback in tool data and the Desktop result view', async () => {
+	const host = fakeHost()
+	const paneFallback = { reason: 'no-window' }
+	host.next = { page: SHOP, message: 'The pane could not open.', paneFallback }
+	const input = { action: 'tabs', op: 'list' } as const
+	const result = await run(host, BROWSER_TOOL_NAME, input)
+	expect(result.data).toMatchObject({ paneFallback })
+	expect(result.output).toContain('The pane could not open.')
+	expect(tools(host).browser.presentResult?.(input, result)).toMatchObject({
+		kind: 'terminal',
+		paneFallback,
 	})
 })
 

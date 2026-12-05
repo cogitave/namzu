@@ -11,6 +11,7 @@ import { type AgentPaneRelay, RelayError, type RelayEvent } from './agent-pane-r
  * a conversation (never a tab or a window; the app maps it to the conversation that owns it):
  *
  * - `namzu/browser/pane/open` `{ rules? }` answers `{ tabId, targetInfo }`.
+ * - `namzu/browser/pane/new-tab` `{ tabId?, url? }` answers `{ tabId, targetInfo }` for a new tab.
  * - `namzu/browser/pane/cdp` `{ tabId, method, params?, cdpSessionId? }` answers `{ result }`.
  * - `namzu/browser/pane/close` `{ tabId?, release? }` answers `{}`; `release` detaches and keeps the tabs.
  *
@@ -24,6 +25,7 @@ export const AGENT_PANE_CAPABILITY = 'namzu/browser-pane'
 
 export const AGENT_PANE_REQUESTS = {
 	open: 'namzu/browser/pane/open',
+	newTab: 'namzu/browser/pane/new-tab',
 	cdp: 'namzu/browser/pane/cdp',
 	close: 'namzu/browser/pane/close',
 } as const
@@ -42,7 +44,7 @@ export function isAgentPaneRequest(method: unknown): boolean {
 /** What the relay offers the engine's connection; `AgentPaneRelay` is this. */
 export type AgentPaneRelayLike = Pick<
 	AgentPaneRelay,
-	'open' | 'cdp' | 'close' | 'onEvent' | 'releaseConversation' | 'conversationEnded'
+	'open' | 'newTab' | 'cdp' | 'close' | 'onEvent' | 'releaseConversation' | 'conversationEnded'
 >
 
 /**
@@ -98,7 +100,7 @@ const failure = (code: number, message: string, reason: string): PaneFailure => 
  * different one. `allowed` is read at every request, so turning the setting off stops the next one.
  */
 export async function serveAgentPane(
-	relay: Pick<AgentPaneRelay, 'open' | 'cdp' | 'close' | 'releaseConversation'>,
+	relay: Pick<AgentPaneRelay, 'open' | 'newTab' | 'cdp' | 'close' | 'releaseConversation'>,
 	conversationId: string,
 	method: string,
 	rawParams: unknown,
@@ -114,6 +116,20 @@ export async function serveAgentPane(
 				const opened = await relay.open({
 					conversationId,
 					rules: params.rules,
+				})
+				return { ok: true, result: opened }
+			}
+			case AGENT_PANE_REQUESTS.newTab: {
+				const { tabId, url } = params
+				if (
+					(tabId !== undefined && typeof tabId !== 'string') ||
+					(url !== undefined && typeof url !== 'string')
+				)
+					return failure(INVALID_PARAMS, 'The tab or address is not text.', 'method-refused')
+				const opened = await relay.newTab({
+					conversationId,
+					...(tabId !== undefined ? { tabId } : {}),
+					...(url !== undefined ? { url } : {}),
 				})
 				return { ok: true, result: opened }
 			}

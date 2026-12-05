@@ -164,3 +164,20 @@ describe('computerUse.browserWindows', () => {
 		).toBe('look')
 	})
 })
+
+it('loads a boolean timing display preference through the config layers', () => {
+	expect(load(layout({ user: { computerUse: { timings: false } } })).computerUse?.timings).toBe(
+		false,
+	)
+	expect(
+		load(
+			layout({
+				user: { computerUse: { timings: false } },
+				managed: { computerUse: { timings: true } },
+			}),
+		).computerUse?.timings,
+	).toBe(true)
+	expect(() => load(layout({ user: { computerUse: { timings: 'off' } } }))).toThrow(
+		/computerUse.timings.*must be true or false/,
+	)
+})

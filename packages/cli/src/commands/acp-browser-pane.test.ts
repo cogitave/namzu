@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
 	BROWSER_PANE_CAPABILITY,
 	BROWSER_PANE_METHODS,
+	BROWSER_PANE_NEW_TAB_CAPABILITY,
 	BROWSER_PANE_SERVED_METHODS,
 	type PaneConnection,
 	createAcpPaneLink,
@@ -62,6 +63,78 @@ describe('the Browser pane link', () => {
 		expect(await first).toEqual([{ tabId: 'tab-1' }])
 		expect(await second).toEqual([{ tabId: 'tab-1' }])
 		expect(calls).toHaveLength(1)
+	})
+
+	it('retries a failed first open only on the next listing and preserves the relay code', async () => {
+		const asked: string[] = []
+		const transient = Object.assign(new Error('The pane has no window.'), {
+			data: { code: 'no-window' },
+		})
+		const link = createAcpPaneLink({
+			offers: () => true,
+			ask: async (method) => {
+				asked.push(method)
+				if (asked.length === 1) throw transient
+				return { tabId: `tab-${asked.length}` }
+			},
+		})
+		const channel = link.channel('s1')
+		await expect(channel.listTabs()).rejects.toMatchObject({
+			message: 'The pane has no window. (no-window)',
+			data: { code: 'no-window' },
+		})
+		await expect(channel.listTabs()).resolves.toEqual([{ tabId: 'tab-2' }])
+		expect(asked).toEqual([BROWSER_PANE_METHODS.open, BROWSER_PANE_METHODS.open])
+		link.extensions[BROWSER_PANE_METHODS.event]?.({
+			sessionId: 's1',
+			kind: 'tab-closed',
+			tabId: 'tab-2',
+		})
+		await expect(channel.listTabs()).resolves.toEqual([{ tabId: 'tab-3' }])
+		link.close()
+		await expect(channel.listTabs()).rejects.toThrow('not connected')
+		expect(asked).toHaveLength(3)
+	})
+
+	it('asks only once per listing when every open fails', async () => {
+		let opens = 0
+		const channel = createAcpPaneLink({
+			offers: () => true,
+			ask: async () => {
+				opens++
+				throw new Error('Permanently unavailable')
+			},
+		}).channel('s1')
+		await expect(channel.listTabs()).rejects.toThrow('Permanently unavailable')
+		await expect(channel.listTabs()).rejects.toThrow('Permanently unavailable')
+		expect(opens).toBe(2)
+	})
+
+	it('only offers new tabs after negotiation and passes the address and tab ids through', async () => {
+		const { connection, calls } = fakeConnection()
+		expect(createAcpPaneLink(connection).channel('s1').openTab).toBeUndefined()
+		const channel = createAcpPaneLink({
+			...connection,
+			offers: (capability) =>
+				connection.offers(capability) || capability === BROWSER_PANE_NEW_TAB_CAPABILITY,
+		}).channel('s1')
+		const opened = channel.openTab?.('https://fixture.invalid/')
+		calls[0]?.answer({ tabId: 'primary' })
+		await next(calls, 2)
+		expect(calls[1]).toMatchObject({
+			method: BROWSER_PANE_METHODS.newTab,
+			params: { sessionId: 's1', tabId: 'primary', url: 'https://fixture.invalid/' },
+		})
+		calls[1]?.answer({ tabId: 'second' })
+		await expect(opened).resolves.toEqual({ tabId: 'second' })
+		const closed = channel.closeTab?.('second')
+		expect(calls[2]).toMatchObject({
+			method: BROWSER_PANE_METHODS.close,
+			params: { sessionId: 's1', tabId: 'second' },
+		})
+		calls[2]?.answer({})
+		await closed
+		await expect(channel.listTabs()).resolves.toEqual([{ tabId: 'primary' }])
 	})
 
 	it('sends no rules when the channel has none, and fails the open when the app names no tab', async () => {

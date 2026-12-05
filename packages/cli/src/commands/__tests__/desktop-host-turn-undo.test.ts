@@ -1,8 +1,15 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asSessionId, generateSessionId, generateTurnId } from '@namzu/sdk'
+import {
+	MockLLMProvider,
+	ProviderRegistry,
+	asSessionId,
+	generateSessionId,
+	generateTurnId,
+} from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { git } from '../../__fixtures__/git-repo.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { FileCheckpointStore } from '../../checkpoints/store.js'
 import {
@@ -11,6 +18,7 @@ import {
 	startConversation,
 } from '../../integrations/sessions/store.js'
 import { decideHeadlessTrust } from '../../permissions/headless-trust.js'
+import { createAgentSession } from '../../tui/agent.js'
 import { type AcpRuntimeDependencies, createCliAcpRuntime } from '../acp.js'
 import { createDesktopHostExtensions } from '../desktop-host.js'
 
@@ -48,7 +56,10 @@ function fakeSession(extra: Record<string, unknown> = {}) {
 	}
 }
 
-function runtime(createSession = vi.fn(async () => fakeSession())) {
+function runtime(
+	createSession = vi.fn(async () => fakeSession()),
+	realSession?: AcpRuntimeDependencies['createSession'],
+) {
 	const owner = createCliAcpRuntime(
 		{ config: {}, formatter: { name: 'text', print: () => {}, info: () => {}, error: () => {} } },
 		{
@@ -61,7 +72,7 @@ function runtime(createSession = vi.fn(async () => fakeSession())) {
 				detected: [{ entry: { id: 'zen', label: 'Zen', defaultModel: 'm' }, apiKey: 'synthetic' }],
 				needsRepickReason: null,
 			}),
-			createSession,
+			createSession: realSession ?? createSession,
 			decideTrust: decideHeadlessTrust,
 			resolveProjectContext: (ctx: unknown) => ctx,
 			resolveSession: async (sessionId: string) => ({ sessionId: asSessionId(sessionId) }),
@@ -95,6 +106,66 @@ async function editedConversation() {
 }
 
 describe('namzu/turns/undo-*', () => {
+	it('previews and undoes a shell edit produced by a model turn', async () => {
+		git(cwd, 'init', '-q')
+		const file = join(cwd, 'command.txt')
+		writeFileSync(file, 'before')
+		git(cwd, 'add', '--', 'command.txt')
+		const provider = new MockLLMProvider({
+			nextTurn: (request) => {
+				if (request.tools?.some((tool) => tool.function.name === 'bash')) {
+					const called = request.messages.some((message) => message.role === 'tool')
+					if (!called)
+						return {
+							toolCalls: [
+								{
+									id: 'shell-edit',
+									name: 'bash',
+									args: { command: 'printf after > command.txt' },
+								},
+							],
+						}
+				}
+				return { text: 'Finished.' }
+			},
+		})
+		vi.spyOn(ProviderRegistry, 'create').mockReturnValue({ provider } as never)
+		const { owner, host } = runtime(undefined, (prefs, providers, options) =>
+			createAgentSession(prefs, providers, { ...options, sandbox: { enabled: false } }),
+		)
+		const state = await openSessions(cwd)
+		const sessionId = await startConversation(state)
+		try {
+			await owner.gateway.prompt({
+				sessionId,
+				cwd,
+				prompt: 'Update command.txt',
+				signal: new AbortController().signal,
+				onEvent: () => {},
+				ask: async () => ({ kind: 'approve' }),
+				history: [],
+				filesystem: undefined,
+			})
+			expect(readFileSync(file, 'utf8')).toBe('after')
+			const status = await host['namzu/turns/undo-status']!({ sessionId })
+			expect(status).toMatchObject({ turns: [{ files: 1, uncoveredShell: false }] })
+			const { turnId } = (status as { turns: { turnId: string }[] }).turns[0]!
+			const preview = await host['namzu/turns/undo-preview']!({ sessionId, turnId })
+			expect(preview).toMatchObject({
+				files: [{ path: file, action: 'restore', source: 'shell' }],
+			})
+			const { planToken } = preview as { planToken: string }
+			expect(await host['namzu/turns/undo']!({ sessionId, turnId, planToken })).toMatchObject({
+				status: 'undone',
+				files: { [file]: 'restored' },
+			})
+			expect(readFileSync(file, 'utf8')).toBe('before')
+		} finally {
+			await owner.close()
+			closeSessions(state)
+		}
+	})
+
 	it('reads status of a reopened conversation without building a runtime session', async () => {
 		const { owner, host, createSession } = runtime()
 		const f = await editedConversation()

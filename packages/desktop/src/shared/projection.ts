@@ -1,6 +1,11 @@
 import type { AcpSessionUpdate, AcpTask, ToolCallView } from '@namzu/sdk'
 import { splitAttachmentWrapper } from './attachment-wrapper.js'
-import { type ComputerAppsView, type ComputerFrameView, keepFrames } from './computer-protocol.js'
+import {
+	type ComputerAppsView,
+	type ComputerBackendView,
+	type ComputerFrameView,
+	keepFrames,
+} from './computer-protocol.js'
 import type { TurnOutcomeSummary } from './outcome-protocol.js'
 import type {
 	ChatMessage,
@@ -10,6 +15,7 @@ import type {
 	DesktopTurnUndo,
 	PermissionView,
 	QueuedMessageView,
+	TurnLedgerView,
 } from './protocol.js'
 
 type TranscriptTime = NonNullable<ChatMessage['time']>
@@ -67,6 +73,7 @@ function withEditDiff(tool: ProjectedToolCall, callView?: ToolCallView): Project
 }
 
 export type ProjectedToolCall = Extract<AcpSessionUpdate, { kind: 'tool_call' }> & {
+	outputClipped?: true
 	/** First admitted call presentation, distinct from the current result view. */
 	readonly callView?: ToolCallView
 	/** Display-only historical outcome absent from ACP's live three-state union. */
@@ -78,6 +85,7 @@ export type ProjectedToolCall = Extract<AcpSessionUpdate, { kind: 'tool_call' }>
 }
 export interface ThreadState {
 	revision: number
+	turnLedger?: TurnLedgerView
 	/** Agent-maintained planning records; completion is not a verification receipt. */
 	tasks: AcpTask[]
 	tasksNotice?: string
@@ -145,6 +153,7 @@ export interface ThreadState {
 	overflowUpTo?: number
 	/** What the model saw after its newest computer actions (small, the newest few), by call. */
 	computerFrames?: ComputerFrameView[]
+	computerBackend?: ComputerBackendView
 	/** The applications this conversation has allowed and the ones it has used. */
 	computerApps?: ComputerAppsView
 	/** Calls that were still waiting for an answer when the turn ended: they never ran. */
@@ -579,6 +588,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 	if (event.kind === 'connection' || event.kind === 'background-work-status') return previous
 	if (event.revision !== undefined && event.revision <= previous.revision) return previous
 	let thread = event.revision === undefined ? previous : { ...previous, revision: event.revision }
+	if (event.kind === 'turn-state') return { ...thread, turnLedger: event.ledger }
 	if (event.kind === 'attachment-previews-evicted') {
 		const ids = new Set(event.attachmentIds)
 		let changed = false
@@ -622,6 +632,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 				: appendMessage(thread, turn, {
 						role: 'user',
 						text: event.prompt,
+						...(event.messageId ? { messageId: event.messageId } : {}),
 						...(at === undefined ? {} : { time: { at, source: 'host' as const } }),
 						...(event.attachments?.length ? { attachments: event.attachments } : {}),
 					})),
@@ -676,7 +687,12 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 			...thread,
 			messages: [
 				...thread.messages,
-				{ role: 'user', text: event.prompt, ...(prior.time ? { time: prior.time } : {}) },
+				{
+					role: 'user',
+					text: event.prompt,
+					messageId: `live:${event.inputId}`,
+					...(prior.time ? { time: prior.time } : {}),
+				},
 			],
 			timeline: [
 				...thread.timeline.slice(0, insertion),
@@ -780,6 +796,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 			queuedItems: event.queuedItems ?? [],
 			...(event.error ? { error: event.error } : event.clearError ? { error: undefined } : {}),
 		}
+	if (event.kind === 'computer-backend') return { ...thread, computerBackend: event.backend }
 	if (event.kind === 'computer-frame')
 		return { ...thread, computerFrames: keepFrames(thread.computerFrames ?? [], event.frame) }
 	if (event.kind === 'computer-apps')
@@ -999,6 +1016,9 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 		const endedTime = prior?.endedTime ?? (liveTool.status !== 'pending' ? time : undefined)
 		const tool: ProjectedToolCall = {
 			...withEditDiff(liveTool, callView),
+			...(prior?.childSessionId && !liveTool.childSessionId
+				? { childSessionId: prior.childSessionId }
+				: {}),
 			callView,
 			...(startedTime ? { startedTime } : {}),
 			...(endedTime ? { endedTime } : {}),

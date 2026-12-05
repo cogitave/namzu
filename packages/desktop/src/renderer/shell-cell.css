@@ -7,6 +7,7 @@
 .shell-cell-output {
 	margin: 2px 0 0;
 	max-height: 24rem;
+	overflow-anchor: none;
 	overflow: auto;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
@@ -46,4 +47,13 @@
 /* Inside the open box a command's output and its ending words start where the command text starts, and keep the box's right inset. */
 .activity-block .shell-cell {
 	margin: 0 var(--turn-block-inset) 8px var(--turn-block-inset);
+}
+
+.tool-copy-action {
+	opacity: 0;
+}
+.tool:hover .tool-copy-action,
+.tool:focus-within .tool-copy-action,
+.tool-copy-action:focus-within {
+	opacity: 1;
 }

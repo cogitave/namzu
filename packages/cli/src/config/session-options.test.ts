@@ -463,8 +463,10 @@ describe('the tools each host offers, listed once', () => {
 		// offered: the save-skill tool is mounted by the host itself
 		expect(HOST_TOOL_OFFERS.acpDesktop.skill).toEqual(expect.any(String))
 		expect(acp).toContain('buildSaveSkillTool')
-		// withheld: no schedule or plan-approval mount in the host
-		for (const withheld of ['scheduleTool', 'exit_plan_mode', 'model_switch'])
+		expect(HOST_TOOL_OFFERS.acpDesktop.plan_mode).toBe(true)
+		expect(acp).toContain('PLAN_APPROVAL_CAPABILITY')
+		// These tools are still withheld.
+		for (const withheld of ['scheduleTool', 'model_switch'])
 			expect(acp, withheld).not.toContain(withheld)
 	})
 

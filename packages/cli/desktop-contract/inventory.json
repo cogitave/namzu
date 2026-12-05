@@ -3,6 +3,13 @@
   "desktopContract": 1,
   "about": "What an installed Namzu Desktop application relies on from this command line, read from packages/desktop/src. Guarded by src/desktop-contract.test.ts; explained in docs/sdk/kernel-facts.md. A change that removes or renames a name below, or changes a recorded shape in a way an installed application rejects, raises DESKTOP_CONTRACT. An addition an older application ignores only needs the new value recorded here.",
   "rule": "Breaking for an already installed application: raise DESKTOP_CONTRACT (packages/cli/src/desktop-contract.ts) and record the new number here. Additive: record the new value here and say why in the same commit.",
+  "rendererEvents": {
+    "turn-state": {
+      "fields": ["sessionId", "revision", "at", "ledger"],
+      "ledgerFields": ["phase", "rows", "prompts"],
+      "reason": "Desktop main sends the window a complete in-memory turn snapshot in conversation order."
+    }
+  },
   "initialize": {
     "client": {
       "protocolVersion": 1,
@@ -12,6 +19,7 @@
       ],
       "optionalCapabilities": [
         "namzu/browser-pane",
+        "namzu/browser-pane/new-tab",
         "namzu/schedule-card"
       ],
       "clientInfoName": "namzu-desktop"
@@ -84,6 +92,13 @@
       "namzu/providers/remove_key",
       "namzu/providers/test",
       "namzu/providers/refresh"
+    ],
+    "providerSignIn": [
+      "namzu/providers/signin/available",
+      "namzu/providers/signin/start",
+      "namzu/providers/signin/status",
+      "namzu/providers/signin/cancel",
+      "namzu/providers/signin/complete"
     ],
     "projectGit": [
       "namzu/project/git"
@@ -182,6 +197,14 @@
     ],
     "abandonPaused": [
       "namzu/sessions/abandon-paused"
+    ],
+    "agents": [
+      "namzu/agents/list",
+      "namzu/agents/read",
+      "namzu/agents/stop"
+    ],
+    "toolOutput": [
+      "namzu/tools/output"
     ],
     "turnUndo": [
       "namzu/turns/undo-status",
@@ -338,6 +361,10 @@
       {
         "name": "namzu/browser/pane/open",
         "from": "cli BROWSER_PANE_METHODS.open"
+      },
+      {
+        "name": "namzu/browser/pane/new-tab",
+        "from": "cli BROWSER_PANE_METHODS.newTab"
       },
       {
         "name": "namzu/browser/pane/cdp",

@@ -20,8 +20,8 @@ const { _electron } = require("@playwright/test");
 const here = dirname(fileURLToPath(import.meta.url));
 
 const PAGES = {
-	"/": `<title>Fixture</title><h1>Fixture page</h1><a id=go href="/popup" target="_blank">Open popup</a>`,
-	"/popup": "<title>Popup page</title><h1>Popup</h1>",
+	"/": `<title>Fixture</title><h1>Fixture page</h1><a id=go href="/popup" target="_blank">Open popup</a><button id=opener onclick="window.open('/popup')">Open linked popup</button><script>addEventListener('message', event => { if (event.origin === location.origin) window.popupMessage = event.data; });</script>`,
+	"/popup": `<title>Popup page</title><h1>Popup</h1><script>window.opener?.postMessage("popup ready", location.origin);</script>`,
 	"/drop": `<title>Drop</title><div id=z style="width:200px;height:200px">zone</div><script>
 window.dropped = null;
 addEventListener('dragover', (e) => e.preventDefault());
@@ -127,6 +127,24 @@ test("a popup of the agent's page becomes a second agent tab the agent is told a
 		})(),
 		"Popup page",
 	);
+});
+
+test("a popup opened by script can send a message to its opener", {
+	timeout: 30000,
+	skip: process.env.NAMZU_E2E_POPUP_OPENER !== "1",
+}, async () => {
+	const { value: { tabId } } = await call("open", { conversationId: "opener-fixture" });
+	try {
+		await cdp("opener-fixture", tabId, "Page.enable");
+		await go("opener-fixture", tabId, `${base}/`);
+		const from = await eventCount();
+		await evaluate("opener-fixture", tabId, "document.getElementById('opener').click(), 1");
+		const child = await next({ kind: "tab-added", openerTabId: tabId }, from);
+		assert.equal(await evaluate("opener-fixture", child.tabId, "Boolean(window.opener)"), true);
+		assert.equal(await evaluate("opener-fixture", tabId, "window.popupMessage ?? new Promise(r => addEventListener('message', e => r(e.data), { once: true }))"), "popup ready");
+	} finally {
+		await call("close", { conversationId: "opener-fixture" });
+	}
 });
 
 test("a file inside the work folder loads; one outside it is refused, even through Page.navigate", { timeout: 30000 }, async () => {

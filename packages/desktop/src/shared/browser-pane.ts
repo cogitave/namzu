@@ -55,7 +55,7 @@ export type BrowserPaneRequest =
 	| { kind: 'new'; address?: string }
 	/** An address typed into the bar. */
 	| { kind: 'go'; address: string }
-	| { kind: 'select'; tabId: string }
+	| { kind: 'select' | 'switch'; tabId: string }
 	/** The person takes an agent's tab (the agent is paused) or hands it back. */
 	| { kind: 'takeover'; tabId: string }
 	| { kind: 'handback'; tabId: string }
@@ -88,6 +88,7 @@ export function readBrowserRequest(value: unknown): BrowserPaneRequest {
 		case 'go':
 			return { kind: 'go', address: text(request.address, 4096) }
 		case 'select':
+		case 'switch':
 		case 'takeover':
 		case 'handback':
 		case 'close':
