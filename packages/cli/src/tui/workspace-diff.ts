@@ -1,12 +1,9 @@
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { hostGitEnv } from '@namzu/sdk'
 
 import type { ToolDiffHunk } from '@namzu/sdk'
 
 import { type DiffInfo, WORKSPACE_PREVIEW_ROWS, plainDiffRows } from './diff-view.js'
-
-const run = promisify(execFile)
 
 /** Long enough for a large repository, short enough not to hang a keystroke. */
 const DIFF_TIMEOUT_MS = 10_000
@@ -50,32 +47,47 @@ export interface WorkspaceDiff {
  * that it changed nothing.
  */
 export async function workspaceDiff(cwd: string): Promise<WorkspaceDiff | null> {
-	const git = async (args: readonly string[]): Promise<string | null> => {
-		try {
-			const { stdout } = await run('git', [...args], {
-				cwd,
-				timeout: DIFF_TIMEOUT_MS,
-				maxBuffer: 1024 * 1024 * 8,
-				env: hostGitEnv(),
-			})
-			return stdout
-		} catch {
-			// Not a repository, git absent, timeout, or a buffer overrun. All of
-			// them mean the same thing here: no basis for an answer.
-			return null
-		}
-	}
+	const git = (args: readonly string[]): Promise<string | null> =>
+		new Promise((resolve) => {
+			const command = execFile(
+				'git',
+				['-c', 'core.quotepath=false', ...args],
+				{ cwd, timeout: DIFF_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: hostGitEnv() },
+				(error, stdout) => resolve(error ? null : stdout),
+			)
+			command.stdin?.end()
+		})
 
-	// Tracked changes only — `--` guards a branch or file named like a flag.
-	const stat = await git(['diff', '--stat', 'HEAD', '--'])
+	const inside = await git(['rev-parse', '--is-inside-work-tree'])
+	if (inside?.trim() !== 'true') return null
+
+	// An unborn branch still has an index and working tree. Ask Git for the
+	// empty tree ID so the comparison works with either object format.
+	const base =
+		(await git(['rev-parse', '--verify', '--quiet', 'HEAD'])) ??
+		(await git(['hash-object', '-t', 'tree', '--stdin']))
+	if (base === null) return null
+
+	const diffArgs = [
+		'diff',
+		'--no-relative',
+		'--no-color',
+		'--no-ext-diff',
+		'--no-textconv',
+		'--src-prefix=a/',
+		'--dst-prefix=b/',
+	]
+	const stat = await git([...diffArgs, '--stat', base.trim(), '--'])
 	if (stat === null) return null
 
-	const patchRaw = (await git(['diff', 'HEAD', '--'])) ?? ''
+	const patchRaw = (await git([...diffArgs, '--patch', base.trim(), '--'])) ?? ''
 	const truncated = Buffer.byteLength(patchRaw, 'utf8') > DIFF_MAX_BYTES
 	const patch = truncated ? patchRaw.slice(0, DIFF_MAX_BYTES) : patchRaw
 
-	const untrackedRaw = (await git(['ls-files', '--others', '--exclude-standard'])) ?? ''
-	const untracked = untrackedRaw.split('\n').filter((line) => line.length > 0)
+	const untrackedRaw =
+		(await git(['ls-files', '--others', '--exclude-standard', '--full-name', '-z', '--', ':/'])) ??
+		''
+	const untracked = untrackedRaw.split('\0').filter(Boolean)
 
 	return { stat: stat.trimEnd(), patch, truncated, untracked }
 }
@@ -86,6 +98,38 @@ interface FileDiff {
 	readonly binary: boolean
 	added: number
 	removed: number
+}
+
+const GIT_PATH_ESCAPES: Readonly<Record<string, string>> = {
+	a: '\x07',
+	b: '\b',
+	t: '\t',
+	n: '\n',
+	v: '\v',
+	f: '\f',
+	r: '\r',
+	'"': '"',
+	'\\': '\\',
+}
+
+function patchPath(header: string): string | undefined {
+	// Spaces are legal in an unquoted path, including the delimiter itself.
+	const samePath = /^a\/(.*) b\/\1$/.exec(header)
+	if (samePath) return samePath[1]
+
+	const paths = /^(?:"a\/(?:[^"\\]|\\.)*"|a\/.*?) (?:"b\/((?:[^"\\]|\\.)*)"|b\/(.*))$/.exec(header)
+	const quoted = paths?.[1]
+	if (quoted === undefined) return paths?.[2]
+
+	// Git quotes UTF-8 by byte, so decode consecutive octal escapes together.
+	return quoted.replace(/(?:\\[0-7]{3})+|\\(.)/g, (escaped, character: string | undefined) => {
+		if (character !== undefined) return GIT_PATH_ESCAPES[character] ?? escaped
+		const bytes = escaped
+			.slice(1)
+			.split('\\')
+			.map((octal) => Number.parseInt(octal, 8))
+		return Buffer.from(bytes).toString('utf8')
+	})
 }
 
 /**
@@ -105,11 +149,12 @@ export function parsePatch(patch: string): FileDiff[] {
 		hunk = undefined
 	}
 	for (const line of patch.split('\n')) {
-		const start = /^diff --git a\/(.*) b\/(.*)$/.exec(line)
-		if (start) {
+		if (line.startsWith('diff --git ')) {
 			close()
-			file = { path: start[2] ?? start[1] ?? '', hunks: [], binary: false, added: 0, removed: 0 }
-			files.push(file)
+			const path = patchPath(line.slice('diff --git '.length))
+			file =
+				path === undefined ? undefined : { path, hunks: [], binary: false, added: 0, removed: 0 }
+			if (file) files.push(file)
 			continue
 		}
 		if (!file) continue
@@ -190,7 +235,7 @@ export function renderWorkspaceDiff(diff: WorkspaceDiff | null): {
 	}
 
 	const nothingTracked = diff.stat.length === 0
-	if (nothingTracked && diff.untracked.length === 0) {
+	if (nothingTracked && diff.patch.length === 0 && diff.untracked.length === 0) {
 		return { summary: 'Working tree clean — nothing uncommitted.', detail: [] }
 	}
 
@@ -202,17 +247,21 @@ export function renderWorkspaceDiff(diff: WorkspaceDiff | null): {
 		for (const path of diff.untracked) parts.push(`  ${path}`)
 	}
 
-	let info: DiffInfo | undefined
-	if (diff.patch.length > 0) {
-		info = {
-			mode: 'hunks',
-			hunks: [],
-			preview: WORKSPACE_PREVIEW_ROWS,
-			files: patchFiles(diff.patch),
-			...(diff.truncated ? { footer: ['', '… truncated. Run `git diff` for the rest.'] } : {}),
-		}
-	}
-	const detail = info ? plainDiffRows(info) : []
+	const files = patchFiles(diff.patch)
+	const footer = diff.truncated ? ['', '… truncated. Run `git diff` for the rest.'] : []
+	const info: DiffInfo | undefined =
+		files.length > 0
+			? {
+					mode: 'hunks',
+					hunks: [],
+					preview: WORKSPACE_PREVIEW_ROWS,
+					files,
+					footer,
+				}
+			: undefined
+	const detail = info
+		? plainDiffRows(info)
+		: [...(diff.patch ? diff.patch.replace(/\n$/, '').split('\n') : []), ...footer]
 
 	// Stated on every non-empty answer, because the alternative is an operator
 	// reading their own uncommitted work as the agent's.
