@@ -429,6 +429,7 @@ interface HistoryTurnView {
 	order: number
 	status: 'completed' | 'failed' | 'cancelled' | 'paused' | 'interrupted'
 	reason?: string
+	error?: string
 	durationMs?: number
 	startedAt?: number
 	endedAt?: number
@@ -652,15 +653,24 @@ function historyWork(
 			} else if (record.type === 'turn_paused') {
 				turn.status = 'paused'
 				turn.reason = 'paused'
+				turn.error = (record.failure?.message || (record.providerError ? record.reason : undefined))
+					?.trim()
+					.slice(0, 4000)
 			} else if (record.type === 'turn_resuming') {
 				turn.status = 'interrupted'
 				turn.reason = 'interrupted'
 			} else if (record.type === 'turn_failed') {
 				turn.status = 'failed'
-				turn.reason = 'error'
+				if (record.failure?.code === 'abandoned') {
+					turn.reason = 'abandoned'
+				} else {
+					turn.reason = 'error'
+					turn.error = (record.error?.trim() || record.failure?.message?.trim())?.slice(0, 4000)
+				}
 				turn.durationMs = record.settlement.durationMs
 				turn.endedAt = recordedAt(record)
 			} else if (record.type === 'turn_completed') {
+				turn.error = undefined
 				turn.status = record.settlement.status === 'cancelled' ? 'cancelled' : 'completed'
 				turn.reason =
 					record.settlement.status === 'cancelled'

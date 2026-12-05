@@ -15,6 +15,7 @@ import {
 } from '../shared/commands.js'
 import { resolveComposerSendOptions } from '../shared/composer-send-options.js'
 import { applyOrdered, hasGap, rebase } from '../shared/event-order.js'
+import { unfinishedReply } from '../shared/history-work.js'
 import type { LimitsNotification } from '../shared/limits-protocol.js'
 import { duplicatePalNameMessage, isDuplicatePalName } from '../shared/pal-name.js'
 import {
@@ -6117,8 +6118,13 @@ export function App({
 	const failedProviderLabel = activeProviders.available.find(
 		(item) => item.id === choice.provider,
 	)?.label
+	const replyError =
+		thread.error ??
+		(thread.stopReason === 'error'
+			? (thread.turns[thread.turn]?.error ?? unfinishedReply)
+			: undefined)
 	const replyFailures = combineStopped(
-		thread.error ? describeFailure(thread.error, failedProviderLabel) : undefined,
+		replyError ? describeFailure(replyError, failedProviderLabel) : undefined,
 		thread.retryNotice ? describeBlockedRetry(thread.retryNotice) : undefined,
 	)
 	// Retry runs on the model selected now. When that is not the one that stopped, say which.
@@ -6137,6 +6143,7 @@ export function App({
 	// carries the time the reply stopped; the reply's own turn then draws no second clock above it.
 	const stopShownBelow = replyFailures.length > 0 || Boolean(api.retryTurn && thread.retry)
 	const retrySavedMessage =
+		thread.stopReason === 'error' &&
 		replyFailures.some((failure) => failure.actions.includes('try-again')) &&
 		!thread.retry &&
 		!thread.retryNotice

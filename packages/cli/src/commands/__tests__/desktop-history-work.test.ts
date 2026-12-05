@@ -430,7 +430,7 @@ it('keeps folded replacements and compaction authoritative without resurrecting 
 	}
 })
 
-it('projects paused, resumed incomplete and failed boundaries without returning the private reason or checkpoint', async () => {
+it('projects paused, resumed incomplete and failed boundaries with the failure message and without the private pause reason or checkpoint', async () => {
 	const f = await fixture()
 	try {
 		const { turnId } = await begin(f.log, f.lease)
@@ -451,11 +451,32 @@ it('projects paused, resumed incomplete and failed boundaries without returning 
 		await finish(f.log, f.lease, turnId, 'failed')
 		const failed = await f.history()
 		expect(failed.work?.turns).toMatchObject([
-			{ status: 'failed', reason: 'error', durationMs: 4321 },
+			{ status: 'failed', reason: 'error', error: 'PRIVATE_PROVIDER_ERROR', durationMs: 4321 },
 		])
 		expect(JSON.stringify(paused)).not.toContain(checkpointId)
 		expect(JSON.stringify(paused)).not.toContain('PRIVATE_')
-		expect(JSON.stringify(failed)).not.toContain('PRIVATE_')
+		expect(JSON.stringify(failed)).not.toContain('PRIVATE_DECISION')
+	} finally {
+		await f.close()
+	}
+})
+
+it('keeps a provider error when going on closes the paused turn as abandoned', async () => {
+	const f = await fixture()
+	try {
+		const { turnId } = await begin(f.log, f.lease)
+		const error = 'The subscription refresh token is no longer usable. Sign in again with /login.'
+		await f.log.append(f.lease, {
+			type: 'turn_paused',
+			turnId,
+			reason: error,
+			checkpointId: generateCheckpointId(),
+			failure: { code: 'credentials', message: error, retryable: false },
+		})
+		await f.log.abandonTurn(f.lease, turnId, 'Closed so a new message can start.')
+		expect((await f.history()).work?.turns).toMatchObject([
+			{ turnId, status: 'failed', reason: 'abandoned', error },
+		])
 	} finally {
 		await f.close()
 	}
