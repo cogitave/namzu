@@ -82,6 +82,14 @@ For a confirmed no-project script job, a separate private working directory
 is created beside `NAMZU_HOME`, under `<NAMZU_HOME>-schedule-workspaces/<job-id>/`.
 It is not a session or a filesystem sandbox.
 
+### Invalid application home
+
+An explicit `NAMZU_HOME` must name an existing real directory. If the path is missing,
+unreadable, a file, or a symbolic link, commands that resolve it print the reason and
+exit 78. `namzu doctor` reports a failed `runtime.home` check and exits 1, including
+with `--json` or a category filter. The read-only `namzu state` report can still
+inspect the path.
+
 ### Where scratch files go
 
 Everything Namzu writes to a temporary place (the shell's directory marker, rendered PDF pages, a

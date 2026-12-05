@@ -1,11 +1,14 @@
 import type { DoctorCategory, DoctorCheckRecord, DoctorReport, DoctorStatus } from '@namzu/sdk'
+import stringWidth from 'string-width'
 
 import type { NamzuCliConfig } from '../config/schema.js'
 import { buildDoctorRegistry } from '../doctor/live.js'
-import { type RunDoctorOptions, runDoctor } from '../doctor/registry.js'
+import { type RunDoctorOptions, createDoctorRegistry, runDoctor } from '../doctor/registry.js'
 import { EXIT_USAGE } from '../exit-codes.js'
+import type { NamzuHomeError } from '../integrations/state/home.js'
+import { wrapAtWords } from '../usage-error.js'
 import { CLI_VERSION } from '../version.js'
-import type { CommandDef } from './types.js'
+import type { CommandContext, CommandDef, CommandHandlerArgs } from './types.js'
 
 const VALID_CATEGORIES: readonly DoctorCategory[] = [
 	'sandbox',
@@ -173,17 +176,17 @@ function statusGlyph(status: DoctorStatus): string {
 	}
 }
 
-function formatHumanReport(report: DoctorReport, verbose: boolean): string {
+function formatHumanReport(report: DoctorReport, verbose: boolean, columns = 0): string {
 	const lines: string[] = []
 	lines.push(`namzu doctor — ${report.timestamp}`)
 	lines.push('')
 	const widestCategory = report.checks.reduce(
-		(w, c) => Math.max(w, c.category.length),
-		'category'.length,
+		(w, c) => Math.max(w, stringWidth(c.category)),
+		stringWidth('category'),
 	)
 	for (const record of report.checks) {
 		const glyph = statusGlyph(record.status)
-		const category = record.category.padEnd(widestCategory)
+		const category = `${record.category}${' '.repeat(widestCategory - stringWidth(record.category))}`
 		const dur = `${record.durationMs}ms`
 		const head = `  ${glyph} ${category}  ${record.id}  ${dur}`
 		lines.push(head)
@@ -192,7 +195,9 @@ function formatHumanReport(report: DoctorReport, verbose: boolean): string {
 		// line after it broke out to column 0, so the report looked like it had
 		// ended and the rest was something else's output.
 		if (record.message) {
-			for (const line of record.message.split('\n')) lines.push(`     ${line}`)
+			for (const line of record.message.split('\n')) {
+				lines.push(...wrapAtWords(`     ${line}`, columns))
+			}
 		}
 		if (record.remediation) {
 			const [first = '', ...rest] = record.remediation.split('\n')
@@ -243,6 +248,14 @@ export async function runDoctorCommand(
 	 */
 	config: NamzuCliConfig = {},
 ): Promise<number> {
+	return runDoctorReport(args, config)
+}
+
+async function runDoctorReport(
+	args: readonly string[],
+	config: NamzuCliConfig,
+	homeError?: NamzuHomeError,
+): Promise<number> {
 	const parsed = parseArgs(args)
 	if (parsed.error) {
 		process.stderr.write(`Error: ${parsed.error}\n\n${HELP}\n`)
@@ -256,12 +269,21 @@ export async function runDoctorCommand(
 		return 0
 	}
 
-	const registry = buildDoctorRegistry(config)
+	// Without a valid home the normal checks would run without the invocation's
+	// settings. Report the prerequisite failure even if a category was requested.
+	const registry = homeError ? createDoctorRegistry() : buildDoctorRegistry(config)
+	if (homeError) {
+		registry.register({
+			id: 'runtime.home',
+			category: 'runtime',
+			run: async () => ({ status: 'fail', message: homeError.message }),
+		})
+	}
 
 	const opts: RunDoctorOptions = {
 		registry,
 		version: CLI_VERSION,
-		categories: parsed.categories,
+		categories: homeError ? undefined : parsed.categories,
 		perCheckTimeoutMs: parsed.perCheckTimeoutMs,
 		wallClockTimeoutMs: parsed.wallClockTimeoutMs,
 	}
@@ -271,10 +293,16 @@ export async function runDoctorCommand(
 	if (parsed.json) {
 		process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
 	} else {
-		process.stdout.write(`${formatHumanReport(report, parsed.verbose)}\n`)
+		process.stdout.write(
+			`${formatHumanReport(report, parsed.verbose, homeError ? process.stdout.columns : undefined)}\n`,
+		)
 	}
 
 	return report.exit
+}
+
+export interface DoctorCommandContext extends CommandContext {
+	readonly homeError?: NamzuHomeError
 }
 
 /**
@@ -286,5 +314,6 @@ export const doctorCommand: CommandDef = {
 	description: 'Run health checks against the local Namzu environment',
 	passThrough: true,
 	help: HELP.trimEnd(),
-	handler: async ({ rawArgs, ctx }) => runDoctorCommand(rawArgs, ctx.config),
+	handler: async ({ rawArgs, ctx }: CommandHandlerArgs & { ctx: DoctorCommandContext }) =>
+		runDoctorReport(rawArgs, ctx.config, ctx.homeError),
 }

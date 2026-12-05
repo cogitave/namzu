@@ -1,13 +1,22 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Command } from 'commander'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import stringWidth from 'string-width'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from './__fixtures__/temp-dir.js'
 import { printModeArgs, runCli } from './cli.js'
+import { resolveNamzuHome } from './integrations/state/home.js'
 
 /** Error text is wrapped at word boundaries; compare it as a sentence. */
 const flat = (text: string) => text.replace(/\s+/g, ' ')
@@ -38,10 +47,75 @@ describe('runCli', () => {
 	afterEach(() => {
 		process.stdout.write = originalStdoutWrite
 		process.stderr.write = originalStderrWrite
+		vi.unstubAllEnvs()
 		for (const root of tempRoots) removeTempDir(root)
 	})
 
 	const invoke = (args: string[]) => runCli({ argv: ['node', 'namzu', ...args] })
+
+	function invalidHome(kind: string): string {
+		const root = mkdtempSync(join(tmpdir(), 'nz-'))
+		tempRoots.push(root)
+		const home = join(root, 'Çağrı🚀界')
+		if (kind === 'file') writeFileSync(home, '')
+		if (kind === 'symlink') symlinkSync(root, home, 'junction')
+		vi.stubEnv('NAMZU_HOME', home)
+		try {
+			resolveNamzuHome()
+		} catch (error) {
+			if (error instanceof Error) return error.message
+			throw error
+		}
+		throw new Error('Invalid home fixture was accepted')
+	}
+
+	describe.each(['missing', 'file', 'symlink'])('invalid NAMZU_HOME (%s)', (kind) => {
+		it.each(['providers list', 'schedule list', 'pal list', 'auth status', 'config list'])(
+			'%s prints the home error and exits 78',
+			async (command) => {
+				const message = invalidHome(kind)
+				expect(await invoke(command.split(' '))).toBe(78)
+				expect(stderr).toBe(`${message}\n`)
+			},
+		)
+
+		it('doctor reports a failed home check even with a category filter', async () => {
+			const message = invalidHome(kind)
+			expect(await invoke(['doctor', '--json', '--category', 'providers'])).toBe(1)
+			expect(stderr).toBe('')
+			expect(JSON.parse(stdout)).toMatchObject({
+				checks: [{ id: 'runtime.home', category: 'runtime', status: 'fail', message }],
+				exit: 1,
+			})
+		})
+
+		it('state still reports the path successfully', async () => {
+			invalidHome(kind)
+			expect(await invoke(['state'])).toBe(0)
+			expect(stdout).toContain('Çağrı🚀界')
+		})
+	})
+
+	it.each([64, 160])('aligns the doctor home diagnosis at %i columns', async (columns) => {
+		const message = invalidHome('file')
+		const previous = Object.getOwnPropertyDescriptor(process.stdout, 'columns')
+		Object.defineProperty(process.stdout, 'columns', { configurable: true, value: columns })
+		try {
+			expect(await invoke(['doctor'])).toBe(1)
+		} finally {
+			if (previous) Object.defineProperty(process.stdout, 'columns', previous)
+			else Reflect.deleteProperty(process.stdout, 'columns')
+		}
+		expect(stderr).toBe('')
+		expect(stdout).toMatch(/^ {2}✗ runtime {3}runtime\.home {2}\d+ms$/m)
+		const details = stdout.split('\n').filter((line) => line.startsWith('     '))
+		expect(details.map((line) => line.trimStart()).join(' ')).toBe(message)
+		expect(details.length > 1).toBe(stringWidth(`     ${message}`) > columns)
+		for (const line of details) {
+			expect(stringWidth(line) - stringWidth(line.trimStart())).toBe(5)
+			expect(stringWidth(line)).toBeLessThanOrEqual(columns)
+		}
+	})
 
 	it('does not silently ignore the interactive output schema on a subcommand', async () => {
 		const code = await invoke([
