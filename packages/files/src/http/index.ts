@@ -111,6 +111,32 @@ export function isPathWithinRoots(path: string, roots: readonly string[]): boole
 	return false
 }
 
+function findDownloadRecord(
+	files: readonly FileRecord[],
+	path: string,
+	roots: readonly string[],
+): FileRecord | undefined {
+	const byKey = new Map<string, FileRecord>()
+	for (const file of files) {
+		const key = file.storage.key
+		if (!byKey.has(key)) byKey.set(key, file)
+	}
+
+	const direct = byKey.get(path) ?? byKey.get(path.slice(1))
+	if (direct) return direct
+
+	for (const root of roots) {
+		const prefix = root.endsWith('/') ? root : `${root}/`
+		if (!path.startsWith(prefix) || path === prefix) continue
+
+		const remainder = path.slice(prefix.length)
+		const directoryStart = prefix.lastIndexOf('/', prefix.length - 2) + 1
+		const record = byKey.get(path.slice(directoryStart)) ?? byKey.get(remainder)
+		if (record) return record
+	}
+	return undefined
+}
+
 interface ResolvedScope {
 	readonly type: FileScopeType
 	readonly id: string
@@ -334,7 +360,7 @@ export function createFilesRouter(options: FilesRouterOptions): FilesRouter {
 			scope: resolved.scope,
 			roles: DOWNLOAD_BY_PATH_ROLES,
 		})
-		const record = files.find((f) => f.storage.key === rawPath)
+		const record = findDownloadRecord(files, rawPath, roots)
 		if (!record) return jsonResponse(404, { error: 'not_found' })
 		return streamRecord(record, options)
 	}
