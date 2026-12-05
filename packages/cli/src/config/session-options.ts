@@ -75,6 +75,7 @@ export type ConfigSessionOptions = Pick<
  * compares this table with the schema.
  */
 export const SESSION_KEY_MAP: Readonly<Record<keyof NamzuCliConfig, string>> = {
+	customEndpoints: 'excluded: read during provider discovery',
 	format: 'excluded: how the command prints, not the session',
 	quiet: 'excluded: how the command prints, not the session',
 	permissions: 'excluded: compiled to rules by the host with its own flag layers (`rules`)',

@@ -12,6 +12,7 @@ import { createImageAccess } from '../integrations/images/image-access.js'
 import { type LimitsKind, rememberLimitsSource } from '../integrations/limits/sources.js'
 import { changeDetectorFor } from '../integrations/outcome/change-detector.js'
 import { createCurrentCredentialReader } from '../integrations/providers/current-credential.js'
+import { endpointDriverConfig } from '../integrations/providers/custom-endpoints.js'
 import { TextOnlyModels } from '../integrations/providers/image-input.js'
 import { promptCacheTtl, setPromptCacheTtl } from '../integrations/providers/prompt-cache-ttl.js'
 import { createOpenUrlTool } from '../integrations/web/open-url.js'
@@ -2591,7 +2592,6 @@ async function probeAgentSessionSteps(
 		readonly env?: NodeJS.ProcessEnv
 	} = {},
 ): Promise<AgentSessionContext> {
-	const read = readPreferences()
 	// Bracketed in the log because this is where a boot has stalled without
 	// a record on either side: it reads credential files, and on WSL it asks
 	// Windows for the paired home. A hang that shows the last line before it
@@ -2616,6 +2616,7 @@ async function probeAgentSessionSteps(
 		'namzu.boot.discovery_ms': Date.now() - discoveryStartedAt,
 		'namzu.boot.detected_count': detected.length,
 	})
+	const read = readPreferences()
 	switch (read.status) {
 		case 'ok':
 			return {
@@ -9354,6 +9355,7 @@ export function constructProvider(
 
 /** How the credential behind a provider was obtained, or undefined where nothing about limits can be said. */
 function limitsKindOf(id: ProviderId, det: DetectedProvider | null): LimitsKind | undefined {
+	if (det?.customEndpoint) return undefined
 	if (id === 'ollama' || id === 'lmstudio') return 'local'
 	if (id === 'codex') return 'sign-in'
 	if (id === 'anthropic') {
@@ -9371,6 +9373,13 @@ function constructBareProvider(
 	model: string,
 	context: { readonly sessionId?: string } = {},
 ): LLMProvider {
+	if (det?.customEndpoint) {
+		return ProviderRegistry.create({
+			type: 'http',
+			...endpointDriverConfig(det.customEndpoint, det.apiKey),
+			model,
+		}).provider
+	}
 	switch (id) {
 		case 'anthropic': {
 			const { endpoint } = resolveAnthropicEndpoint()
@@ -9706,6 +9715,8 @@ export async function describeProviderModels(
 ): Promise<ModelListing> {
 	try {
 		signal?.throwIfAborted()
+		if (det.customEndpoint)
+			return { kind: 'ok', models: det.customEndpoint.models.map((id) => ({ id, name: id })) }
 		// constructProvider calls ProviderRegistry.create, which throws
 		// "Unsupported provider type" until the vendor package has registered
 		// itself. The turn path registers lazily via ensureRegistered; the

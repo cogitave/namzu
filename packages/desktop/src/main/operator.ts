@@ -48,6 +48,11 @@ import {
 	readContextReport,
 } from '../shared/context-protocol.js'
 import { QUESTION_TOOL } from '../shared/conversation-status.js'
+import type {
+	CustomEndpointAction,
+	CustomEndpointCheck,
+	CustomEndpointsView,
+} from '../shared/custom-endpoint-protocol.js'
 import {
 	type MarketplaceAddView,
 	type MarketplaceAvailableView,
@@ -1349,6 +1354,32 @@ export class Operator {
 	}
 	private readonly signInAttempts = new SignInAttempts()
 
+	async customEndpoints(): Promise<CustomEndpointsView | undefined> {
+		const client = await this.providerHost()
+		if (!client.supportsCustomEndpoints()) return undefined
+		return (await client.request('namzu/providers/custom/list')) as CustomEndpointsView
+	}
+	async customEndpointAction(
+		input: CustomEndpointAction,
+	): Promise<CustomEndpointsView | { status: CustomEndpointCheck }> {
+		const { action, ...params } = input ?? {}
+		if (action !== 'add' && action !== 'change' && action !== 'remove' && action !== 'check')
+			throw new ExpectedHostAnswer('Choose an endpoint action.')
+		const client = await this.providerHost()
+		if (!client.supportsCustomEndpoints())
+			throw new ExpectedHostAnswer('This engine does not support custom endpoints.')
+		try {
+			const result = await client.request(`namzu/providers/custom/${action}`, params)
+			if (action === 'check') return result as { status: CustomEndpointCheck }
+			await this.providersChanged(client)
+			return result as CustomEndpointsView
+		} catch (error) {
+			// The host's endpoint input errors contain no submitted values.
+			throw new ExpectedHostAnswer(
+				error instanceof Error ? error.message : 'The endpoint action failed.',
+			)
+		}
+	}
 	async providerConnections(): Promise<ProviderConnectionView[]> {
 		return this.readProviderRows(await this.providerHost())
 	}

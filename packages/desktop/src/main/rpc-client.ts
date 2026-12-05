@@ -219,6 +219,10 @@ export class RuntimeClient extends EventEmitter {
 		return this.conversationSearch
 	}
 	private projectChanges = false
+	private customEndpoints = false
+	supportsCustomEndpoints(): boolean {
+		return this.customEndpoints
+	}
 	private providerSignIn = false
 	supportsProviderSignIn(): boolean {
 		return this.providerSignIn
@@ -468,6 +472,7 @@ export class RuntimeClient extends EventEmitter {
 		this.archivedConversations = offers('archivedConversations')
 		this.terminals = offers('terminals')
 		this.providerSetup = offers('providerSetup')
+		this.customEndpoints = offers('customEndpoints')
 		this.providerSignIn = offers('providerSignIn')
 		this.projectGit = offers('projectGit')
 		this.limits = offers('limits')

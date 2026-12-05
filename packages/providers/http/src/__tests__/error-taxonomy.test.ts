@@ -287,3 +287,29 @@ describe('@namzu/http — provider error taxonomy', () => {
 		expect(JSON.stringify(err)).not.toContain(FAKE_CREDENTIAL)
 	})
 })
+
+it('can withhold server details and disallow redirects for a private endpoint', async () => {
+	const credential = 'a-short-opaque-value'
+	const fetch = vi
+		.fn()
+		.mockResolvedValue(
+			respond(401, JSON.stringify({ error: { message: credential, code: credential } })),
+		)
+	vi.stubGlobal('fetch', fetch)
+	const error = await captureChatStreamError(
+		new HttpProvider({
+			baseURL: 'https://models.example.test/v1',
+			headers: { 'x-model-key': credential },
+			allowRedirects: false,
+			includeErrorDetails: false,
+		}),
+	)
+	expect(fetch).toHaveBeenCalledWith(
+		'https://models.example.test/v1/chat/completions',
+		expect.objectContaining({ redirect: 'error' }),
+	)
+	expect(error).toMatchObject({ status: 401, kind: 'auth' })
+	expect(error).not.toHaveProperty('detail', credential)
+	expect(JSON.stringify(error)).not.toContain(credential)
+	expect(String(error)).not.toContain(credential)
+})

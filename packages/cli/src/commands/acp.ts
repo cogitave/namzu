@@ -2692,6 +2692,8 @@ export function createCliAcpRuntime(
 				const detected = probe.detected.find(({ entry }) => entry.id === provider)
 				if (!detected) throw new Error('This provider is not configured. Set it up in Namzu first.')
 				const selectedModel = model ?? detected.entry.defaultModel
+				if (detected.customEndpoint && !detected.customEndpoint.models.includes(selectedModel))
+					throw new Error('Choose one of the models configured for this endpoint.')
 				if (!isOfferableModel(provider, selectedModel))
 					throw new Error('This model has no supported wire format. Choose a listed model.')
 				if (!canSelectModel(detected.entry, detected.apiKey, selectedModel))

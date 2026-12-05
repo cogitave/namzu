@@ -15,6 +15,7 @@
 
 import { EnvCredentialProvider } from '@namzu/sdk'
 
+import type { CustomEndpoint } from '../../config/custom-endpoints.js'
 import { startupNow, startupSpan, startupTime } from '../../startup-record.js'
 import { hasApiCredential } from './access.js'
 import type { ApiKeyHelper } from './api-key-helper.js'
@@ -29,6 +30,11 @@ import {
 	readStoredGeminiApiKey,
 	readStoredSubscriptionCredential,
 } from './credential-store.js'
+import {
+	detectCustomEndpoint,
+	endpointCredentialId,
+	readEndpointSettings,
+} from './custom-endpoints.js'
 import { readGeminiFileCredentialCandidates } from './gemini-credentials.js'
 import {
 	preferFresherCredential,
@@ -38,7 +44,12 @@ import {
 } from './harness-credentials.js'
 import { KEYCHAIN_SERVICE, readAgentKeychainCredential } from './keychain.js'
 import type { CredentialOrigin } from './oauth.js'
-import { PROVIDER_REGISTRY, type ProviderId, type ProviderRegistryEntry } from './registry.js'
+import {
+	PROVIDER_REGISTRY,
+	type ProviderId,
+	type ProviderRegistryEntry,
+	replaceCustomProviderEntries,
+} from './registry.js'
 import { windowsHomeForDiscovery } from './windows-home.js'
 
 export type DetectionSource =
@@ -82,6 +93,7 @@ export type DetectionSource =
 
 export interface DetectedProvider {
 	readonly entry: ProviderRegistryEntry
+	readonly customEndpoint?: CustomEndpoint
 	/** First positive source (used by default). */
 	readonly source: DetectionSource
 	/** Resolved API key, if the source carried one. */
@@ -493,7 +505,15 @@ export async function discoverProviders(
 	// an API key, then a local server, then the keyless Zen free models. The sort is stable, so
 	// the registry order still decides between two of the same kind. An explicit public
 	// environment marker retains env provenance but is still anonymous.
-	return detected.sort((left, right) => automaticRank(left) - automaticRank(right))
+	const { config } = readEndpointSettings({
+		env,
+		...(opts.home === undefined ? {} : { home: opts.home }),
+	})
+	const custom = (config.customEndpoints ?? []).map((endpoint) =>
+		detectCustomEndpoint(endpoint, storedApiKeys[endpointCredentialId(endpoint)]),
+	)
+	replaceCustomProviderEntries(custom.map(({ entry }) => entry))
+	return [...detected, ...custom].sort((left, right) => automaticRank(left) - automaticRank(right))
 }
 
 /** Whether this is the keyless Zen free tier: offered, but nothing the person connected. */
@@ -509,12 +529,14 @@ const AUTOMATIC_ORDER: readonly AutomaticKind[] = ['sign-in', 'key', 'local', 'f
 export function automaticKind(provider: DetectedProvider): AutomaticKind {
 	if (isAnonymousZen(provider)) return 'free'
 	if (signedInSubscriptionProviders([provider]).length > 0) return 'sign-in'
-	if (provider.source?.kind === 'probe') return 'local'
+	if (provider.customEndpoint || provider.source?.kind === 'probe') return 'local'
 	return 'key'
 }
 
 function automaticRank(provider: DetectedProvider): number {
-	return AUTOMATIC_ORDER.indexOf(automaticKind(provider))
+	return provider.customEndpoint
+		? AUTOMATIC_ORDER.length
+		: AUTOMATIC_ORDER.indexOf(automaticKind(provider))
 }
 
 /**

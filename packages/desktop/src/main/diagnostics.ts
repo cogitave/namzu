@@ -149,6 +149,8 @@ const OPERATIONS = new Set([
 	'unreadConversations',
 	'setConversationUnread',
 	'palProviders',
+	'customEndpoints',
+	'customEndpointAction',
 	'providerConnections',
 	'saveProviderKey',
 	'removeProviderKey',
