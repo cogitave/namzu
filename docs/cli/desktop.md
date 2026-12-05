@@ -4241,6 +4241,18 @@ and no resize rewrites the layout.
   and Files Ctrl+Shift+F; Changes and the Session pane have no key. Plain Ctrl+B is still the sidebar's, and the
   three chords leave a terminal for the window instead of reaching its program. The line totals that used to sit in
   the bar are in the Session pane's Changes row and in the Changes pane.
+- **Keyboard focus** moves through visible grid panes from top to bottom in each column, left column first.
+  The command palette offers the same actions. These shortcuts also work inside a terminal or when a Browser
+  page has focus.
+
+  | Action | Windows and Linux | macOS |
+  |---|---|---|
+  | Next pane | Ctrl+Shift+J | Cmd+Shift+J |
+  | Previous pane | Ctrl+Shift+H | Cmd+Shift+H |
+  | Focus conversation | Ctrl+Shift+M | Cmd+Shift+M |
+
+  Focus conversation returns to the message box even when a pane covers it.
+
 - **"…" (View options)** opens a small card: *Side chat* (Ctrl+;, Cmd+; on a Mac, as well as the existing
   Ctrl+Alt+S) and, after a rule, *Keep computer awake* with "Only for this session" under it.
 - **The title** is text; a click turns it into a field. Enter saves, Esc cancels, leaving the field saves. The "∨"
@@ -4312,8 +4324,7 @@ app as a page in another browser.
   (`freeze`, answered through the pane's state as `still`) and the pane shows it in the page's place, so the area
   never goes blank under a menu; placing the page again takes the picture away.
 
-Known limits: a page that holds the keyboard does not pass the app's chords (Ctrl+Shift+B and the rest) back
-until focus returns to the app, and a symbolic link inside the work folder that points outside it is followed
+Known limits: a symbolic link inside the work folder that points outside it is followed
 for subresources (a navigation is checked against the real path).
 
 ### Agent tabs and the relay

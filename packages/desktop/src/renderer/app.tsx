@@ -228,7 +228,7 @@ import { unreadAfterOpen, unreadAfterSends } from './pal-unread.js'
 import { PalCustomizeDialog, type PalOpening, PalSidebarSection, PalsPage } from './pals-page.js'
 import { BrowserBody, BrowserTabs, PaneTabs, fileTabItem, useBrowserPane } from './pane-bodies.js'
 import { readLayout, writeLayout } from './pane-grid-state.js'
-import { type PaneContent, PaneGrid } from './pane-grid-view.js'
+import { type PaneContent, PaneGrid, focusGridPane } from './pane-grid-view.js'
 import {
 	type GridKind,
 	type PaneKind,
@@ -236,11 +236,18 @@ import {
 	closePane,
 	columnCapacity,
 	hasPane,
+	openKinds,
 	placePane,
 	setMaximised,
 	setSessionWanted,
 } from './pane-grid.js'
-import { paneChord } from './pane-keys.js'
+import {
+	BROWSER_PANE_FOCUS_EVENT,
+	PANE_FOCUS_ACTIONS,
+	type PaneFocusAction,
+	paneChord,
+	paneFocusChord,
+} from './pane-keys.js'
 import { type PasteRange, addPaste, confirmedRanges, trackEdit } from './paste-ranges.js'
 import { pendingMessages } from './pending-messages.js'
 import type { PendingActions } from './pending-tail.js'
@@ -6479,6 +6486,51 @@ export function App({
 		else if (!loading) void act(newConversation)
 	}, [noticeConversation, conversations, projectsLoaded, frozen, loading, act, newConversation])
 
+	const runPaneFocus = useCallback(
+		(action: PaneFocusAction, from: Element | null) => {
+			const host = paneRoot.current
+			if (!host || !headerActionsVisibleRef.current) return false
+			if (action === 'focus-conversation') {
+				if (!input.current) return false
+				if (host.dataset.paneMode === 'overlay' || host.dataset.paneMode === 'maximised') {
+					closeDetails()
+					requestAnimationFrame(() => input.current?.focus())
+				} else input.current.focus()
+				return true
+			}
+			return focusGridPane(host, action === 'next-pane' ? 1 : -1, from)
+		},
+		[closeDetails],
+	)
+
+	useEffect(() => {
+		const onBrowserFocus = (event: Event) => {
+			if (
+				!context.current.focused ||
+				context.current.frozen ||
+				settingsOpenRef.current ||
+				commandOpen ||
+				creatingPal ||
+				editingPal ||
+				renamingConversation ||
+				removingConversation
+			)
+				return
+			const action = PANE_FOCUS_ACTIONS.find(({ id }) => id === (event as CustomEvent).detail)
+			const browser = paneRoot.current?.querySelector('.pane-tile[data-pane="browser"]')
+			if (action && browser) runPaneFocus(action.id, browser)
+		}
+		window.addEventListener(BROWSER_PANE_FOCUS_EVENT, onBrowserFocus)
+		return () => window.removeEventListener(BROWSER_PANE_FOCUS_EVENT, onBrowserFocus)
+	}, [
+		commandOpen,
+		creatingPal,
+		editingPal,
+		renamingConversation,
+		removingConversation,
+		runPaneFocus,
+	])
+
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (
@@ -6499,6 +6551,16 @@ export function App({
 			}
 			// Modal dismissal must never become a cancellation of the underlying turn.
 			if (commandOpen || creatingPal || editingPal) return
+			const paneFocus = paneFocusChord(event, macPlatform)
+			if (
+				paneFocus &&
+				!renamingConversation &&
+				!removingConversation &&
+				runPaneFocus(paneFocus, document.activeElement)
+			) {
+				event.preventDefault()
+				return
+			}
 			const pane = paneChord(event, macPlatform)
 			if (pane && headerActionsVisibleRef.current) {
 				event.preventDefault()
@@ -6601,6 +6663,7 @@ export function App({
 		renamingConversation,
 		removingConversation,
 		macPlatform,
+		runPaneFocus,
 	])
 	const shortcutModifier = /Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl'
 	// Conversations that were never written in are left out, and each one is listed once: the
@@ -6621,7 +6684,22 @@ export function App({
 	const frontConversation = conversations.find((item) => item.id === sessionId)
 	const conversationChordReady =
 		Boolean(frontConversation) && !palConversation && !loading && !restoringTabs
+	const headerActionsVisible =
+		!palConversation && Boolean(sessionId && conversation && !activeTerminal)
+	headerActionsVisibleRef.current = headerActionsVisible
+	const canCyclePanes = detailsOpen && openKinds(paneLayout).length > 0
 	const commandItems: CommandPaletteItem[] = [
+		...PANE_FOCUS_ACTIONS.map(({ id, label, key }) => ({
+			id,
+			label,
+			group: 'Actions',
+			shortcut: [shortcutModifier, 'Shift', key],
+			disabled: !headerActionsVisible || (id !== 'focus-conversation' && !canCyclePanes),
+			onAction: () => {
+				const from = commandTrigger.current
+				requestAnimationFrame(() => runPaneFocus(id, from))
+			},
+		})),
 		...paletteConversations.map((view, index) => {
 			const owner = projects.find((item) => item.id === view.projectId)
 			return {
@@ -6998,9 +7076,6 @@ export function App({
 					: ''
 			return { id, title: held ? `New conversation · ${held}` : 'New conversation' }
 		})
-	const headerActionsVisible =
-		!palConversation && Boolean(sessionId && conversation && !activeTerminal)
-	headerActionsVisibleRef.current = headerActionsVisible
 	// What the message box's "/" list can run in this conversation. A command that cannot run here has
 	// no handler, so it is not listed; none of them starts a reply.
 	const slashHandlers: SlashHandlers = {}
