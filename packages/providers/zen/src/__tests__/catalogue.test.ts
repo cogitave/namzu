@@ -50,6 +50,29 @@ const GO_PAGE = [
 	'',
 ].join('\n')
 
+const GO_PAGE_WITH_PROSE = [
+	'## Endpoints',
+	'',
+	'See the service console for model IDs, endpoints, and SDK packages.',
+	'',
+	...GO_PAGE.split('\n').slice(4),
+].join('\n')
+
+const goApiModel = {
+	id: 'go-chat',
+	name: 'Go Chat',
+	api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' } },
+}
+
+function goProseSources(data: unknown[], go = GO_PAGE_WITH_PROSE): ZenCatalogueSources {
+	const input = sources()
+	return {
+		...input,
+		docs: { ...input.docs, go },
+		served: { ...input.served, go: JSON.stringify({ data }) },
+	}
+}
+
 const entry = (context: number, output: number, input: string[], tools = true) => ({
 	limit: { context, output },
 	modalities: { input },
@@ -110,6 +133,73 @@ afterEach(() => {
 const NAME_REFUSED = /control,\n {2}format or separator character/
 
 describe('buildZenCatalogue', () => {
+	it('derives Go routes from the served model API when Endpoints is prose', () => {
+		const { catalogue } = build(goProseSources([goApiModel]))
+		expect(findZenCatalogueModel(catalogue, 'go', 'go-chat')).toMatchObject({
+			name: 'Go Chat',
+			protocol: 'chat',
+			inputPrice: 1,
+			outputPrice: 2,
+		})
+	})
+
+	it.each([
+		['messages', 'anthropic/v1', 'messages'],
+		['responses', 'openai/v1', 'responses'],
+		['generate-content', 'google/v1beta', 'google'],
+	])(
+		'uses the native %s route and served prices when the page links to prices',
+		(api, path, protocol) => {
+			const model = {
+				...goApiModel,
+				api: { [api]: { base_url: `https://opencode.ai/inference/go/${path}` } },
+				cost: { text: { input: { price: 0 }, output: { price: 3 } } },
+			}
+			const { catalogue } = build(
+				goProseSources(
+					[model, { id: 'go-embedding', type: 'embedding' }],
+					'## Endpoints\nSee the service console for routes and prices.',
+				),
+			)
+			expect(findZenCatalogueModel(catalogue, 'go', 'go-chat')).toMatchObject({
+				protocol,
+				inputPrice: 0,
+				outputPrice: 3,
+			})
+			expect(findZenCatalogueModel(catalogue, 'go', 'go-embedding')).toBeUndefined()
+		},
+	)
+
+	it.each([
+		['the recommended', 'messages', 'messages'],
+		['the first supported when the recommended is unsupported', 'interactions', 'chat'],
+	])('reads %s api when a model states several', (_label, recommended, protocol) => {
+		const model = {
+			...goApiModel,
+			recommended_api: recommended,
+			api: {
+				'chat-completions': { base_url: 'https://opencode.ai/inference/go/openai/v1' },
+				messages: { base_url: 'https://opencode.ai/inference/go/anthropic/v1' },
+				interactions: { base_url: 'https://opencode.ai/inference/go/google/v1beta' },
+			},
+		}
+		const { catalogue } = build(goProseSources([model]))
+		expect(findZenCatalogueModel(catalogue, 'go', 'go-chat')).toMatchObject({ protocol })
+	})
+
+	it.each([
+		['missing api', [{ id: 'go-chat' }], /Endpoints.*no supported api protocol/],
+		['duplicate ids', [goApiModel, goApiModel], /Go \/models data array repeats/i],
+		[
+			'a foreign base URL',
+			[{ ...goApiModel, api: { messages: { base_url: 'https://example.test/zen/go/v1' } } }],
+			/Endpoints.*host is not the service/,
+		],
+	])('refuses Go prose sources with %s', (_label, data, message) => {
+		expect(() => build(goProseSources(data))).toThrow(ZenCatalogueSourceError)
+		expect(() => build(goProseSources(data))).toThrow(message)
+	})
+
 	it('ignores two-column usage tables containing several code values', () => {
 		const usage = [
 			'| Field | Meaning |',
