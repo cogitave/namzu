@@ -172,8 +172,8 @@ headlineFlow(
 headlineFlow(
 	"a request the provider times out on says it took too long",
 	json(408, "Request timed out."),
-	"OpenAI took too long to answer. Try again.",
-	["Retry"],
+	"OpenAI took too long to answer.",
+	["Try again"],
 	new RegExp(`${PROVIDER_NAME}: could not reach the provider`),
 	"408-timeout",
 );

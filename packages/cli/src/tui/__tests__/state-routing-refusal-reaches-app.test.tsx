@@ -154,7 +154,7 @@ it.each([
 			screen.press(key)
 			await waitForScreen(screen, () => !screen.rawMode())
 			expect(onExitSummary).toHaveBeenCalledTimes(1)
-			expect(onExitSummary).toHaveBeenCalledWith({})
+			expect(onExitSummary).toHaveBeenCalledWith({ startupFailed: true })
 			expect(screen.scrollback().join('\n')).not.toContain('Press Ctrl+C again')
 			if (identityPath && lifecycle.stateRoot) {
 				expect(readFileSync(identityPath)).toEqual(identityBytes)

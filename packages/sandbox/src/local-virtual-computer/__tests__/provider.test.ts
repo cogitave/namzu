@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto'
 import type { PalDefinition } from '@namzu/sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { localComputerClients } from '../client.js'
-import { type LocalComputerCommandRunner, assertLocalEngineEndpoint } from '../engine.js'
+import {
+	LocalCommandError,
+	type LocalComputerCommandRunner,
+	assertLocalEngineEndpoint,
+} from '../engine.js'
 import { createLocalVirtualComputerProvider } from '../index.js'
 import * as podman from '../podman-machine.js'
 import { LocalForwardCleanupError } from '../ssh-forward.js'
@@ -598,5 +602,23 @@ describe('computer lease clients', () => {
 			stop: async () => {},
 		})
 		await expect(clients.sandbox.readFile('image', { length: 3 })).rejects.toThrow('worker')
+	})
+})
+
+it('explains how to recover when the local container daemon cannot be reached', async () => {
+	const { runner } = engineFixture()
+	const run = runner.run
+	const provider = createLocalVirtualComputerProvider({
+		engineEndpoint: 'unix:///var/run/docker.sock',
+		runner: {
+			async run(binary, args, options) {
+				if (args[2] === 'info') throw new LocalCommandError('command failed', [], 1)
+				return run(binary, args, options)
+			},
+		},
+	})
+	await expect(provider.probe?.()).resolves.toMatchObject({
+		ready: false,
+		reason: expect.stringContaining('Start it'),
 	})
 })

@@ -31,6 +31,45 @@ export function isOperatorShellMessage(message: {
 	)
 }
 
+const FILE_ATTACHMENT_KEY_PREFIX = 'file-attachment-'
+
+/** Record the live count independently of any tag-like text inside an attachment. */
+export function fileAttachmentSource(count: number): RuntimeContextMessageSource {
+	return {
+		type: 'runtime-context',
+		kind: 'host-observation',
+		key: `${FILE_ATTACHMENT_KEY_PREFIX}${count}`,
+	}
+}
+
+/** The display count for inlined mention context, or undefined for other messages. */
+export function fileAttachmentCount(message: Message): number | undefined {
+	if (
+		message.role !== 'user' ||
+		message.source?.type !== 'runtime-context' ||
+		message.source.kind !== 'host-observation'
+	) {
+		return undefined
+	}
+	const { key, deliveryRef } = message.source
+	if (deliveryRef) return undefined
+	if (key !== undefined) {
+		if (!key.startsWith(FILE_ATTACHMENT_KEY_PREFIX)) return undefined
+		const count = key.slice(FILE_ATTACHMENT_KEY_PREFIX.length)
+		return /^\d{1,3}$/.test(count) ? Number(count) : undefined
+	}
+	// Older CLI sessions used an unkeyed observation. Their file frames start
+	// at the first character, and each following file starts after a closing tag.
+	if (message.content.startsWith('<file path="') && message.content.includes('\n</file>')) {
+		return 1 + Array.from(message.content.matchAll(/\n<\/file>\n\n<file path="/g)).length
+	}
+	return undefined
+}
+
+export function isFileAttachmentMessage(message: Message): boolean {
+	return fileAttachmentCount(message) !== undefined
+}
+
 /** Human label for provider-user-role context authored by the runtime. */
 export function runtimeContextLabel(kind: RuntimeContextMessageKind): string {
 	switch (kind) {
@@ -79,7 +118,7 @@ export function runtimeContextLabel(kind: RuntimeContextMessageKind): string {
 
 /**
  * Whether a message is context the runtime wrote for the model alone: a hidden
- * reminder (the task-list nudge among them) or the context a turn recorded.
+ * reminder, inlined attachment data or the context a turn recorded.
  * Nothing the person reads (the live transcript, exports, a host's history
  * view) shows these.
  */
@@ -87,7 +126,9 @@ export function isModelOnlyContext(message: Message): boolean {
 	return (
 		message.role === 'user' &&
 		message.source?.type === 'runtime-context' &&
-		(message.source.kind === 'reminder' || message.source.kind === 'turn-context')
+		(message.source.kind === 'reminder' ||
+			message.source.kind === 'turn-context' ||
+			isFileAttachmentMessage(message))
 	)
 }
 

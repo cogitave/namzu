@@ -335,6 +335,7 @@ export type { LedgerReplayReport } from './runtime/query/file-evidence-replay.js
  */
 export {
 	type ObservationSeedContext,
+	replayFileComparisonBodies,
 	seedObservationLedger,
 } from './runtime/query/file-evidence-seed.js'
 

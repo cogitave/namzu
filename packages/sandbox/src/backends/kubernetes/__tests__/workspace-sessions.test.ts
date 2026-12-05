@@ -63,6 +63,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { IS_NOT_LINUX } from '../../../__tests__/fixtures/host-platform.js'
 import { AgentSessionDetachedError } from '../../firecracker/transport.js'
 import {
 	KubernetesAgentTransport,
@@ -83,7 +84,6 @@ import { sendFramedRequest } from './fixtures/framed-agent-client.js'
 import { stubLoopbackDns } from './fixtures/loopback-dns.js'
 import { DEPRIVILEGED_PROC_STATUS } from './fixtures/scripted-agent.js'
 
-const IS_WINDOWS = process.platform === 'win32'
 const require_ = createRequire(import.meta.url)
 const AGENT_PATH = '../../../../agent/agent.cjs'
 
@@ -394,7 +394,9 @@ afterEach(async () => {
 	rmSync(shimDir, { recursive: true, force: true })
 })
 
-describe.skipIf(IS_WINDOWS)('a terminal that outlives the host process', () => {
+// These suites run the guest agent on the host, including its Linux privilege
+// probe and its util-linux script and /proc session handling.
+describe.skipIf(IS_NOT_LINUX)('a terminal that outlives the host process', () => {
 	it('hands a running shell to a second host process, replayed from offset zero', async () => {
 		await startAgent()
 		const hostA = await openWorkspace()
@@ -486,7 +488,7 @@ describe.skipIf(IS_WINDOWS)('a terminal that outlives the host process', () => {
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)('a background program that outlives the host process', () => {
+describe.skipIf(IS_NOT_LINUX)('a background program that outlives the host process', () => {
 	it('keeps serving its port, is read by offset, and reports how it ended', async () => {
 		await startAgent()
 		const hostA = await openWorkspace()
@@ -546,7 +548,7 @@ describe.skipIf(IS_WINDOWS)('a background program that outlives the host process
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)('the one retained-output primitive', () => {
+describe.skipIf(IS_NOT_LINUX)('the one retained-output primitive', () => {
 	it('keeps a program running past the ring and reports what it dropped', async () => {
 		// A ring far smaller than what the program prints, so the overflow is
 		// reached in milliseconds rather than megabytes.
@@ -578,7 +580,7 @@ describe.skipIf(IS_WINDOWS)('the one retained-output primitive', () => {
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)('one attachment at a time', () => {
+describe.skipIf(IS_NOT_LINUX)('one attachment at a time', () => {
 	it('ends the first attachment by name when a second one arrives', async () => {
 		await startAgent()
 		const workspace = await openWorkspace()
@@ -599,7 +601,7 @@ describe.skipIf(IS_WINDOWS)('one attachment at a time', () => {
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)('reading a session is not attaching to it', () => {
+describe.skipIf(IS_NOT_LINUX)('reading a session is not attaching to it', () => {
 	it('leaves a live attachment attached, typing and unbroken', async () => {
 		await startAgent()
 		const workspace = await openWorkspace()
@@ -642,7 +644,7 @@ describe.skipIf(IS_WINDOWS)('reading a session is not attaching to it', () => {
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)('a signal means the same thing on every connection', () => {
+describe.skipIf(IS_NOT_LINUX)('a signal means the same thing on every connection', () => {
 	it('coerces one the guest does not allow, opened or attached', async () => {
 		await startAgent()
 		const workspace = await openWorkspace()
@@ -678,7 +680,7 @@ describe.skipIf(IS_WINDOWS)('a signal means the same thing on every connection',
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)('the registry is bounded', () => {
+describe.skipIf(IS_NOT_LINUX)('the registry is bounded', () => {
 	it('refuses a session past the cap and forgets an exited one after its window', async () => {
 		await startAgent({
 			NAMZU_AGENT_MAX_SESSIONS: '1',
@@ -717,7 +719,7 @@ describe.skipIf(IS_WINDOWS)('the registry is bounded', () => {
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)("the registry is the pod's memory", () => {
+describe.skipIf(IS_NOT_LINUX)("the registry is the pod's memory", () => {
 	it('comes back empty when the agent process is replaced', async () => {
 		await startAgent()
 		const workspace = await openWorkspace()
@@ -743,7 +745,7 @@ describe.skipIf(IS_WINDOWS)("the registry is the pod's memory", () => {
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)('a guest image without the session registry', () => {
+describe.skipIf(IS_NOT_LINUX)('a guest image without the session registry', () => {
 	it('refuses every session verb by name and starts nothing', async () => {
 		await startAgent()
 		// The guest's own advertisement, emptied in place: `healthz` reads
@@ -791,7 +793,7 @@ describe.skipIf(IS_WINDOWS)('a guest image without the session registry', () => 
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)('every session op is behind the bind token', () => {
+describe.skipIf(IS_NOT_LINUX)('every session op is behind the bind token', () => {
 	it('refuses an unauthenticated caller, exactly as every other op does', async () => {
 		await startAgent()
 		// `healthz` is the only op exempt from the gate, and the gate runs on
@@ -814,7 +816,7 @@ describe.skipIf(IS_WINDOWS)('every session op is behind the bind token', () => {
 	}, 30_000)
 })
 
-describe.skipIf(IS_WINDOWS)('a session the guest does not hold', () => {
+describe.skipIf(IS_NOT_LINUX)('a session the guest does not hold', () => {
 	it('is refused by class, with the reason on the error', async () => {
 		await startAgent()
 		const workspace = await openWorkspace()

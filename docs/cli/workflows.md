@@ -89,9 +89,13 @@ unsure), perspective-diverse verify, a judge panel with a synthesis that grafts
 the runners-up, loop until dry (K empty rounds in a row, dedup against everything
 seen), a multi-modal sweep and a completeness critic whose findings feed the next
 round; no silent caps (`log()` what was dropped); `model` left out unless sure and
-`effort` low for mechanical stages; the concurrency, agent and per-call item
+`effort` low for mechanical stages when the model supports it; the concurrency, agent and per-call item
 limits; resume; plain JavaScript (type annotations fail to parse) and
 determinism. The tool text keeps `Agent` calls with a `workflow` label for small fan-outs.
+
+A call such as `agent("Return the first line", { effort: "low" })`
+uses the parent model with the requested effort. Set `model` explicitly to
+choose a different model. The selected model must support the requested effort.
 
 The standing mode's reminder is three short sentences (the most exhaustive,
 correct answer; the `workflow` tool on every substantive task, cost no

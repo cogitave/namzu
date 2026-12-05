@@ -22,11 +22,20 @@ export interface Replay {
 	text: string
 	calls: unknown
 }
+const THINKING_LEVELS: ReadonlyMap<string, readonly ReasoningEffort[]> = new Map([
+	['gemini-3-flash-preview', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3-pro-preview', ['low', 'high']],
+	['gemini-3.1-pro-preview', ['low', 'medium', 'high']],
+	['gemini-3.5-flash', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3.5-flash-lite', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3.6-flash', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3.7-flash', ['low', 'medium', 'high']],
+	['gemini-3.8-flash', ['low', 'medium', 'high']],
+])
+
 export function effortLevels(model: string): readonly ReasoningEffort[] | undefined {
-	if (model === 'gemini-3-flash-preview') return ['minimal', 'low', 'medium', 'high']
-	if (model === 'gemini-3-pro-preview') return ['low', 'high']
 	if (/^gemini-2\.5-/.test(model)) return []
-	return undefined
+	return THINKING_LEVELS.get(model)
 }
 export function routeFor(p: ChatCompletionParams) {
 	return p.providerRoute ?? { providerId: 'google', model: p.model, chainIndex: 0 }

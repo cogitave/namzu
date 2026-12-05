@@ -75,7 +75,7 @@ export function busyTurnMessage(
 	home: string | undefined,
 ): string {
 	const drain = drainCommandLine(home, busy.sessionId)
-	const prefix = `conversation ${busy.sessionId} already has a ${busy.state} turn ${busy.activeTurnId}; nothing was started.`
+	const prefix = `conversation ${busy.sessionId} already has ${busy.state === 'interrupted' ? 'an' : 'a'} ${busy.state} turn ${busy.activeTurnId}; nothing was started.`
 	if (busy.state === 'running') return `${prefix} Wait for it to finish, then run this again.`
 	return `${prefix} Continue it with \`${drain}\`, or close it without continuing with \`${drain} --abandon\`.`
 }

@@ -1,4 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { constants, type BigIntStats } from 'node:fs'
+import { open } from 'node:fs/promises'
+import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type {
@@ -53,6 +56,52 @@ export interface StdioCodeNavigationOptions {
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 15_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 20_000
+
+const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024
+
+const LANGUAGE_IDS = new Map([
+	['ts', 'typescript'],
+	['mts', 'typescript'],
+	['cts', 'typescript'],
+	['tsx', 'typescriptreact'],
+	['js', 'javascript'],
+	['mjs', 'javascript'],
+	['cjs', 'javascript'],
+	['jsx', 'javascriptreact'],
+	['h', 'c'],
+	['cc', 'cpp'],
+	['cpp', 'cpp'],
+	['cxx', 'cpp'],
+	['hh', 'cpp'],
+	['hpp', 'cpp'],
+	['hxx', 'cpp'],
+	['cs', 'csharp'],
+	['py', 'python'],
+	['pyi', 'python'],
+	['rb', 'ruby'],
+	['rs', 'rust'],
+	['sh', 'shellscript'],
+	['bash', 'shellscript'],
+	['yml', 'yaml'],
+	['md', 'markdown'],
+])
+
+function languageId(file: URL): string {
+	const extension = extname(file.pathname).slice(1).toLowerCase()
+	return LANGUAGE_IDS.get(extension) ?? (extension || 'plaintext')
+}
+
+function sameFileSnapshot(a: BigIntStats, b: BigIntStats): boolean {
+	return (
+		a.dev === b.dev &&
+		a.ino === b.ino &&
+		a.size === b.size &&
+		a.mtimeNs === b.mtimeNs &&
+		a.ctimeNs === b.ctimeNs
+	)
+}
+
+class DocumentSyncError extends Error {}
 
 interface Pending {
 	resolve: (value: unknown) => void
@@ -113,6 +162,8 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 	private seq = 0
 	private readonly pending = new Map<number, Pending>()
 	private starting: Promise<void> | undefined
+	private readonly documents = new Map<string, { stats: BigIntStats; version: number }>()
+	private readonly syncing = new Map<string, Promise<void>>()
 	/**
 	 * What the server said it can do, read from the initialize RESULT.
 	 *
@@ -180,10 +231,11 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 			return { kind: 'unsupported', reason: `${this.options.command} declares no hoverProvider.` }
 		}
 		try {
+			const textDocument = await this.syncDocument(file, options?.signal)
 			const result = await this.request(
 				'textDocument/hover',
 				{
-					textDocument: { uri: pathToFileURL(file).href },
+					textDocument,
 					position: { line, character },
 				},
 				options?.signal,
@@ -199,7 +251,7 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 
 	async symbols(
 		query: string,
-		_scope?: string,
+		scope?: string,
 		options?: CodeNavigationRequestOptions,
 	): Promise<SymbolSearchResult> {
 		try {
@@ -214,6 +266,7 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 		// told so rather than asked and silently mishandled.
 		if (this.capabilities.workspaceSymbolProvider) {
 			try {
+				if (scope) await this.syncDocument(scope, options?.signal)
 				const result = await this.request('workspace/symbol', { query }, options?.signal)
 				return { kind: 'symbols', symbols: toSymbols(result) }
 			} catch (err) {
@@ -221,21 +274,22 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 			}
 		}
 		if (this.capabilities.documentSymbolProvider) {
-			if (!_scope) {
+			if (!scope) {
 				return {
 					kind: 'unsupported',
 					reason: `${this.options.command} has no workspace symbol index, so a symbol search needs a file to look in. Pass a scope.`,
 				}
 			}
 			try {
+				const textDocument = await this.syncDocument(scope, options?.signal)
 				const result = await this.request(
 					'textDocument/documentSymbol',
-					{ textDocument: { uri: pathToFileURL(_scope).href } },
+					{ textDocument },
 					options?.signal,
 				)
 				return {
 					kind: 'symbols',
-					symbols: toSymbols(result, _scope).filter((s) => s.name.includes(query)),
+					symbols: toSymbols(result, scope).filter((s) => s.name.includes(query)),
 				}
 			} catch (err) {
 				return toFailure(err, this.options.command, 'textDocument/documentSymbol')
@@ -262,10 +316,11 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 		}
 
 		try {
+			const textDocument = await this.syncDocument(file, options?.signal)
 			const result = await this.request(
 				method,
 				{
-					textDocument: { uri: pathToFileURL(file).href },
+					textDocument,
 					position: { line, character },
 					...extra,
 				},
@@ -287,6 +342,72 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 		} catch (err) {
 			return toFailure(err, this.options.command, method)
 		}
+	}
+
+	private async syncDocument(file: string, signal?: AbortSignal): Promise<{ uri: string }> {
+		if (signal?.aborted)
+			throw interrupted('The call was cancelled before synchronizing the document.')
+		const url = pathToFileURL(file)
+		const uri = url.href
+		let syncing = this.syncing.get(uri)
+		if (!syncing) {
+			syncing = this.readAndPublishDocument(url).finally(() => this.syncing.delete(uri))
+			this.syncing.set(uri, syncing)
+		}
+		try {
+			await syncing
+		} catch (err) {
+			if (signal?.aborted)
+				throw interrupted('The call was cancelled while synchronizing the document.')
+			throw new DocumentSyncError(`Could not synchronize "${file}": ${toError(err).message}`)
+		}
+		return { uri }
+	}
+
+	private async readAndPublishDocument(url: URL): Promise<void> {
+		// Nonblocking open lets us reject special files such as named pipes.
+		const handle = await open(url, constants.O_RDONLY | constants.O_NONBLOCK)
+		const uri = url.href
+		const previous = this.documents.get(uri)
+		let stats: BigIntStats
+		let text: string
+		try {
+			stats = await handle.stat({ bigint: true })
+			if (!stats.isFile()) throw new Error('Expected a regular file.')
+			if (stats.size > MAX_DOCUMENT_BYTES) {
+				throw new Error(`Document exceeds the ${MAX_DOCUMENT_BYTES} byte limit.`)
+			}
+			if (previous && sameFileSnapshot(previous.stats, stats)) return
+
+			// Read at most the observed size and reject a snapshot modified in place.
+			const bytes = Buffer.alloc(Number(stats.size))
+			let offset = 0
+			while (offset < bytes.length) {
+				const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset)
+				if (bytesRead === 0) break
+				offset += bytesRead
+			}
+			if (
+				offset !== bytes.length ||
+				!sameFileSnapshot(stats, await handle.stat({ bigint: true }))
+			) {
+				throw new Error('Document changed while it was being read.')
+			}
+			text = bytes.toString('utf8')
+		} finally {
+			await handle.close()
+		}
+
+		// Reopening works with servers that expect either full or incremental changes.
+		if (previous) {
+			this.notify('textDocument/didClose', { textDocument: { uri } })
+			this.documents.delete(uri)
+		}
+		const version = (previous?.version ?? 0) + 1
+		this.notify('textDocument/didOpen', {
+			textDocument: { uri, languageId: languageId(url), version, text },
+		})
+		this.documents.set(uri, { stats, version })
 	}
 
 	/**
@@ -628,6 +749,13 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 			else child.once('exit', () => resolve())
 		})
 		try {
+			for (const uri of this.documents.keys()) {
+				this.writeTo(child, {
+					jsonrpc: '2.0',
+					method: 'textDocument/didClose',
+					params: { textDocument: { uri } },
+				})
+			}
 			this.writeTo(child, {
 				jsonrpc: '2.0',
 				id: ++this.seq,
@@ -638,6 +766,7 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 		} catch {
 			// The pipe is already gone. Falling through to the kill is right.
 		}
+		this.documents.clear()
 		child.stdin?.end()
 
 		// Bounded, because a server that ignores `exit` must not keep the run
@@ -689,7 +818,7 @@ function toFailure(
 	// A method the server does not implement is `unsupported`, not `failed`:
 	// a caller can fall back and say why the answer is approximate, where a
 	// failure means the answer is unknown.
-	if (/method not found|-32601/i.test(message)) {
+	if (!(err instanceof DocumentSyncError) && /method not found|-32601/i.test(message)) {
 		return { kind: 'unsupported', reason: `${command} does not implement ${method}.` }
 	}
 	return { kind: 'failed', error: message }

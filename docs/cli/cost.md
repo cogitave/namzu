@@ -130,6 +130,8 @@ namzu cost [--days <n>] [--json]
 An argument it does not take prints the usage and exits 64. It reads the
 conversations of every folder under `NAMZU_HOME`, not only the current one.
 
+Invalid arguments exit 64 with one line naming the argument and showing usage. Shell output aligns table columns by terminal cells and switches to labeled rows when a table is too wide.
+
 ### JSON shape
 
 `schemaVersion` is 1. A field is added, never renamed or removed, within a

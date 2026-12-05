@@ -141,7 +141,8 @@ capped at a size you choose. A cut is reported, never silent.
 22.16 and lack on 22.13 through 22.15. There `findLiteral` scans every literal
 instead: same answers, tens of milliseconds instead of one on a large bundle.
 The database records which mode it was built in; `substringIndex: 'off'` forces
-the scan.
+the scan. Case-insensitive searches always scan the literals using Unicode
+simple case folding without locale tailoring.
 
 ## Limits worth knowing
 

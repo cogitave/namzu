@@ -231,10 +231,10 @@ In CI the terminal still looks, but it does not install unless you ask for it
 4. The installed version is read back, and the new copy is started and must
    answer with the version it should be and then load what a terminal session
    needs when it starts: the terminal interface, the runtime under it, and the
-   terminal-session module where one is installed (`namzu --start-check`, which
-   prints `ok` and starts nothing). A release with a missing file or a native
-   module that will not load is rolled back here, not found by the next person who
-   opens Namzu.
+   terminal-session module where one is installed. `namzu --start-check` uses the
+   same binding as interactive terminals and runs a short Node process in a
+   pseudo-terminal to verify that it can spawn. It prints `ok` on success. A
+   missing session file or a failed terminal probe rolls back the update.
 5. Before the folder is touched, `.namzu-update/updates/in-progress-<install>.json`
    (in the same place as the lock, so every home sees it) records the
    version, the kept copy and the process. If that process is gone before the

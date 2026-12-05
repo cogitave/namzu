@@ -323,6 +323,8 @@ carriage returns as text, even when it arrives in several reads and when the bou
 
 ### The start-up record
 
+Invalid `namzu debug startup` options exit 64 and identify the option or value.
+
 Every interactive start and every `namzu exec` / `-p` start keeps a few named spans, so a slow start can be read
 instead of guessed at. The last 20 starts are in `logs/startup.jsonl` under the Namzu home, one line each
 (`packages/cli/src/startup-record.ts`). Times are milliseconds on the process's own clock; 0 is the moment it started.

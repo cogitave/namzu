@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SqliteLearningStore, slugForCwd } from '@namzu/sdk'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { scripted } from '../../__fixtures__/learning-generator.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { lookupNamedTarget } from '../../integrations/learning/target.js'
 import { cliProjectRoot } from '../../integrations/state/project.js'
@@ -243,7 +244,7 @@ it('refuses a module name that is not a learning module before importing anythin
 	const path = join(root, 'host.mjs')
 	writeFileSync(path, 'throw new Error("must not load")')
 	const response = await command(['learn', path, '--trust'])
-	expect(response.code).toBe(1)
+	expect(response.code).toBe(64)
 	expect(response.errors.join('\n')).toContain('.learning.js')
 })
 
@@ -318,7 +319,7 @@ it('`namzu learn` runs a module into a named target and `namzu learning` lists w
 	// Another name is another target: nothing recorded there.
 	const other = await command(['learning', '--agent', 'other'])
 	expect(other.printed[0]?.text).toBe('No learning experiments recorded.')
-	expect((await command(['learn', path, '--trust', '--agent', 'Not A Name'])).code).toBe(1)
+	expect((await command(['learn', path, '--trust', '--agent', 'Not A Name'])).code).toBe(64)
 })
 
 /**
@@ -448,4 +449,86 @@ it('lists what conversations kept', async () => {
 	expect(String(printed[0]?.text)).toContain('stop:timeout')
 	expect(await run(['--sessions', '--after', '1'])).toBe(0)
 	expect(printed[1]?.text).toBe('No conversation observations recorded.')
+})
+
+it('inspects the rejected cycle reported by built-in learn, with its reason and events', async () => {
+	const { openSessions } = await import('../../integrations/sessions/store.js')
+	const { createSessionLearningFeed } = await import('../../integrations/learning/session-feed.js')
+	const { loadIdentity } = await import('../../integrations/state/identity.js')
+	const { SessionPaths } = await import('@namzu/sdk')
+	const sessions = await openSessions(cwd)
+	const id = '0199a8d2-37dd-7f8e-9e13-4e57937fd049'
+	const feed = createSessionLearningFeed({
+		paths: new SessionPaths({ home, slug: sessions.slug }),
+		tenantId: loadIdentity(home).tenantId,
+		projectId: sessions.projectId,
+		sessionId: id,
+	})
+	feed.observe({ kind: 'tool-end', turnId: id, toolName: 'read', isError: true, summary: 'failed' })
+	await feed.flush()
+	vi.doMock('../../tui/agent.js', () => ({
+		probeAgentSession: async () => ({ preferences: {}, detected: [] }),
+		createAgentSession: async () => ({
+			hasProvider: true,
+			learning: { model: scripted({ helps: false }).model, route: async () => 'test/route' },
+			close: async () => {},
+		}),
+	}))
+	try {
+		const ran = await command(['learn'])
+		expect(ran.code, JSON.stringify(ran.errors)).toBe(2)
+		const cycle = ran.printed[0]?.result as { cycleId: string; status: string; reason: string }
+		expect(cycle.status).toBe('rejected')
+		expect((await command(['learn', '--list'])).printed[0]?.revisions).toEqual([])
+		const listed = await command(['learning'])
+		expect(listed.printed[0]?.cycles).toEqual([
+			expect.objectContaining({ cycleId: cycle.cycleId, status: 'rejected' }),
+		])
+		const shown = await command(['learning', cycle.cycleId, '--events', '--limit', '1'])
+		expect(shown.code).toBe(0)
+		expect(shown.printed[0]?.text).toContain(cycle.reason)
+		expect(shown.printed[0]?.events).toHaveLength(1)
+		expect(shown.printed[0]?.nextAfter).toBe(1)
+		expect((await command(['learning', cycle.cycleId, '--agent', 'sessions'])).code).toBe(0)
+		expect((await command(['learning', '--sessions', cycle.cycleId])).errors[0]).toContain(
+			'namzu learning <cycle-id> --events',
+		)
+		const named = await command(['learn', moduleFile(), '--trust'])
+		expect(named.code).toBe(0)
+		const journal = named.printed[0]?.journal as { cycleId: string }
+		const mixed = await command(['learning', '--limit', '1'])
+		expect(mixed.printed[0]?.cycles).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ cycleId: cycle.cycleId }),
+				expect.objectContaining({ cycleId: journal.cycleId }),
+			]),
+		)
+		expect(mixed.printed[0]?.cycles).toHaveLength(2)
+		const next = await command(['learning', '--before', String(mixed.printed[0]?.nextBefore)])
+		expect(next.printed[0]?.cycles).toEqual([])
+		expect((await command(['learning', journal.cycleId])).printed[0]?.cycle).toMatchObject(journal)
+		expect((await command(['learning', cycle.cycleId])).printed[0]?.cycle).toMatchObject({
+			cycleId: cycle.cycleId,
+		})
+	} finally {
+		vi.doUnmock('../../tui/agent.js')
+	}
+})
+
+it.each([
+	[['learning', '--limit', 'abc'], 'whole number'],
+	[['learning', '--events'], 'cycle ID'],
+	[['learning', '--sessions', '--limit', '0'], '--limit'],
+	[['learning', '--sessions', '--observations'], '--sessions'],
+	[['learning', '--agent', '../x'], 'target name'],
+	[['learn', 'a', 'b'], 'too many arguments'],
+])('reports invalid learning arguments %j in plain text', async (args, message) => {
+	const result = await command(args)
+	expect(result.code).toBe(64)
+	expect(result.errors).toEqual([expect.stringContaining(message)])
+	expect(result.errors[0]).not.toMatch(/Error:|error:/)
+})
+
+it('documents every learn outcome', () => {
+	expect(learnCommand.help).toMatch(/0 .*1 .*2 .*64 .*77 .*130 /)
 })

@@ -29,6 +29,7 @@ import { type AddressInfo, createServer, isIP } from 'node:net'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { hasLoopbackAlias } from '../../../__tests__/fixtures/host-platform.js'
 import { createKubernetesWorkspace } from '../../../index.js'
 import {
 	type KubernetesAgentAddress,
@@ -63,6 +64,14 @@ const SECOND_POD_UID = '22222222-2222-4222-8222-222222222222'
  */
 const FIRST_POD_ADDRESS = '127.0.0.2'
 const SECOND_POD_ADDRESS = '127.0.0.3'
+
+// The real dial cases need the host to route these secondary loopback IPs.
+const [hasFirstPodAddress, hasSecondPodAddress] = await Promise.all([
+	hasLoopbackAlias(FIRST_POD_ADDRESS),
+	hasLoopbackAlias(SECOND_POD_ADDRESS),
+])
+const itWithFirstPodAddress = it.skipIf(!hasFirstPodAddress)
+const itWithBothPodAddresses = it.skipIf(!hasFirstPodAddress || !hasSecondPodAddress)
 
 const TEMPLATE = {
 	metadata: { name: 'namzu-task', namespace: NAMESPACE },
@@ -330,7 +339,7 @@ describe('the default is unchanged', () => {
 })
 
 describe("agentAddress: 'pod-ip'", () => {
-	it('dials the IP off the same pod GET the bind token came from', async () => {
+	itWithFirstPodAddress('dials the IP off the same pod GET the bind token came from', async () => {
 		const sandbox = await backend('pod-ip').create({ workingDirectory: '/workspace' })
 		if (!agent || !server) throw new Error('fixtures not started')
 
@@ -395,7 +404,7 @@ describe("agentAddress: 'pod-ip'", () => {
 })
 
 describe('a pod that is live but has no address yet', () => {
-	it('is waited out on acquire, not refused', async () => {
+	itWithFirstPodAddress('is waited out on acquire, not refused', async () => {
 		podReadsWithoutIP = 3
 		const sandbox = await backend('pod-ip').create({ workingDirectory: '/workspace' })
 		if (!agent || !server) throw new Error('fixtures not started')
@@ -454,60 +463,68 @@ describe('a pod that is live but has no address yet', () => {
 })
 
 describe('a dial that fails at connect', () => {
-	it('re-reads the pod exactly once, and follows it when the uid changed', async () => {
-		if (!agent) throw new Error('fixtures not started')
-		const refreshHandle = vi.fn(
-			async (): Promise<KubernetesAgentAddress> => ({
-				kind: 'tcp',
-				host: SECOND_POD_ADDRESS,
-				port: agent?.port ?? 0,
-				token: SECOND_POD_UID,
-			}),
-		)
-		agent.setToken(SECOND_POD_UID)
-		const transport = new KubernetesAgentTransport(
-			{ kind: 'tcp', host: FIRST_POD_ADDRESS, port: await closedPort(), token: FIRST_POD_UID },
-			{ ...IMPATIENT, refreshHandle },
-		)
+	itWithBothPodAddresses(
+		're-reads the pod exactly once, and follows it when the uid changed',
+		async () => {
+			if (!agent) throw new Error('fixtures not started')
+			const refreshHandle = vi.fn(
+				async (): Promise<KubernetesAgentAddress> => ({
+					kind: 'tcp',
+					host: SECOND_POD_ADDRESS,
+					port: agent?.port ?? 0,
+					token: SECOND_POD_UID,
+				}),
+			)
+			agent.setToken(SECOND_POD_UID)
+			const transport = new KubernetesAgentTransport(
+				{ kind: 'tcp', host: FIRST_POD_ADDRESS, port: await closedPort(), token: FIRST_POD_UID },
+				{ ...IMPATIENT, refreshHandle },
+			)
 
-		// The call SUCCEEDS: the retry is safe precisely because the failure
-		// was at connect, so nothing reached the guest to be repeated.
-		const reservation = (await transport.reserve()) as { ok: boolean }
-		expect(reservation.ok).toBe(true)
-		expect(refreshHandle).toHaveBeenCalledTimes(1)
-		// The new address AND the new token, together.
-		expect(agent.connections.map((c) => c.localAddress)).toEqual([SECOND_POD_ADDRESS])
-		expect(agent.requests.map((r) => r.token)).toEqual([SECOND_POD_UID])
-		expect(transport.address).toEqual({ host: SECOND_POD_ADDRESS, port: agent.port })
-	})
+			// The call SUCCEEDS: the retry is safe precisely because the failure
+			// was at connect, so nothing reached the guest to be repeated.
+			const reservation = (await transport.reserve()) as { ok: boolean }
+			expect(reservation.ok).toBe(true)
+			expect(refreshHandle).toHaveBeenCalledTimes(1)
+			// The new address AND the new token, together.
+			expect(agent.connections.map((c) => c.localAddress)).toEqual([SECOND_POD_ADDRESS])
+			expect(agent.requests.map((r) => r.token)).toEqual([SECOND_POD_UID])
+			expect(transport.address).toEqual({ host: SECOND_POD_ADDRESS, port: agent.port })
+		},
+	)
 
-	it('leaves the original error standing when the pod is unchanged', async () => {
-		if (!agent) throw new Error('fixtures not started')
-		// The re-read answers with the SAME uid at an address that WOULD
-		// work. Adopting it is what must not happen: the uid is the whole
-		// test, so a transport that followed any refreshed handle would
-		// succeed here, and this case would pass a mutant that dropped the
-		// uid-change check.
-		const refreshHandle = vi.fn(
-			async (): Promise<KubernetesAgentAddress> => ({
-				kind: 'tcp',
-				host: FIRST_POD_ADDRESS,
-				port: agent?.port ?? 0,
-				token: FIRST_POD_UID,
-			}),
-		)
-		const transport = new KubernetesAgentTransport(
-			{ kind: 'tcp', host: FIRST_POD_ADDRESS, port: await closedPort(), token: FIRST_POD_UID },
-			{ ...IMPATIENT, refreshHandle },
-		)
+	itWithFirstPodAddress(
+		'leaves the original error standing when the pod is unchanged',
+		async () => {
+			if (!agent) throw new Error('fixtures not started')
+			// The re-read answers with the SAME uid at an address that WOULD
+			// work. Adopting it is what must not happen: the uid is the whole
+			// test, so a transport that followed any refreshed handle would
+			// succeed here, and this case would pass a mutant that dropped the
+			// uid-change check.
+			const refreshHandle = vi.fn(
+				async (): Promise<KubernetesAgentAddress> => ({
+					kind: 'tcp',
+					host: FIRST_POD_ADDRESS,
+					port: agent?.port ?? 0,
+					token: FIRST_POD_UID,
+				}),
+			)
+			const transport = new KubernetesAgentTransport(
+				{ kind: 'tcp', host: FIRST_POD_ADDRESS, port: await closedPort(), token: FIRST_POD_UID },
+				{ ...IMPATIENT, refreshHandle },
+			)
 
-		// Same uid ⇒ the pod was never replaced ⇒ this is the guest refusing
-		// connections, and reporting it as anything else would hide that.
-		await expect(transport.readFile('/etc/hostname')).rejects.toThrow(/could not connect to agent/)
-		expect(refreshHandle).toHaveBeenCalledTimes(1)
-		// Nothing was retried anywhere: the live agent was never dialed.
-		expect(agent.connections).toHaveLength(0)
-	})
+			// Same uid ⇒ the pod was never replaced ⇒ this is the guest refusing
+			// connections, and reporting it as anything else would hide that.
+			await expect(transport.readFile('/etc/hostname')).rejects.toThrow(
+				/could not connect to agent/,
+			)
+			expect(refreshHandle).toHaveBeenCalledTimes(1)
+			// Nothing was retried anywhere: the live agent was never dialed.
+			expect(agent.connections).toHaveLength(0)
+		},
+	)
 
 	it('is not something the GUEST can claim by wording its answer that way', async () => {
 		// "The failure came out of the dial" is what makes the retry safe, so
@@ -542,7 +559,7 @@ describe('a dial that fails at connect', () => {
 		}
 	})
 
-	it('re-reads once per call and not once per attempt', async () => {
+	itWithFirstPodAddress('re-reads once per call and not once per attempt', async () => {
 		const port = await closedPort()
 		// A pod that keeps being replaced would otherwise re-read forever.
 		let uid = 0
@@ -688,29 +705,32 @@ describe('a Service FQDN that does not resolve', () => {
 	})
 })
 
-describe('a workspace resume', () => {
-	it("re-reads the pod IP, so a 'pod-ip' session follows the new pod", async () => {
-		if (!agent) throw new Error('fixtures not started')
-		const workspace = await podIpWorkspace()
-		expect(agent.connections.every((c) => c.localAddress === FIRST_POD_ADDRESS)).toBe(true)
+describe.skipIf(!hasFirstPodAddress)('a workspace resume', () => {
+	itWithBothPodAddresses(
+		"re-reads the pod IP, so a 'pod-ip' session follows the new pod",
+		async () => {
+			if (!agent) throw new Error('fixtures not started')
+			const workspace = await podIpWorkspace()
+			expect(agent.connections.every((c) => c.localAddress === FIRST_POD_ADDRESS)).toBe(true)
 
-		await workspace.suspend()
-		// The pod the controller brings back is a new pod: new uid, new IP,
-		// same name. Nothing about the Sandbox's own status changes.
-		podUid = SECOND_POD_UID
-		podAddress = SECOND_POD_ADDRESS
-		agent.setToken(SECOND_POD_UID)
-		const dialsBefore = agent.connections.length
+			await workspace.suspend()
+			// The pod the controller brings back is a new pod: new uid, new IP,
+			// same name. Nothing about the Sandbox's own status changes.
+			podUid = SECOND_POD_UID
+			podAddress = SECOND_POD_ADDRESS
+			agent.setToken(SECOND_POD_UID)
+			const dialsBefore = agent.connections.length
 
-		await workspace.resume()
+			await workspace.resume()
 
-		const afterResume = agent.connections.slice(dialsBefore)
-		expect(afterResume.length).toBeGreaterThan(0)
-		expect(afterResume.every((c) => c.localAddress === SECOND_POD_ADDRESS)).toBe(true)
-		await workspace.destroy()
-	})
+			const afterResume = agent.connections.slice(dialsBefore)
+			expect(afterResume.length).toBeGreaterThan(0)
+			expect(afterResume.every((c) => c.localAddress === SECOND_POD_ADDRESS)).toBe(true)
+			await workspace.destroy()
+		},
+	)
 
-	it('waits for the replacement pod to be given an address', async () => {
+	itWithBothPodAddresses('waits for the replacement pod to be given an address', async () => {
 		if (!agent) throw new Error('fixtures not started')
 		const workspace = await podIpWorkspace()
 

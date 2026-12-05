@@ -14,7 +14,7 @@ import {
 	resolveWithinReal,
 	toolRoots,
 } from '../paths.js'
-import { relativePosix, resolveWithinPosix } from '../posix-path.js'
+import { refuseSandboxHomePath, relativePosix, resolveWithinPosix } from '../posix-path.js'
 import {
 	CAN_REFUSE_LINKS,
 	REFUSE_LINK_FLAG,
@@ -30,6 +30,7 @@ import {
 	ignoredHint,
 	isEntryLimit,
 	isReadDenied,
+	missingSearchRoot,
 	openSearchBudget,
 	plural,
 	readAhead,
@@ -388,10 +389,14 @@ export const GrepTool = defineTool({
 		}
 
 		const sandbox = context.sandbox
+		if (sandbox) refuseSandboxHomePath(input.path)
 		const lexicalRoot = sandbox
 			? resolveWithinPosix(sandbox.rootDir, input.path)
 			: resolveWithinAny(toolRoots(context), input.path)
 		const root = sandbox ? lexicalRoot : await resolveWithinAnyReal(toolRoots(context), input.path)
+		if (!sandbox && (await missingSearchRoot(root))) {
+			return { success: false, output: '', error: `search path does not exist: ${lexicalRoot}` }
+		}
 		const filePattern = relativeInclude(input.include ?? '**/*', lexicalRoot, sandbox !== undefined)
 		const walkSandbox = sandbox?.walkFiles?.bind(sandbox)
 		if (sandbox && !walkSandbox) {
@@ -830,10 +835,7 @@ function multilineHits(content: string, regex: RegExp): [number, number][] {
 	regex.lastIndex = 0
 	for (let m = regex.exec(content); m !== null; m = regex.exec(content)) {
 		const text = m[0]
-		if (text.length === 0) {
-			regex.lastIndex++
-			continue
-		}
+		if (text.length === 0) regex.lastIndex++
 		// A match that ends on a newline covers the lines before it, not the next one.
 		const end = m.index + text.length - (text.endsWith('\n') ? 1 : 0)
 		hits.push([lineOf(m.index), lineOf(Math.max(m.index, end))])

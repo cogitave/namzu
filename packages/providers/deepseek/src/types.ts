@@ -21,7 +21,7 @@ export interface DeepSeekConfig {
 	 * exist is that field.
 	 */
 	baseURL?: string
-	/** Request timeout in ms. */
+	/** Response-start timeout in ms. Use a signal to cancel an open stream. */
 	timeout?: number
 	/** Custom headers appended to every request. */
 	defaultHeaders?: Record<string, string>

@@ -6,12 +6,13 @@ const SHELLS = ['bash', 'zsh', 'fish', 'powershell'] as const
 export type CompletionShell = (typeof SHELLS)[number]
 
 const INSTALL = [
-	'Bash:       source <(namzu completion bash)',
+	'Bash:       eval "$(namzu completion bash)"',
 	'Zsh:        autoload -Uz compinit && compinit && source <(namzu completion zsh)',
 	'Fish:       mkdir -p ~/.config/fish/completions && namzu completion fish > ~/.config/fish/completions/namzu.fish',
 	'PowerShell: namzu completion powershell | Out-String | Invoke-Expression',
 	'',
 	'For future sessions, put the Bash, Zsh or PowerShell line in your shell profile.',
+	'For faster Bash startup, save the script once and source the saved file.',
 	'Fish loads the saved file automatically.',
 ].join('\n')
 

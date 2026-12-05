@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { formatSize, shortFileName } from '../shared/format-size.js'
 import type { AttachmentView, DesktopApi } from '../shared/protocol.js'
+import { prepareAttachments } from './prepare-attachments.js'
 
 /** Draft ownership is captured before a chooser or file read yields. */
 export function useAttachments(
@@ -140,28 +140,15 @@ export function useAttachments(
 		isBusy: (target: string) => scope.pending.has(target),
 		get: (target: string) => scope.values[target] ?? [],
 		reload,
-		pick: () => change(owner, () => api.pickAttachments(owner)),
-		add: (files: File[]) =>
+		pick: () =>
 			change(owner, async () => {
-				const limit = 3 * 1024 * 1024
-				const big = files.find((file) => file.size > limit)
-				if (big)
-					throw new Error(
-						`“${shortFileName(big.name)}” is ${formatSize(big.size)}. Choose a file under ${formatSize(limit)}.`,
-					)
-				if (files.length > 8) throw new Error('You can attach up to 8 files to one message.')
-				if (files.reduce((sum, file) => sum + file.size, 0) > limit)
-					throw new Error(
-						`Attachments can add up to ${formatSize(limit)} per message. Remove a file or choose smaller ones.`,
-					)
-				const uploads = await Promise.all(
-					files.map(async (file) => ({
-						name: file.name,
-						bytes: new Uint8Array(await file.arrayBuffer()),
-					})),
-				)
-				return api.addAttachments(owner, uploads)
+				const files = await api.pickAttachments(owner)
+				return files.length
+					? api.addAttachments(owner, await prepareAttachments(files))
+					: api.attachments(owner)
 			}),
+		add: (files: File[]) =>
+			change(owner, async () => api.addAttachments(owner, await prepareAttachments(files))),
 		remove: (id: string) =>
 			change(owner, async () => {
 				await api.removeAttachment(owner, id)

@@ -53,6 +53,11 @@ export function foldWithMap(source: string): FoldedText {
 }
 
 /** Fold a string whose offsets nobody needs (registry data, word lists). */
-export function fold(source: string): string {
-	return foldWithMap(source).text
+export function foldForSearch(source: string): string {
+	if (!/\P{ASCII}/u.test(source)) return source.toLowerCase()
+	let text = ''
+	for (const { segment } of graphemes.segment(source)) text += foldGrapheme(segment)
+	return text
 }
+
+export { foldForSearch as fold }

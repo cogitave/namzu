@@ -23,6 +23,8 @@ it.each(['passing', 'failing', 'explicit', 'reassigned', 'late writer'] as const
 	(mode) => {
 		const root = mkdtempSync(join(tmpdir(), 'namzu-test-home-lifecycle-'))
 		fixtures.push(root)
+		const inheritedTemp = join(root, 'ç界'.repeat(20))
+		mkdirSync(inheritedTemp)
 		const external = join(root, 'caller-home')
 		mkdirSync(external)
 		const sentinel = join(external, 'keep.txt')
@@ -71,7 +73,7 @@ afterAll(() => {
 })
 it('uses the isolated application home', () => {
   writeFileSync(join(home, 'state.json'), '{}')
-  writeFileSync(${JSON.stringify(record)}, JSON.stringify({ home }))
+  writeFileSync(${JSON.stringify(record)}, JSON.stringify({ home, temporaryFiles: process.env.TMPDIR }))
   if (${JSON.stringify(mode)} === 'reassigned') process.env.NAMZU_HOME = ${JSON.stringify(external)}
   if (${JSON.stringify(mode)} === 'failing') throw new Error('intentional lifecycle failure')
 })
@@ -79,9 +81,9 @@ it('uses the isolated application home', () => {
 		)
 		const env: NodeJS.ProcessEnv = {
 			...process.env,
-			TMPDIR: root,
-			TMP: root,
-			TEMP: root,
+			TMPDIR: inheritedTemp,
+			TMP: inheritedTemp,
+			TEMP: inheritedTemp,
 			NAMZU_HOME: mode === 'explicit' ? external : undefined,
 		}
 		const result = spawnSync(
@@ -97,7 +99,13 @@ it('uses the isolated application home', () => {
 		expect(result.error).toBeUndefined()
 		expect(result.status, result.stdout + result.stderr).toBe(mode === 'failing' ? 1 : 0)
 		if (mode === 'failing') expect(result.stderr).toContain('intentional lifecycle failure')
-		const { home } = JSON.parse(readFileSync(record, 'utf8')) as { home: string }
+		const { home, temporaryFiles } = JSON.parse(readFileSync(record, 'utf8')) as {
+			home: string
+			temporaryFiles: string
+		}
+		if (process.platform !== 'win32')
+			expect(Buffer.byteLength(temporaryFiles)).toBeLessThanOrEqual(50)
+		expect(existsSync(temporaryFiles)).toBe(false)
 		// Test-specific teardown must still be able to use the home before setup releases it.
 		expect(readFileSync(teardownRecord, 'utf8')).toBe('true')
 		if (mode === 'late writer') {

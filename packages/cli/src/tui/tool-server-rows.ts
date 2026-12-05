@@ -53,3 +53,14 @@ export function toolServerRow(
 	}
 	return undefined
 }
+
+/** Include the name warnings alongside the settled server's status. */
+export function toolServerRows(
+	name: string,
+	status: Parameters<typeof toolServerRow>[1],
+): readonly ToolServerRow[] {
+	const row = toolServerRow(name, status)
+	if (!row) return []
+	const warnings = status.connected.find((server) => server.name === name)?.nameWarnings ?? []
+	return [row, ...warnings.map((text): ToolServerRow => ({ level: 'warning', text }))]
+}

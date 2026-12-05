@@ -63,7 +63,7 @@ flow("the navigation controls offer only places that exist, open and collapsed",
 	// Collapsed, the rail is drawn as it always was.
 	await w.page.getByRole("button", { name: "Toggle sidebar" }).click();
 	await expect(w.page.locator(".navigation-rail")).toBeVisible({ timeout: T });
-	await expect(nav.getByRole("button", { name: "Home" })).toBeVisible({ timeout: T });
+	await expect(nav.getByRole("button", { name: "New conversation" })).toBeVisible({ timeout: T });
 	await expect(nav.getByRole("button", { name: "Settings" })).toBeVisible();
 	await expect(nav.getByRole("button", { name: "Extensions" })).toBeVisible({ timeout: T });
 	for (const gone of ["Spaces", "Plugins"])
@@ -73,8 +73,8 @@ flow("the navigation controls offer only places that exist, open and collapsed",
 	const offered = await nav.getByRole("button").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim()));
 	assert.deepEqual(
 		offered.sort(),
-		["Customize", "Extensions", "Home", "Scheduled", "Search conversations", "Settings"].sort(),
-		"the rail offers Home, search, Extensions, Scheduled, Customize and Settings only",
+		["Customize", "Extensions", "New conversation", "Scheduled", "Search conversations", "Settings"].sort(),
+		"the rail offers New conversation, search, Extensions, Scheduled, Customize and Settings only",
 	);
 	await shot(w, "rail");
 });

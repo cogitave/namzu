@@ -125,7 +125,7 @@ test("collapsed: the rail is drawn, and the conversation moves by exactly the wi
 		await collapsed(w);
 		await settled(w);
 		const rail = w.page.getByRole("navigation", { name: "Main navigation" });
-		await expect(rail.getByRole("button", { name: "Home", exact: true })).toBeVisible({ timeout: T });
+		await expect(rail.getByRole("button", { name: "New conversation", exact: true })).toBeVisible({ timeout: T });
 		await expect(rail.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
 		await expect(w.page.locator(".sidebar-foot")).toHaveCount(1);
 		await expect(w.page.locator(".sidebar-foot").getByRole("button", { name: "Settings" })).toHaveCount(0);

@@ -1,4 +1,12 @@
-import { createAssistantMessage, createToolMessage, createUserMessage } from '@namzu/sdk'
+import {
+	InMemorySessionLog,
+	ProviderRequestError,
+	createAssistantMessage,
+	createToolMessage,
+	createUserMessage,
+	generateSessionId,
+	runAgent,
+} from '@namzu/sdk'
 import { describe, expect, it, vi } from 'vitest'
 import { GoogleProvider } from './client.js'
 import { buildRequest } from './wire.js'
@@ -221,8 +229,101 @@ describe('native Gemini transport', () => {
 						response([{ candidates: [{ finishReason: 'MALFORMED_FUNCTION_CALL' }] }]),
 				}),
 			),
-		).rejects.toThrow('MALFORMED_FUNCTION_CALL')
+		).rejects.toMatchObject({
+			kind: 'server',
+			providerCode: 'MALFORMED_FUNCTION_CALL',
+		})
 	})
+	it('classifies a refused connection and pauses the agent turn', async () => {
+		const fetch = vi
+			.fn<typeof globalThis.fetch>()
+			.mockRejectedValue(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }))
+		const provider = Object.assign(new GoogleProvider({ apiKey: 'key', fetch }), {
+			retryDefaults: { maxRetries: 0 },
+		})
+		const sessionId = generateSessionId()
+		const { turn } = await runAgent({
+			provider,
+			model,
+			prompt: 'hi',
+			sessionId,
+			sessionLog: new InMemorySessionLog({ sessionId }),
+		})
+		expect(turn.stopReason).toBe('paused')
+		expect(turn.lastProviderError).toMatchObject({ kind: 'network', providerId: 'google' })
+	})
+
+	it('classifies a reset after receiving response headers', async () => {
+		const stream = new ReadableStream({
+			pull(controller) {
+				controller.error(new TypeError('terminated'))
+			},
+		})
+		const provider = new GoogleProvider({ apiKey: 'key', fetch: async () => new Response(stream) })
+		await expect(collect(provider)).rejects.toMatchObject({
+			name: 'ProviderRequestError',
+			kind: 'network',
+			providerId: 'google',
+		})
+	})
+
+	it.each(['timeout', 'caller abort'] as const)(
+		'handles %s during a pending read',
+		async (mode) => {
+			const caller = new AbortController()
+			// The stream timeout is a timer inside the driver: the read stays pending
+			// until the driver's own timeout aborts the request signal.
+			const reason =
+				mode === 'timeout' ? new DOMException('expired', 'TimeoutError') : new Error('stop')
+			const provider = new GoogleProvider({
+				apiKey: 'key',
+				timeoutMs: 20,
+				fetch: async (_url, init) => {
+					const signal = init?.signal as AbortSignal
+					return new Response(
+						new ReadableStream(
+							{
+								pull(controller) {
+									signal.addEventListener('abort', () => controller.error(signal.reason), {
+										once: true,
+									})
+									if (mode !== 'timeout') caller.abort(reason)
+								},
+							},
+							{ highWaterMark: 0 },
+						),
+					)
+				},
+			})
+			const result = provider.chatStream({ model, messages: [], signal: caller.signal })
+			const next = result[Symbol.asyncIterator]().next()
+			if (mode === 'timeout') {
+				await expect(next).rejects.toMatchObject({
+					name: 'ProviderRequestError',
+					kind: 'network',
+					detail: expect.stringMatching(/timed out/),
+				})
+			} else {
+				await expect(next).rejects.toBe(reason)
+			}
+		},
+	)
+
+	it('reports malformed stream JSON without retaining its contents', async () => {
+		const provider = new GoogleProvider({
+			apiKey: 'key',
+			fetch: async () => new Response('data: {"x": SECRETFRAG\n\n'),
+		})
+		const error = await collect(provider).catch((error: unknown) => error)
+		expect(error).toBeInstanceOf(ProviderRequestError)
+		expect(error).toMatchObject({
+			kind: 'server',
+			detail: 'the response contained invalid streaming JSON',
+		})
+		expect(String(error)).not.toContain('SECRETFRAG')
+		expect(error).not.toHaveProperty('cause')
+	})
+
 	it('handles CRLF SSE boundaries split across bytes', async () => {
 		const bytes = new TextEncoder().encode(
 			'data: {"candidates":[{"content":{"parts":[{"text":"İyi"}]},"finishReason":"STOP"}]}\r\n\r\n',
@@ -320,4 +421,25 @@ describe('a stream that closes before it says it is over', () => {
 		const chunks = await collect(new GoogleProvider({ apiKey: 'key', fetch }))
 		expect(chunks.at(-1)?.finishReason).toBe('stop')
 	})
+})
+
+it.each([
+	['gemini-3.1-pro-preview', ['low', 'medium', 'high']],
+	['gemini-3.5-flash', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3.5-flash-lite', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3.6-flash', ['minimal', 'low', 'medium', 'high']],
+	['gemini-3.7-flash', ['low', 'medium', 'high']],
+	['gemini-3.8-flash', ['low', 'medium', 'high']],
+])('advertises the thinking levels for %s', (model, levels) => {
+	expect(new GoogleProvider({ apiKey: 'key' }).reasoningEffortLevelsFor(model)).toEqual(levels)
+	for (const effort of ['minimal', 'low', 'medium', 'high'] as const) {
+		const request = () => buildRequest({ model, effort, messages: [createUserMessage('hi')] })
+		if (levels.includes(effort)) {
+			expect(request()).toMatchObject({
+				generationConfig: { thinkingConfig: { thinkingLevel: effort.toUpperCase() } },
+			})
+		} else {
+			expect(request).toThrow('does not publish effort')
+		}
+	}
 })

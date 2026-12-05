@@ -32,6 +32,13 @@ namzu --append-system-prompt @team-rules.md --allowed-tools "edit read"
 
 Written before `exec`, `drain` or any other subcommand they are refused with exit status 64 and a line saying where they go.
 
+A missing option value before another long option exits 64. Supply a value
+that starts with `--` using the equals form, such as `--name=--draft`.
+
+`--gate-retries <n>` takes a non-negative integer and defaults to 3. With
+`--gate-retries 0`, the gate checks the first answer and rejection ends the turn
+without another model attempt.
+
 ## Appended instructions
 
 `--append-system-prompt` adds standing instructions to every turn of the run. A value starting with `@` names a file to read (relative to the folder you ran the command from), so a long set of rules lives in a file; anything else is the text itself. The text is trimmed and may be up to 100,000 characters. An empty value, an unreadable file or a folder is refused before anything starts, with the flag named.

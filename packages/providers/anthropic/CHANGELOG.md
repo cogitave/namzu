@@ -1,5 +1,15 @@
 # Changelog
 
+## 7.3.1
+
+### Patch Changes
+
+- 8092d49: Sum cache-write counts by lifetime across requests that continue a paused turn.
+- 537ddbc: Report an opt-in stream idle timeout promptly and cancel the stalled request, even when the pending event read delays iterator cleanup.
+- daf0a0a: Streaming drivers preserve caller cancellation and report unexpected response media types without retrying. Rate-limit frames are classified as throttling, and malformed JSON fails without exposing frame contents. The OpenAI and DeepSeek timeout covers response start, and callers can pass an abort signal to stop an open stream.
+
+  The Google driver accepts the documented thinking levels for Gemini 3.1 Pro and the newer Flash models. The LM Studio driver reports listing connection failures and its setup example registers the local driver. The Zen install command uses Zod 4.
+
 ## 7.3.0
 
 ### Minor Changes

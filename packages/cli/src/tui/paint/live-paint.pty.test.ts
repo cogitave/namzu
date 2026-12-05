@@ -6,8 +6,8 @@
 
 import { fileURLToPath } from 'node:url'
 
+import { type IPty, spawn } from '@lydell/node-pty'
 import { Terminal } from '@xterm/headless'
-import { type IPty, spawn } from 'node-pty'
 import { afterEach, describe, expect, it } from 'vitest'
 
 const harness = fileURLToPath(new URL('../__tests__/support/paint-harness.tsx', import.meta.url))

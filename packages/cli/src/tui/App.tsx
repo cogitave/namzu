@@ -1,6 +1,7 @@
 import { ConfigLoadError, pendingProjectMcpServers } from '../config/load.js'
 import { DEFAULT_SHOW_TURN_DURATION } from '../config/turn-duration-default.js'
 import { type TurnGuardKey, type TurnGuards, resolveTurnGuards } from '../config/turn-guards.js'
+import { findSlashCommand } from './slash-parse.js'
 import { TURN_LIMIT_FIELDS, turnLimitCommands } from './turn-limits-settings.js'
 /**
  * TUI root. Composes the banner, transcript, composer, status bar, and
@@ -128,6 +129,8 @@ import {
 import { visibleProjectInstructionPath } from '../context/project-path.js'
 import {
 	OPERATOR_SHELL_SOURCE,
+	fileAttachmentCount,
+	fileAttachmentSource,
 	isModelOnlyContext,
 	isOperatorShellMessage,
 	runtimeContextRowLabel,
@@ -1039,7 +1042,7 @@ import {
 import { theme, tokenColor } from './theme.js'
 import { useTitleFrame } from './title-frame.js'
 import { type ToolRow, formatToolCall, interruptedCallHeads, toolEndRows } from './tool-end-rows.js'
-import { toolServerRow } from './tool-server-rows.js'
+import { toolServerRows } from './tool-server-rows.js'
 import {
 	PAUSED_TURN_LINES,
 	describeTurnStop,
@@ -1710,10 +1713,10 @@ export function projectConversation(
 			: {}),
 	})
 	const out: TranscriptMessage[] = []
-	for (const message of messages) {
+	for (const [index, message] of messages.entries()) {
 		out.push(...writer.enter(message))
 		if (message.role === 'assistant') out.push(...writer.memoryRows(message))
-		const rows = projectMessage(message)
+		const rows = projectMessage(message, messages[index + 1])
 		out.push(...rows)
 		if (message.role === 'assistant') {
 			const tools = writer.toolRows(message)
@@ -1725,7 +1728,10 @@ export function projectConversation(
 	out.push(...writer.finish())
 	return numberDetailRows(mergeGroupRows(out))
 
-	function projectMessage(message: Message): readonly TranscriptMessage[] {
+	function projectMessage(
+		message: Message,
+		following: Message | undefined,
+	): readonly TranscriptMessage[] {
 		if (message.role === 'user') {
 			if (message.source?.type === 'project-instructions') {
 				return [
@@ -1809,6 +1815,11 @@ export function projectConversation(
 					},
 				]
 			}
+			// Inline mention context is recorded immediately after its prompt.
+			const meta =
+				!message.source && following
+					? humanPromptMeta(fileAttachmentCount(following) ?? 0)
+					: undefined
 			const readable = readableUserTexts[userOrdinal]
 			userOrdinal += 1
 			const attachments = message.attachments?.length
@@ -1826,6 +1837,7 @@ export function projectConversation(
 					id: nextId(),
 					role: 'user',
 					content: readable ?? chipPastedRanges(message.content, message.pasted),
+					...(meta ? { meta } : {}),
 					...(attachments ? { attachments } : {}),
 				},
 			]
@@ -4357,12 +4369,16 @@ function AppBody({
 	const exitNow = useCallback(() => {
 		// Whatever still waits stays in the conversation's folder for the next resume.
 		leaveWaitingMessages(true)
-		onExitSummary?.({
-			...(palDefinitionRef.current ? { palId: palDefinitionRef.current.id } : {}),
-			...(conversationMaterializedRef.current && scopeRef.current?.sessionId
-				? { conversationId: scopeRef.current.sessionId }
-				: {}),
-		})
+		onExitSummary?.(
+			phaseRef.current === 'unhealthy'
+				? { startupFailed: true }
+				: {
+						...(palDefinitionRef.current ? { palId: palDefinitionRef.current.id } : {}),
+						...(conversationMaterializedRef.current && scopeRef.current?.sessionId
+							? { conversationId: scopeRef.current.sessionId }
+							: {}),
+					},
+		)
 		closeAndExit()
 	}, [closeAndExit, leaveWaitingMessages, onExitSummary])
 	const exitAsking = useRef(false)
@@ -8129,17 +8145,19 @@ function AppBody({
 				const reportToolServer = (name: string) => {
 					if (reportedToolServers.has(name)) return
 					if (appLifetime.signal.aborted || previousSessionRef.current !== s) return
-					const row = toolServerRow(
+					const rows = toolServerRows(
 						name,
 						s.mcpStatus?.() ?? {
 							connected: s.mcpConnected,
 							failed: s.mcpFailed,
 						},
 					)
-					if (!row) return
+					if (rows.length === 0) return
 					reportedToolServers.add(name)
-					if (row.level === 'warning') pushSystem('warning', row.text)
-					else pushMessage('system', row.text)
+					for (const row of rows) {
+						if (row.level === 'warning') pushSystem('warning', row.text)
+						else pushMessage('system', row.text)
+					}
 				}
 				s.onMcpSettled?.(reportToolServer)
 				for (const server of s.mcpConnected) reportToolServer(server.name)
@@ -12591,6 +12609,7 @@ function AppBody({
 					// A turn stopped by a refusal or a missing verdict has no closing text
 					// from the model: say what was done and what is left.
 					if (stoppedByReview && event.stopReason === 'cancelled') {
+						st.queuePauseOutcome = 'stopped'
 						pushSystem(
 							'notice',
 							stoppedTurnLine({ outcome: event.outcome, notRun: callsNotRunRef.current }),
@@ -12960,10 +12979,13 @@ function AppBody({
 			// the person's instruction.
 			const fileMessage =
 				inlined !== undefined
-					? createUserMessage(inlined, undefined, {
-							type: 'runtime-context',
-							kind: 'host-observation',
-						})
+					? createUserMessage(
+							inlined,
+							undefined,
+							prompt.kind === 'human' && prompt.mcpContext !== undefined
+								? { type: 'runtime-context', kind: 'host-observation' }
+								: fileAttachmentSource(attached.length),
+						)
 					: undefined
 			const plainUserMessage = createUserMessage(
 				fileMessage ? text : sendText,
@@ -13152,16 +13174,17 @@ function AppBody({
 				  }
 				| undefined
 			const markNonGoalAbnormal = () => {
+				const outcome = st.queuePauseOutcome ?? st.outcome
 				if (
 					prompt.kind === 'goal' ||
 					abnormalTerminal !== undefined ||
-					(st.outcome !== 'failed' && st.outcome !== 'stopped')
+					(outcome !== 'failed' && outcome !== 'stopped' && outcome !== 'paused')
 				)
 					return
 				abnormalTerminal = {
 					token: turnToken,
 					continuationEpoch: roundQueueRef.current.epoch(),
-					outcome: st.queuePauseOutcome ?? st.outcome,
+					outcome,
 				}
 			}
 			abortRef.current = ac
@@ -15316,7 +15339,7 @@ function AppBody({
 				const confirmed = mainCommandConfirmedRef.current === value
 				if (confirmed) mainCommandConfirmedRef.current = null
 				const parsed = confirmed ? null : parseSlash(text)
-				const builtin = parsed ? hostCommands.find((c) => c.name === parsed.name) : undefined
+				const builtin = parsed ? findSlashCommand(hostCommands, parsed.name) : undefined
 				const handling = builtin ? agentViewCommandClass(builtin.name) : undefined
 				if (handling?.kind === 'block') {
 					restore(handling.notice)

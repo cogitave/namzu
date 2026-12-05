@@ -27,7 +27,7 @@ import {
 } from '../store/proposals.js'
 import type { ScheduleJob } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
-import { has, parseArgs, pathsFor } from './args.js'
+import { has, parseArgs, pathsFor, rejectExtraArguments } from './args.js'
 
 export type EditRunner = (ctx: CommandContext, argv: readonly string[]) => Promise<number>
 
@@ -70,12 +70,11 @@ export async function proposalCommand(
 ): Promise<number> {
 	const args = parseArgs(argv, ['home', 'json!'])
 	const [verb, ref, id] = args.positionals
+	if (rejectExtraArguments(ctx, args, verb === 'list' ? 2 : 3)) return EXIT_USAGE
 	if (
 		args.unknown.length > 0 ||
 		!ref ||
-		args.positionals.length > 3 ||
-		!['list', 'show', 'accept', 'reject'].includes(verb ?? '') ||
-		(verb === 'list' && id !== undefined)
+		!['list', 'show', 'accept', 'reject'].includes(verb ?? '')
 	) {
 		ctx.formatter.error({
 			message: `${args.unknown.length > 0 ? `unknown option: ${args.unknown.join(', ')}\n` : ''}${USAGE}`,

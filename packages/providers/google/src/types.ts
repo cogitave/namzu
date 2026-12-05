@@ -4,6 +4,7 @@ export interface GoogleConfig {
 	getAccessToken?: (signal?: AbortSignal) => Promise<string>
 	projectId?: string
 	model?: string
+	/** Streaming timeout in ms for setup or a pending body read. Default: 120000. */
 	timeoutMs?: number
 	fetch?: typeof globalThis.fetch
 }

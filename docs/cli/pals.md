@@ -14,6 +14,12 @@ records and uses the same CLI host for conversation execution. Pals retain their
 name and purpose across conversations and can each have their own local guest
 computer. They are distinct from a normal project chat or delegated subagent.
 
+
+Pal commands print readable text by default. Use `--json` where listed in help
+for machine-readable output. Invalid activity IDs or limits exit 64. If the Pal
+computer cannot reach the local container engine, start the engine and check your
+account's access before retrying chat.
+
 ## Commands
 
 ```sh

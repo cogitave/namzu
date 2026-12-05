@@ -117,17 +117,15 @@ by older builds.
 
 ## usage_limit
 
-`ProviderErrorCode` gains `usage_limit`: the account's allowance is spent until a
-reset, as opposed to a burst limit (`rate_limit`). It is not retried inside the
+`ProviderErrorCode` uses `usage_limit` when the account has spent its allowance
+or the selected model requires usage credits. It is not retried inside the
 turn. A fallback chain still advances past it, and the error catalogue explains
 it as `provider.usage_limit`. The classifier maps the structural codes
-`insufficient_quota`, `usage_limit_reached`, `usage_limit_exceeded` and
-`billing_error` onto it, so a spent allowance stops instead of being retried; burst
+`insufficient_quota`, `usage_limit_reached`, `usage_limit_exceeded`,
+`billing_error` and `credits_required` onto it. Burst
 limits stay `rate_limit`. A driver reports a throttle or a rejected request as a
 `ProviderRequestError`; when its provider code, or its own sentence ("credit
-balance is too low", "exceeded your current quota", "usage limit reached"), says
-the allowance is spent, the classifier files it as `usage_limit` and not retryable.
-`providerVendorError` lifts those identifiers out of a vendor error's `type` as
-well as its `code`, because the plan-limit identifier of the Codex
-wire arrives in `error.type`. That body shape is mapped from the documented
-identifier; it has not been observed from a live account.
+balance is too low", "exceeded your current quota", "usage limit reached",
+"credits are required"), signals an allowance failure, the classifier files it as
+`usage_limit` and marks it non-retryable. `providerVendorError` also reads these
+identifiers from `type` and `details.error_code` in the error body.

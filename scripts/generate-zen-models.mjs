@@ -45,7 +45,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -728,7 +728,10 @@ async function main() {
 // Runs only when this file is invoked directly, not when it is imported: the
 // test suite imports the helpers above, and a bare import must not fetch,
 // render, write or call `process.exit`.
-const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]
+const isMain =
+	process.argv[1] !== undefined &&
+	existsSync(process.argv[1]) &&
+	realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 // Not `await main()`: the test runner loads this file through tsx, which
 // transpiles to CommonJS, where top-level await does not parse.
 if (isMain) {

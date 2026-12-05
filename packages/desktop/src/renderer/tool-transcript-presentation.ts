@@ -19,6 +19,7 @@ export type ToolTranscriptState =
 /** What an action row is about; picks its icon, its label and what a click does. */
 export type ActionKind =
 	| 'command'
+	| 'delegation'
 	| 'edit'
 	| 'read'
 	| 'search'
@@ -868,6 +869,25 @@ export function toolTranscriptPresentation(
 		label = palMessageLabel(palName, state)
 		if (state === 'completed') tooltip = 'Sent to inbox'
 		detailView = undefined
+	} else if (tool.title === 'Agent') {
+		kind = 'delegation'
+		// The journal keeps the call's label as a generic view for a completed delegation.
+		const savedTask =
+			state === 'completed' && view.kind === 'generic' && !tool.detailUnavailable
+				? caption(view)
+				: undefined
+		const task = callCaption || savedTask || 'a task'
+		const labels: Record<Exclude<ToolTranscriptState, 'declined'>, string> = {
+			waiting: 'Waiting to delegate',
+			running: 'Delegating',
+			completed: 'Delegated',
+			failed: 'Couldn’t delegate',
+			cancelled: 'Cancelled delegation of',
+			interrupted: 'Interrupted delegation of',
+			skipped: 'Skipped delegation of',
+		}
+		label = `${labels[state]} ${task}`
+		if (view.kind === 'generic' && view.label.trim() === task) detailView = undefined
 	} else if (skill) {
 		label = skillLabel(skill, state)
 		kind = 'skill'

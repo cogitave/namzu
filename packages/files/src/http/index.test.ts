@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
 import type {
+	BlobStore,
 	FileCreateInput,
 	FileLink,
 	FileListInput,
@@ -12,6 +16,7 @@ import type {
 	TextDocument,
 } from '../index.js'
 import { InMemoryBlobStore } from '../inmem/index.js'
+import { LocalFsBlobStore } from '../local/index.js'
 import {
 	type AuthzCheck,
 	type AuthzContext,
@@ -108,7 +113,7 @@ interface SeededFile {
 
 interface Harness {
 	readonly registry: InMemoryFileRegistry
-	readonly blobStore: InMemoryBlobStore
+	readonly blobStore: BlobStore
 }
 
 async function buildHarness(): Promise<Harness> {
@@ -468,8 +473,51 @@ describe('createFilesRouter — listThreadFiles', () => {
 })
 
 describe('createFilesRouter — downloadByPath', () => {
-	it('streams the matching output file', async () => {
+	it.each([
+		['outputs/report.txt', '/outputs/report.txt', 'thr_1', 200],
+		['outputs/report.txt', '/mnt/user-data/outputs/report.txt', 'thr_1', 200],
+		['report.txt', '/mnt/user-data/outputs/report.txt', 'thr_1', 200],
+		['outputs/report.txt', '/mnt/user-data/outputs/report.txt', 'thr_2', 404],
+		['outputs/report.txt', 'outputs/report.txt', 'thr_1', 400],
+		['outputs/report.txt', '/outputs/../outputs/report.txt', 'thr_1', 400],
+		['outputs/report.txt', '/outputs/%2e%2e/outputs/report.txt', 'thr_1', 400],
+	])('resolves key %s for path %s in %s with status %i', async (key, path, threadId, status) => {
+		const root = await mkdtemp(join(tmpdir(), 'namzu-files-http-'))
+		try {
+			const harness = {
+				registry: new InMemoryFileRegistry(),
+				blobStore: new LocalFsBlobStore({ root }),
+			}
+			await seedFile(harness, {
+				scope: { type: 'thread', id: 'thr_1' },
+				orgId: 'org_1',
+				role: 'output',
+				filename: 'report.txt',
+				contents: 'final report',
+				storageKey: key,
+			})
+			const router = createFilesRouter({ ...harness, authz: authzAccept('org_1') })
+
+			const res = await router.handlers.downloadByPath(
+				makeRequest(`https://host/x?path=${encodeURIComponent(path)}`),
+				{ params: { orgId: 'org_1', threadId } },
+			)
+
+			expect(res.status).toBe(status)
+			if (status === 200) expect(await res.text()).toBe('final report')
+		} finally {
+			await rm(root, { recursive: true, force: true })
+		}
+	})
+
+	it('prefers the exact key over a relative key', async () => {
 		const harness = await buildHarness()
+		await seedFile(harness, {
+			scope: { type: 'thread', id: 'thr_1' },
+			orgId: 'org_1',
+			role: 'output',
+			storageKey: 'mnt/user-data/outputs/report.txt',
+		})
 		const seeded = await seedFile(harness, {
 			scope: { type: 'thread', id: 'thr_1' },
 			orgId: 'org_1',

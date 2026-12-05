@@ -116,8 +116,8 @@
 		{
 			"file": "packages/cli/src/cli.ts",
 			"symbol": "process.stderr.write",
-			"count": 5,
-			"reason": "runCli's top-level catch: source-aware semantic config refusal, a broader config-load failure, and a fatal-error message; all are bootstrap-time paths in the same category as bin.ts. Plus `namzu resume <id>` of a scheduled run's conversation from another folder: a usage message naming the folder and the command to run there, before any TUI starts. Plus worktreeNotice, the one writer of the `--worktree` launch notices (where the worktree is and how to come back), on stderr so `-p` keeps stdout for the reply."
+			"count": 6,
+			"reason": "runCli's top-level catch: invalid application home, source-aware semantic config refusal, a broader config-load failure, and a fatal-error message; all are bootstrap-time paths in the same category as bin.ts. Plus `namzu resume <id>` of a scheduled run's conversation from another folder: a usage message naming the folder and the command to run there, before any TUI starts. Plus worktreeNotice, the one writer of the `--worktree` launch notices (where the worktree is and how to come back), on stderr so `-p` keeps stdout for the reply."
 		},
 		{
 			"file": "packages/cli/src/commands/doctor.ts",
@@ -140,7 +140,7 @@
 		{
 			"file": "packages/cli/src/commands/host-queries.ts",
 			"symbol": "process.stdout.write",
-			"count": 7,
+			"count": 5,
 			"reason": "the one JSON value each host query (history, skills list --json, providers list --json) prints for a host UI to parse, or `[]` on failure; stderr carries NDJSON log records, so no log line lands on this channel."
 		},
 		{

@@ -42,6 +42,7 @@ import { allowsCommands, compileJobPolicy } from '../../schedule/policy.js'
 import { resumeCommand } from '../../schedule/resume-command.js'
 import { listJobs } from '../../schedule/store/jobs.js'
 import { readState } from '../../schedule/store/state.js'
+import { storedScheduleTimeZone } from '../../schedule/time-zone.js'
 import type { ScheduleJob } from '../../schedule/types.js'
 import type { PermissionFn, QuestionFn, ResumePausedParams, ScreenPermissionFn } from '../agent.js'
 import { terminalDisplayText } from '../terminal-display.js'
@@ -398,7 +399,7 @@ export async function prepareScheduledResume(input: {
 		folder: park.job.folder,
 	})
 	const grant = park.job.permissions.browser
-	const zone = park.job.schedule.kind === 'cron' ? park.job.schedule.tz : hostTimeZone()
+	const zone = storedScheduleTimeZone(park.job.schedule) ?? hostTimeZone()
 	const resumeWith = (pendingDecision?: HITLResumeDecision): ScheduledResumeParams => ({
 		...(pendingDecision ? { pendingDecision } : {}),
 		// The run may have waited days for its answer: the time its note gave is old.

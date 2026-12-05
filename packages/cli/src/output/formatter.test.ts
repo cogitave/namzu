@@ -75,6 +75,14 @@ describe('formatter factory', () => {
 		}
 	})
 
+	it.each(['Error: unavailable', 'Error [config]: unavailable'])(
+		'prints the existing heading once in %s',
+		(message) => {
+			createFormatter('text', { quiet: false }).error({ message })
+			expect(stderr).toBe(`${message}\n`)
+		},
+	)
+
 	it('json formatter does not crash on circular references', () => {
 		const f = createFormatter('json', { quiet: false })
 		const obj: Record<string, unknown> = { a: 1 }
@@ -82,6 +90,13 @@ describe('formatter factory', () => {
 		f.print(obj)
 		expect(stdout).toContain('"a": 1')
 		expect(stdout).toContain('[Circular]')
+	})
+
+	it('serializes shared objects in both branches of a JSON document', () => {
+		const values = { limits: { maxIterations: 2 } }
+		const report = { run: { values }, suites: [{ values }, { values }] }
+		createFormatter('json', { quiet: false }).print(report)
+		expect(JSON.parse(stdout)).toEqual(report)
 	})
 
 	it('text formatter does not blow the stack on circular references', () => {

@@ -101,8 +101,11 @@ canonicalised (`recordSha256`, `parseSessionLogLine`,
 at most 4 MiB (`SESSION_RECORD_MAX_BYTES`). Message bodies, compaction summaries
 and completed-result text above that threshold can spill to `tool-results/`;
 the spill file and its manifest are on disk before the record that points at
-them. A tool call's input is spilled the same way when its record would not
-fit a line: `tool_review_requested`, `decision_requested`, `tool_executing` and
+them. A plain tool message uses its tool call ID as the spill key, so
+identical writes reuse the same spill. Each `message_replaced` or
+`message_edited` record uses its own record ID, preserving the original body
+and each revision. A tool call's input is spilled the same way when its record
+would not fit a line: `tool_review_requested`, `decision_requested`, `tool_executing` and
 `tool_input_completed` keep `{ "$spilledInput": <spill reference>, "preview": … }`
 in place of each large `input`, largest first and only as many as it takes. A
 resumed turn reads the spilled inputs of its parked request back whole. Other
@@ -181,12 +184,15 @@ Chain rules:
 - Seq 1 is `session_started`, at offset 0, and no other record is.
 - A strict read refuses any break: a `prev` that does not name the previous
   line's seq, offset, length and hash. A tolerant read stops at the first
-  break and reports how far the log is intact.
+  break and reports how far the log is intact. A verified `after` cursor
+  also satisfies `expectHead` when both pointers name the same record.
 - A torn tail (a last line with no newline, left by a crash mid-append) is
   truncated when the log is opened, and a `log_repaired` record says how many
   bytes went and which seq was the last good one.
 - An append whose `gen` is lower than the lease's fence is refused, so a
   writer that lost its lease cannot interleave with its successor.
+- If disk appends race past the size check, a writer whose bytes missed the
+  expected offset receives `SessionLogConflictError`.
 
 ## Records
 
@@ -346,7 +352,7 @@ moves the fold, which only `message`, `message_replaced`, `message_edited` and
 `compaction` records do. The flag excuses nothing else: a known type is validated by its own
 schema whatever the flag says, an unknown type without the flag is refused so a
 record that does move the fold fails loudly, and a flagged record cannot be the
-first of a log. This release writes six: the three [turn outcome](turn-outcome.md) records above, `message_edited`, `compaction_measured` (what a compaction pass measured; an older release skips it and still has the `compaction` record's real sizes) and `skill_hooks_attached` (a skill's hooks were attached to the conversation; see [After a resume](hooks.md#after-a-resume)); every other record it writes is one older readers know. An older release skips `message_edited` and so folds the message with the text it was first recorded with (see [a compaction edit](#a-compaction-edit)).
+first of a log. This release writes seven: the three [turn outcome](turn-outcome.md) records above, `message_edited`, `compaction_measured` (what a compaction pass measured; an older release skips it and still has the `compaction` record's real sizes) and `skill_hooks_attached` (a skill's hooks were attached to the conversation; see [After a resume](hooks.md#after-a-resume)), and `log_gap` (see [a volume that stops accepting writes](#a-volume-that-stops-accepting-writes)). An older release skips `message_edited` and so folds the message with the text it was first recorded with (see [a compaction edit](#a-compaction-edit)).
 
 ### Children that outlive their turn
 
@@ -439,9 +445,19 @@ is cut off before the retry, so the file stays a valid chain.
 
 The buffer holds `degradedBufferBytes` (default `DEFAULT_DEGRADED_BUFFER_BYTES`,
 8 MiB) of records. Past that the oldest are discarded, and the log tells its
-listeners once (`dropping`). The log then has a gap where they were: a reader in
-`tolerant` mode stops at the gap and everything before it is intact, but a strict
-reader reports the break. A body that cannot be spilled to `tool-results/` for the
+listeners once (`dropping`). The buffer always keeps the newest record and an
+unwritten `session_started`, even if they exceed the limit.
+
+On recovery the writer appends an ignorable `log_gap` record after the durable
+head. It carries `droppedRecords`, `firstDroppedSeq` and `lastDroppedSeq` for
+the discarded range in the in-memory chain. The writer then assigns consecutive
+sequence numbers and new predecessor pointers to the surviving records. Pointers
+returned while degraded are provisional and can change when a gap is recorded.
+Strict and tolerant reads both yield the marker as a regular entry with an
+intact chain, and a new writer can claim the log. Strict reads still reject an
+actual chain break.
+
+A body that cannot be spilled to `tool-results/` for the
 same reason is replaced in its record by the preview and a note that the rest
 could not be saved. Any other write error (`EACCES`, `EIO`, a writer conflict)
 is thrown as before and fails the record.

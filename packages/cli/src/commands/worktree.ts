@@ -12,6 +12,7 @@ import { projectFilesDeclaringWorktreeCreate } from '../integrations/worktrees/u
 import { decideHeadlessTrust } from '../permissions/headless-trust.js'
 import { terminalDisplayText } from '../tui/terminal-display.js'
 import { WORKTREE_ACTIONS } from './actions/small.js'
+import { parseConversationId } from './conversation-id.js'
 import type { CommandDef } from './types.js'
 
 const HELP = `namzu worktree — separate checkouts with separate conversation histories
@@ -29,7 +30,7 @@ conversation unless an id is given. Worktrees are never deleted automatically.\n
 
 /** The launcher is supplied by cli.ts so a resume uses its normal TUI setup. */
 export function createWorktreeCommand(
-	launch?: (target: WorktreeResume) => Promise<void>,
+	launch?: (target: WorktreeResume) => Promise<number>,
 ): CommandDef {
 	return {
 		name: 'worktree',
@@ -52,6 +53,7 @@ export function createWorktreeCommand(
 			}
 			let hookRuntime: Awaited<ReturnType<typeof openWorktreeHookRuntime>> | undefined
 			try {
+				const sourceId = verb === 'fork' ? parseConversationId(operands[0] as string) : undefined
 				// Only a command that makes a worktree reaches a hook; listing and
 				// resuming never start the hook runtime.
 				if (verb === 'create' || verb === 'fork') {
@@ -114,8 +116,8 @@ export function createWorktreeCommand(
 					})
 					return EXIT_OK
 				}
-				if (verb === 'fork') {
-					const forked = await manager.fork(operands[0] as string, operands[1])
+				if (sourceId !== undefined) {
+					const forked = await manager.fork(sourceId, operands[1])
 					ctx.formatter.print({
 						...forked,
 						text: terminalDisplayText(
@@ -126,15 +128,14 @@ export function createWorktreeCommand(
 				}
 				const target = await manager.resume(operands[0] as string, operands[1])
 				if (launch && process.stdout.isTTY) {
-					await launch(target)
-				} else {
-					ctx.formatter.print({
-						...target,
-						text: terminalDisplayText(
-							`Open ${target.worktree.label}: ${worktreeOpenHint(target.worktree.path, target.conversationId)}`,
-						),
-					})
+					return await launch(target)
 				}
+				ctx.formatter.print({
+					...target,
+					text: terminalDisplayText(
+						`Open ${target.worktree.label}: ${worktreeOpenHint(target.worktree.path, target.conversationId)}`,
+					),
+				})
 				return EXIT_OK
 			} catch (cause) {
 				ctx.formatter.error({

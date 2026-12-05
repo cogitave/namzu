@@ -72,6 +72,7 @@ describe('the recovery command a message prints', () => {
 			{ sessionId: 'ses', state: 'interrupted', activeTurnId: 'trn' },
 			'/h',
 		)
+		expect(message).toContain('already has an interrupted turn')
 		expect(message).toContain('`namzu drain --store /h --session ses`')
 		expect(message).toContain('`namzu drain --store /h --session ses --abandon`')
 	})

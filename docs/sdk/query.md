@@ -116,6 +116,10 @@ failures prevent further inference. A normal runtime failure is reported on
 the failed turn; failures that prevent recording a terminal state can reject
 the query promise.
 
+## Host-owned files
+
+Pass absolute filenames in `QueryParams.allowedFiles` to give the built-in `read`, `write` and `edit` tools access to specific files on the host, including during a sandboxed turn. Relative tool inputs resolve from the working directory. Each listed path may name a regular file or a file to create. Use paths under directories controlled by the host. The allowance applies to individual files. Shell commands and directory tools keep their usual boundaries, and permission rules still apply.
+
 ## Authority and placement
 
 The source is a trusted host port. Its existence is not authorization to

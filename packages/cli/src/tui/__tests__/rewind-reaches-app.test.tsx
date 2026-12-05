@@ -15,13 +15,17 @@ import {
 	createUserMessage,
 } from '@namzu/sdk'
 import { render } from 'ink-testing-library'
+import stringWidth from 'string-width'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { FileCheckpointStore } from '../../checkpoints/store.js'
+import { fileAttachmentSource } from '../../context/runtime-message.js'
 import type { Preferences } from '../../integrations/providers/index.js'
+import { Transcript } from '../Transcript.js'
 import { genericPresenter } from '../__fixtures__/generic-presenter.js'
 import type { AgentEvent, AgentSession } from '../agent.js'
 import type { TuiContext } from '../types.js'
+import { renderToScreen } from './support/screen.js'
 
 const PREFS: Preferences = { version: 3, providers: [{ id: 'openai' }], subagents: { active: [] } }
 const INITIAL = 'conv-initial'
@@ -188,7 +192,7 @@ vi.mock('../agent.js', async (importOriginal) => {
 	}
 })
 
-const { App } = await import('../App.js')
+const { App, projectConversation } = await import('../App.js')
 const tick = (ms = 35) => new Promise((resolve) => setTimeout(resolve, ms))
 const mounted: { unmount: () => void }[] = []
 
@@ -396,6 +400,81 @@ it('Restore conversation forks and leaves the files alone', async () => {
 	await frameShows(harness, 'the original is unchanged and remains in /resume')
 	expect(harness.lastFrame() ?? '').not.toContain(SOURCE)
 	expect(await readFile(target, 'utf8')).toBe('two\nthree\n')
+})
+
+it('shows a saved file count on resume and after a /rewind fork', async () => {
+	const messages = durable.get(SOURCE) ?? []
+	messages[0] = createUserMessage('inspect @"İş📎界.txt"')
+	messages.splice(
+		1,
+		0,
+		createUserMessage(
+			`<file path="İş📎界.txt">\n${'PRIVATE CONTENT\n'.repeat(3_750)}</file>`,
+			undefined,
+			{
+				type: 'runtime-context',
+				kind: 'host-observation',
+			},
+		),
+	)
+	const harness = await mountSource()
+	const expectAttachment = () => {
+		const frame = harness.lastFrame() ?? ''
+		expect(frame).toContain('inspect @"İş📎界.txt" · 1 file attached')
+		expect(frame).not.toMatch(/Pal activity|<file|PRIVATE CONTENT/)
+	}
+	expectAttachment()
+
+	await submit(harness, '/rewind')
+	await frameShows(harness, 'Restore the code and/or conversation to the point before')
+	await openOptions(harness, 1)
+	harness.stdin.write(DOWN)
+	await tick()
+	harness.stdin.write('\r')
+	await frameShows(harness, 'Forked into "Source conversation (fork)"')
+	expectAttachment()
+})
+
+it.each([42, 120])('aligns replayed attachment labels at %i columns', async (cols) => {
+	const unicode = '@"İş📎界.txt"'
+	const ascii = '@"abcdef.txt"'
+	const body = `<file path="attached.txt">\n${'PRIVATE CONTENT\n'.repeat(3_750)}</file>`
+	let id = 0
+	const rows = projectConversation(
+		[
+			createUserMessage(unicode),
+			createUserMessage(body, undefined, fileAttachmentSource(1)),
+			createUserMessage('A Pal finished its task.', undefined, {
+				type: 'runtime-context',
+				kind: 'host-observation',
+				deliveryRef: { namespace: 'namzu-pal-observation/1', id: 'event', digest: 'digest' },
+			}),
+			createUserMessage(ascii),
+			createUserMessage(body, undefined, fileAttachmentSource(1)),
+		],
+		() => String(++id),
+	)
+	const screen = await renderToScreen(
+		<Transcript messages={rows} pending={null} state="idle" settled={0} resetKey={0} />,
+		{ cols, rows: 20 },
+	)
+	try {
+		const drawn = screen.viewport()
+		const prompts = drawn.filter((line) => line.includes('1 file attached'))
+		expect(prompts).toHaveLength(2)
+		expect(prompts[0]).toContain(`› ${unicode} · 1 file attached`)
+		expect(prompts[1]).toContain(`› ${ascii} · 1 file attached`)
+		const separatorColumn = stringWidth(`› ${ascii} `)
+		expect(prompts.map((line) => stringWidth(line.split('·')[0] ?? ''))).toEqual([
+			separatorColumn,
+			separatorColumn,
+		])
+		expect(drawn.filter((line) => line.includes('Pal activity'))).toHaveLength(1)
+		expect(drawn.join('\n')).toContain('A Pal finished its task.')
+		expect(drawn.join('\n')).not.toMatch(/<file|PRIVATE CONTENT/)
+	} finally {
+		await screen.unmount()
+	}
 })
 
 it('Summarize up to here asks for the part before the prompt and stays at the end', async () => {

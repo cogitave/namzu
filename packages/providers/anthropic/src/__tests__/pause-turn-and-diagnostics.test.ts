@@ -11,7 +11,15 @@ const request: ChatCompletionParams = {
 }
 
 /** A response that stops with `stop`, after a search call (and its result when `withResult`). */
-function response(id: string, stop: string, opts: { withResult?: boolean; text?: string } = {}) {
+function response(
+	id: string,
+	stop: string,
+	opts: {
+		withResult?: boolean
+		text?: string
+		cacheWrite?: { fiveMin?: number; oneHour?: number }
+	} = {},
+) {
 	const blocks: Record<string, unknown>[] = [
 		{ type: 'server_tool_use', id: `${id}-s`, name: 'web_search', input: {} },
 	]
@@ -35,7 +43,19 @@ function response(id: string, stop: string, opts: { withResult?: boolean; text?:
 			type: 'message_start',
 			message: {
 				id,
-				usage: { input_tokens: 10, output_tokens: 1, server_tool_use: { web_search_requests: 0 } },
+				usage: {
+					input_tokens: 10,
+					output_tokens: 1,
+					server_tool_use: { web_search_requests: 0 },
+					...(opts.cacheWrite && {
+						cache_creation_input_tokens:
+							(opts.cacheWrite.fiveMin ?? 0) + (opts.cacheWrite.oneHour ?? 0),
+						cache_creation: {
+							ephemeral_5m_input_tokens: opts.cacheWrite.fiveMin,
+							ephemeral_1h_input_tokens: opts.cacheWrite.oneHour,
+						},
+					}),
+				},
 			},
 		},
 	]
@@ -120,6 +140,23 @@ describe('pause_turn', () => {
 		expect(last?.completionTokens).toBe(10)
 		expect(last?.totalTokens).toBe(30)
 		expect(last?.webSearchRequests).toBe(2)
+	})
+
+	it('adds cache writes by lifetime across continuations', async () => {
+		const { provider } = providerFor([
+			response('m1', 'pause_turn', { cacheWrite: { oneHour: 100 } }),
+			response('m2', 'pause_turn', { cacheWrite: { oneHour: 200 } }),
+			response('m3', 'pause_turn', { cacheWrite: { fiveMin: 50 } }),
+			response('m4', 'end_turn'),
+		])
+		const usage = (await collect(provider, request)).flatMap((c) => (c.usage ? [c.usage] : []))
+		expect(usage).toContainEqual(
+			expect.objectContaining({ cacheWriteTokens: 300, cacheWriteTtlTokens: { oneHour: 300 } }),
+		)
+		expect(usage.at(-1)).toMatchObject({
+			cacheWriteTokens: 350,
+			cacheWriteTtlTokens: { fiveMin: 50, oneHour: 300 },
+		})
 	})
 
 	it('gives the continuation fresh block indices so earlier blocks are not overwritten', async () => {

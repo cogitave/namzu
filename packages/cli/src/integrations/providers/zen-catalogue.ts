@@ -228,7 +228,10 @@ export function startZenCatalogueRefresh(
 			else if (await warnedRecently(failurePath, (options.now ?? Date.now)(), options)) {
 				log().debug(message, attributes)
 			} else {
-				log().warn(message, attributes)
+				log().warn(message, {
+					'namzu.zen_catalogue.using': using,
+					'namzu.zen_catalogue.reason': 'Could not read a usable catalogue from the service.',
+				})
 				await noteWarned(failurePath, (options.now ?? Date.now)())
 			}
 			return { kind: 'failed', using, reason }

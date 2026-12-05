@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Preferences } from '../../integrations/providers/index.js'
 import { genericPresenter } from '../__fixtures__/generic-presenter.js'
 import type { AgentEvent, AgentSession } from '../agent.js'
+import type { ExpandedMessage } from '../mentions.js'
 import type { TuiContext } from '../types.js'
 import { type Screen, renderToScreen } from './support/screen.js'
 
@@ -28,9 +29,7 @@ const PERSISTED_SUMMARY_TEXT =
 	'[COMPACTED CONTEXT] The following is a structured summary of the conversation so far.\n\nSUMMARY_LOADED_FROM_DISK'
 const sent: Message[][] = []
 const replacements: Message[][] = []
-const recorded: Message[] = []
-let mentionExpansion: { readonly sendText: string; readonly attached: readonly string[] } | null =
-	null
+let mentionExpansion: ExpandedMessage | null = null
 let loadedConversation: Message[] = []
 let recentConversations: Array<{
 	id: string
@@ -156,10 +155,6 @@ vi.mock('../agent.js', async (importOriginal) => {
 			},
 			send: async function* (messages): AsyncIterable<AgentEvent> {
 				sent.push([...messages])
-				// What the kernel records as the turn's user message: the last one
-				// it was handed, in the form the model receives.
-				const user = messages.at(-1)
-				if (user) recorded.push(user)
 				if (reportAutomaticCompaction && sent.length === 2) {
 					// Use the production SessionEvent -> AgentEvent mapper. The App-level
 					// observer below therefore covers both hops that must remain intact:
@@ -235,7 +230,6 @@ const mountedScreens: Screen[] = []
 beforeEach(() => {
 	sent.length = 0
 	replacements.length = 0
-	recorded.length = 0
 	mentionExpansion = null
 	loadedConversation = []
 	recentConversations = []
@@ -549,25 +543,28 @@ it('keeps the live history unchanged when its durable replacement fails', async 
 })
 
 it('persists and reuses the model-visible form of a file mention', async () => {
-	const expanded =
-		'inspect @note.txt\n\n<file path="note.txt">\nBODY_ONLY_IN_MODEL_HISTORY\n</file>'
-	mentionExpansion = { sendText: expanded, attached: ['note.txt'] }
+	const prompt = 'inspect @note.txt'
+	const inlined = '<file path="note.txt">\nBODY_ONLY_IN_MODEL_HISTORY\n</file>'
+	mentionExpansion = { sendText: `${prompt}\n\n${inlined}`, attached: ['note.txt'], inlined }
 	const harness = render(<App ctx={ctx} />)
 	mounted.push(harness)
 	await frameShows(harness, 'a-model')
 
-	await submit(harness, 'inspect @note.txt')
+	await submit(harness, prompt)
 	await frameShows(harness, 'answer-1')
+	expect(harness.lastFrame()).toContain(`${prompt} · 1 file attached`)
 	mentionExpansion = null
 	await submit(harness, 'follow-up')
 	await frameShows(harness, 'answer-2')
 
-	expect(recorded[0]?.content, 'the turn recorded only the readable transcript token').toBe(
-		expanded,
-	)
-	expect(sent[1]?.[0]?.content, 'the next request rebuilt the user turn from the transcript').toBe(
-		expanded,
-	)
+	expect(sent[0]?.slice(-2)).toMatchObject([
+		{ content: prompt },
+		{
+			content: inlined,
+			source: { type: 'runtime-context', kind: 'host-observation', key: 'file-attachment-1' },
+		},
+	])
+	expect(sent[1]?.slice(0, 2)).toEqual(sent[0]?.slice(-2))
 })
 
 it('holds a compaction typed mid-reply until the reply has ended', async () => {

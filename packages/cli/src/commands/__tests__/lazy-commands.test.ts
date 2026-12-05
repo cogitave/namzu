@@ -118,7 +118,7 @@ describe('the command manifest', () => {
 			.filter(([, value]) => typeof value === 'object')
 			.map(([, value]) => value as ReturnType<typeof lazyCommand>),
 		manifest.createLazyPalCommand(),
-		manifest.createLazyWorktreeCommand(async () => {}),
+		manifest.createLazyWorktreeCommand(async () => 0),
 	]
 
 	it('lists every command', () => {

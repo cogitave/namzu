@@ -1,7 +1,7 @@
 ---
 type: Design
 title: Cancellation and timeouts
-description: Findings and open composition options for provider-request cancellation, the whole-turn timeout gap, and the two idle-timeout mechanisms — verified against the source before the session/turn cutover.
+description: Findings and open composition options for provider-request cancellation, the whole-turn timeout gap, and idle timeouts — verified against the source before the session/turn cutover.
 resource: packages/sdk/src/runtime/query/index.ts
 tags: [sdk, provider, cancellation, timeout, retry, fallback]
 status: draft
@@ -54,6 +54,24 @@ both between-iteration checks in `GuardCoordinator.beforeIteration`
 (`packages/sdk/src/runtime/query/guard.ts:104-147`, confirmed as the only two
 call sites by a full-tree grep). A single turn that keeps producing chunks,
 however slowly, can therefore overrun `timeoutMs` by the length of that turn.
+
+## Streaming transport timeouts
+
+`@namzu/http` uses `timeout` (60 seconds by default), `@namzu/openrouter`
+uses `timeout` (120 seconds), and `@namzu/google` uses `timeoutMs`
+(120 seconds). For `chatStream()`, this limits the wait for setup and then
+the silence while waiting for the next response-body bytes. Every successful
+body read gives the next read a fresh interval, including reads containing
+only partial frames or keepalives. A response can continue beyond the
+configured duration as long as bytes keep arriving. Time spent processing
+a yielded chunk does not count toward the next read.
+
+Provider authors can use `createStreamRequestTimeout(timeoutMs, callerSignal?)`
+from `@namzu/sdk`. Call `run(signal => fetch(...))` with that signal in the
+fetch options, then use the same helper to wrap each sequential body read.
+The signal passed to fetch combines caller cancellation and transport timeout.
+The three drivers require SDK 74.1.0 or newer for this helper.
+
 
 ## 1. The composition-order trap for a deadline decorator
 
@@ -285,7 +303,7 @@ deadline) — confirmed by reading `capture-cancellation-results.md`. It is
 not about the provider stream and should not be treated as prior evidence
 for this symptom.
 
-## 7. Two idle-timeout mechanisms, no shared documentation
+## 7. Kernel and driver idle timeouts
 
 - **Kernel.** `withStreamIdleTimeout`, default 300,000 ms
   (`packages/sdk/src/provider/idle-timeout.ts:7`), applied centrally inside
@@ -299,28 +317,22 @@ for this symptom.
   independently from the request timeout."
   (`packages/providers/anthropic/src/types.ts:24-29`, field at `types.ts:29`).
 
-Setting `TurnConfig.streamIdleTimeoutMs` does not touch the Anthropic
-driver's own knob, and vice versa; nothing in `docs/` names either config
-surface today (see point 9). Open question this page does not resolve:
-retire the driver-local watchdog now that the kernel-level one exists for
-every caller that goes through `query()`, or keep it for direct
-`@namzu/anthropic` callers that never pass through the SDK runtime at all
-(a real, if narrower, audience).
+Configure the Anthropic driver's `streamIdleTimeoutMs` independently of
+`TurnConfig.streamIdleTimeoutMs`. When the driver's watchdog fires, it aborts
+the active streaming request and reports a network error to the consumer
+immediately, even if an event read is still pending.
 
-## 8. Reader cleanup differs across fetch-based drivers
+The [streaming transport timeouts](#streaming-transport-timeouts) apply inside
+the HTTP, OpenRouter and Google drivers, including when used directly.
+`TurnConfig.streamIdleTimeoutMs` configures the kernel watchdog independently
+of all driver timeouts.
 
-On abort, `http` and `openrouter` release the stream reader without
-cancelling it; `zen` does both:
+## 8. Stopping a provider stream early
 
-- `packages/providers/http/src/client.ts:606` and `:775` — `finally { reader.releaseLock() }`, nothing else.
-- `packages/providers/openrouter/src/client.ts:299` — same: `finally { reader.releaseLock() }`.
-- `packages/providers/zen/src/client.ts:429-430` and, on the catalogue read, `:646-647` — `await reader.cancel().catch(() => {}); reader.releaseLock()`.
-
-A shared conformance contract over an injectable fake transport (per-provider
-fixture adapters where transports differ materially — LM Studio's SDK-mediated
-handle, Bedrock's AWS SDK client, Zen's `options.abortSignal`) would surface
-this as a failing assertion rather than a read-time observation, since
-nothing today asserts reader cleanup uniformly across drivers.
+Breaking out of a `for await` loop over `chatStream` cancels the response
+body in both `@namzu/http` dialects and in `@namzu/openrouter`. The driver
+waits for the cancellation attempt before releasing the reader lock, so
+the transport can close an unfinished response promptly.
 
 ## 9. This page is the first documentation of the model
 

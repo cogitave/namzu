@@ -20,7 +20,8 @@ reports that time as a fact about each call and never guesses it.
   report a lifetime.
 - `TokenUsage.cacheWriteTtlTokens` splits the cache-write tokens by the lifetime
   they were written with (`fiveMin`, `oneHour`). It is present only when the
-  provider breaks the count down.
+  provider breaks the count down. When a paused turn continues across several
+  requests, the driver adds the reported counts for each lifetime.
 - `CacheControl.ttl` (`'5m'` or `'1h'`) asks for a lifetime on one request.
 - `ProviderCapabilities.cacheTtl` lists the lifetimes a driver can be asked for.
   Absent means the driver offers none.

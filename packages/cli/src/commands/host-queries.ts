@@ -1,14 +1,18 @@
+import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
+import { EXIT_UNTRUSTED } from '../exit-codes.js'
+import { decideHeadlessTrust } from '../permissions/headless-trust.js'
 /**
  * Read-only queries a host UI polls alongside `namzu exec --json`: a
  * conversation's persisted messages (`history`), the skills a working
  * directory offers (`skills list --json`) and the providers with their models
  * (`providers list --json`). Each prints one JSON value on stdout and an empty
- * array on any failure.
+ * array on failure when stdout is redirected.
  */
 
-import { asSessionId, isEntityId, jsonLinesSink } from '@namzu/sdk'
+import { jsonLinesSink } from '@namzu/sdk'
 
 import { isModelOnlyContext } from '../context/runtime-message.js'
+import { EXIT_USAGE } from '../exit-codes.js'
 import type { DetectedProvider, ProviderId } from '../integrations/providers/index.js'
 import type {
 	CachedModelListing,
@@ -23,8 +27,42 @@ import {
 } from '../integrations/sessions/store.js'
 import { contextLogging, installCliLogging } from '../logging.js'
 import type { DescribeModelsOptions, ModelListing } from '../tui/agent.js'
+import { terminalDisplayText } from '../tui/terminal-display.js'
+import { parseConversationId } from './conversation-id.js'
 import { parseExecFlags, resolveWorkingDirectory } from './exec-flags.js'
 import type { CommandContext, CommandDef } from './types.js'
+
+function parseHostQueryFlags(ctx: CommandContext, rawArgs: readonly string[]) {
+	try {
+		return parseExecFlags(rawArgs)
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		ctx.formatter.error({ message })
+		return null
+	}
+}
+
+function parseHistoryFlags(
+	rawArgs: readonly string[],
+): { session: string | null; cwd: string | null } | { error: string } {
+	const flags = { session: null as string | null, cwd: null as string | null }
+	for (let i = 0; i < rawArgs.length; i++) {
+		const arg = rawArgs[i]
+		const [option] = arg.split('=', 1)
+		if (option !== '--session' && option !== '--cwd') {
+			return { error: `unknown option: ${arg}` }
+		}
+		const value = arg === option ? rawArgs[++i] : arg.slice(option.length + 1)
+		if (value === undefined || (arg === option && (value === '--session' || value === '--cwd'))) {
+			return { error: `${option} takes a value` }
+		}
+		if (arg === option && value.startsWith('-')) {
+			return { error: `unknown option: ${value}` }
+		}
+		flags[option === '--session' ? 'session' : 'cwd'] = value.trim() || null
+	}
+	return flags
+}
 
 export const historyCommand: CommandDef = {
 	name: 'history',
@@ -36,37 +74,60 @@ export const historyCommand: CommandDef = {
 		"Print a session's persisted messages as JSON. With no session id the",
 		'most recent session for the working directory is used.',
 		'',
-		'An empty array means the session exists and has no messages yet — it',
-		'is not an error.',
+		'At a terminal, lookup failures are reported on stderr with a nonzero',
+		'exit status. With redirected stdout, lookup failures print [] and exit 0.',
+		'--session accepts a conversation UUID or a host session key; anything',
+		'else prints [], explains itself on stderr and exits 64.',
 	].join('\n'),
-	handler: async ({ rawArgs }) => {
-		const flags = parseExecFlags(rawArgs)
-		const key = flags.session
-
-		try {
-			// `--cwd` is in this command's help too, and picks the central Project
-			// the session is read from. Reading the process's own directory
-			// instead means a host asking about a session in another checkout is
-			// told `[]` — indistinguishable from a session with no messages.
-			const resolved = resolveWorkingDirectory(flags.cwd)
-			if ('error' in resolved) {
-				process.stdout.write('[]\n')
-				return 0
+	handler: async ({ ctx, rawArgs }) => {
+		const flags = parseHistoryFlags(rawArgs)
+		if ('error' in flags) {
+			ctx.formatter.error({ message: flags.error })
+			return EXIT_USAGE
+		}
+		const fail = (message: string): number => {
+			if (process.stdout.isTTY) {
+				ctx.formatter.error({ message: terminalDisplayText(message) })
+				return 1
 			}
-			const cli = await openSessions(resolved.cwd)
+			process.stdout.write('[]\n')
+			return 0
+		}
+
+		let cli: Awaited<ReturnType<typeof openSessions>> | undefined
+		try {
+			const key = flags.session
+			const resolved = resolveWorkingDirectory(flags.cwd)
+			if ('error' in resolved) return fail(resolved.error)
+			cli = await openSessions(resolved.cwd)
 			// Host keys and CLI conversation UUIDs are distinct entry points. Both
 			// must pass the same workspace membership check before reading content.
-			const existing = key
-				? ((await findMappedConversation(cli, key)) ??
-					(isEntityId(key, 'session') ? asSessionId(key) : null))
+			let existing = key
+				? await findMappedConversation(cli, key)
 				: (await listRecent(cli, 1))[0]?.id
+			let code = 0
+			if (key && !existing) {
+				try {
+					existing = parseConversationId(key)
+				} catch (error) {
+					ctx.formatter.error({ message: (error as Error).message })
+					code = EXIT_USAGE
+				}
+			}
 			if (!existing) {
-				process.stdout.write('[]\n')
-				return 0
+				if (key && code === EXIT_USAGE) {
+					process.stdout.write('[]\n')
+					return code
+				}
+				return fail(
+					key
+						? `No conversation with id ${JSON.stringify(key)}`
+						: 'No conversation in this directory',
+				)
 			}
 			// The fold of the conversation's log: an answer the runtime replaced
 			// (a guardrail rewrite) reads as replaced, never as the raw text.
-			const messages = await loadConversation(cli, existing).finally(() => closeSessions(cli))
+			const messages = await loadConversation(cli, existing)
 			const out = messages
 				.filter(
 					(m) =>
@@ -75,37 +136,40 @@ export const historyCommand: CommandDef = {
 				.map((m) => ({ role: m.role, content: m.content }))
 			process.stdout.write(`${JSON.stringify(out)}\n`)
 			return 0
-		} catch {
-			process.stdout.write('[]\n')
-			return 0
+		} catch (error) {
+			return fail(error instanceof Error ? error.message : String(error))
+		} finally {
+			if (cli) closeSessions(cli)
 		}
 	},
 }
 
 // `skills list --json` — read-only skill discovery for a host UI (the Namzu
 // tab's skill chips). Prints the cwd-resolved skills as a JSON array of
-// {name, description, source}. Empty array on any failure.
+// {name, description, source}. Empty array if discovery fails.
 export async function printSkillsJson(
 	ctx: CommandContext,
-	rawArgs: readonly string[],
+	resolvedCwd: string,
+	trustFlag = false,
 ): Promise<number> {
-	// Project skills live under the working directory, so a host listing the
-	// skills for one checkout while the process sits in another was shown
-	// the wrong project's chips — and then `exec --json --cwd <that
-	// checkout> --skills <name>` could not find the skill it had just
-	// offered. Same flag, same directory, both ends.
-	const resolved = resolveWorkingDirectory(parseExecFlags(rawArgs).cwd)
-	if ('error' in resolved) {
-		process.stdout.write('[]\n')
-		return 0
+	let { config } = ctx
+	let cwd = resolvedCwd
+	if (ctx.selectedProfile !== undefined) {
+		const trust = decideHeadlessTrust({ cwd: resolvedCwd, trustFlag })
+		if (!trust.allowed) {
+			ctx.formatter.error({ message: trust.message })
+			return EXIT_UNTRUSTED
+		}
+		cwd = trust.cwd
+		config = resolveTrustedProjectContext(ctx, cwd).config
 	}
 	try {
 		const { discoverSkills } = await import('../skills/store.js')
 		const skills = discoverSkills({
-			cwd: resolved.cwd,
-			...(ctx.config.skills ? { config: ctx.config.skills } : {}),
+			cwd,
+			...(config.skills ? { config: config.skills } : {}),
 		})
-			// A disabled skill is not offered: `exec --skills` would skip it.
+			// A disabled skill is not offered: `exec --skills` would refuse the turn.
 			.filter((s) => s.disabled !== true)
 			.map((s) => ({
 				name: s.name,
@@ -194,51 +258,46 @@ export async function providerModels(
 // Provider+model discovery for a host UI (the Namzu tab's provider/model
 // pickers) and for `providers list`. Every PROVIDER_REGISTRY entry with
 // detection state + a best-effort live model list. Empty models[] → the host
-// falls back to a free-text model field seeded with `default`. Never throws;
-// returns [] on failure.
+// falls back to a free-text model field seeded with `default`.
 export async function collectProviders(ctx: CommandContext): Promise<ProviderRow[]> {
-	try {
-		// Always NDJSON on stderr — the same reasoning as `exec --json`'s own
-		// sink: this command answers a host UI polling for a picker list,
-		// not a person reading a terminal.
-		const logging = contextLogging(ctx)
-		installCliLogging(jsonLinesSink(process.stderr), logging.level)
-		const { PROVIDER_REGISTRY, ALL_PROVIDER_IDS, findDetected } = await import(
-			'../integrations/providers/index.js'
-		)
-		const { probeAgentSession, describeProviderModels, readCachedModelListing } = await import(
-			'../tui/agent.js'
-		)
-		const { PICKER_LISTING_DEADLINE_MS } = await import(
-			'../integrations/providers/picker-operation.js'
-		)
-		const probe = await probeAgentSession()
-		const deps: ProviderRowDeps = {
-			describe: describeProviderModels,
-			readCached: (id, det) => readCachedModelListing(id, det),
-			now: Date.now,
-			deadlineMs: PICKER_LISTING_DEADLINE_MS,
-		}
-		// Every provider is asked at once: one slow route must not hold the others back.
-		const out: ProviderRow[] = await Promise.all(
-			ALL_PROVIDER_IDS.map(async (id): Promise<ProviderRow> => {
-				const entry = PROVIDER_REGISTRY[id]
-				const det = findDetected(probe.detected, id) ?? null
-				return {
-					provider: id,
-					label: entry.label,
-					detected: Boolean(det),
-					default: entry.defaultModel,
-					...(det
-						? await providerModels(id, det, deps)
-						: { models: [], modelsSource: 'none' as const }),
-				}
-			}),
-		)
-		// Detected providers first, so the picker defaults to a usable one.
-		out.sort((a, b) => Number(b.detected) - Number(a.detected))
-		return out
-	} catch {
-		return []
+	// Always NDJSON on stderr — the same reasoning as `exec --json`'s own
+	// sink: this command answers a host UI polling for a picker list,
+	// not a person reading a terminal.
+	const logging = contextLogging(ctx)
+	installCliLogging(jsonLinesSink(process.stderr), logging.level)
+	const { PROVIDER_REGISTRY, ALL_PROVIDER_IDS, findDetected } = await import(
+		'../integrations/providers/index.js'
+	)
+	const { probeAgentSession, describeProviderModels, readCachedModelListing } = await import(
+		'../tui/agent.js'
+	)
+	const { PICKER_LISTING_DEADLINE_MS } = await import(
+		'../integrations/providers/picker-operation.js'
+	)
+	const probe = await probeAgentSession()
+	const deps: ProviderRowDeps = {
+		describe: describeProviderModels,
+		readCached: (id, det) => readCachedModelListing(id, det),
+		now: Date.now,
+		deadlineMs: PICKER_LISTING_DEADLINE_MS,
 	}
+	// Every provider is asked at once: one slow route must not hold the others back.
+	const out: ProviderRow[] = await Promise.all(
+		ALL_PROVIDER_IDS.map(async (id): Promise<ProviderRow> => {
+			const entry = PROVIDER_REGISTRY[id]
+			const det = findDetected(probe.detected, id) ?? null
+			return {
+				provider: id,
+				label: entry.label,
+				detected: Boolean(det),
+				default: entry.defaultModel,
+				...(det
+					? await providerModels(id, det, deps)
+					: { models: [], modelsSource: 'none' as const }),
+			}
+		}),
+	)
+	// Detected providers first, so the picker defaults to a usable one.
+	out.sort((a, b) => Number(b.detected) - Number(a.detected))
+	return out
 }

@@ -1,8 +1,8 @@
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TestProject } from 'vitest/node'
 
+import { createTestScratchRoot } from '../../../../scripts/test-scratch-root.mjs'
 import { removeTempDir } from './temp-dir.js'
 
 declare module 'vitest' {
@@ -52,9 +52,7 @@ function makeFoldersWritable(root: string): void {
  * the root. `t` is short on purpose: a socket made under it must stay within the platform's limit.
  */
 export default function setup(project: TestProject): () => void {
-	const root = mkdtempSync(join(realpathSync(tmpdir()), 'nz-run-'))
-	const temporaryFiles = join(root, 't')
-	mkdirSync(temporaryFiles, { mode: 0o700 })
+	const { root, temporaryFiles } = createTestScratchRoot()
 	project.provide('namzuTestHomeRoot', root)
 	const previous = {
 		TMPDIR: process.env.TMPDIR,

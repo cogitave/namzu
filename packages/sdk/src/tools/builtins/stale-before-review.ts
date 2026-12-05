@@ -1,9 +1,9 @@
-import { readFile } from 'node:fs/promises'
-
 import type { ToolContext } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
-import { resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { resolveAllowedFile, resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { refuseSandboxHomePath } from '../posix-path.js'
 import { movedSinceRead, staleFileError } from './content-fingerprint.js'
+import { readRegularFile } from './read-regular-file.js'
 
 /**
  * The refusal a file mutation would give for a file that moved on disk since
@@ -26,12 +26,14 @@ export async function staleBeforeReview(
 	let key: string
 	let current: string
 	try {
-		if (context.sandbox) {
+		const allowed = await resolveAllowedFile(context, path)
+		if (context.sandbox && allowed === undefined) {
+			refuseSandboxHomePath(path)
 			key = path
 			current = (await context.sandbox.readFile(path)).toString('utf-8')
 		} else {
-			key = await resolveWithinAnyReal(toolRoots(context), path)
-			current = await readFile(key, 'utf-8')
+			key = allowed ?? (await resolveWithinAnyReal(toolRoots(context), path))
+			current = await readRegularFile(key, operation === 'write' ? 'Write' : 'Edit')
 		}
 	} catch {
 		return undefined

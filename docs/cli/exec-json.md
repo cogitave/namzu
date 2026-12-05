@@ -63,8 +63,17 @@ ended (`success`, `max_turns`, `budget`, `timeout`, `refused`, `rejected`,
 `cancelled`, `paused`, `provider_error`, `error`, or `stopped` for a stop reason
 not listed); `numTurns`, the model calls its turns made, summed (absent when the
 kernel reported none); and `durationMs`, wall-clock milliseconds of the run.
+If a turn fails or pauses before producing any answer text, these formats
+still write a result to stdout with `text: ""`, `sessionId` and `subtype`.
+The diagnostic goes to stderr. The exit status is 1 for a failure and 75
+for a pause.
+
 The `done` line of the stream carries `iterations` and `durationMs` for its turn. Without these flags, existing
 formatting and stdin behavior are unchanged.
+
+When a model refusal ends the run, its explanation, if supplied, is printed in
+text output and included as `text` in the final result. The result has
+`subtype: "refused"` and the command exits with code 1.
 
 `--input-format text` treats stdin as prompt text, even with streaming
 output. Alongside a prompt argument it is appended inside `<stdin>` tags;
@@ -136,6 +145,9 @@ another folder is refused with a message naming `--resume` and `--cwd`, rather
 than keying a new, empty conversation under the same text. Any other string,
 including a UUID with no conversation behind it, is a host key and starts one.
 
+To read a text prompt from stdin, pass `--input-format text` and omit the
+prompt argument. A lone `-` is refused in streaming output mode with exit 64.
+
 Without `--session`, prior history may be supplied on stdin as one JSON
 `Message[]`, and no conversation journal is persisted: the call uses an
 in-memory session log without opening a durable conversation store. Explicit
@@ -184,6 +196,10 @@ closed the turn, records the turn as abandoned in the session log, and starts
 the new turn; it does not exit 75. A turn that did reach a checkpoint is left
 alone and refused as above.
 
+If the stdout pipe closes and a write detects it, the command cancels any
+active turn, releases the session lease, and exits 0. A follow-up invocation
+can use the same session immediately.
+
 ## Exit codes
 
 Every failure is reported in band first. The exit code then says whether the
@@ -193,9 +209,10 @@ caller can reach the turn it asked for by changing what it sends.
 |---|---|
 | 0 | A turn started (whatever its outcome — render it), or the caller can fix the request: an unknown option, no prompt, a bad `--cwd`, an unknown permission mode or provider. |
 | 1 | Nothing the caller sends changes it: no provider available, a missing credential or driver, a declared tool server that is not there, a conversation that cannot be opened, a command file that will not parse. |
+| 64 | A skill named by `--skills` is unknown, disabled, or unreadable (the stream emits an `error` event for each and ends with `done` before the turn starts); or a flag value is missing, the gate retry count is invalid, or a lone `-` was supplied as the prompt. |
 | 75 | The session already has an active turn. Try again later, or resume or abandon that turn first. |
 | 77 | The folder has not been trusted; only a person can change that. |
 | killed by the signal | Stopped by SIGTERM, SIGHUP or SIGINT. The last two lines are `{"kind":"error","code":"terminated",…}` and the stream's only `done` (when stdout is still there to write to); no event after those two is written. The session's lease was given back first. Mid-turn, the `done` is `{"kind":"done","sessionId":…}` and the turn is left interrupted, so the next call on the session closes it (when it never reached a checkpoint), or `namzu drain` continues it (when it did), at once. After the turn settled, while the session is still closing (a slow `session_end` hook, say), the error's message says the turn ended and is recorded, and the `done` is the turn's own, with its `turnId`, `text` and `stopReason`. |
 
-The default mode of `namzu exec` shares 1, 75 and 77 with the same meanings;
-see [Exit codes of `namzu exec`](exec-exit-codes.md).
+See [Exit codes of `namzu exec`](exec-exit-codes.md) for the default mode,
+which also uses 64 for other argument errors.

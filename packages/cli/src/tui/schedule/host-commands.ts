@@ -62,6 +62,7 @@ import {
 	updateJob,
 } from '../../schedule/store/jobs.js'
 import { nextFireOf, readState, restartFailureStreak } from '../../schedule/store/state.js'
+import { storedScheduleTimeZone } from '../../schedule/time-zone.js'
 import type { ScheduleJob, SourceConversationDelivery } from '../../schedule/types.js'
 import { visibleScheduleMessage } from '../../schedule/visible-source.js'
 import type { ScheduleReviewAnswer, ScheduleReviewRequest } from '../ScheduleReviewOverlay.js'
@@ -123,7 +124,7 @@ async function listHome(ctx: ScheduleCommandContext, paths: SchedulePaths): Prom
 	const { jobs, errors } = listJobs(paths)
 	const lines: string[] = []
 	for (const job of jobs) {
-		const tz = job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone()
+		const tz = storedScheduleTimeZone(job.schedule) ?? hostTimeZone()
 		const state = readState(paths, job.id)
 		const mark =
 			state.activeRun?.status === 'awaiting-approval'
@@ -299,7 +300,7 @@ async function confirmInTui(
 		const networkCapable =
 			policy.network ||
 			(job.permissions.execution === 'host' && (hasScript || allowsCommands(job.permissions)))
-		const tz = job.schedule.kind === 'cron' ? job.schedule.tz : hostTimeZone()
+		const tz = storedScheduleTimeZone(job.schedule) ?? hostTimeZone()
 		const preview: ScheduleJobPreview = {
 			name: job.name,
 			folder: job.folder.canonical,

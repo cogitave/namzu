@@ -1,5 +1,20 @@
 # @namzu/google
 
+## 2.0.0
+
+### Major Changes
+
+- fc8ce98: Streaming requests can run beyond the configured timeout while response bytes keep arriving. The same timeout value now bounds setup and each wait for the next body bytes. Caller cancellation still aborts the request.
+
+  Upgrade to `@namzu/sdk` 74.1.0 or later before upgrading these drivers. They share the new `createStreamRequestTimeout` SDK helper.
+
+### Patch Changes
+
+- 6ad4cc0: Classify connection failures, resets, and request timeouts as provider network errors. Invalid stream JSON and malformed function calls surface as retryable server errors with fixed descriptions. Recoverable failures can pause the turn for resumption.
+- daf0a0a: Streaming drivers preserve caller cancellation and report unexpected response media types without retrying. Rate-limit frames are classified as throttling, and malformed JSON fails without exposing frame contents. The OpenAI and DeepSeek timeout covers response start, and callers can pass an abort signal to stop an open stream.
+
+  The Google driver accepts the documented thinking levels for Gemini 3.1 Pro and the newer Flash models. The LM Studio driver reports listing connection failures and its setup example registers the local driver. The Zen install command uses Zod 4.
+
 ## 1.2.1
 
 ### Patch Changes

@@ -548,6 +548,26 @@ describe('the resume is actually reached, carrying the lease', () => {
 })
 
 describe('what the pass reports', () => {
+	it.each([
+		['running', 'HTTP 429: İstek sınırı 🚦 重试', 'HTTP 429: İstek sınırı 🚦 重试'],
+		['pending', undefined, 'Resumed turn ended with status "pending".'],
+	])(
+		'reports a resumed %s turn as paused again and releases the lease',
+		async (status, lastError, reason) => {
+			resumeDurable.mockResolvedValueOnce({ resumed: true, turn: { status, lastError }, state: {} })
+			const { ctx, printed, errors } = contextCapturing()
+			expect(await drainCommand.handler({ ctx, rawArgs: SCOPE_ARGS })).toBe(75)
+			expect(printed[0]).toMatchObject({
+				resumed: 0,
+				failed: [],
+				pausedAgain: [{ turnId: TURN, reason }],
+			})
+			expect(errors).toContain(`${TURN}: paused again — ${reason}`)
+			expect(spies.releaseSession).toHaveBeenCalledTimes(1)
+			expect(spies.abandonTurn).not.toHaveBeenCalled()
+		},
+	)
+
 	it.each(['failed', 'cancelled'])(
 		'does not report a resumed %s turn as success',
 		async (status) => {

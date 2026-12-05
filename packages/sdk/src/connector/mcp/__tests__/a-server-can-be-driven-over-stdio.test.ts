@@ -254,7 +254,7 @@ describe('a client driving namzu over stdio', () => {
 		expect(transport.isConnected()).toBe(true)
 	})
 
-	it('keeps a server’s other tools when one entry in its list is malformed', async () => {
+	it('skips malformed and duplicate tools while retaining the first usable definition', async () => {
 		// `tools/list` is the server's own JSON and the array was taken
 		// exactly as sent: one `null` among well-formed entries travelled to
 		// the schema adapter, threw on `.inputSchema`, and cost every tool
@@ -268,6 +268,8 @@ describe('a client driving namzu over stdio', () => {
 				inputSchema: { type: 'object' as const, properties: {} },
 			},
 			null,
+			{ name: 'bad_schema', inputSchema: 'object' },
+			{ name: 'kept_before', inputSchema: { type: 'object' }, description: 'duplicate' },
 			{
 				name: 'kept_after',
 				description: 'a',
@@ -296,6 +298,16 @@ describe('a client driving namzu over stdio', () => {
 		await client.disconnect()
 
 		expect(tools.map((t) => t.name)).toEqual(['kept_before', 'kept_after'])
+		expect(tools[0]?.description).toBe('b')
+		for (const [name, reason] of [
+			['bad_schema', 'invalid inputSchema'],
+			['kept_before', 'duplicate tool name'],
+		]) {
+			expect(warnings).toContainEqual([
+				'Skipped a malformed entry in the MCP tool list',
+				expect.objectContaining({ 'namzu.mcp.tool': name, 'namzu.mcp.reason': reason }),
+			])
+		}
 		expect(warnings).toContainEqual([
 			'Skipped a malformed entry in the MCP tool list',
 			expect.objectContaining({

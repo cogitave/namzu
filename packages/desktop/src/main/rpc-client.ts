@@ -67,6 +67,10 @@ export class RuntimeClient extends EventEmitter {
 	private promptAttachments = false
 	private promptOptions = false
 	private promptPasted = false
+	private retryLastTurn = false
+	supportsRetryLastTurn(): boolean {
+		return this.retryLastTurn
+	}
 	private turnRetry = false
 	private turnUndo = false
 	private abandonPaused = false
@@ -479,6 +483,7 @@ export class RuntimeClient extends EventEmitter {
 		this.projectUntrust = offers('projectUntrust')
 		this.projectChanges = offers('projectChanges')
 		this.turnRetry = offers('turnRetry')
+		this.retryLastTurn = offers('retryLastTurn')
 		this.abandonPaused = offers('abandonPaused')
 		this.turnUndo = offers('turnUndo')
 		this.liveInput = offers('liveInput')

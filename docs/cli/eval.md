@@ -10,7 +10,7 @@ generated: { by: human:bahadirarda, at: 2026-11-12T00:00:00Z }
 
 # namzu eval
 
-`namzu eval` discovers `*.eval.js` suites under a directory, runs them, prints a report for each and a summary for the whole run, and sets an exit code. Suites are written with `runExperiment` from `@namzu/sdk`; the kernel and security suites that ship in `@namzu/evals` use a scripted provider or none, so what they measure is the code and never a vendor.
+`namzu eval` discovers `*.eval.js` suites under a directory, runs them, and sets an exit code. Text output shows a report for each suite and a summary for the whole run. Suites are written with `runExperiment` from `@namzu/sdk`; the kernel and security suites that ship in `@namzu/evals` use a scripted provider or none, so what they measure is the code and never a vendor.
 
 ```bash
 namzu eval --dir packages/evals --out report.json
@@ -34,9 +34,17 @@ namzu eval compare a.json b.json
 
 A value outside those ranges is a usage error (exit 3). The SDK options behind them are `repeats` and `seed` on `runExperiment`.
 
+## Structured output
+
+`namzu --format json eval` writes one JSON document to stdout after the suites finish. It has the same `schemaVersion`, `run`, and `suites` fields as the report from `--out` and can be saved and passed to `namzu eval compare`. `--format yaml` emits the same report as one YAML document. Progress notices and diagnostics go to stderr.
+
 ## Exit codes
 
 Unchanged by repeats and intervals. `0` every run passed; `1` at least one run failed (with repeats, a failed repeat counts); `2` at least one run could not be judged, which is checked first because a harness that cannot judge says nothing about the rest; `3` no suite found, a suite that would not load, or a usage error. `namzu eval compare` exits `0` when it printed a comparison whatever the answer is, and `3` for a file it cannot read or a file that is not a report.
+
+`--out` requires a writable report file path. Namzu can create missing parent
+directories. An invalid report destination exits 64 before any suite is loaded
+or run.
 
 ## How to read a report
 
@@ -115,7 +123,7 @@ The comparison prints each side's snapshot name and digest, the split each ran, 
 
 ## How to compare two runs
 
-`namzu eval compare <a.json> <b.json>` reads two files written by `--out`. A is the baseline and B the run judged against it. Cases are paired by suite and id, and the comparison prints:
+`namzu eval compare <a.json> <b.json>` reads two JSON reports saved from `--out` or `--format json`. A is the baseline and B the run judged against it. Cases are paired by suite and id, and the comparison prints:
 
 - the cases only one side has, which are left out of every number below;
 - the difference in mean score and in pass rate, B minus A, over the paired cases, each with a 95% paired bootstrap interval. A resample draws pairs, so both sides of a case move together. `--seed` sets the seed (default 1);

@@ -13,7 +13,6 @@ import type {
 } from '@namzu/sdk'
 import {
 	ProviderRequestError,
-	isCallerAbortError,
 	isProviderRequestError,
 	providerVendorError,
 	selectAssistantText,
@@ -32,6 +31,7 @@ import type {
 	Tool,
 } from 'openai/resources/responses/responses'
 
+import { openAIEventStream, providerStreamError } from './event-stream.js'
 import { type FastTier, assertFastModeAccepted, servedSpeed } from './fast-mode.js'
 import { CODEX_DEFAULT_BASE_URL, codexRequestHeaders } from './images.js'
 import { subscriptionLimits } from './model-limits.js'
@@ -407,6 +407,14 @@ function buildRequest(
 	downgrade: SubscriptionDowngrade = NO_DOWNGRADE,
 	apiKey = false,
 ): ResponseCreateParamsStreaming {
+	if (apiKey && params.stop?.length) {
+		throw new ProviderRequestError({
+			kind: 'bad_request',
+			providerId: 'openai',
+			providerCode: 'stop_unsupported',
+			detail: 'The Responses API does not support stop sequences. Omit `stop`.',
+		})
+	}
 	if (
 		params.effort !== undefined &&
 		supportedEffort !== undefined &&
@@ -443,6 +451,9 @@ function buildRequest(
 		.slice(0, openingRun)
 		.map((message) => message.content)
 		.join('\n\n')
+	const choice = params.toolChoice ?? 'auto'
+	const toolChoice: ResponseCreateParamsStreaming['tool_choice'] =
+		typeof choice === 'string' ? choice : { type: 'function', name: choice.function.name }
 	const request = {
 		model,
 		stream: true,
@@ -469,7 +480,7 @@ function buildRequest(
 		// their omission, which is why the generated client types all make them
 		// optional; the Codex wire does not have the same defaulting contract.
 		tools: toCodexTools(params, apiKey) ?? [],
-		tool_choice: (params.toolChoice ?? 'auto') as ResponseCreateParamsStreaming['tool_choice'],
+		tool_choice: toolChoice,
 		parallel_tool_calls: params.parallelToolCalls ?? true,
 		include: ['reasoning.encrypted_content'],
 		...(params.responseFormat
@@ -729,6 +740,7 @@ export class CodexProvider implements LLMProvider {
 	}
 
 	async *chatStream(params: ChatCompletionParams): AsyncIterable<StreamChunk> {
+		params.signal?.throwIfAborted()
 		const model = this.resolveModel(params)
 		const targetRoute = params.providerRoute ?? {
 			providerId: this.id,
@@ -769,7 +781,7 @@ export class CodexProvider implements LLMProvider {
 				// with no guidance to send is not a refusal.
 				...(downgradeState.noDeveloper ? { developerRefused: true } : {}),
 			}
-			return this.client.responses.create(withTier(body), {
+			const pending = this.client.responses.create(withTier(body), {
 				signal: params.signal,
 				...(fast?.header || (sessionHeader && params.cacheKey)
 					? {
@@ -779,7 +791,8 @@ export class CodexProvider implements LLMProvider {
 							},
 						}
 					: {}),
-			}) as Promise<AsyncIterable<ResponseStreamEvent>>
+			})
+			return openAIEventStream(pending, this.id)
 		}
 		let stream: AsyncIterable<ResponseStreamEvent>
 		try {
@@ -815,7 +828,7 @@ export class CodexProvider implements LLMProvider {
 				)
 			}
 		} catch (error) {
-			if (isCallerAbortError(error, params.signal)) throw params.signal?.reason ?? error
+			params.signal?.throwIfAborted()
 			if (isProviderRequestError(error)) throw error
 			throw providerVendorError({ providerId: this.id, error })
 		}
@@ -1076,13 +1089,14 @@ export class CodexProvider implements LLMProvider {
 					}
 					case 'error':
 					case 'response.failed':
-						throw new ProviderRequestError({
-							kind: 'server',
-							providerId: this.id,
-							detail: apiKey ? 'the Responses stream failed' : 'the Codex Responses stream failed',
-						})
+						throw providerStreamError(
+							this.id,
+							event.type === 'error' ? event : event.response.error,
+							apiKey ? 'the Responses stream failed' : 'the Codex Responses stream failed',
+						)
 				}
 			}
+			params.signal?.throwIfAborted()
 			if (!finished) {
 				throw new ProviderRequestError({
 					kind: 'network',
@@ -1091,7 +1105,7 @@ export class CodexProvider implements LLMProvider {
 				})
 			}
 		} catch (error) {
-			if (isCallerAbortError(error, params.signal)) throw params.signal?.reason ?? error
+			params.signal?.throwIfAborted()
 			if (isProviderRequestError(error)) throw error
 			throw providerVendorError({ providerId: this.id, error })
 		}

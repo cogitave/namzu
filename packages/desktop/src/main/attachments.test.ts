@@ -1,5 +1,8 @@
+import { mkdtemp, rm, truncate, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { admitAttachment, validateAttachmentBatch } from './attachments.js'
+import { admitAttachment, readChosenFile, validateAttachmentBatch } from './attachments.js'
 
 const png = Buffer.from(
 	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBz8AAAAASUVORK5CYII=',
@@ -58,7 +61,7 @@ it('bounds count, individual text bytes and aggregate image/text budgets', () =>
 it('names the file and the limit in the same units a person reads', () => {
 	expect(() =>
 		admitAttachment({ name: 'big.txt', bytes: Buffer.alloc(6 * 1024 * 1024, 65) }),
-	).toThrow('“big.txt” is 6 MB. Choose a file under 3 MB.')
+	).toThrow('“big.txt” is 6 MB. Text files can be up to 128 KB. Choose a smaller file.')
 	expect(() => admitAttachment({ name: 'empty.txt', bytes: Buffer.alloc(0) })).toThrow(
 		'“empty.txt” is empty. Choose another file.',
 	)
@@ -73,4 +76,23 @@ it('names the file and the limit in the same units a person reads', () => {
 	}
 	expect(message).toMatch(/^“a-very-long.*…[^”]*\.pdf” can’t be attached\. /)
 	expect(message).not.toMatch(/UTF-8|MiB|KiB/)
+})
+
+it('lets the picker read an image for resizing and bounds source and admitted bytes separately', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'namzu-attachments-'))
+	try {
+		const path = join(directory, 'screen.png')
+		await writeFile(path, png)
+		const size = Math.floor(3.6 * 1024 * 1024)
+		await truncate(path, size)
+		const input = await readChosenFile(path)
+		expect(input.bytes.byteLength).toBe(size)
+		expect(() => admitAttachment(input)).toThrow('Images can be up to 3 MB.')
+		await truncate(path, 30 * 1024 * 1024)
+		await expect(readChosenFile(path)).rejects.toThrow(
+			'“screen.png” is 30 MB. Images can be up to 20 MB. Choose a smaller file.',
+		)
+	} finally {
+		await rm(directory, { recursive: true })
+	}
 })

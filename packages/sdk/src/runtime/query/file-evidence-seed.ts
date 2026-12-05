@@ -7,6 +7,7 @@ import {
 	type PathAttributions,
 	collectObservedPaths,
 	createPathAttributions,
+	replayComparisonClaims,
 	replayObservationLedger,
 } from './file-evidence-replay.js'
 
@@ -90,6 +91,21 @@ export async function seedObservationLedger(
 	const attributions = createPathAttributions()
 	const keyOf = await resolveObservedFileKeys(messages, context, attributions)
 	return keyOf ? replayObservationLedger(messages, tracker, keyOf, attributions) : NOTHING
+}
+
+/**
+ * Recover bounded file bodies for change notices when a conversation is reopened.
+ * Includes complete numbered reads and edits replayed over them. Bodies recovered
+ * from reads have an ambiguous final newline and are suitable only for comparison.
+ * No file content is read from disk and no mutation witness is established.
+ */
+export async function replayFileComparisonBodies(
+	messages: readonly Message[],
+	context: ObservationSeedContext,
+): Promise<ReadonlyMap<string, string>> {
+	const attributions = createPathAttributions()
+	const keyOf = await resolveObservedFileKeys(messages, context, attributions)
+	return keyOf ? replayComparisonClaims(messages, keyOf, attributions) : new Map()
 }
 
 /**

@@ -171,6 +171,7 @@ describe('@namzu/lmstudio — connection lifecycle and provider taxonomy', () =>
 		expect(clientConstructor).toHaveBeenCalledTimes(1)
 		expect(clientConstructor).toHaveBeenCalledWith({
 			baseUrl: 'wss://lmstudio.example.test:1234',
+			logger: expect.objectContaining({ error: expect.any(Function) }),
 		})
 	})
 
@@ -230,4 +231,19 @@ describe('@namzu/lmstudio — connection lifecycle and provider taxonomy', () =>
 		rejectModel?.(new Error('late websocket failure'))
 		await Promise.resolve()
 	})
+})
+
+it('distinguishes an unavailable server from a successful empty listing', async () => {
+	const provider = new LMStudioProvider({})
+	const listLoaded = vi.fn().mockRejectedValue(new Error('connect ECONNREFUSED'))
+	;(provider as unknown as { clientInstance: unknown }).clientInstance = { llm: { listLoaded } }
+
+	await expect(provider.listModels()).rejects.toMatchObject({
+		kind: 'network',
+		providerId: 'lmstudio',
+	})
+	await expect(provider.healthCheck()).resolves.toBe(false)
+	listLoaded.mockResolvedValue([])
+	await expect(provider.listModels()).resolves.toEqual([])
+	await expect(provider.healthCheck()).resolves.toBe(true)
 })

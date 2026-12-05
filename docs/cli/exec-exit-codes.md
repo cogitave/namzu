@@ -25,6 +25,9 @@ formatter uses the same value in `text`. A provider failure or pause without a
 settled result may still return streamed partial text, with the nonzero exit and
 stderr explanation below.
 
+When a pipe reader closes early, a broken pipe on stdout exits 0. The
+session is released before the buffered reply is printed.
+
 Repeatable `--gate` commands review proposed prose answers and return failures
 for correction. See [Answer verification](../sdk/verification.md) for scope and
 limits: a normal reply is not automatic proof that every task requirement has
@@ -36,11 +39,19 @@ been independently checked, and budget/cancellation can stop verification.
 | 1 | The turn failed, or stopped before it was finished: a provider error, an iteration cap, a token budget, a spend limit (`--max-budget-usd`), a cancellation, a refused answer. Any text on stdout is partial and stderr says why. | Treat the output as incomplete. Re-running blindly repeats the same stop. |
 | 2 | No prompt was supplied. | Fix the invocation. |
 | 3 | The model (the tool is on unless `handBack.enabled` is `false`) could not do the task as specified and handed it back to a person. The turn ended as asked: nothing failed and nothing is partial. stdout holds the model's last words, if any; stderr says in Namzu's words that the task was handed back and why, then the model's own sentences under labels (what blocks it, what it tried, what a person has to decide or provide); with `--output-format json` the result carries a `handedBack` key. | Do not retry and do not treat it as done. A person has to decide or provide what stderr says, then the task can be run again. See [Handing a task back](../sdk/hand-back.md). |
-| 64 | An argument was wrong: an unknown option, an `--append-system-prompt` file or `--allowed-tools` entry that cannot be read, a `--cwd` that is not a directory, an `--output-schema` file that cannot be read or represented, `--session` without `--json`. | Fix the invocation. |
+| 64 | An argument was wrong: an unknown option, an unknown, disabled, or unreadable skill named by `--skills`, an `--append-system-prompt` file or `--allowed-tools` entry that cannot be read, a `--cwd` that is not a directory, an `--output-schema` file that cannot be read or represented, `--session` without `--json`. | Fix the invocation. |
 | 75 | Try again later. Either the provider paused the turn — a rate limit or an outage — and the kernel kept a checkpoint, named on stderr, with any text on stdout partial; with `--wait-for-provider` the turn waits and attempts resume first, and 75 means its provider wait could not complete. Or the session already has an active turn — running, paused, or left interrupted by a process that died — and nothing ran; stderr names that turn and says `turn_in_progress`. | For a pause, use the provider's retry delay or a wait budget; resume still requires a resolved token ledger, and waiting cannot resolve unknown request usage. For an active turn, wait for it, or continue it with `namzu drain --store <home> --session <id>` (printed in full on stderr), or close it with `--abandon` added or `/abandon` in the TUI, or use another session. A turn interrupted before its first checkpoint never produces this: `--continue`, `--resume` and `exec -r` close it with a one-line notice and start the new turn. |
 | 77 | The folder has not been trusted and nothing ran. | Trust the folder once interactively, or pass `--trust` for this invocation. |
 | 78 | A settings file could not be loaded. With `--strict-config`, this includes unknown keys and invalid values in every settings file the run loads. | Fix or remove the named setting or repair the file. |
 | killed by SIGTERM, SIGHUP or SIGINT (a shell shows 143, 129, 130) | The invocation was stopped from outside. It gave the session's writer lease back before it died, and stderr names the session and says where the signal found the turn: mid-flight, the turn is left **interrupted**, not closed; waiting out a provider pause (`--wait-for-provider`), it stays **paused** at the checkpoint stderr names and is not resumed; after it ended (the session still closing, for example a slow `session_end` hook), it is recorded and the reply may already be on stdout. | For an interrupted turn, the next run in that conversation closes it when it never reached a checkpoint, and `/resume` or `namzu drain` continues it when it did (`namzu drain --abandon` or `/abandon` closes it on purpose); for a paused one, `/resume` or `namzu drain` continues it from its checkpoint. Any of them works at once; nothing waits for the lease to expire. A turn that ended needs nothing. |
+
+## Prompts that start with a dash
+
+`namzu exec` and `namzu -p` reject unknown options before sending a model
+request. A single dash followed by an ASCII letter is treated as an option.
+A bare `-` and negative numbers can appear directly in a prompt, as in
+`namzu exec -5 degrees`. Place `--` before literal option-like text, as in
+`namzu exec -- -z hello`.
 
 ## Why a task handed back is not a failure
 
@@ -100,12 +111,19 @@ Stdout gets whatever text the model had produced, so a caller who piped it has w
 the JSON Schema in `answer.json`, through the provider's native structured
 output. The path resolves against the directory the command was started in.
 The schema must be an object schema the kernel can represent losslessly
-(explicit `properties`, `required` and `additionalProperties`); a constraint it
-would have to drop is refused rather than discarded. A schema that cannot be
-read or represented exits 64 before any session is built.
+(explicit `properties`, `required` and `additionalProperties`). A leading UTF-8
+BOM is accepted. The comparison ignores the order of `required` and the
+annotations `title`, `description`, `default`, `examples` and `$comment`.
+A field with a default still has to be supplied if it is listed in `required`.
+A string `enum` may omit `type`. If conversion changes or drops a constraint,
+the error identifies the first difference as a JSON Pointer such as
+`/properties/name/pattern`. A schema that cannot be read or represented exits
+64 before any session is built.
 
 The settled answer is the JSON text, printed on stdout like any other reply. A
 turn that cannot produce a conforming answer within its retries stops with
 `structured_output_failed` and exits 1. Passed before the command
 (`namzu --output-schema f exec …`) the option is refused, because there it
 belongs to the interactive TUI.
+
+`exec --resume` takes a full conversation UUID and accepts uppercase letters. Malformed IDs and the all-zero UUID exit 64 with a conversation error.

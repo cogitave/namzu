@@ -1,13 +1,14 @@
 /**
- * What a new copy must be able to load before it replaces the old one: the parts a
- * terminal session needs when it starts (the terminal interface, the runtime under
- * it, and the terminal-session module where one is installed). Nothing is started
- * and nothing is read or written: a missing or unloadable file shows up here, and
- * the update is rolled back, instead of surprising the next person who opens
- * Namzu. `namzu --start-check` runs it.
+ * Check that an updated copy can load its session code and start a child in a PTY
+ * when a terminal binding is installed. `namzu --start-check` runs it.
  */
 
-import { createRequire } from 'node:module'
+import {
+	type HostPtyLoader,
+	buildPtyEnv,
+	hostPtyInstalled,
+	loadHostPty,
+} from '../../terminal/pty.js'
 
 export const START_CHECK_FLAG = '--start-check'
 
@@ -16,8 +17,8 @@ export interface StartCheckDeps {
 	readonly loadSession: () => Promise<void>
 	/** Whether the optional terminal-session module is installed next to this copy. */
 	readonly ptyInstalled: () => boolean
-	/** Load the terminal-session module; rejects when its native part cannot be loaded. */
-	readonly loadPty: () => Promise<void>
+	/** Load the same binding that interactive terminals use. */
+	readonly loadPty: HostPtyLoader
 	readonly write: (text: string) => void
 }
 
@@ -26,24 +27,12 @@ const productionDeps: StartCheckDeps = {
 		await import('../../tui/index.js')
 		await import('../../cli-runtime.js')
 	},
-	ptyInstalled: () => {
-		try {
-			createRequire(import.meta.url).resolve('node-pty')
-			return true
-		} catch {
-			return false
-		}
-	},
-	loadPty: async () => {
-		const loaded = (await import('node-pty')) as { spawn?: unknown; default?: { spawn?: unknown } }
-		if (typeof (loaded.spawn ?? loaded.default?.spawn) !== 'function') {
-			throw new Error('the terminal-session module has no spawn function')
-		}
-	},
+	ptyInstalled: hostPtyInstalled,
+	loadPty: loadHostPty,
 	write: (text) => void process.stdout.write(text),
 }
 
-/** Exit code: 0 when everything a session needs loads (and `ok` is printed), 1 otherwise. */
+/** Exit code: 0 when the session loads and any installed PTY works (and `ok` is printed), 1 otherwise. */
 export async function runStartCheck(deps: StartCheckDeps = productionDeps): Promise<number> {
 	try {
 		await deps.loadSession()
@@ -53,10 +42,27 @@ export async function runStartCheck(deps: StartCheckDeps = productionDeps): Prom
 	}
 	if (deps.ptyInstalled()) {
 		try {
-			await deps.loadPty()
+			const binding = await deps.loadPty()
+			const child = binding.spawn(process.execPath, ['-e', 'process.exit(0)'], {
+				name: 'xterm-256color',
+				cols: 80,
+				rows: 24,
+				cwd: process.cwd(),
+				env: buildPtyEnv(process.env, {
+					ELECTRON_RUN_AS_NODE: process.env.ELECTRON_RUN_AS_NODE ?? null,
+				}),
+			})
+			const { exitCode, signal } = await new Promise<{ exitCode: number; signal?: number }>(
+				(resolve) => child.onExit(resolve),
+			)
+			if (exitCode !== 0 || signal) {
+				throw new Error(
+					`test process exited with code ${exitCode}${signal ? ` (signal ${signal})` : ''}`,
+				)
+			}
 		} catch (error) {
 			deps.write(
-				`start check failed: the terminal-session module did not load (${error instanceof Error ? error.message : String(error)})\n`,
+				`start check failed: the terminal-session check failed (${error instanceof Error ? error.message : String(error)})\n`,
 			)
 			return 1
 		}

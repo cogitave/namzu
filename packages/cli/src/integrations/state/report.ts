@@ -33,7 +33,14 @@ const CONFIG_TOP_LEVEL = new Set([
 	'plugin-settings',
 	'trust.json',
 ])
-const RUNTIME_TOP_LEVEL = new Set(['attachments', 'cli', 'cli.json', 'projects', 'index.sqlite'])
+const RUNTIME_TOP_LEVEL = new Set([
+	'attachments',
+	'cli',
+	'cli.json',
+	'projects',
+	'index.sqlite',
+	'schedule',
+])
 /**
  * The layout before sessions became logs (spec §3.4). Nothing reads these any
  * more; the report names them so a person can decide what to keep. It never
@@ -609,6 +616,8 @@ function categoryOf(path: string): StateCategory {
 	// Where `namzu state move legacy` puts what it moved out of a project.
 	if (top === 'legacy') return 'legacy'
 	if (
+		path === 'cache/compile' ||
+		path.startsWith('cache/compile/') ||
 		name.endsWith('.lock') ||
 		name.endsWith('.tmp') ||
 		name.includes('.tmp.') ||
@@ -645,6 +654,8 @@ function projectCategoryOf(path: string): StateCategory {
 	if (projectLegacyKey(path)) return 'legacy'
 	if (PROJECT_SETTINGS_NAMES.has(top)) return 'configuration'
 	if (
+		path === 'cache/compile' ||
+		path.startsWith('cache/compile/') ||
 		name.endsWith('.lock') ||
 		name.endsWith('.tmp') ||
 		name.includes('.tmp.') ||

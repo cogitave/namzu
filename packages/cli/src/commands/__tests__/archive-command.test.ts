@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createUserMessage } from '@namzu/sdk'
@@ -32,9 +32,9 @@ it('lists and restores only this project through the real CLI, then allows resum
 	const cwd = join(root, 'here')
 	const otherCwd = join(root, 'other')
 	const stateRoot = join(root, 'state')
-	const { mkdirSync } = await import('node:fs')
-	mkdirSync(cwd)
-	mkdirSync(otherCwd)
+	// Give each fixture its own project boundary even under a checkout.
+	mkdirSync(join(cwd, '.git'), { recursive: true })
+	mkdirSync(join(otherCwd, '.git'), { recursive: true })
 	mkdirSync(stateRoot)
 	vi.stubEnv('NAMZU_HOME', stateRoot)
 	const sessions = await openSessions(cwd, { stateRoot })
@@ -77,9 +77,7 @@ it('lists and restores only this project through the real CLI, then allows resum
 	expect(listed.output?.text).toContain('Scheduled: nightly-report · 27 Sept 2026, 11:32')
 	const nextPage = await invoke('list', '--page', '2')
 	expect(nextPage).toMatchObject({ code: 0, output: { page: 2, conversations: [] } })
-	const invalidPage = await invoke('list', '--page', 'nope')
-	expect(invalidPage.code).toBe(64)
-	const restored = await invoke('restore', id)
+	const restored = await invoke('restore', id.toUpperCase())
 	expect(restored).toMatchObject({ code: 0, output: { id } })
 	const reopened = await openSessions(cwd, { stateRoot })
 	expect((await listRecent(reopened)).map((row) => row.id)).toEqual([id])
@@ -89,5 +87,21 @@ it('lists and restores only this project through the real CLI, then allows resum
 	expect(again.stderr).toContain('already active')
 	const invalid = await invoke('restore', '../escape')
 	expect(invalid.code).toBe(64)
-	expect(invalid.stderr).toContain('Invalid session id')
+	expect(invalid.stderr).toContain('is not a conversation ID')
+})
+
+it.each([
+	[['list', '--page', 'nope'], '"nope"'],
+	[['list', '--json'], '"--json"'],
+])('prints a one-line error and usage hint for %j', async (args, bad) => {
+	const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+	const code = await runCli({ argv: ['node', 'namzu', 'archive', ...args] })
+	expect(code).toBe(64)
+	const output = stderr.mock.calls
+		.map(([chunk]) => String(chunk))
+		.join('')
+		.trim()
+	expect(output).toContain(bad)
+	expect(output).toContain('namzu archive --help')
+	expect(output.split('\n')).toHaveLength(1)
 })

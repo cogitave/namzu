@@ -1,13 +1,22 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	symlinkSync,
+	writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Command } from 'commander'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Command, Help } from 'commander'
+import stringWidth from 'string-width'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from './__fixtures__/temp-dir.js'
 import { printModeArgs, runCli } from './cli.js'
+import { resolveNamzuHome } from './integrations/state/home.js'
 
 /** Error text is wrapped at word boundaries; compare it as a sentence. */
 const flat = (text: string) => text.replace(/\s+/g, ' ')
@@ -38,10 +47,99 @@ describe('runCli', () => {
 	afterEach(() => {
 		process.stdout.write = originalStdoutWrite
 		process.stderr.write = originalStderrWrite
+		vi.unstubAllEnvs()
 		for (const root of tempRoots) removeTempDir(root)
 	})
 
 	const invoke = (args: string[]) => runCli({ argv: ['node', 'namzu', ...args] })
+
+	it('prints the serve explanation in quiet mode', async () => {
+		expect(await invoke(['-q', 'serve'])).toBe(0)
+		expect(stdout).toContain('namzu needs no central server')
+	})
+
+	it.each([{ flags: [] }, { flags: ['--json'] }])(
+		'reports corrupt provider preferences with flags $flags',
+		async ({ flags }) => {
+			const home = mkdtempSync(join(tmpdir(), 'namzu-cli-providers-'))
+			tempRoots.push(home)
+			const path = join(home, 'preferences.json')
+			writeFileSync(path, '{bad')
+			vi.stubEnv('NAMZU_HOME', home)
+			try {
+				expect(await invoke(['providers', 'list', ...flags])).toBe(1)
+				expect(stderr).toContain(path)
+				expect(stderr).toContain('not valid JSON')
+				if (flags.includes('--json')) expect(JSON.parse(stdout)).toEqual([])
+			} finally {
+				vi.unstubAllEnvs()
+			}
+		},
+	)
+
+	function invalidHome(kind: string): string {
+		const root = mkdtempSync(join(tmpdir(), 'nz-'))
+		tempRoots.push(root)
+		const home = join(root, 'Çağrı🚀界')
+		if (kind === 'file') writeFileSync(home, '')
+		if (kind === 'symlink') symlinkSync(root, home, 'junction')
+		vi.stubEnv('NAMZU_HOME', home)
+		try {
+			resolveNamzuHome()
+		} catch (error) {
+			if (error instanceof Error) return error.message
+			throw error
+		}
+		throw new Error('Invalid home fixture was accepted')
+	}
+
+	describe.each(['missing', 'file', 'symlink'])('invalid NAMZU_HOME (%s)', (kind) => {
+		it.each(['providers list', 'schedule list', 'pal list', 'auth status', 'config list'])(
+			'%s prints the home error and exits 78',
+			async (command) => {
+				const message = invalidHome(kind)
+				expect(await invoke(command.split(' '))).toBe(78)
+				expect(stderr).toBe(`${message}\n`)
+			},
+		)
+
+		it('doctor reports a failed home check even with a category filter', async () => {
+			const message = invalidHome(kind)
+			expect(await invoke(['doctor', '--json', '--category', 'providers'])).toBe(1)
+			expect(stderr).toBe('')
+			expect(JSON.parse(stdout)).toMatchObject({
+				checks: [{ id: 'runtime.home', category: 'runtime', status: 'fail', message }],
+				exit: 1,
+			})
+		})
+
+		it('state still reports the path successfully', async () => {
+			invalidHome(kind)
+			expect(await invoke(['state'])).toBe(0)
+			expect(stdout).toContain('Çağrı🚀界')
+		})
+	})
+
+	it.each([64, 160])('aligns the doctor home diagnosis at %i columns', async (columns) => {
+		const message = invalidHome('file')
+		const previous = Object.getOwnPropertyDescriptor(process.stdout, 'columns')
+		Object.defineProperty(process.stdout, 'columns', { configurable: true, value: columns })
+		try {
+			expect(await invoke(['doctor'])).toBe(1)
+		} finally {
+			if (previous) Object.defineProperty(process.stdout, 'columns', previous)
+			else Reflect.deleteProperty(process.stdout, 'columns')
+		}
+		expect(stderr).toBe('')
+		expect(stdout).toMatch(/^ {2}✗ runtime {3}runtime\.home {2}\d+ms$/m)
+		const details = stdout.split('\n').filter((line) => line.startsWith('     '))
+		expect(details.map((line) => line.trimStart()).join(' ')).toBe(message)
+		expect(details.length > 1).toBe(stringWidth(`     ${message}`) > columns)
+		for (const line of details) {
+			expect(stringWidth(line) - stringWidth(line.trimStart())).toBe(5)
+			expect(stringWidth(line)).toBeLessThanOrEqual(columns)
+		}
+	})
 
 	it('does not silently ignore the interactive output schema on a subcommand', async () => {
 		const code = await invoke([
@@ -55,10 +153,98 @@ describe('runCli', () => {
 		expect(stderr).toContain('--output-schema applies to the interactive TUI')
 	})
 
+	it.each([
+		['--model', '--json', 'hi'],
+		['--gate-retries', 'abc', 'hi'],
+		['--gate-retries', '-1', 'hi'],
+		['--gate-retries', '1.5', 'hi'],
+		['--json', '-'],
+	])('refuses malformed exec arguments %j %j', async (...args) => {
+		expect(await invoke(['exec', '--trust', ...args])).toBe(64)
+		expect(stdout + stderr).toMatch(/takes a value|non-negative integer|--input-format text/)
+	})
+
+	it.each([
+		['--fast'],
+		['--from-pr', '1'],
+		['--allow-dangerously-skip-permissions'],
+		['--no-done-gate'],
+	])('refuses unsupported launch options %j before exec', async (...args) => {
+		expect(await invoke([...args, 'exec', 'hi'])).toBe(64)
+		expect(flat(stderr)).toContain(args[0])
+		expect(flat(stderr)).toContain('exec does not take')
+		expect(flat(stderr)).not.toMatch(/pass (?:it|them) after/i)
+	})
+
+	it('requires the bypass flag to be placed after exec', async () => {
+		expect(await invoke(['--dangerously-skip-permissions', 'exec', 'hi'])).toBe(64)
+		expect(flat(stderr)).toContain('applies')
+		expect(flat(stderr)).toContain('namzu exec --dangerously-skip-permissions "<prompt>"')
+	})
+
+	it.each([64, 120])('aligns option descriptions at %i columns', async (columns) => {
+		const tty = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+		const width = Object.getOwnPropertyDescriptor(process.stdout, 'columns')
+		Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
+		Object.defineProperty(process.stdout, 'columns', { configurable: true, value: columns })
+		const original = Help.prototype.optionTerm
+		const terms = vi.spyOn(Help.prototype, 'optionTerm').mockImplementation(function (
+			this: Help,
+			option,
+		) {
+			if (option.long === '--settings') return '  --ayar-ışığı-🚀-設定'
+			if (option.long === '--debug-file') return '  --kayıt-🎉-檔案'
+			return original.call(this, option)
+		})
+		try {
+			expect(await invoke(['--help'])).toBe(0)
+			const settings =
+				stdout.split('\n').find((line) => line.includes('--ayar-ışığı-🚀-設定')) ?? ''
+			const debug = stdout.split('\n').find((line) => line.includes('--kayıt-🎉-檔案')) ?? ''
+			expect(settings).toContain('Add a settings')
+			expect(debug).toContain('Write every')
+			expect(stringWidth(settings.split('Add a settings')[0])).toBe(
+				stringWidth(debug.split('Write every')[0]),
+			)
+		} finally {
+			terms.mockRestore()
+			if (tty) Object.defineProperty(process.stdout, 'isTTY', tty)
+			else Reflect.deleteProperty(process.stdout, 'isTTY')
+			if (width) Object.defineProperty(process.stdout, 'columns', width)
+			else Reflect.deleteProperty(process.stdout, 'columns')
+		}
+	})
+
 	it('opens the picker for `resume` with no id instead of refusing it', async () => {
 		expect(await invoke(['resume'])).toBe(0)
 		expect(flat(stderr)).not.toContain('Missing required argument')
 		expect(stdout).toContain('interactive TUI requires a terminal')
+	})
+
+	it.each([['-c'], ['resume', '6c43cf3e-5512-4678-9b77-179a4d4daed6']])(
+		'fails an explicit conversation launch without a terminal (%s)',
+		async (...args) => {
+			expect(await invoke(args)).toBe(1)
+			expect(stdout).toContain('interactive TUI requires a terminal')
+		},
+	)
+
+	it.each([
+		['exec', '--trust', '-r', 'nope', 'x'],
+		['archive', 'restore', 'nope'],
+		['history', '--session', 'nope'],
+		['worktree', 'fork', 'nope', 'x'],
+		['resume', 'nope'],
+	])('explains a malformed conversation id (%s)', async (...args) => {
+		expect(await invoke(args)).toBe(64)
+		expect(stderr).toContain('"nope" is not a conversation ID')
+	})
+
+	it('reports the nil UUID as missing', async () => {
+		expect(
+			await invoke(['exec', '--trust', '-r', '00000000-0000-0000-0000-000000000000', 'x']),
+		).toBe(64)
+		expect(stderr).toContain('Conversation not found')
 	})
 
 	it('refuses the launch flags on a subcommand instead of ignoring them', async () => {
@@ -70,12 +256,12 @@ describe('runCli', () => {
 
 	it('refuses --fast on a subcommand instead of ignoring it', async () => {
 		expect(await invoke(['--fast', 'providers', 'list', '--json'])).toBe(64)
-		expect(stderr).toContain('--fast apply to the interactive TUI, not this subcommand')
+		expect(stderr).toContain('--fast applies to the interactive TUI, not this subcommand')
 	})
 
 	it('refuses the first message on a subcommand instead of ignoring it', async () => {
 		expect(await invoke(['--message', 'hi', 'providers', 'list', '--json'])).toBe(64)
-		expect(stderr).toContain('--message apply to the interactive TUI, not this subcommand')
+		expect(stderr).toContain('--message applies to the interactive TUI, not this subcommand')
 	})
 
 	it('refuses the first message on resume: a resumed conversation never gets one', async () => {
@@ -85,7 +271,7 @@ describe('runCli', () => {
 
 	it('refuses -c and -r on a subcommand or on resume instead of ignoring them', async () => {
 		expect(await invoke(['-c', 'providers', 'list', '--json'])).toBe(64)
-		expect(stderr).toContain('--continue apply to the interactive TUI, not this subcommand')
+		expect(stderr).toContain('--continue applies to the interactive TUI, not this subcommand')
 		stderr = ''
 		expect(await invoke(['-c', 'resume', 'abc'])).toBe(64)
 		expect(flat(stderr)).toContain('already names one')
@@ -93,12 +279,16 @@ describe('runCli', () => {
 
 	it('refuses --worktree on a subcommand instead of ignoring it', async () => {
 		expect(await invoke(['-w', 'one', 'providers', 'list', '--json'])).toBe(64)
-		expect(stderr).toContain('--worktree apply to the interactive TUI, not this subcommand')
+		expect(flat(stderr)).toContain(
+			'The --worktree flag works with the interactive session, -p and exec, not this command.',
+		)
 	})
 
 	it('refuses --worktree on drain', async () => {
 		expect(await invoke(['-w', 'x', 'drain'])).toBe(64)
-		expect(flat(stderr)).toContain('does not apply to this command')
+		expect(flat(stderr)).toContain(
+			'The --worktree flag works with the interactive session, -p and exec, not this command.',
+		)
 	})
 
 	it('reads --worktree before exec as a root option in print mode', () => {
@@ -106,11 +296,7 @@ describe('runCli', () => {
 		const cases: [string[], string[]][] = [
 			[
 				['-p', '--trust', '-w', 'zz', 'hi'],
-				['-w', 'zz', 'exec', '-p', '--trust', 'hi'],
-			],
-			[
-				['-p', 'hi', '-w'],
-				['-w', 'exec', '-p', 'hi'],
+				['--worktree=zz', 'exec', '-p', '--trust', 'hi'],
 			],
 			[
 				['--trust', '--worktree=zz', '-p', 'hi'],
@@ -119,6 +305,52 @@ describe('runCli', () => {
 		]
 		for (const [given, expected] of cases) expect(printModeArgs(program, given)).toEqual(expected)
 	})
+
+	it.each([[['-w', '-p', 'say hi']], [['-p', 'x', '-w']], [['--worktree', '-p', 'x']]])(
+		'dispatches %j to exec without consuming the command as a worktree name',
+		(args) => {
+			const program = new Command()
+				.option('-w, --worktree [name]')
+				.option('-p, --print')
+				.enablePositionalOptions()
+				.exitOverride()
+			const prompts: string[][] = []
+			program
+				.command('exec [words...]')
+				.allowUnknownOption()
+				.passThroughOptions()
+				.action((words: string[]) => {
+					prompts.push(words)
+				})
+			program.action(() => {})
+			const given = [...args, '--trust', '--max-budget-usd', '1']
+			program.parse(printModeArgs(program, given) ?? given, { from: 'user' })
+			expect(prompts).toEqual([given.filter((word) => word !== '-w' && word !== '--worktree')])
+			expect(program.opts().worktree).toMatch(/^work-[a-f0-9]{8}$/)
+		},
+	)
+
+	it.each([[['--trust', '-w', '-p', 'x']], [['exec', 'x', '--worktree']]])(
+		'reaches the headless worktree setup for %j without a terminal',
+		async (args) => {
+			const launch = await import('./integrations/worktrees/launch.js')
+			const prepare = vi
+				.spyOn(launch, 'prepareLaunchWorktree')
+				.mockRejectedValueOnce(new Error('worktree setup reached'))
+			try {
+				expect(await invoke([...args, '--max-budget-usd', '1'])).toBe(64)
+				expect(prepare).toHaveBeenCalledWith(
+					process.cwd(),
+					expect.stringMatching(/^work-[a-f0-9]{8}$/),
+					expect.any(Function),
+				)
+				expect(stderr).toContain('Worktree setup reached')
+				expect(stdout).toBe('')
+			} finally {
+				prepare.mockRestore()
+			}
+		},
+	)
 
 	describe('-p with --worktree', () => {
 		const git = (cwd: string, ...args: string[]) =>
@@ -168,6 +400,23 @@ describe('runCli', () => {
 			stderr = ''
 			await invoke(['-p', '--trust', '--worktree=again', 'hi'])
 			expect(/is kept at (\S+?)\. Run in it/.exec(stderr)?.[1]).toBe(first)
+		})
+
+		it.each([
+			[['-w', '-p', 'say hi']],
+			[['-p', 'x', '-w']],
+			[['--worktree', '-p', 'x']],
+			[['exec', 'x', '--worktree']],
+		])('runs headlessly in a generated worktree for %j', async (args) => {
+			const code = await invoke([...args, '--trust', '--max-budget-usd', '1'])
+			expect(code).not.toBe(64)
+			expect(stdout).not.toContain('interactive TUI requires a terminal')
+			const path = /worktree work-[a-f0-9]{8} \([^)]*\) is kept at (.+?)\. Run in it/.exec(
+				stderr,
+			)?.[1]
+			expect(path).toBeDefined()
+			expect(existsSync(join(path as string, 'a.txt'))).toBe(true)
+			expect(realpathSync(process.cwd())).toBe(project)
 		})
 
 		it('refuses -c with --worktree before anything is made', async () => {
@@ -513,6 +762,41 @@ describe('runCli', () => {
 		expect(stdout).toContain(`Skill audit for ${cwd}`)
 		expect(stdout).toContain('release: invalid')
 		expect(stdout).toContain('has no YAML frontmatter')
+	})
+
+	it.each([
+		{ prefix: [], suffix: ['--json'] },
+		{ prefix: ['--format', 'json'], suffix: [] },
+	])(
+		'skills --audit reports invalid findings as JSON with $prefix $suffix',
+		async ({ prefix, suffix }) => {
+			const cwd = mkdtempSync(join(tmpdir(), 'namzu-cli-skills-'))
+			tempRoots.push(cwd)
+			const skill = join(cwd, '.namzu', 'skills', 'bad')
+			mkdirSync(skill, { recursive: true })
+			writeFileSync(join(skill, 'SKILL.md'), 'Body without frontmatter.')
+			expect(
+				await invoke([...prefix, 'skills', 'list', '--cwd', cwd, '--trust', '--audit', ...suffix]),
+			).toBe(1)
+			expect(JSON.parse(stdout)).toMatchObject({
+				invalid: 1,
+				findings: expect.arrayContaining([
+					expect.objectContaining({ name: 'bad', status: 'invalid' }),
+				]),
+			})
+		},
+	)
+
+	it('skills list --json keeps the host skill array without --audit', async () => {
+		const cwd = skillProject(
+			'---\nname: release\ndescription: prepare a release\n---\n\nDo the work.',
+		)
+		expect(await invoke(['skills', 'list', '--cwd', cwd, '--json'])).toBe(0)
+		expect(JSON.parse(stdout)).toContainEqual({
+			name: 'release',
+			description: 'prepare a release',
+			source: 'project',
+		})
 	})
 
 	it('skills --audit reports the selected window budget as data', async () => {

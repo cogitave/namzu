@@ -363,25 +363,29 @@ function nearLine(content: string, needle: string): number | undefined {
 	return undefined
 }
 
+function insertionLineEnding(content: string): '\r\n' | '\n' {
+	return content.includes('\r\n') ? '\r\n' : '\n'
+}
+
 function applyLineInsert(
 	content: string,
 	input: Extract<NormalizedEditInput, { operation: 'insert' }>,
 ): { success: true; content: string; replacements: number } {
+	const ending = insertionLineEnding(content)
 	const hasTrailingNewline = content.endsWith('\n')
-	const lines = content.split('\n')
+	const lines = content === '' ? [] : content.split(/\r?\n/)
 	if (hasTrailingNewline) lines.pop()
 
 	const line =
 		input.insertLine === 'end'
 			? lines.length
 			: Math.min(Math.max(input.insertLine, 0), lines.length)
-	const inserted = input.newString.endsWith('\n')
-		? input.newString.slice(0, -1).split('\n')
-		: input.newString.split('\n')
+	const inserted = input.newString.split(/\r?\n/)
+	if (input.newString.endsWith('\n')) inserted.pop()
 	lines.splice(line, 0, ...inserted)
 	return {
 		success: true,
-		content: `${lines.join('\n')}${hasTrailingNewline ? '\n' : ''}`,
+		content: `${lines.join(ending)}${hasTrailingNewline ? ending : ''}`,
 		replacements: 1,
 	}
 }
@@ -568,12 +572,15 @@ export function replayOperationsWithin(
  */
 function predictOne(content: string, operation: NormalizedEditInput, allowance: number): number {
 	if (operation.operation === 'insert') {
-		// `applyLineInsert` splits the inserted text into lines and joins it back
-		// with the rest, which costs the text itself plus the one separator that
-		// joins it to its neighbour — and a trailing newline in the text is
-		// consumed as that separator rather than added to it.
+		const ending = insertionLineEnding(content)
+		const { newString } = operation
+		// Existing and inserted breaks are normalized before joining. A nonempty
+		// file contributes one join boundary, while the insert's final break is removed.
 		return (
-			content.length + operation.newString.length + (operation.newString.endsWith('\n') ? 0 : 1)
+			normalizedLineEndingLength(content, ending.length) +
+			normalizedLineEndingLength(newString, ending.length) +
+			(content === '' ? 0 : ending.length) -
+			(newString.endsWith('\n') ? ending.length : 0)
 		)
 	}
 	const { oldString, newString, replace_all } = normalizeLineEndings(content, operation)
@@ -589,6 +596,14 @@ function predictOne(content: string, operation: NormalizedEditInput, allowance: 
 	// the string however often it matches, so there is nothing to stop for.
 	const cap = growth > 0 ? Math.floor(room / growth) + 1 : content.length
 	return Math.max(content.length + countOccurrences(content, oldString, cap) * growth, 0)
+}
+
+function normalizedLineEndingLength(text: string, endingLength: number): number {
+	let length = text.length
+	for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) {
+		length += endingLength - (text[index - 1] === '\r' ? 2 : 1)
+	}
+	return length
 }
 
 /** Non-overlapping matches, up to `cap`, counted the way `split` counts them. */

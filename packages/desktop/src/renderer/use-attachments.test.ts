@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { AttachmentView, DesktopApi } from '../shared/protocol.js'
+import type { AttachmentInput, AttachmentView, DesktopApi } from '../shared/protocol.js'
 import { useAttachments } from './use-attachments.js'
 
 // Exercise the actual hook's read and mutation handlers, choosing exactly when
@@ -90,8 +90,11 @@ function file(id: string): AttachmentView {
 function fixture() {
 	const attachments = vi.fn<DesktopApi['attachments']>()
 	const pickAttachments = vi.fn<DesktopApi['pickAttachments']>()
+	const addAttachments = vi
+		.fn<DesktopApi['addAttachments']>()
+		.mockImplementation(async (_owner, files) => files.map(({ name }) => file(name)))
 	const report = vi.fn()
-	const api = { attachments, pickAttachments } as unknown as DesktopApi
+	const api = { attachments, pickAttachments, addAttachments } as unknown as DesktopApi
 	let layouts: {
 		dependencies: readonly unknown[]
 		cleanup: undefined | (() => void)
@@ -278,7 +281,7 @@ it('refreshes authoritative files on later explicit reloads while an admitted ow
 it('rejects a read superseded by an admitted chooser result without replacing its files', async () => {
 	const { attachments, pickAttachments, render, startEffect, report } = fixture()
 	const read = deferred<AttachmentView[]>()
-	const picked = deferred<AttachmentView[]>()
+	const picked = deferred<AttachmentInput[]>()
 	attachments.mockReturnValue(read.promise)
 	pickAttachments.mockReturnValue(picked.promise)
 	const opening = render()
@@ -286,7 +289,7 @@ it('rejects a read superseded by an admitted chooser result without replacing it
 	const reloading = opening.reload('session')
 	const refused = expect(reloading).rejects.toThrow('attachments changed while loading')
 	startEffect()
-	picked.resolve([file('authored')])
+	picked.resolve([{ name: 'authored', bytes: new Uint8Array([65]) }])
 	await picking
 	read.resolve([file('old')])
 	await refused
@@ -298,7 +301,7 @@ it('starts a fresh read after a mutation begins and rejects the earlier snapshot
 	const { attachments, pickAttachments, render } = fixture()
 	const before = deferred<AttachmentView[]>()
 	const after = deferred<AttachmentView[]>()
-	const picked = deferred<AttachmentView[]>()
+	const picked = deferred<AttachmentInput[]>()
 	attachments.mockReturnValueOnce(before.promise).mockReturnValueOnce(after.promise)
 	pickAttachments.mockReturnValue(picked.promise)
 	const opening = render()
@@ -312,7 +315,7 @@ it('starts a fresh read after a mutation begins and rejects the earlier snapshot
 	await current
 	expect(attachments).toHaveBeenCalledTimes(2)
 	expect(render().files).toEqual([file('during')])
-	picked.resolve([file('authored')])
+	picked.resolve([{ name: 'authored', bytes: new Uint8Array([65]) }])
 	await picking
 	expect(render().files).toEqual([file('authored')])
 })
@@ -423,13 +426,13 @@ it('does not reuse a known same-owner snapshot across committed bridges', async 
 
 it('keeps an admitted chooser on its captured bridge without publishing into its replacement', async () => {
 	const f = fixture()
-	const picked = deferred<AttachmentView[]>()
+	const picked = deferred<AttachmentInput[]>()
 	f.pickAttachments.mockReturnValue(picked.promise)
 	const picking = f.render().pick()
 	const nextPick = vi.fn<DesktopApi['pickAttachments']>()
 	const nextBridge = { attachments: vi.fn(), pickAttachments: nextPick } as unknown as DesktopApi
 	f.render('session', false, nextBridge)
-	picked.resolve([file('old-bridge')])
+	picked.resolve([{ name: 'old-bridge', bytes: new Uint8Array([65]) }])
 	await picking
 	expect(f.pickAttachments).toHaveBeenCalledExactlyOnceWith('session')
 	expect(nextPick).not.toHaveBeenCalled()
@@ -459,13 +462,66 @@ it('keeps a next-owner explicit reload through the previous owner layout cleanup
 
 it('retains the chooser owner while another conversation is displayed', async () => {
 	const f = fixture()
-	const picked = deferred<AttachmentView[]>()
+	const picked = deferred<AttachmentInput[]>()
 	f.pickAttachments.mockReturnValue(picked.promise)
 	const picking = f.render('previous').pick()
 	f.render('current', false)
-	picked.resolve([file('previous-owner')])
+	picked.resolve([{ name: 'previous-owner', bytes: new Uint8Array([65]) }])
 	await picking
 	expect(f.pickAttachments).toHaveBeenCalledExactlyOnceWith('previous')
 	expect(f.render('current', false).files).toEqual([])
 	expect(f.render('previous', false).files).toEqual([file('previous-owner')])
+})
+
+it.each(['pick', 'drop'] as const)('resizes a 3.6 MB screenshot on %s', async (route) => {
+	const bytes = new Uint8Array(Math.round(3.59 * 1024 * 1024))
+	bytes.set([137, 80, 78, 71, 13, 10, 26, 10])
+	const screenshot = new File([bytes], 'screenshot.png', { type: 'image/png' })
+	const addAttachments = vi.fn<DesktopApi['addAttachments']>().mockResolvedValue([])
+	const bitmap = { width: 4000, height: 3000, close: vi.fn() }
+	const drawImage = vi.fn()
+	const encoded = new Uint8Array([255, 216, 255, 0])
+	const canvas = {
+		width: 0,
+		height: 0,
+		getContext: () => ({ drawImage, fillRect: vi.fn() }),
+		toBlob: (done: (blob: Blob) => void) => done(new Blob([encoded])),
+	}
+	vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
+	vi.stubGlobal('document', { createElement: () => canvas })
+	try {
+		const pickAttachments = vi.fn().mockResolvedValue([{ name: screenshot.name, bytes }])
+		const draft = fixture().render('session', false, {
+			addAttachments,
+			pickAttachments,
+		} as unknown as DesktopApi)
+		if (route === 'pick') await draft.pick()
+		else await draft.add([screenshot])
+		expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 2000, 1500)
+		expect(addAttachments).toHaveBeenCalledExactlyOnceWith('session', [
+			{ name: 'screenshot.jpg', bytes: encoded },
+		])
+		expect(bitmap.close).toHaveBeenCalledOnce()
+	} finally {
+		vi.unstubAllGlobals()
+	}
+})
+
+it('names the 20 MB image limit before decoding or uploading an oversized file', async () => {
+	const bytes = new Uint8Array(30 * 1024 * 1024)
+	bytes.set([137, 80, 78, 71, 13, 10, 26, 10])
+	const image = new File([bytes], 'ekran-📷-画面.png', { type: 'image/png' })
+	const addAttachments = vi.fn<DesktopApi['addAttachments']>()
+	const decode = vi.fn()
+	vi.stubGlobal('createImageBitmap', decode)
+	try {
+		const draft = fixture().render('session', false, { addAttachments } as unknown as DesktopApi)
+		await expect(draft.add([image])).rejects.toThrow(
+			'“ekran-📷-画面.png” is 30 MB. Images can be up to 20 MB. Choose a smaller file.',
+		)
+		expect(decode).not.toHaveBeenCalled()
+		expect(addAttachments).not.toHaveBeenCalled()
+	} finally {
+		vi.unstubAllGlobals()
+	}
 })

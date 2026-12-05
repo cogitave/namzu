@@ -19,6 +19,11 @@ or for one headless turn with `namzu exec --skills <a,b>`. Bare `/skills` opens
 [the skills screen](#the-skills-screen), where each skill is turned on, listed
 by name only, left to you, or turned off for the project.
 
+When you pass `--skills`, every named skill must be available. An unknown,
+disabled, or unreadable skill exits with code 64 before the model receives
+a request, even when other names in the list are available. The error names
+the skill and gives the reason.
+
 ## Where skills come from
 
 Six tiers are read, lowest precedence first. A skill in a later tier shadows a
@@ -661,7 +666,9 @@ it is operator-only or gated, and why one cannot be used. `namzu --format json
 skills list` adds `tier`, `shadows`, `disabled`, `invocation` and
 `requiresTools` to each item. `namzu skills list --json` (for host UIs) prints
 `{ name, description, source }` with `source` one of `system`, `user` or
-`project`, and leaves disabled skills out.
+`project`, and leaves disabled skills out. Passing `--cwd` without a value, or a
+`--cwd` that does not name an existing directory, prints a usage error on stderr
+and exits with code 64.
 
 ### Audit model readiness
 
@@ -679,8 +686,10 @@ manifest budget for a particular model window. The estimate follows the
 catalog's precedence order and stops admitting entries at its first overflow;
 all overflowing skills remain loadable by name. The total is a potential
 cost before per-turn required-tool gating. Plugin skills and their cost depend
-on the session and are not included. `namzu --format json skills --audit`
-returns the same statuses and counts as structured data.
+on the session and are not included. Both `namzu skills list --audit --json`
+and `namzu --format json skills list --audit` return the audit report as JSON,
+including findings with a `status` and the status counts. Both exit `1` if
+any enabled winner is invalid.
 
 ## Source
 

@@ -557,6 +557,8 @@ as it does with no seeding at all. A path the conversation only ever READ
 establishes nothing either, because a window proves nothing about the rest of
 the file.
 
+Hosts can call `replayFileComparisonBodies(messages, context)` to get bounded comparison baselines from visible full writes, complete numbered reads and edits that can be replayed over them. A body recovered from a numbered read has an ambiguous final newline. Use these bodies to decide whether to request a fresh read. The helper reads no file content and leaves the mutation ledger untouched.
+
 Three things seed nothing at all, each leaving the conversation the empty ledger
 it has always had. A history naming more than 1,024 distinct path spellings —
 the ones only `read` names included, and two spellings of one file counting

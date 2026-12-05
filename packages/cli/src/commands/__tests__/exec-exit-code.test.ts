@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { parse as parseYaml } from 'yaml'
 
+import { type FormatName, createFormatter } from '../../output/index.js'
 import { fakeAgentSession } from '../../tui/__fixtures__/agent-session.js'
 import type { AgentSession } from '../../tui/agent.js'
 import { execCommand } from '../exec.js'
@@ -80,6 +82,82 @@ async function runWith(events: unknown[]): Promise<{
 	} as never)) as number
 	return { code, printed, errors }
 }
+
+async function runEmptyInterruption(
+	event: unknown,
+	format: FormatName,
+): Promise<{ code: unknown; stdout: string; stderr: string }> {
+	streaming([event])
+	const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+	const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+	try {
+		const code = await execCommand.handler({
+			rawArgs: format === 'json' ? ['--output-format', 'json', 'hello'] : ['hello'],
+			ctx: {
+				config: { quiet: true },
+				formatter: createFormatter(format === 'yaml' ? 'yaml' : 'text', { quiet: true }),
+			},
+		} as never)
+		return {
+			code,
+			stdout: stdout.mock.calls.map(([chunk]) => String(chunk)).join(''),
+			stderr: stderr.mock.calls.map(([chunk]) => String(chunk)).join(''),
+		}
+	} finally {
+		stdout.mockRestore()
+		stderr.mockRestore()
+	}
+}
+
+describe('namzu exec output for an interruption before any text', () => {
+	const providerError = {
+		kind: 'error',
+		message: 'Request rejected',
+		providerError: { providerId: 'mock', status: 400 },
+	}
+	it.each([
+		{ subtype: 'provider_error', event: providerError, exit: 1 },
+		{ subtype: 'error', event: { kind: 'error', message: 'Authentication failed' }, exit: 1 },
+		{
+			subtype: 'paused',
+			event: {
+				kind: 'paused',
+				turnId: 'test-turn',
+				checkpointId: '227436b6-3082-4bdc-a441-7e828e479876',
+				reason: 'Provider overloaded',
+			},
+			exit: 75,
+		},
+	])('writes a final JSON result for $subtype', async ({ event, exit, subtype }) => {
+		const { code, stdout, stderr } = await runEmptyInterruption(event, 'json')
+		expect(code).toBe(exit)
+		expect(stderr).not.toBe('')
+		expect(stdout).not.toBe('')
+		expect(JSON.parse(stdout)).toMatchObject({
+			text: '',
+			sessionId: expect.stringMatching(/\S/),
+			subtype,
+		})
+	})
+
+	it('writes a final YAML result for a provider error', async () => {
+		const { code, stdout, stderr } = await runEmptyInterruption(providerError, 'yaml')
+		expect(code).toBe(1)
+		expect(stderr).not.toBe('')
+		expect(parseYaml(stdout)).toMatchObject({
+			text: '',
+			sessionId: expect.stringMatching(/\S/),
+			subtype: 'provider_error',
+		})
+	})
+
+	it('leaves stdout empty in text mode for a provider error', async () => {
+		const { code, stdout, stderr } = await runEmptyInterruption(providerError, 'text')
+		expect(code).toBe(1)
+		expect(stdout).toBe('')
+		expect(stderr).toContain('Request rejected')
+	})
+})
 
 describe('namzu exec exit code reflects whether the turn finished', () => {
 	it('prints the settled answer without rejected answers or intermediate narration', async () => {

@@ -53,12 +53,14 @@ import { resolveSessionTarget } from '../session-target.js'
 import { appendHistory, readHistory } from '../store/history.js'
 import { createJob, findJob, updateJob } from '../store/jobs.js'
 import { readState, restartFailureStreak } from '../store/state.js'
+import { storedScheduleTimeZone } from '../time-zone.js'
 import type { ScheduleJob, ScheduleRunKind, SessionDelivery } from '../types.js'
 import { visibleScheduleMessage } from '../visible-source.js'
 import { folderMcpServers } from '../watch/connector.js'
 import { describeServer, serverSpecDigest } from '../watch/server.js'
 import {
 	type ParsedArgs,
+	ScheduleUsageError,
 	flag,
 	has,
 	interactive,
@@ -66,6 +68,8 @@ import {
 	parseCount,
 	parseMs,
 	pathsFor,
+	rejectExtraArguments,
+	unexpectedArgument,
 } from './args.js'
 import { askYesNo } from './confirm-prompt.js'
 import { stageEdit } from './pending.js'
@@ -539,11 +543,12 @@ function requestFrom(
 				: {}),
 	}
 	const approval = parseMs('--approval-ttl', flag(args, 'approval-ttl'))
+	if (approval === 0) throw new JobRequestError('--approval-ttl must be greater than zero')
 	const keep = parseCount('--keep-sessions', flag(args, 'keep-sessions'))
 	const pauseAfter = parseCount('--pause-after-failures', flag(args, 'pause-after-failures'))
 	const model = flag(args, 'model')
 	const effort = flag(args, 'effort')
-	const tz = flag(args, 'tz') ?? (base?.schedule.kind === 'cron' ? base.schedule.tz : undefined)
+	const tz = flag(args, 'tz') ?? storedScheduleTimeZone(base?.schedule)
 	const expiresFlag = flag(args, 'expires')
 	if (expiresFlag === 'never' && !base)
 		throw new JobRequestError('--expires never needs an existing job')
@@ -552,6 +557,12 @@ function requestFrom(
 		throw new JobRequestError(`--kind is ${RUN_KINDS.join(', ')}`)
 	}
 	const runKind: ScheduleRunKind = kindFlag ?? base?.runKind ?? 'agent'
+	if (runKind === 'agent') {
+		const scriptFlag = ['script', 'script-file', 'shell', 'script-timeout'].find((name) =>
+			has(args, name),
+		)
+		if (scriptFlag) throw new JobRequestError(`--${scriptFlag} needs --kind script or script+agent`)
+	}
 	const workspaceFlag = flag(args, 'workspace')
 	if (workspaceFlag !== undefined && workspaceFlag !== 'none' && workspaceFlag !== 'project')
 		throw new JobRequestError('--workspace is none or project')
@@ -703,7 +714,7 @@ function requestFrom(
 					],
 				}
 			: {}),
-		...(tz ? { tz } : {}),
+		...(tz !== undefined ? { tz } : {}),
 		// A new time box, or the job's own kept; `--expires never` removes it.
 		// When the schedule changes the kept one is checked against it again.
 		...(expiresFlag !== undefined && expiresFlag !== 'never'
@@ -859,6 +870,7 @@ async function confirmOnTerminal(
 
 export async function addCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, ADD_FLAGS)
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0) {
 		ctx.formatter.error({
 			message: `unknown option: ${args.unknown.join(', ')}`,
@@ -920,7 +932,7 @@ export async function addCommand(ctx: CommandContext, argv: readonly string[]): 
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
-		return error instanceof JobRequestError ? EXIT_USAGE : 1
+		return error instanceof JobRequestError || error instanceof ScheduleUsageError ? EXIT_USAGE : 1
 	}
 }
 
@@ -963,6 +975,8 @@ export function editedJobFrom(
 	now: Date,
 ): ScheduleJob {
 	const args = parseArgs(argv, ADD_FLAGS)
+	const extra = unexpectedArgument(args, 0)
+	if (extra !== undefined) throw new JobRequestError(extra)
 	if (args.unknown.length > 0)
 		throw new JobRequestError(`unknown option: ${args.unknown.join(', ')}`)
 	const rebuilt = buildJob(requestFrom(args, current.name, current, []), {
@@ -976,6 +990,7 @@ export function editedJobFrom(
 
 export async function editCommand(ctx: CommandContext, argv: readonly string[]): Promise<number> {
 	const args = parseArgs(argv, [...ADD_FLAGS, 'pending!', 'expect-revision'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({
 			message:
@@ -1077,7 +1092,7 @@ export async function editCommand(ctx: CommandContext, argv: readonly string[]):
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
-		return error instanceof JobRequestError ? EXIT_USAGE : 1
+		return error instanceof JobRequestError || error instanceof ScheduleUsageError ? EXIT_USAGE : 1
 	}
 }
 
@@ -1086,6 +1101,7 @@ export async function confirmCommand(
 	argv: readonly string[],
 ): Promise<number> {
 	const args = parseArgs(argv, ['home', 'paused!'])
+	if (rejectExtraArguments(ctx, args, 1)) return EXIT_USAGE
 	if (args.unknown.length > 0 || !args.positionals[0]) {
 		ctx.formatter.error({
 			message: 'usage: namzu schedule confirm <job> [--paused]',
@@ -1140,6 +1156,6 @@ export async function confirmCommand(
 		ctx.formatter.error({
 			message: visibleScheduleMessage(error instanceof Error ? error.message : String(error)),
 		})
-		return error instanceof JobRequestError ? EXIT_USAGE : 1
+		return error instanceof JobRequestError || error instanceof ScheduleUsageError ? EXIT_USAGE : 1
 	}
 }
