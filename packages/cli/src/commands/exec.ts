@@ -1150,6 +1150,7 @@ function renderExecHelp(): string {
 		'',
 		'Options:',
 		...renderHelpRows([
+			['-w, --worktree [name]', 'Run in a managed Git worktree (name generated if omitted)'],
 			['--json', 'Stream one JSON event per line instead of the reply'],
 			[
 				'--print, -p',

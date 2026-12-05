@@ -7,6 +7,7 @@
  * this and exits with the returned code.
  */
 
+import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { formatRefusal } from './commands/format-support.js'
 import { flushCompileCacheWhenIdle } from './compile-cache.js'
@@ -1626,6 +1627,10 @@ const PRINT_ROOT_VALUE_FLAGS = new Set([
 	'--debug-file',
 ])
 
+function worktreeOption(name: string | undefined): string {
+	return `--worktree=${name ?? `work-${randomUUID().slice(0, 8)}`}`
+}
+
 /**
  * The arguments of `namzu -p …`, as `namzu exec …`: the root's output
  * controls stay in front, every other word goes after `exec`, which reads
@@ -1645,11 +1650,9 @@ export function printModeArgs(program: Command, args: readonly string[]): string
 		const arg = head[i] as string
 		if (PRINT_ROOT_FLAGS.has(arg)) root.push(arg)
 		else if (arg === '-w' || arg === '--worktree') {
-			// An optional value, taken as the name when it does not look like a flag (the way
-			// the root reads it); write `--worktree=<name>` to keep the prompt unambiguous.
-			root.push(arg)
+			// Bind the optional value so Commander cannot consume the inserted command.
 			const next = head[i + 1]
-			if (next !== undefined && !next.startsWith('-')) root.push(head[++i] as string)
+			root.push(worktreeOption(next !== undefined && !next.startsWith('-') ? head[++i] : undefined))
 		} else if (PRINT_ROOT_VALUE_FLAGS.has(arg)) {
 			root.push(arg)
 			if (i + 1 < head.length) root.push(head[++i] as string)
@@ -1667,8 +1670,8 @@ export function printModeArgs(program: Command, args: readonly string[]): string
 }
 
 /**
- * `namzu exec … --bare --teams --settings <x> --debug-file <p>`: these options
- * shape the process and are read by the root. Move them in front of `exec`
+ * `namzu exec … --bare --teams --settings <x> --debug-file <p> -w [name]`: these
+ * options shape the process and are read by the root. Move them in front of `exec`
  * when they occur as options. Return undefined when the arguments need no rewrite.
  */
 export function hoistExecLaunchFlags(
@@ -1693,6 +1696,12 @@ export function hoistExecLaunchFlags(
 			break
 		}
 		if (arg === '--bare' || arg === '--teams') moved.push(arg)
+		else if (arg === '-w' || arg === '--worktree') {
+			const next = args[i + 1]
+			moved.push(
+				worktreeOption(next !== undefined && !next.startsWith('-') ? args[++i] : undefined),
+			)
+		} else if (arg.startsWith('--worktree=')) moved.push(arg)
 		else if (arg === '--settings' || arg === '--debug-file') {
 			moved.push(arg)
 			if (i + 1 < args.length && args[i + 1] !== '--') moved.push(args[++i] as string)

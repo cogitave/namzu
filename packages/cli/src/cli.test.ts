@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { Command } from 'commander'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { removeTempDir } from './__fixtures__/temp-dir.js'
 import { printModeArgs, runCli } from './cli.js'
@@ -106,11 +106,7 @@ describe('runCli', () => {
 		const cases: [string[], string[]][] = [
 			[
 				['-p', '--trust', '-w', 'zz', 'hi'],
-				['-w', 'zz', 'exec', '-p', '--trust', 'hi'],
-			],
-			[
-				['-p', 'hi', '-w'],
-				['-w', 'exec', '-p', 'hi'],
+				['--worktree=zz', 'exec', '-p', '--trust', 'hi'],
 			],
 			[
 				['--trust', '--worktree=zz', '-p', 'hi'],
@@ -119,6 +115,52 @@ describe('runCli', () => {
 		]
 		for (const [given, expected] of cases) expect(printModeArgs(program, given)).toEqual(expected)
 	})
+
+	it.each([[['-w', '-p', 'say hi']], [['-p', 'x', '-w']], [['--worktree', '-p', 'x']]])(
+		'dispatches %j to exec without consuming the command as a worktree name',
+		(args) => {
+			const program = new Command()
+				.option('-w, --worktree [name]')
+				.option('-p, --print')
+				.enablePositionalOptions()
+				.exitOverride()
+			const prompts: string[][] = []
+			program
+				.command('exec [words...]')
+				.allowUnknownOption()
+				.passThroughOptions()
+				.action((words: string[]) => {
+					prompts.push(words)
+				})
+			program.action(() => {})
+			const given = [...args, '--trust', '--max-budget-usd', '1']
+			program.parse(printModeArgs(program, given) ?? given, { from: 'user' })
+			expect(prompts).toEqual([given.filter((word) => word !== '-w' && word !== '--worktree')])
+			expect(program.opts().worktree).toMatch(/^work-[a-f0-9]{8}$/)
+		},
+	)
+
+	it.each([[['--trust', '-w', '-p', 'x']], [['exec', 'x', '--worktree']]])(
+		'reaches the headless worktree setup for %j without a terminal',
+		async (args) => {
+			const launch = await import('./integrations/worktrees/launch.js')
+			const prepare = vi
+				.spyOn(launch, 'prepareLaunchWorktree')
+				.mockRejectedValueOnce(new Error('worktree setup reached'))
+			try {
+				expect(await invoke([...args, '--max-budget-usd', '1'])).toBe(64)
+				expect(prepare).toHaveBeenCalledWith(
+					process.cwd(),
+					expect.stringMatching(/^work-[a-f0-9]{8}$/),
+					expect.any(Function),
+				)
+				expect(stderr).toContain('Worktree setup reached')
+				expect(stdout).toBe('')
+			} finally {
+				prepare.mockRestore()
+			}
+		},
+	)
 
 	describe('-p with --worktree', () => {
 		const git = (cwd: string, ...args: string[]) =>
@@ -168,6 +210,23 @@ describe('runCli', () => {
 			stderr = ''
 			await invoke(['-p', '--trust', '--worktree=again', 'hi'])
 			expect(/is kept at (\S+?)\. Run in it/.exec(stderr)?.[1]).toBe(first)
+		})
+
+		it.each([
+			[['-w', '-p', 'say hi']],
+			[['-p', 'x', '-w']],
+			[['--worktree', '-p', 'x']],
+			[['exec', 'x', '--worktree']],
+		])('runs headlessly in a generated worktree for %j', async (args) => {
+			const code = await invoke([...args, '--trust', '--max-budget-usd', '1'])
+			expect(code).not.toBe(64)
+			expect(stdout).not.toContain('interactive TUI requires a terminal')
+			const path = /worktree work-[a-f0-9]{8} \([^)]*\) is kept at (.+?)\. Run in it/.exec(
+				stderr,
+			)?.[1]
+			expect(path).toBeDefined()
+			expect(existsSync(join(path as string, 'a.txt'))).toBe(true)
+			expect(realpathSync(process.cwd())).toBe(project)
 		})
 
 		it('refuses -c with --worktree before anything is made', async () => {
