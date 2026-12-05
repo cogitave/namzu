@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Creation** [Language server code navigation](sdk/lsp.md) describes how the stdio provider opens, refreshes, and closes source documents.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
