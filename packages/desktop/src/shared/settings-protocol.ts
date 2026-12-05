@@ -1,4 +1,5 @@
 import type { CodeThemeKey } from './code-themes.js'
+import type { RememberedModel } from './model-memory.js'
 /**
  * Desktop preferences the main process acts on. Renderer-only cosmetic ones (theme, sidebar
  * width) stay in the renderer's own storage; nothing here is a secret or a path.
@@ -24,6 +25,7 @@ export type BannerLevel = 'off' | 'banner'
 export type NoticeSound = 'system' | 'none'
 
 export interface DesktopSettings {
+	newConversationModel: RememberedModel | null
 	/** What the app shows when it starts. */
 	startup: StartupBehavior
 	/** Ask again before a trusted project's automatic settings are loaded after they changed. */

@@ -72,6 +72,7 @@ import type {
 	SavedMemoryOutcome,
 	StandingInstructionsView,
 } from './memory-protocol.js'
+import type { ModelMemory, RememberedModel } from './model-memory.js'
 import type { OutcomeNotice } from './outcome-protocol.js'
 import type {
 	PalCommunicationView,
@@ -1614,6 +1615,12 @@ export interface DesktopApi {
 		sessionId: string,
 	): Promise<{ sessionId: string; removed: true; archived: boolean }>
 	providers(projectId: string, sessionId?: string): Promise<ProviderView>
+	modelMemory?(): Promise<ModelMemory>
+	setModelMemory?(
+		kind: 'favourites' | 'hidden',
+		model: RememberedModel,
+		enabled: boolean,
+	): Promise<ModelMemory>
 	models(projectId: string, provider: string, sessionId?: string): Promise<ModelCatalogueView>
 	modelSettings(
 		projectId: string,

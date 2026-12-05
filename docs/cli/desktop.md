@@ -5318,12 +5318,22 @@ the saved choice. The row the engine flags `default` wears "Recommended" while i
 a provider default that the catalogue merely echoes is never shown as a recommendation.
 A choice saved under the retired `preset: 'default'` is resolved once to the row the engine flags
 and is an ordinary choice from the next save.
-Main keeps `lastModels` (engine to `{provider, model, label}`) in `desktop-conversations.json`,
-written whenever a model choice is saved, and a conversation of that engine with no saved choice
-and no prompt yet starts from it; a Pal and a started conversation keep their own. If the engine's
-stored list no longer holds the model, main drops the entry without a notice. With nothing ever
-chosen (no saved choice, no Pal model, no model in the preferences) a new conversation settles on
-the recommended row, else the first current row, once its list is known. The CLI preferences file
+With an empty search, **Favourites** and **Recent** sit above the provider list. Star a model
+to keep it in Favourites. Recent keeps the last five distinct model picks, newest first.
+Each entry belongs to its engine and provider. If a saved model disappears, its row is dimmed
+and explains why it cannot be chosen. The current model stays visible while its list is stale.
+
+Use **Hide model** on a row to remove it from browsing and ordinary searches. The selected model
+stays visible, including when hidden. Open **Manage models** to search the hidden list and unhide
+a model. Desktop stores the three lists in `model-memory.json` in its app data folder.
+
+By default, a new ordinary conversation starts with the last model picked on that engine.
+Choose a fixed model in **Settings → Models → Model for new conversations** to keep that
+starting choice after picking another model in a single conversation. If the fixed model is
+unavailable, Desktop falls back to the last picked model, then to the engine’s recommendation
+or first current model. Pals and conversations that have already started keep their own choices.
+Main keeps the last pick per engine in `desktop-conversations.json` and drops a pick that the
+engine no longer lists. The CLI preferences file
 is never written. The trigger names a model from the catalogue row for its id, then the saved
 label, then the id, and refreshes a saved label that the catalogue renamed. The
 catalogue is read as soon as the composer is ready, through the shared display cache. Repeated provider-wide notes appear

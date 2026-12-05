@@ -9,6 +9,7 @@
 - **Update** [Plan mode](cli/plan-mode.md#approving-a-plan-in-desktop) explains how to review and approve a plan in Desktop, choose the next permission mode or send feedback to keep planning.
 - **Update** [Desktop](cli/desktop.md#files-beside-a-conversation) refreshes file previews, tree Git marks, and Changes after edits made outside the app. `.changeset/desktop-live-file-refresh.md`.
 - **Update** [Desktop](cli/desktop.md) adds shortcuts to cycle through visible panes and return to the composer from a focused Browser page or terminal.
+- **Update** [Desktop](cli/desktop.md) and [Desktop settings](cli/desktop-settings.md) describe model favourites, recents, hiding, and choosing a fixed model for new conversations. `.changeset/desktop-model-memory.md`.
 - **Update** [Model prices](sdk/model-prices.md), [Spend by day and model](cli/cost.md) and [Token budgets](sdk/token-budgets.md) describe cache-inclusive token counts, length and cache-lifetime pricing, subscription usage and conversation-tree spend.
 - **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Update** [Skills](cli/skills.md) explains why `exec --skills` exits 64 before the turn when a requested skill is unavailable. `.changeset/cli-exec-required-skills.md`.

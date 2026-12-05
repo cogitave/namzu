@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { RememberedModel } from '../shared/model-memory.js'
 import type { DesktopEvent, PermissionView } from '../shared/protocol.js'
 import { Operator } from './operator.js'
+import { RuntimeClient } from './rpc-client.js'
 const operators: Operator[] = []
 afterEach(async () => {
 	await Promise.all(operators.splice(0).map((owner) => owner.close()))
@@ -828,4 +830,68 @@ it('continues from the last model picked on an engine, and drops it once the eng
 	await owner.models(project.id, 'fixture')
 	expect(owner.draftSettings(landing)).toEqual({})
 	expect(saved()).toBeUndefined()
+})
+
+it('prefers an available fixed model for new drafts and falls back to the last manual pick', async () => {
+	const directory = mkdtempSync(join(tmpdir(), 'namzu-fixed-model-'))
+	let fixed: RememberedModel | null = {
+		engine: 'namzu',
+		provider: 'fixture',
+		model: 'fixture-project',
+	}
+	let sessionCount = 0
+	vi.spyOn(RuntimeClient.prototype, 'start').mockResolvedValue()
+	vi.spyOn(RuntimeClient.prototype, 'request').mockImplementation(async (method) => {
+		switch (method) {
+			case 'namzu/project/status':
+				return { trusted: true }
+			case 'session/new':
+				return { sessionId: `fixture-${++sessionCount}` }
+			case 'namzu/providers/status':
+				return {
+					available: [{ id: 'fixture', label: 'Fixture', defaultModel: 'fixture-base' }],
+					selected: null,
+					auto: { active: true },
+				}
+			case 'namzu/providers/models':
+				return {
+					models: [
+						{ id: 'fixture-project', label: 'Configured fixture model' },
+						{ id: 'fixture-base', label: 'Other fixture model' },
+					],
+					notice: null,
+				}
+			default:
+				throw new Error(`Unexpected request ${method}`)
+		}
+	})
+	const owner = new Operator(
+		{ program: process.execPath, args: [] },
+		() => {},
+		directory,
+		undefined,
+		undefined,
+		undefined,
+		undefined,
+		{ newConversationModel: () => fixed },
+	)
+	operators.push(owner)
+	const project = await owner.openProject(directory)
+	const first = await owner.newConversation(project.id)
+	expect(await owner.readDraftSettings(first.id)).toEqual({
+		choice: { provider: 'fixture', model: 'fixture-project' },
+		autoRouting: false,
+	})
+	owner.saveDraftSettings(first.id, { choice: { provider: 'fixture', model: 'fixture-base' } })
+	expect((await owner.readDraftSettings(first.id)).choice?.model).toBe('fixture-base')
+	const second = await owner.newConversation(project.id)
+	expect((await owner.readDraftSettings(second.id)).choice?.model).toBe('fixture-project')
+	fixed = { ...fixed, model: 'withdrawn' }
+	expect((await owner.readDraftSettings(second.id)).choice?.model).toBe('fixture-base')
+	fixed = { ...fixed, provider: 'disconnected' }
+	expect((await owner.readDraftSettings(second.id)).choice?.model).toBe('fixture-base')
+	fixed = null
+	expect(await owner.readDraftSettings(second.id)).toEqual({
+		choice: { provider: 'fixture', model: 'fixture-base' },
+	})
 })
