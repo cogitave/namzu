@@ -53,6 +53,11 @@ formatter as `namzu --format json exec` and `namzu --format json -p`), and `--ou
 is an alias for the existing `--json` event stream. Conflicting `--json` and
 non-streaming output formats are refused.
 
+If `preferences.json` cannot be loaded, `exec` exits 78 before starting a
+turn. Streaming output writes an `error` event naming the file and the
+problem, followed by `done`. With `--output-format json`, the diagnostic
+is written as JSON to stderr and stdout stays empty.
+
 `--format yaml` prints that same result object as YAML (the way `--format yaml`
 prints the object of any other command), also for a partial result after a
 failed run; only the default text format prints the bare answer. With `-q`, no
@@ -216,6 +221,7 @@ caller can reach the turn it asked for by changing what it sends.
 | 64 | A skill named by `--skills` is unknown, disabled, or unreadable (the stream emits an `error` event for each and ends with `done` before the turn starts); or a flag value is missing, the gate retry count is invalid, or a lone `-` was supplied as the prompt. |
 | 75 | The session already has an active turn. Try again later, or resume or abandon that turn first. |
 | 77 | The folder has not been trusted; only a person can change that. |
+| 78 | `preferences.json` could not be loaded. Repair the file named in the `error` event. |
 | killed by the signal | Stopped by SIGTERM, SIGHUP or SIGINT. The last two lines are `{"kind":"error","code":"terminated",…}` and the stream's only `done` (when stdout is still there to write to); no event after those two is written. The session's lease was given back first. Mid-turn, the `done` is `{"kind":"done","sessionId":…}` and the turn is left interrupted, so the next call on the session closes it (when it never reached a checkpoint), or `namzu drain` continues it (when it did), at once. After the turn settled, while the session is still closing (a slow `session_end` hook, say), the error's message says the turn ended and is recorded, and the `done` is the turn's own, with its `turnId`, `text` and `stopReason`. |
 
 See [Exit codes of `namzu exec`](exec-exit-codes.md) for the default mode,

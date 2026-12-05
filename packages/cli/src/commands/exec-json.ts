@@ -43,6 +43,7 @@
  * - **A turn that started and failed → `0`.** Unchanged: that is an outcome to
  *   render, and possibly to retry.
  * - **A requested skill is unavailable → `64`.** The host reads the skill error.
+ * - **The preferences file could not be loaded → `78`.** The host reads the file diagnostic.
  * - **Not now → `75`.** The conversation already has an active turn — a
  *   paused one waiting on a decision or a drain, or one another process is
  *   running — so this turn was not begun. The event is
@@ -88,9 +89,10 @@ const EXIT_TURN_IN_PROGRESS = 75
 
 import { pendingProjectMcpServers } from '../config/load.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
-import { EXIT_FAIL, EXIT_OK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
+import { EXIT_BAD_CONFIG, EXIT_FAIL, EXIT_OK, EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
 import { pendingServersMessage } from '../integrations/mcp/project-approval.js'
 import type { DetectedProvider, Preferences } from '../integrations/providers/index.js'
+import { PreferencesError } from '../integrations/providers/preferences.js'
 import {
 	closeSessions,
 	loadConversation,
@@ -444,7 +446,16 @@ export async function execJson(
 		'exec_setup.agent_import',
 		() => import('../tui/agent.js'),
 	)
-	const probe = await probeAgentSession()
+	let probe: Awaited<ReturnType<typeof probeAgentSession>>
+	try {
+		probe = await probeAgentSession()
+	} catch (error) {
+		if (!(error instanceof PreferencesError)) throw error
+		if (cli) closeSessions(cli)
+		write({ kind: 'error', message: error.message })
+		write({ kind: 'done' })
+		return EXIT_BAD_CONFIG
+	}
 	let prefs = probe.preferences ?? defaultPrefs(probe.detected)
 	if (!prefs) {
 		// Nothing detected and nothing configured. `--provider` cannot conjure a
