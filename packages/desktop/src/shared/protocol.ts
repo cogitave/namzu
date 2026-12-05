@@ -462,6 +462,14 @@ export interface SideChatRequest {
 	turns: readonly Pick<ChatMessage, 'role' | 'text'>[]
 	history: readonly Pick<ChatMessage, 'role' | 'text'>[]
 }
+export interface ForkPrompt {
+	/** Position among displayed user messages. */
+	userOrdinal: number
+	messageId: string
+}
+
+export type ForkedConversation = ConversationView & { composerText?: string }
+
 export interface ChatMessage {
 	/** First host observation or durable journal time; absent when timing is unknown. */
 	time?: { at: number; source: 'host' | 'journal' }
@@ -845,6 +853,7 @@ export type DesktopEvent = (
 			kind: 'prompt'
 			sessionId: string
 			prompt: string
+			messageId?: string
 			attachments?: AttachmentView[]
 	  }
 	| {
@@ -1522,7 +1531,7 @@ export interface DesktopApi {
 	/** Copies a Namzu conversation's history into a new conversation in the same project. */
 	askSideChat?(sessionId: string, request: SideChatRequest): Promise<string | null>
 	cancelSideChat?(sessionId: string, requestId: string): Promise<void>
-	forkConversation?(sessionId: string): Promise<ConversationView>
+	forkConversation?(sessionId: string, before?: ForkPrompt): Promise<ForkedConversation>
 	/** The conversation as Markdown, bounded to 4 MiB UTF-8. */
 	conversationMarkdown?(sessionId: string): Promise<{ markdown: string; truncated: boolean }>
 	/** Branch and last commit subject, or null when not a repository, untrusted or unavailable. */

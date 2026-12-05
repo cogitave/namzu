@@ -8,6 +8,7 @@ import type {
 	AcpSessionPromptResult,
 	AcpSessionUpdateNotification,
 } from '@namzu/sdk'
+import { splitAttachmentWrapper } from '../shared/attachment-wrapper.js'
 import { needsYouIds } from '../shared/attention-state.js'
 import type { BackgroundWorkStatus } from '../shared/background-work-protocol.js'
 import {
@@ -146,6 +147,8 @@ import type {
 	DraftSaveResult,
 	DraftSettings,
 	EngineTimingReport,
+	ForkPrompt,
+	ForkedConversation,
 	HarnessView,
 	HooksView,
 	JobView,
@@ -4057,10 +4060,7 @@ export class Operator {
 			})
 	}
 
-	async forkConversation(sessionId: string): Promise<ConversationView> {
-		const session = this.namzuConversation(sessionId, 'be forked')
-		if (!session.hasPrompted && !session.needsHistory)
-			throw new ExpectedHostAnswer('Send a message before forking this conversation.')
+	private assertForkIdle(session: Conversation): void {
 		if (
 			session.running ||
 			session.admitting ||
@@ -4070,12 +4070,92 @@ export class Operator {
 			session.selectionPending
 		)
 			throw new ExpectedHostAnswer('Stop this conversation’s active work before forking it.')
+	}
+
+	private async forkPrompt(
+		session: Conversation,
+		client: RuntimeClient,
+		before: ForkPrompt,
+	): Promise<{ userOrdinal: number; expectedText: string; composerText: string }> {
+		if (
+			!before ||
+			!Number.isSafeInteger(before.userOrdinal) ||
+			before.userOrdinal < 0 ||
+			typeof before.messageId !== 'string' ||
+			!before.messageId
+		)
+			throw new ExpectedHostAnswer('Invalid conversation fork request.')
+		const prompts = session.projection.messages.filter((message) => message.role === 'user')
+		const selected = prompts[before.userOrdinal]
+		const changed = () =>
+			new ExpectedHostAnswer('The selected prompt has changed. Open the conversation again.')
+		if (!selected || selected.messageId !== before.messageId) throw changed()
+
+		const revision = session.executionRevision
+		const runtimeId = session.runtimeSessionId
+		const history = (await client.request('namzu/conversations/history', {
+			sessionId: runtimeId,
+			includeForkPositions: true,
+		})) as { messages: (ChatMessage & { userOrdinal?: number })[] }
+		this.assertConversationAvailable(session.view.id)
+		this.assertForkIdle(session)
+		if (
+			this.conversations.get(session.view.id) !== session ||
+			session.executionRevision !== revision ||
+			session.runtimeSessionId !== runtimeId ||
+			session.client !== client
+		)
+			throw changed()
+
+		const durable = history.messages.filter((message) => message.role === 'user')
+		const matchesText = (prompt: ChatMessage, row: ChatMessage | undefined) =>
+			row !== undefined &&
+			(prompt.text === row.text ||
+				(Boolean(prompt.attachments?.length) &&
+					prompt.text === splitAttachmentWrapper(row.text, 'fork').text))
+		let row = durable.find((message) => message.messageId === selected.messageId)
+		if (selected.messageId.startsWith('live:')) {
+			// Live prompts have local ids until their journal rows are read. Match the
+			// visible sequence in order, using durable ids wherever we already have them.
+			const offset = durable.length - prompts.length
+			if (
+				offset < 0 ||
+				(offset > 0 && !session.projection.partial) ||
+				!prompts.every((prompt, index) => {
+					const match = durable[offset + index]
+					return (
+						match &&
+						matchesText(prompt, match) &&
+						(!prompt.messageId ||
+							prompt.messageId.startsWith('live:') ||
+							prompt.messageId === match.messageId)
+					)
+				})
+			)
+				throw changed()
+			row = durable[offset + before.userOrdinal]
+		}
+		if (!row || row.userOrdinal === undefined || !matchesText(selected, row)) throw changed()
+		this.assertDraftSpace(selected.text)
+		return { userOrdinal: row.userOrdinal, expectedText: row.text, composerText: selected.text }
+	}
+
+	async forkConversation(sessionId: string, before?: ForkPrompt): Promise<ForkedConversation> {
+		const session = this.namzuConversation(sessionId, 'be forked')
+		if (!session.hasPrompted && !session.needsHistory)
+			throw new ExpectedHostAnswer('Send a message before forking this conversation.')
+		this.assertForkIdle(session)
 		const project = this.project(session.view.projectId)
 		const client = this.conversationActionsClient(project)
 		const runtimeId = session.runtimeSessionId
+		const boundary =
+			before === undefined ? undefined : await this.forkPrompt(session, client, before)
 		const result = (await client.request('namzu/conversations/fork', {
 			sessionId: runtimeId,
-		})) as { id?: unknown; title?: unknown }
+			...(boundary
+				? { userOrdinal: boundary.userOrdinal, expectedText: boundary.expectedText }
+				: {}),
+		})) as { id?: unknown; title?: unknown; replied?: boolean }
 		if (
 			typeof result?.id !== 'string' ||
 			!result.id.trim() ||
@@ -4096,8 +4176,9 @@ export class Operator {
 			projectId: session.view.projectId,
 			updatedAt: new Date().toISOString(),
 			...(session.view.harness ? { harness: session.view.harness } : {}),
-			// The copy carries the whole history, so it holds whatever reply the source did.
-			...(session.view.replied ? { replied: true as const } : {}),
+			...((boundary ? result.replied === true : session.view.replied)
+				? { replied: true as const }
+				: {}),
 		}
 		this.conversations.set(view.id, {
 			view,
@@ -4109,7 +4190,7 @@ export class Operator {
 			client,
 			running: false,
 			queue: [],
-			draft: '',
+			draft: boundary?.composerText ?? '',
 			projection: emptyThread(),
 			permissions: new Map(),
 			...(session.draftSettings ? { draftSettings: structuredClone(session.draftSettings) } : {}),
@@ -4117,7 +4198,7 @@ export class Operator {
 		})
 		project.conversationCatalogue?.set(view.id, { ...view })
 		this.persistDesktop()
-		return { ...view }
+		return { ...view, ...(boundary ? { composerText: boundary.composerText } : {}) }
 	}
 	async conversationMarkdown(sessionId: string): Promise<{ markdown: string; truncated: boolean }> {
 		const session = this.namzuConversation(sessionId, 'be exported')
@@ -7147,18 +7228,21 @@ export class Operator {
 			}
 		}
 	}
-	saveDraft(sessionId: string, draft: string): void {
-		const session = this.draftOwner(sessionId)
+	private assertDraftSpace(draft: string, owner?: Pick<Conversation, 'draft'>): void {
 		if (typeof draft !== 'string' || draft.length > 50_000)
 			throw new ExpectedHostAnswer('Keep this draft under 50,000 characters.')
 		const otherCharacters = [...this.conversations.values(), ...this.projectDrafts.values()].reduce(
-			(total, item) => total + (item === session ? 0 : item.draft.length),
+			(total, item) => total + (item === owner ? 0 : item.draft.length),
 			0,
 		)
 		if (otherCharacters + draft.length > 1_000_000)
 			throw new ExpectedHostAnswer(
 				'Draft storage is full. Send or clear another draft before writing more.',
 			)
+	}
+	saveDraft(sessionId: string, draft: string): void {
+		const session = this.draftOwner(sessionId)
+		this.assertDraftSpace(draft, session)
 		session.draft = draft
 		const conversation = this.conversations.get(sessionId)
 		if (conversation) conversation.draftRevision = (conversation.draftRevision ?? 0) + 1
@@ -7222,6 +7306,7 @@ export class Operator {
 			kind: 'prompt',
 			sessionId: session.view.id,
 			prompt,
+			messageId: `live:${randomUUID()}`,
 			...(files.length ? { attachments: files.map((file) => ({ ...file.view })) } : {}),
 		})
 		this.state(session)

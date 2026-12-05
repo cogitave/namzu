@@ -466,8 +466,8 @@ export function createWorkspacePaneApi(
 			: {}),
 		...(forkConversation
 			? {
-					forkConversation: (id) =>
-						invoke(() => forkConversation(id), [], {
+					forkConversation: (id, before) =>
+						invoke(() => forkConversation(id, before), [], {
 							global: true,
 							serializeOwner: id,
 						}),

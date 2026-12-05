@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -1265,6 +1266,61 @@ it("refuses durable Pal history without that Pal's claim", async () => {
 			'This conversation is not claimed by this Pal.',
 		)
 		expect(opened).toHaveBeenCalledTimes(1)
+	} finally {
+		closeSessions(state)
+		await owner.close()
+	}
+})
+
+it('forks before the selected prompt and refuses stale or malformed requests before creating a log', async () => {
+	const owner = runtime()
+	const host = createDesktopHostExtensions(owner, cwd)
+	host['namzu/project/trust']({ confirmed: true, cwd })
+	const { state, sessionId } = await seeded('First prompt')
+	const fork = host['namzu/conversations/fork']
+	try {
+		for (const prompt of ['Second prompt', 'Third prompt']) {
+			await recordTurn(state, sessionId, [
+				createUserMessage(prompt),
+				createAssistantMessage(`Reply to ${prompt}`),
+			])
+		}
+		const source = await loadConversation(state, sessionId)
+		const empty = await fork({ sessionId, userOrdinal: 0, expectedText: 'First prompt' })
+		expect(await loadConversation(state, asSessionId(empty.id))).toEqual([])
+		const prefix = await fork({ sessionId, userOrdinal: 2, expectedText: 'Third prompt' })
+		const messages = await loadConversation(state, asSessionId(prefix.id))
+		expect(messages.map((message) => [message.role, message.content])).toEqual(
+			source.slice(0, 4).map((message) => [message.role, message.content]),
+		)
+
+		const forkHistory = await host['namzu/conversations/history']({
+			sessionId: prefix.id,
+			includeForkPositions: true,
+		})
+		expect(forkHistory.messages[2]).toMatchObject({
+			messageId: expect.stringMatching(/^summary:1:/),
+			text: 'Second prompt',
+			userOrdinal: 1,
+		})
+
+		const directory = dirname(state.paths.sessionLog({ sessionId }))
+		const before = readdirSync(directory).sort()
+		await expect(fork({ sessionId, userOrdinal: 2, expectedText: 'Old prompt' })).rejects.toThrow(
+			'The conversation changed after the prompt was selected.',
+		)
+		for (const params of [
+			{ userOrdinal: 0 },
+			{ expectedText: 'First prompt' },
+			{ userOrdinal: -1, expectedText: 'First prompt' },
+			{ userOrdinal: 0, expectedText: 'First prompt', extra: true },
+		]) {
+			await expect(fork({ sessionId, ...params })).rejects.toThrow(
+				'Invalid conversation fork request.',
+			)
+		}
+		expect(readdirSync(directory).sort()).toEqual(before)
+		expect(await loadConversation(state, sessionId)).toEqual(source)
 	} finally {
 		closeSessions(state)
 		await owner.close()

@@ -2227,7 +2227,9 @@ function register(): void {
 	handle('cancelSideChat', (id: string, requestId: string) =>
 		operator.cancelSideChat(id, requestId),
 	)
-	handle('forkConversation', (id: string) => operator.forkConversation(id))
+	handle('forkConversation', (...args: Parameters<Operator['forkConversation']>) =>
+		operator.forkConversation(...args),
+	)
 	handle('conversationMarkdown', (id: string) => operator.conversationMarkdown(id))
 	handle('projectGit', (id: string) => operator.projectGit(id))
 	handle('refreshLimits', (id: string) => operator.refreshLimits(id))

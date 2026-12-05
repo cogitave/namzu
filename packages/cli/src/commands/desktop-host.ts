@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import {
 	type AcpSessionPromptParams,
@@ -42,12 +43,16 @@ import {
 } from '../integrations/sessions/side-question.js'
 import {
 	type CliSessionScope,
+	FORK_PROMPT_CHANGED,
 	archiveConversation,
 	closeSessions,
 	displayTitleOf,
 	forkConversation,
+	forkConversationBeforeUser,
+	hasReply,
 	listArchived,
 	listRecent,
+	loadConversation,
 	loadConversationSnapshot,
 	openSessionScope,
 	openSessions,
@@ -1566,7 +1571,11 @@ export function createDesktopHostExtensions(
 				const messages = snapshot.messages
 				const cancelled = ownedPal ? cancelledPalReplies(snapshot.records) : undefined
 				const messageTime = recordedMessageTimes(snapshot.records)
+				const includeForkPositions = !ownedPal && params.includeForkPositions === true
+				let userOrdinal = -1
 				const shown = messages.flatMap<{
+					displayId?: string
+					userOrdinal?: number
 					messageId?: string
 					role: 'user' | 'assistant'
 					content: string | null
@@ -1608,12 +1617,21 @@ export function createDesktopHostExtensions(
 									},
 								]
 					}
+					if (message.role === 'user') userOrdinal += 1
 					return message.role === 'user' &&
 						(!message.source ||
 							(message.source.type === 'runtime-context' && message.source.kind === 'steering'))
 						? [
 								{
+									// Fork seeds have no journal message ids. Use a stable display identity
+									// for their prompt actions, while keeping journal anchors separate.
 									messageId: message.id,
+									...(!ownedPal && !message.id
+										? {
+												displayId: `summary:${userOrdinal}:${createHash('sha256').update(message.content).digest('hex')}`,
+											}
+										: {}),
+									...(includeForkPositions ? { userOrdinal } : {}),
 									role: message.role,
 									content: message.content,
 									...(messageTime(message.id, message.role)
@@ -1657,6 +1675,7 @@ export function createDesktopHostExtensions(
 				let remaining = 200_000
 				let partial = false
 				const rows: {
+					userOrdinal?: number
 					messageId?: string
 					role: 'user' | 'assistant'
 					text: string
@@ -1675,9 +1694,12 @@ export function createDesktopHostExtensions(
 						role: message.role,
 					})
 					rows.unshift({
-						...(historyId(message.messageId) ? { messageId: message.messageId } : {}),
+						...(historyId(message.messageId ?? message.displayId)
+							? { messageId: message.messageId ?? message.displayId }
+							: {}),
 						role: message.role as 'user' | 'assistant',
 						text: value,
+						...(message.userOrdinal !== undefined ? { userOrdinal: message.userOrdinal } : {}),
 						...(message.phase ? { phase: message.phase } : {}),
 						...(message.time ? { time: message.time } : {}),
 						...(message.stopReason ? { stopReason: message.stopReason } : {}),
@@ -1768,7 +1790,19 @@ export function createDesktopHostExtensions(
 				!params ||
 				typeof params !== 'object' ||
 				Array.isArray(params) ||
-				Object.keys(params).some((key) => key !== 'sessionId')
+				Object.keys(params).some(
+					(key) => !['sessionId', 'userOrdinal', 'expectedText'].includes(key),
+				)
+			)
+				throw new Error('Invalid conversation fork request.')
+			const { userOrdinal, expectedText } = params
+			const before = 'userOrdinal' in params || 'expectedText' in params
+			if (
+				before &&
+				(typeof userOrdinal !== 'number' ||
+					!Number.isSafeInteger(userOrdinal) ||
+					userOrdinal < 0 ||
+					typeof expectedText !== 'string')
 			)
 				throw new Error('Invalid conversation fork request.')
 			return withState(async (state) => {
@@ -1777,6 +1811,15 @@ export function createDesktopHostExtensions(
 				const facts = await readConversationFacts(state, id)
 				if (facts?.activeTurn)
 					throw new Error('Wait for the current reply to finish before forking this conversation.')
+				if (typeof userOrdinal === 'number') {
+					const messages = await loadConversation(state, id)
+					const selected = messages.filter((message) => message.role === 'user')[userOrdinal]
+					if (!selected)
+						throw new Error('The selected user message no longer exists in this conversation.')
+					if (selected.content !== expectedText) throw new Error(FORK_PROMPT_CHANGED)
+					const fork = await forkConversationBeforeUser(state, id, userOrdinal, selected)
+					return { id: fork.id, title: fork.title, replied: hasReply(fork.messages) }
+				}
 				const fork = await forkConversation(state, id)
 				return { id: fork.id, title: fork.title }
 			})

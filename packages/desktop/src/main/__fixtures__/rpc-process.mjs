@@ -94,7 +94,7 @@ lines.on('line', (line) => {
 	else if (method === 'namzu/providers/refresh') reply(id, { refreshed: true })
 	else if (method === 'namzu/conversations/list') { listCalls += 1; const later = listCalls > 1 && process.env.FIXTURE_LIST_ROWS_LATER; reply(id, later ? JSON.parse(later) : process.env.FIXTURE_LIST_ROWS ? JSON.parse(process.env.FIXTURE_LIST_ROWS) : []) }
 	else if (method === 'namzu/conversations/rename') reply(id, { title: params.title || 'Derived title' })
-	else if (method === 'namzu/conversations/fork') reply(id, { id: `fork-${randomUUID()}`, title: 'Forked conversation (fork)' })
+	else if (method === 'namzu/conversations/fork') reply(id, { id: `fork-${randomUUID()}`, title: 'Forked conversation (fork)', ...(params.userOrdinal !== undefined ? { replied: false } : {}) })
 	else if (method === 'namzu/conversations/archived') reply(id, process.env.FIXTURE_ARCHIVED_ROWS ? JSON.parse(process.env.FIXTURE_ARCHIVED_ROWS) : [])
 	else if (method === 'namzu/jobs/list' && process.env.FIXTURE_ARCHIVE) reply(id, [])
 	else if (method === 'namzu/conversations/archive') reply(id, { sessionId: params.sessionId, archived: true })
@@ -131,6 +131,10 @@ lines.on('line', (line) => {
 		else if (process.env.FIXTURE_HISTORY_MODE === 'foreign') send({ id, error: { code: -32603, message: `Conversation ${params.sessionId} does not belong to this workspace — load conversation history rejected` } })
 		else if (process.env.FIXTURE_HISTORY_MODE === 'unreadable') send({ id, error: { code: -32603, message: 'The fixture journal could not be read.' } })
 		else if (process.env.FIXTURE_HISTORY_MODE === 'wrong-session') send({ id, error: { code: -32603, message: 'Conversation other-session was not found — load conversation history rejected' } })
+		else if (process.env.FIXTURE_FORK_PROMPT && params.sessionId === 'runtime-saved') reply(id, {
+			messages: [{ role: 'user', text: 'Selected prompt', messageId: 'journal-prompt', ...(params.includeForkPositions ? { userOrdinal: 2 } : {}) }],
+			partial: false,
+		})
 		else reply(id, { messages: [], partial: process.env.FIXTURE_HISTORY_MODE === 'partial', ...(process.env.FIXTURE_HISTORY_USAGE ? { usage: JSON.parse(process.env.FIXTURE_HISTORY_USAGE) } : {}) })
 	}
 	else if (method === 'namzu/providers/select_auto') {

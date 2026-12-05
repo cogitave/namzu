@@ -171,7 +171,7 @@ function Entry({
 				direction={timeRoleOf(message.role)}
 				focusable
 			>
-				{message.role === 'assistant' && message.text.trim() && settled && action}
+				{(message.role === 'user' || (message.text.trim() && settled)) && action}
 			</MessageFooter>
 		</Message>
 	) : null
@@ -910,7 +910,7 @@ const TurnGroupView = memo(function TurnGroupView({
 								{entryKey(entry) in separators && (
 									<DateSeparator at={separators[entryKey(entry)] as number} />
 								)}
-								<Entry entry={entry} thread={thread} />
+								<Entry entry={entry} thread={thread} action={actions[entryKey(entry)]} />
 							</Fragment>
 						))}
 						{hasPublicActivity(segment.activity, thread) && (
@@ -1017,6 +1017,7 @@ export function Transcript({
 	thread,
 	animate = false,
 	renderMessageAction,
+	renderPromptAction,
 	workDisclosures,
 	onWorkDisclosureChange,
 	onOpenTurnChanges,
@@ -1039,6 +1040,7 @@ export function Transcript({
 	thread: ThreadState
 	animate?: boolean
 	renderMessageAction?: (message: ChatMessage, key: string) => ReactNode
+	renderPromptAction?: (message: ChatMessage, userOrdinal: number) => ReactNode
 	workDisclosures?: WorkDisclosureChoices
 	onWorkDisclosureChange?: (key: string, open: boolean) => void
 	/** Receipt ids of the edits one reply made; without it no per-reply edit card shows. */
@@ -1155,6 +1157,10 @@ export function Transcript({
 		const timer = window.setInterval(() => setNow(Date.now()), 1000)
 		return () => window.clearInterval(timer)
 	}, [thread.running, thread.stopReason, start])
+	const promptOrdinals = new Map<ChatMessage, number>()
+	if (renderPromptAction)
+		for (const message of thread.messages)
+			if (message.role === 'user') promptOrdinals.set(message, promptOrdinals.size)
 	return (
 		<div className="normal-transcript" ref={ref}>
 			{thread.historyWorkPartial && (
@@ -1170,6 +1176,12 @@ export function Transcript({
 				])) {
 					const at = separators.get(entryKey(entry))
 					if (at !== undefined) groupSeparators[entryKey(entry)] = at
+					if (renderPromptAction && entry.kind === 'message') {
+						const message = thread.messages[entry.index]
+						const ordinal = message && promptOrdinals.get(message)
+						if (ordinal !== undefined)
+							actions[entryKey(entry)] = renderPromptAction(message, ordinal)
+					}
 				}
 				if (renderMessageAction)
 					for (const entry of group.answer) {
