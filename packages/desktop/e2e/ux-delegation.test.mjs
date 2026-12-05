@@ -36,12 +36,17 @@ test('a delegated transcript opens while the child runs and after Desktop restar
 		await launch(world)
 		await openProject(world)
 		await send(world, 'Inspect the delegated fixture')
-		await expect(world.page.getByText('Running read', { exact: true })).toBeVisible()
+		// The read finishes at once; while the child's model is held the card says what the child is
+		// doing now, not the step it already left.
+		await expect(world.page.getByText('Writing a reply', { exact: true })).toBeVisible()
 		await world.page.getByRole('button', { name: 'Open transcript' }).click()
 		const pane = world.page.getByRole('region', { name: 'Delegated transcript' })
 		await expect(pane.getByText('Read the child fixture file.', { exact: true })).toBeVisible()
 		world.model.release('next-tool')
-		await expect(world.page.getByText('Running glob', { exact: true })).toBeVisible()
+		// glob also finishes at once, so the step shows in the child's own transcript.
+		const steps = pane.locator('.activity-trigger').first()
+		if ((await steps.getAttribute('aria-expanded')) === 'false') await steps.click()
+		await expect(pane.getByText('Listed *.txt · 1 file', { exact: true })).toBeVisible()
 		await world.page.getByRole('button', { name: 'Stop', exact: true }).click()
 		await expect(world.page.getByText('The parent reply continued.', { exact: true })).toBeVisible()
 		await world.app.close()
