@@ -194,6 +194,50 @@ describe('driver calls per window action', () => {
 		await adapter.dispose()
 	})
 
+	it.each([false, true])(
+		'reuses the typing observation only while current (later action: %s)',
+		async (laterAction) => {
+			let now = 0
+			const { adapter, calls } = rig(() => unverified(), {
+				now: () => now,
+				onWait: (ms, page) => {
+					now += ms
+					page.push({ role: 'Text', label: 'hello' })
+				},
+			})
+			try {
+				const shot = await adapter.captureWindow('0x111')
+				const send = () =>
+					adapter.executeWindow(shot.captureId, {
+						type: 'type_text',
+						text: 'hello',
+					})
+				const { counts, result } = await counted(calls, send)
+				expect(now).toBe(80)
+				expect(counts['get_window_state(tree)']).toBe(3)
+				expect(result).toMatchObject({ delivery: 'delivered_verified' })
+				const observed = result?.observedTree
+				expect(observed).toBeDefined()
+				if (!observed) throw new Error('Expected a reusable input observation')
+				const options = { observedTreeSequence: observed.sequence }
+				if (laterAction) {
+					await adapter.focusWindow(observed.windowId)
+					await expect(adapter.uiSnapshot(observed.windowId, options)).rejects.toThrow(
+						'no longer current',
+					)
+				} else {
+					const reused = await counted(calls, () => adapter.uiSnapshot(observed.windowId, options))
+					expect(reused.counts).toEqual({})
+					expect(JSON.stringify(reused.result.root)).toContain('hello')
+				}
+				const fresh = await counted(calls, () => adapter.uiSnapshot(observed.windowId))
+				expect(fresh.counts['get_window_state(tree)']).toBe(1)
+			} finally {
+				await adapter.dispose()
+			}
+		},
+	)
+
 	it('typed text that shows is verified after one list before the send and one at the first wait', async () => {
 		const { adapter, calls } = rig((_call, page) => {
 			page.push({ role: 'Text', label: 'hello' })

@@ -170,6 +170,60 @@ const hasImage = (result: ToolResult): boolean =>
 const click = { type: 'mouse_click', at: { x: 5, y: 5 }, button: 'left' }
 
 describe("a batch ends with the window's controls", () => {
+	it.each(['reuse', 'later action', 'expired', 'foreground'] as const)(
+		'ends window typing with the correct observation (%s)',
+		async (scenario) => {
+			const { host, fixture } = makeHost()
+			const fresh = host.uiSnapshot
+			if (!fresh) throw new Error('Expected a tree host')
+			host.settle = async () => {
+				fixture.events.push('settle')
+				return { waitedMs: 0, changed: true }
+			}
+			host.uiSnapshot = async (id, options) => {
+				if (options?.observedTreeSequence === undefined) return fresh(id, options)
+				fixture.events.push(`reuse:${id}:${options.observedTreeSequence}`)
+				if (scenario === 'expired') throw new Error('no longer current')
+				return { windowId: BASE.id, root: button('Observed after typing') }
+			}
+			host.executeWindow = async () => {
+				fixture.listed = [BASE, { ...BASE, id: '0x11', title: 'Save As', focused: false }]
+				return {
+					delivery: 'delivered_verified',
+					retrySafety: 'unsafe',
+					observedTree: { windowId: BASE.id, sequence: 17 },
+				}
+			}
+			const tool = createComputerUseTool(host)
+			await run(tool, { type: 'screenshot', window_id: BASE.id })
+			await run(tool, { type: 'ui_snapshot', window_id: BASE.id })
+			fixture.events.length = 0
+			const result = await run(tool, {
+				type: 'batch',
+				actions: [
+					{
+						type: 'type_text',
+						text: 'hello',
+						...(scenario === 'foreground' ? { delivery_mode: 'foreground' } : {}),
+					},
+					...(scenario === 'later action' ? [{ type: 'ui_act', ref: 'e1', action: 'invoke' }] : []),
+				],
+			})
+			expect(result.success).toBe(true)
+			expect(text(result)).toContain('A new window opened during the batch')
+			expect(text(result)).toContain('Save As')
+			const reuse = 'reuse:0x10:17'
+			expect(fixture.events).toEqual(
+				scenario === 'reuse'
+					? [reuse]
+					: scenario === 'expired'
+						? [reuse, 'settle', 'tree']
+						: ['settle', 'tree'],
+			)
+			if (scenario === 'reuse') expect(text(result)).toContain('Observed after typing')
+		},
+	)
+
 	it('shows what changed in the window instead of a picture, once the window was read', async () => {
 		const { host, fixture } = makeHost()
 		const tool = createComputerUseTool(host, { settleMs: 0 })
