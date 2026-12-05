@@ -90,7 +90,7 @@ export function TurnRecovery({
 					{failure.kind === 'timeout' ? failure.text.replace(/ Try again\.$/, '') : failure.text}
 				</p>
 			))}
-			{networkFailure && !canRetry && (
+			{networkFailure && !canRetry && !(retrySavedMessage && !retryUnavailable) && (
 				<p className="turn-recovery-text">
 					{retry
 						? 'This window can’t retry the saved reply.'

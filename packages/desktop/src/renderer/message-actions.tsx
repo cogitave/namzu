@@ -62,7 +62,9 @@ export function MessageActions({
 								<Button
 									size={showRetryLabel ? 'xs' : 'icon-xs'}
 									variant="ghost-muted"
-									className={showRetryLabel ? 'message-actions-text' : 'message-retry-button size-6'}
+									className={
+										showRetryLabel ? 'message-actions-text' : 'message-retry-button size-6'
+									}
 									aria-label={retryLabel}
 									disabled={retryDisabled}
 									onClick={onRetry}
