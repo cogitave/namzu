@@ -19,6 +19,7 @@ import { removeTempDir } from '../__fixtures__/temp-dir.js'
 
 import type { CommandContext } from '../commands/types.js'
 import { type DetectedProvider, PROVIDER_REGISTRY } from '../integrations/providers/index.js'
+import { TextFormatter } from '../output/text.js'
 
 vi.mock('../tui/agent.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('../tui/agent.js')>()
@@ -134,6 +135,78 @@ async function execJson(
 		.map((line) => JSON.parse(line) as Record<string, unknown>)
 	return { events, provider }
 }
+
+describe('explicitly requested skills', () => {
+	const run = async (names: string, config: CommandContext['config'] = {}, json = false) => {
+		const provider = new MockLLMProvider({ nextTurn: () => ({ text: 'Answer' }) })
+		vi.spyOn(ProviderRegistry, 'create').mockReturnValue({ provider } as never)
+		const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+		const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+		const { execCommand } = await import('../commands/exec.js')
+		const code = await execCommand.handler({
+			rawArgs: [
+				...(json ? ['--json'] : ['--no-session-persistence']),
+				'--trust',
+				'--cwd',
+				cwd,
+				'--skills',
+				names,
+				'hi',
+			],
+			ctx: { config, formatter: new TextFormatter({ quiet: true }) },
+		} as never)
+		return { code, provider, stdout: stdout.mock.calls, stderr: stderr.mock.calls }
+	}
+
+	it.each(['nope', 'release-notes,nope'])(
+		'rejects %s before making a model request',
+		async (names) => {
+			const { code, provider, stderr } = await run(names)
+			expect(provider.requests).toHaveLength(0)
+			expect(code).toBe(64)
+			expect(stderr).toContainEqual(['Error: skill nope unknown\n'])
+		},
+	)
+
+	it('reports a disabled skill', async () => {
+		const { code, provider, stderr } = await run('release-notes', {
+			skills: { disabled: ['release-notes'] },
+		})
+		expect(provider.requests).toHaveLength(0)
+		expect(code).toBe(64)
+		expect(stderr).toContainEqual([
+			'Error: skill release-notes disabled by skills.disabled in the config\n',
+		])
+	})
+
+	it('reports a file read failure', async () => {
+		const dir = join(cwd, '.agents', 'skills', 'broken')
+		mkdirSync(join(dir, 'SKILL.md'), { recursive: true })
+		const { code, provider, stderr } = await run('broken')
+		expect(provider.requests).toHaveLength(0)
+		expect(code).toBe(64)
+		expect(stderr).toContainEqual([
+			expect.stringMatching(/^Error: skill broken unreadable: .*EISDIR/),
+		])
+	})
+
+	it('reports missing skills in the JSON event stream', async () => {
+		const { code, provider, stdout } = await run('release-notes,nope', {}, true)
+		expect(provider.requests).toHaveLength(0)
+		expect(code).toBe(64)
+		expect(stdout.map(([line]) => JSON.parse(String(line)))).toEqual([
+			{ kind: 'error', message: 'skill nope unknown' },
+			{ kind: 'done' },
+		])
+	})
+
+	it('injects the body of an available skill', async () => {
+		const { code, provider } = await run('release-notes')
+		expect(code).toBe(0)
+		expect(systemText(provider.requests[0]!)).toContain('### Skill: release-notes')
+		expect(systemText(provider.requests[0]!)).toContain('RELEASE-NOTES-SKILL-WAS-HERE')
+	})
+})
 
 describe('a file skill', () => {
 	it('is listed to the model and loaded through the skill tool, visibly in exec --json', async () => {

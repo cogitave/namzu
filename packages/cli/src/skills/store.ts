@@ -333,16 +333,12 @@ function readSkillsFrom(dir: string, tier: SkillTier): SkillInfo[] {
 	const skills: SkillInfo[] = []
 	for (const dirName of entries) {
 		const path = join(dir, dirName, 'SKILL.md')
-		let raw: string
-		try {
-			raw = readFileSync(path, 'utf8')
-		} catch {
-			continue
-		}
 		let parsed: ParsedSkill
 		try {
-			parsed = parseSkillMarkdown(raw, path)
+			parsed = parseSkillMarkdown(readFileSync(path, 'utf8'), path)
 		} catch (err) {
+			// A directory without a skill file is a placeholder.
+			if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
 			// Refused, but still listed. One unreadable file must not empty the
 			// roster and leave the operator without a reason — the whole point of
 			// refusing instead of degrading is that somebody gets told.

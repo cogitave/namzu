@@ -184,9 +184,10 @@ caller can reach the turn it asked for by changing what it sends.
 |---|---|
 | 0 | A turn started (whatever its outcome — render it), or the caller can fix the request: an unknown option, no prompt, a bad `--cwd`, an unknown permission mode or provider. |
 | 1 | Nothing the caller sends changes it: no provider available, a missing credential or driver, a declared tool server that is not there, a conversation that cannot be opened, a command file that will not parse. |
+| 64 | A skill named by `--skills` is unknown, disabled, or unreadable. The stream emits an `error` event for each unavailable skill and ends with `done` before the turn starts. |
 | 75 | The session already has an active turn. Try again later, or resume or abandon that turn first. |
 | 77 | The folder has not been trusted; only a person can change that. |
 | killed by the signal | Stopped by SIGTERM, SIGHUP or SIGINT. The last two lines are `{"kind":"error","code":"terminated",…}` and the stream's only `done` (when stdout is still there to write to); no event after those two is written. The session's lease was given back first. Mid-turn, the `done` is `{"kind":"done","sessionId":…}` and the turn is left interrupted, so the next call on the session closes it (when it never reached a checkpoint), or `namzu drain` continues it (when it did), at once. After the turn settled, while the session is still closing (a slow `session_end` hook, say), the error's message says the turn ended and is recorded, and the `done` is the turn's own, with its `turnId`, `text` and `stopReason`. |
 
-The default mode of `namzu exec` shares 1, 75 and 77 with the same meanings;
-see [Exit codes of `namzu exec`](exec-exit-codes.md).
+See [Exit codes of `namzu exec`](exec-exit-codes.md) for the default mode,
+which also uses 64 for other argument errors.

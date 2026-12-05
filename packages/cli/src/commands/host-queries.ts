@@ -99,7 +99,7 @@ export async function printSkillsJson(
 			cwd: resolved.cwd,
 			...(ctx.config.skills ? { config: ctx.config.skills } : {}),
 		})
-			// A disabled skill is not offered: `exec --skills` would skip it.
+			// A disabled skill is not offered: `exec --skills` would refuse the turn.
 			.filter((s) => s.disabled !== true)
 			.map((s) => ({
 				name: s.name,

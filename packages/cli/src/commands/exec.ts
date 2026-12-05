@@ -102,6 +102,7 @@ import {
 	buildGate,
 	launchMcpServers,
 	loadSkillsContext,
+	missingSkillMessage,
 	parseExecFlags,
 	resolveAddDirs,
 	resolveWorkingDirectory,
@@ -325,6 +326,15 @@ async function execPrint(
 	})
 	if (expansion.kind === 'refused') {
 		ctx.formatter.error({ message: expansion.reason })
+		return EXIT_USAGE
+	}
+	const { prompt: extraSystem, missing } = await loadSkillsContext(
+		cwd,
+		flags.skills,
+		ctx.config.skills,
+	)
+	if (missing.length > 0) {
+		for (const skill of missing) ctx.formatter.error({ message: missingSkillMessage(skill) })
 		return EXIT_USAGE
 	}
 	const promptUntilPiped = expansion.kind === 'expanded' ? expansion.prompt : prompt
@@ -669,8 +679,6 @@ async function execPrint(
 		[...flags.skills, ...(expansion.kind === 'expanded' ? [expansion.name] : [])],
 		(line) => ctx.formatter.info(line),
 	)
-
-	const extraSystem = await loadSkillsContext(cwd, flags.skills, ctx.config.skills)
 
 	if (resume.kind === 'resumed') {
 		const copied =
