@@ -3,6 +3,7 @@ import { customisationLockNote, customisationLocked } from '../config/customisat
 import type { SkillsConfig } from '../config/schema.js'
 import { resolveTrustedProjectContext } from '../config/trusted-project-context.js'
 import { EXIT_UNTRUSTED, EXIT_USAGE } from '../exit-codes.js'
+import { createFormatter } from '../output/index.js'
 import { decideHeadlessTrust } from '../permissions/headless-trust.js'
 import { type SkillAuditReport, auditFileSkills } from '../skills/audit.js'
 import { discoverSkillRoster, skillTierLabel } from '../skills/store.js'
@@ -18,7 +19,6 @@ interface SkillsFlags {
 	readonly cwd: string | null
 	readonly trust: boolean
 	readonly audit: boolean
-	readonly json?: boolean
 	readonly contextWindowTokens?: number
 	readonly error?: string
 }
@@ -62,7 +62,8 @@ const HELP = [
 	'',
 	'Options:',
 	'  --json        Print the skills a host UI offers as one JSON array of',
-	'                {name, description, source}; disabled skills are left out',
+	'                {name, description, source}, excluding disabled skills.',
+	'                With --audit, print the audit report as JSON.',
 	'  --cwd <path>  Inspect this working directory instead of the current one',
 	'  --trust       Trust this directory for this invocation only',
 	'  --audit       Check which skills the model can load; fail on invalid skills',
@@ -91,13 +92,11 @@ export const skillsCommand: CommandDef = {
 			return EXIT_USAGE
 		}
 		const rawArgs = allArgs.slice(1)
-		if (rawArgs.includes('--json')) {
-			return printSkillsJson(
-				bootstrapCtx,
-				rawArgs.filter((a) => a !== '--json'),
-			)
-		}
-		const flags = parseSkillsFlags(rawArgs)
+		const json = rawArgs.includes('--json')
+		const args = rawArgs.filter((arg) => arg !== '--json')
+		if (json && !args.includes('--audit')) return printSkillsJson(bootstrapCtx, args)
+
+		const flags = parseSkillsFlags(args)
 		if (flags.error) {
 			bootstrapCtx.formatter.error({ message: flags.error })
 			return EXIT_USAGE
@@ -126,7 +125,8 @@ export const skillsCommand: CommandDef = {
 					? {}
 					: { contextWindowTokens: flags.contextWindowTokens }),
 			})
-			ctx.formatter.print({
+			const formatter = json ? createFormatter('json', { quiet: false }) : ctx.formatter
+			formatter.print({
 				cwd: trust.cwd,
 				...audit,
 				text: renderSkillAudit(trust.cwd, audit),
