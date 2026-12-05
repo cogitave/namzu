@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { acceleratorFromPress } from '../shared/shortcuts.js'
+import { acceleratorFromPress, shortcutLabel } from '../shared/shortcuts.js'
 import { Button } from './ui/button.js'
 
 /**
@@ -22,6 +22,8 @@ export function ShortcutBox({
 }) {
 	const [recording, setRecording] = useState(false)
 	const box = useRef<HTMLButtonElement>(null)
+	const display =
+		shortcutLabel(value, /Mac/.test(globalThis.navigator?.platform ?? '')) || emptyText
 	useEffect(() => {
 		if (!recording) return
 		const onKey = (event: KeyboardEvent) => {
@@ -47,13 +49,13 @@ export function ShortcutBox({
 				ref={box}
 				type="button"
 				className="settings-config-input settings-shortcut-box"
-				aria-label={`${label}: ${value || emptyText}. Press to change.`}
+				aria-label={`${label}: ${display}. Press to change.`}
 				data-recording={recording || undefined}
 				disabled={disabled}
 				onClick={() => setRecording(true)}
 				onBlur={() => setRecording(false)}
 			>
-				{recording ? 'Press the keys…' : value || emptyText}
+				{recording ? 'Press the keys…' : display}
 			</button>
 			{value && (
 				<Button

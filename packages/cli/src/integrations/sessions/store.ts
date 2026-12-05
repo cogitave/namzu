@@ -936,28 +936,38 @@ export async function listRecent(s: CliSessions, limit = 20): Promise<RecentConv
 	return listConversations(s, false, limit)
 }
 
+/** Active root conversations in this project, including empty ones. */
+export async function listActiveConversations(
+	s: CliSessions,
+	limit: number,
+	offset: number,
+): Promise<RecentConversation[]> {
+	await refreshProjectListingIndex(s)
+	return listConversations(s, false, limit, offset, true)
+}
+
 /** Archived root conversations in this project, newest first. Empty ones remain discoverable. */
 export async function listArchived(
 	s: CliSessions,
 	limit = 100,
 	offset = 0,
 ): Promise<RecentConversation[]> {
-	await refreshProjectArchiveIndex(s)
+	await refreshProjectListingIndex(s)
 	return listConversations(s, true, limit, offset)
 }
 
 /**
  * The scan backend is a per-process snapshot. Another CLI process may have
  * archived a conversation after this handle opened; querying its old rows
- * alone would claim there are no archives. Refresh only root logs in the
+ * alone could return stale archive state. Refresh only root logs in the
  * selected project, and coalesce overlapping picker/list requests against
  * this index. Unchanged logs cost a head check, not another full fold.
  */
-const archiveListingRefreshes = new WeakMap<SessionIndex, Promise<void>>()
+const projectListingRefreshes = new WeakMap<SessionIndex, Promise<void>>()
 
-async function refreshProjectArchiveIndex(s: CliSessions): Promise<void> {
+async function refreshProjectListingIndex(s: CliSessions): Promise<void> {
 	if (s.index.backend !== 'scan') return
-	let pending = archiveListingRefreshes.get(s.index)
+	let pending = projectListingRefreshes.get(s.index)
 	if (!pending) {
 		pending = (async () => {
 			const entries = await readdir(s.paths.projectDir(), { withFileTypes: true })
@@ -973,9 +983,9 @@ async function refreshProjectArchiveIndex(s: CliSessions): Promise<void> {
 				})
 			}
 		})().finally(() => {
-			archiveListingRefreshes.delete(s.index)
+			projectListingRefreshes.delete(s.index)
 		})
-		archiveListingRefreshes.set(s.index, pending)
+		projectListingRefreshes.set(s.index, pending)
 	}
 	await pending
 }
@@ -985,6 +995,7 @@ async function listConversations(
 	archived: boolean,
 	limit: number,
 	offset = 0,
+	includeEmpty = archived,
 ): Promise<RecentConversation[]> {
 	const boundedLimit = Number.isFinite(limit) ? Math.max(0, Math.min(Math.floor(limit), 100)) : 100
 	const boundedOffset = Number.isSafeInteger(offset) && offset > 0 ? offset : 0
@@ -1023,7 +1034,7 @@ async function listConversations(
 			// A log this process cannot read is not a row a person can resume.
 			continue
 		}
-		if (!archived && messages.length === 0) continue
+		if (!includeEmpty && messages.length === 0) continue
 		out.push(recentRow(row.id, facts, messages))
 		if (out.length >= boundedLimit) break
 	}

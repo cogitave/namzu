@@ -72,6 +72,15 @@ export class TelemetryProvider {
 		const metricsExporter = this.config.metricExporterType ?? this.config.exporterType
 		// Validate before registering either global pipeline. JavaScript callers
 		// can supply values outside the TypeScript union.
+		for (const [key, exporter] of Object.entries({
+			exporterType: this.config.exporterType,
+			traceExporterType: traces,
+			metricExporterType: metricsExporter,
+		})) {
+			if (exporter !== 'none' && exporter !== 'console' && exporter !== 'otlp') {
+				throw new Error(`Unsupported telemetry exporter in ${key}: ${exporter}.`)
+			}
+		}
 		for (const [signal, exporter, protocol] of [
 			['traces', traces, this.config.traceOtlpProtocol ?? this.config.otlpProtocol],
 			['metrics', metricsExporter, this.config.metricOtlpProtocol ?? this.config.otlpProtocol],
@@ -93,6 +102,7 @@ export class TelemetryProvider {
 		// Batched, not synchronous-per-span: a run emits a span per iteration,
 		// per model call and per tool, and exporting each one inline puts
 		// network latency on the agent loop.
+		const otlpEndpoint = this.config.otlpEndpoint?.replace(/\/+$/, '')
 		const spanProcessors: SpanProcessor[] = [
 			// The host's own processors go in first, so they still see spans
 			// under `exporterType: 'none'` — which suppresses the exporter,
@@ -103,7 +113,7 @@ export class TelemetryProvider {
 			const traceExporter =
 				traces === 'otlp'
 					? new OTLPTraceExporter({
-							url: this.config.otlpEndpoint ? `${this.config.otlpEndpoint}/v1/traces` : undefined,
+							url: otlpEndpoint ? `${otlpEndpoint}/v1/traces` : undefined,
 							headers: this.config.otlpHeaders,
 						})
 					: new ConsoleSpanExporter()
@@ -118,7 +128,7 @@ export class TelemetryProvider {
 			const metricExporter =
 				metricsExporter === 'otlp'
 					? new OTLPMetricExporter({
-							url: this.config.otlpEndpoint ? `${this.config.otlpEndpoint}/v1/metrics` : undefined,
+							url: otlpEndpoint ? `${otlpEndpoint}/v1/metrics` : undefined,
 							headers: this.config.otlpHeaders,
 						})
 					: new ConsoleMetricExporter()
@@ -166,8 +176,8 @@ let _globalProvider: TelemetryProvider | null = null
  */
 export async function registerTelemetry(config: TelemetryConfig): Promise<TelemetryProvider> {
 	const provider = new TelemetryProvider(config)
-	_globalProvider = provider
 	await provider.start()
+	_globalProvider = provider
 	return provider
 }
 

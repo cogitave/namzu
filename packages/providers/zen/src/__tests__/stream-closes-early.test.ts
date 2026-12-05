@@ -104,3 +104,23 @@ describe('a stream that closes before it says it is over', () => {
 		expect(response.finishReason).toBe('stop')
 	})
 })
+
+it.each([
+	['chat', chatCut],
+	['messages', ''],
+	['messages', messagesCut],
+	['responses', responsesCut],
+	['google', googleCut],
+] as const)(
+	'reports malformed JSON without the frame contents on the %s wire (case %#)',
+	async (protocol, precedingFrames) => {
+		const body = `${precedingFrames}data: {"secret": PRIVATE_FRAME_CONTENT}\n\n`
+		const failure = run(protocol, body)
+		await expect(failure).rejects.toMatchObject({
+			kind: 'server',
+			providerId: 'zen',
+			detail: 'model "some-model": the provider stream returned malformed JSON',
+		})
+		await expect(failure).rejects.not.toHaveProperty('cause')
+	},
+)

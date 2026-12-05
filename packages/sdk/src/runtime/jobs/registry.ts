@@ -155,6 +155,30 @@ export interface BackgroundJobOutput {
 }
 
 /**
+ * A job whose work the HOST runs, not a process this registry spawned: a
+ * remote tool server's task is one. It is held and read exactly like a
+ * command — same id, same retained output, same exit notice — and the handle
+ * is how its owner reports what happened.
+ */
+export interface BackgroundExternalJob {
+	readonly id: string
+	/** Append to the output the model reads, as if the job had printed it. */
+	write(text: string, stream?: 'stdout' | 'stderr'): void
+	/**
+	 * End the job. `exitCode` 0 is success; anything else is a failure the exit
+	 * notice shows, and what went wrong is written with `write` before it.
+	 * Ignored after the first ending.
+	 */
+	settle(params?: { readonly exitCode?: number }): void
+	/**
+	 * Be told that this job was stopped — `job` with `kill`, its owner's
+	 * teardown, or the host exiting — so the owner can cancel the work at its
+	 * source. Returns the unsubscribe.
+	 */
+	onStop(listener: () => void): () => void
+}
+
+/**
  * What a `spawn` that is not a child process hands the registry: the few
  * members of {@link JobChild} and how to stop it. A {@link JobProcess} is one
  * too, so a `spawn` may return either.
@@ -342,6 +366,64 @@ export class UnknownBackgroundJobError extends Error {
 		super(`No background job ${details.id}.`)
 		this.name = 'UnknownBackgroundJobError'
 		this.details = details
+	}
+}
+
+/**
+ * The child a host-run job hands the registry. It has no process: no pid,
+ * no `spawn` (the host vouched for the work when it registered it), and the
+ * owner drives it through {@link ExternalJobChild.write} and
+ * {@link ExternalJobChild.end}.
+ */
+class ExternalJobChild implements JobChild {
+	readonly pid = undefined
+	private readonly data = {
+		stdout: new Set<(data: string) => void>(),
+		stderr: new Set<(data: string) => void>(),
+	}
+	private readonly errors = new Set<(error: Error) => void>()
+	private readonly closes = new Set<(code: number | null, signal: NodeJS.Signals | null) => void>()
+	readonly stdout: JobPipe = {
+		on: (_event, listener) => {
+			this.data.stdout.add(listener)
+		},
+	}
+	readonly stderr: JobPipe = {
+		on: (_event, listener) => {
+			this.data.stderr.add(listener)
+		},
+	}
+
+	once(event: 'spawn', listener: () => void): unknown
+	once(
+		event: 'close',
+		listener: (code: number | null, signal: NodeJS.Signals | null) => void,
+	): unknown
+	once(
+		event: 'spawn' | 'close',
+		listener: (() => void) | ((code: number | null, signal: NodeJS.Signals | null) => void),
+	): unknown {
+		if (event === 'close') {
+			this.closes.add(listener as (code: number | null, signal: NodeJS.Signals | null) => void)
+		}
+		return this
+	}
+
+	on(_event: 'error', listener: (error: Error) => void): unknown {
+		this.errors.add(listener)
+		return this
+	}
+
+	write(stream: 'stdout' | 'stderr', text: string): void {
+		for (const listener of this.data[stream]) listener(text)
+	}
+
+	fail(error: Error): void {
+		for (const listener of this.errors) listener(error)
+	}
+
+	end(code: number | null, signal: NodeJS.Signals | null): void {
+		for (const listener of this.closes) listener(code, signal)
 	}
 }
 
@@ -680,6 +762,67 @@ export class BackgroundJobRegistry {
 		return [...this.jobs.values()]
 			.filter((entry) => entry.record.owner === owner)
 			.map((entry) => entry.record)
+	}
+
+	/**
+	 * Hold work the host runs itself, so the model reads its result the way it
+	 * reads a command's: a job with an id, retained output, an exit notice and
+	 * the same owner teardown. The work is the caller's to start, report and
+	 * end; this keeps the record, applies the job cap, and asks to be told
+	 * when the job is stopped so the work can be cancelled at its source.
+	 */
+	registerExternal(params: {
+		readonly owner: string
+		readonly command: string
+		readonly description?: string
+		readonly outputDirectory?: string
+	}): BackgroundExternalJob {
+		const running = this.list(params.owner).filter((job) => job.status === 'running')
+		if (running.length >= this.maxJobs) {
+			throw new BackgroundJobLimitError({ owner: params.owner, limit: this.maxJobs })
+		}
+		const child = new ExternalJobChild()
+		const stops = new Set<() => void>()
+		let settled = false
+		// The caller cancels at its source when told; the close follows either
+		// way, because a job whose work cannot be asked to stop must not hang
+		// the kill that asked for it.
+		const stop = (signal: NodeJS.Signals): void => {
+			for (const listener of [...stops]) {
+				try {
+					listener()
+				} catch {
+					// A listener that throws is its owner's problem, not the job's.
+				}
+			}
+			child.end(null, signal)
+		}
+		const job = this.start({
+			owner: params.owner,
+			command: params.command,
+			...(params.description !== undefined ? { description: params.description } : {}),
+			workingDirectory: process.cwd(),
+			...(params.outputDirectory !== undefined ? { outputDirectory: params.outputDirectory } : {}),
+			spawn: () => ({ child, kill: stop }),
+		})
+		return {
+			id: job.id,
+			write: (text, stream = 'stdout') => {
+				if (settled) return
+				child.write(stream, text)
+			},
+			settle: ({ exitCode = 0 } = {}) => {
+				if (settled) return
+				settled = true
+				child.end(exitCode, null)
+			},
+			onStop: (listener) => {
+				stops.add(listener)
+				return () => {
+					stops.delete(listener)
+				}
+			},
+		}
 	}
 
 	start(params: StartJobParams): BackgroundJob {
@@ -1507,6 +1650,17 @@ export function bindOwner(
 	return {
 		start: (params: { command: string; workingDirectory?: string; description?: string }) =>
 			launch(params),
+		// Work this host runs itself: the same owner, cap and output folder as
+		// `start`, and no process for the registry to spawn or signal.
+		startExternal: (params: { command: string; description?: string }) => {
+			const jobsFolder = outputDirectory()
+			return registry.registerExternal({
+				owner,
+				command: params.command,
+				...(params.description !== undefined ? { description: params.description } : {}),
+				...(jobsFolder !== undefined ? { outputDirectory: jobsFolder } : {}),
+			})
+		},
 		// The same spawn, owner and cap as `start`, plus a deadline. The timeout
 		// is clamped to the host's ceiling and the clamped value is returned, so
 		// the number the model is told is the number that will fire.

@@ -1,9 +1,11 @@
+import { Box } from 'ink'
 import { render } from 'ink-testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { PlanApprovalAnswer } from '../../plan/approval.js'
-import { PlanApprovalOverlay, planPageRows } from '../PlanApprovalOverlay.js'
+import { PlanApprovalOverlay } from '../PlanApprovalOverlay.js'
 import { APPROVAL_SETTLE_MS } from '../consent-timing.js'
+import { displayWidth } from '../markdown-wrap.js'
 
 /**
  * The plan approval box: what it shows, which key answers what, and that a
@@ -61,6 +63,71 @@ async function press(h: ReturnType<typeof mount>, ...keys: string[]) {
 afterEach(() => vi.restoreAllMocks())
 
 describe('the plan approval box', () => {
+	it.each([
+		[80, 12],
+		[80, 16],
+		[40, 12],
+		[100, 24],
+	])('keeps the focused choice and keys visible at %ix%i', async (columns, rows) => {
+		vi.useFakeTimers()
+		clock = 1_000
+		const answers: PlanApprovalAnswer[] = []
+		const h = render(
+			<Box width={columns} flexDirection="column">
+				<PlanApprovalOverlay
+					request={{ ...request(false, true), newSessionAvailable: true }}
+					columns={columns}
+					rows={rows}
+					now={now}
+					onAnswer={(answer) => answers.push(answer)}
+				/>
+			</Box>,
+		)
+		const send = async (key: string) => {
+			h.stdin.write(key)
+			await vi.advanceTimersByTimeAsync(70)
+		}
+		const expectVisible = (choice: number) => {
+			const frame = h.lastFrame() ?? ''
+			const lines = frame.split('\n')
+			expect(lines.length).toBeLessThanOrEqual(rows - 3)
+			for (const line of lines.filter((line) => line.startsWith('│'))) {
+				expect(line.endsWith('│')).toBe(true)
+				expect(displayWidth([{ text: line }])).toBe(columns)
+			}
+			expect(frame).toContain(`❯ ${choice}.`)
+			expect(frame).toContain('enter confirm')
+			expect(frame).toMatch(/╰─+╯\s*$/u)
+		}
+		try {
+			if (rows === 12) {
+				expect(h.lastFrame()).toContain('1-2/5')
+				await send('\x1b[6~')
+				expect(h.lastFrame()).toMatch(/rows 2-2\/\d+/u)
+			}
+			for (let choice = 1; choice <= 5; choice++) {
+				expectVisible(choice)
+				if (choice < 5) await send(KEY.down)
+			}
+			if (columns >= 80) expect(h.lastFrame()).toContain('Start a new session with this plan')
+			await send(KEY.up)
+			expectVisible(4)
+			await send('İş 👋 計 '.repeat(20))
+			expectVisible(4)
+			expect(h.lastFrame()).toMatch(/İş 👋 計.*…/u)
+			await send(KEY.down)
+			settle()
+			await send(KEY.enter)
+			expect(h.lastFrame()).toMatch(/Permissions for the new session|New session permissions/u)
+			expectVisible(1)
+			await send(KEY.enter)
+			expect(answers).toEqual([{ kind: 'new-session', mode: 'classify' }])
+		} finally {
+			h.unmount()
+			vi.useRealTimers()
+		}
+	})
+
 	it('shows the plan and the three rows in order, never the folder the plan is kept in', () => {
 		const h = mount()
 		const frame = h.lastFrame() ?? ''
@@ -255,11 +322,11 @@ describe('the plan approval box', () => {
 		)
 		expect(h.lastFrame()).toContain('line 1')
 		expect(h.lastFrame()).not.toContain('line 80')
-		expect(h.lastFrame()).toContain(`rows 1-${planPageRows(24)}/80`)
+		expect(h.lastFrame()).toContain('rows 1-8/80')
 		h.stdin.write('\x1b[6~')
 		await tick()
 		expect(h.lastFrame()).not.toContain('- line 1\n')
-		expect(h.lastFrame()).toContain(`rows ${planPageRows(24) + 1}-`)
+		expect(h.lastFrame()).toContain('rows 9-16/80')
 	})
 
 	it.each([18, 20, 22, 24, 30, 40, 60])(

@@ -712,7 +712,12 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 	}
 
 	private deliver(body: string): void {
-		let message: { id?: number; result?: unknown; error?: { message?: string; code?: number } }
+		let message: {
+			id?: number
+			method?: string
+			result?: unknown
+			error?: { message?: string; code?: number }
+		}
 		try {
 			message = JSON.parse(body) as typeof message
 		} catch {
@@ -721,7 +726,8 @@ export class StdioCodeNavigationProvider implements CodeNavigationProvider {
 			// step and the next frame is readable.
 			return
 		}
-		if (message.id === undefined) return
+		if (!message || message.method !== undefined || typeof message.id !== 'number') return
+		if (!('result' in message || 'error' in message)) return
 		const waiting = this.forget(message.id)
 		if (!waiting) return
 		if (message.error) {

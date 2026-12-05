@@ -391,6 +391,7 @@ function SettingsContent(
 	}, [focusId, section, searching, props.request, config.view !== undefined])
 	return (
 		<section
+			key={section}
 			ref={page}
 			id="settings-content"
 			className="settings-page"
@@ -1240,7 +1241,13 @@ export function DesktopSection({
 				>
 					{DICTATION_CHOICES.map((choice) => (
 						<option key={choice.value} value={choice.value}>
-							{defaultMarked('dictation-shortcut', choice.value, choice.label)}
+							{defaultMarked(
+								'dictation-shortcut',
+								choice.value,
+								/Mac/.test(globalThis.navigator?.platform ?? '')
+									? choice.label.replace('Ctrl+', 'Cmd+')
+									: choice.label,
+							)}
 						</option>
 					))}
 				</SelectControl>
@@ -1758,7 +1765,7 @@ function EngineDeliveryRows({ settings, now }: { settings: DesktopSettingsContro
 				id="engine-delivery"
 				label={labelOf('engine-delivery')}
 				description={`${
-					view.runs.commandLine ? `Running ${plainVersion(view.runs.commandLine)}. ` : ''
+					view.runs.engine ? `Running ${plainVersion(view.runs.engine)}. ` : ''
 				}${engineSourceText(view.runs, now)}`}
 			>
 				{view.canUseOwn && !chose && (

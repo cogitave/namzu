@@ -18,12 +18,24 @@ export function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-function numberRecord(v: unknown): Record<string, number> {
-	const out: Record<string, number> = {}
-	if (isRecord(v)) {
-		for (const [k, val] of Object.entries(v)) if (typeof val === 'number') out[k] = val
-	}
-	return out
+export function isProbability(value: unknown): value is number {
+	return typeof value === 'number' && value >= 0 && value <= 1
+}
+
+function parseProbabilities(
+	value: unknown,
+	acceptsKey: (key: string) => boolean,
+): Record<string, number> {
+	if (value === undefined) return {}
+	if (!isRecord(value)) throw new DecisionError('Invalid decision probability distribution')
+	return Object.fromEntries(
+		Object.entries(value).map(([key, probability]) => {
+			if (!acceptsKey(key) || !isProbability(probability)) {
+				throw new DecisionError('Invalid decision probability distribution')
+			}
+			return [key, probability]
+		}),
+	)
 }
 
 export type Question = Record<string, unknown>
@@ -216,22 +228,26 @@ export function scoreQuestion(instructions: string, levels: readonly string[]): 
 
 export function parseYesNo(answer: unknown): YesNoDecision {
 	const noul = isRecord(answer) ? answer.noul : undefined
-	if (typeof noul !== 'number') {
-		throw new DecisionError('Decision response carried no "noul" probability')
+	if (!isProbability(noul)) {
+		throw new DecisionError('Decision response carried no valid "noul" probability')
 	}
 	return { p: noul }
 }
 
 /** A choice answer is `{ choice, probabilities, confidence }`; the most probable option stands in if `choice` is absent. */
-export function parseChoice<const T extends string>(answer: unknown): ChoiceDecision<T> {
+export function parseChoice<const T extends string>(
+	answer: unknown,
+	options: readonly T[],
+): ChoiceDecision<T> {
 	const body = isRecord(answer) ? answer : {}
-	const probabilities = numberRecord(body.probabilities)
+	const offered = new Set<string>(options)
+	const probabilities = parseProbabilities(body.probabilities, (key) => offered.has(key))
 	let option: unknown = body.choice
-	if (typeof option !== 'string') {
+	if (option === undefined) {
 		option = Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0]?.[0]
 	}
-	if (typeof option !== 'string') {
-		throw new DecisionError('Decision response carried no "choice" answer')
+	if (typeof option !== 'string' || !offered.has(option)) {
+		throw new DecisionError('Decision response did not choose an offered option')
 	}
 	return {
 		option: option as T,
@@ -245,9 +261,19 @@ export function parseChoice<const T extends string>(answer: unknown): ChoiceDeci
  * probability-weighted average of the level indices (so it can fall between levels),
  * `probabilities` is keyed by index. `level` is the most probable level.
  */
-export function parseScore(answer: unknown): ScoreDecision {
+export function parseScore(answer: unknown, levelCount: number): ScoreDecision {
 	const body = isRecord(answer) ? answer : {}
-	const keyed = numberRecord(body.probabilities)
+	const score = body.score
+	if (
+		score !== undefined &&
+		!(typeof score === 'number' && score >= 0 && score <= levelCount - 1)
+	) {
+		throw new DecisionError('Decision response score was outside the offered scale')
+	}
+	const keyed = parseProbabilities(body.probabilities, (key) => {
+		const index = Number(key)
+		return String(index) === key && Number.isInteger(index) && index >= 0 && index < levelCount
+	})
 	const size = Object.keys(keyed).reduce((n, k) => Math.max(n, Number(k) + 1), 0)
 	const probabilities = Array.from({ length: size }, (_, i) => keyed[String(i)] ?? 0)
 	let level = 0

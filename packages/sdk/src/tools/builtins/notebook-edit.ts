@@ -9,11 +9,11 @@ import { atomicWriteFile } from './atomic-write-file.js'
 import { clip } from './classifier-input.js'
 import { CURRENT_ON_DISK, movedSinceRead, staleFileError } from './content-fingerprint.js'
 import { withFileMutationLock } from './file-mutation-lock.js'
-import { decodeFileText, unreadableFileText } from './file-text.js'
 import { lineDiff } from './line-diff.js'
 import { applyNotebookEdit } from './notebook-cells.js'
 import { isNotebookPath, notebookRefusal } from './notebook-guard.js'
 import { NOTEBOOK_MAX_BYTES } from './read-media.js'
+import { decodeUtf8ForEdit } from './utf8-file.js'
 
 const inputSchema = z
 	.object({
@@ -123,7 +123,8 @@ async function readHost(path: string): Promise<Buffer | undefined> {
 	try {
 		return await readFile(path)
 	} catch (error) {
-		if ((error as { code?: unknown } | null)?.code === 'ENOENT') return undefined
+		const code = (error as { code?: unknown } | null)?.code
+		if (code === 'ENOENT') return undefined
 		throw error
 	}
 }
@@ -151,8 +152,9 @@ async function refuseBeforeReview(
 		return undefined
 	}
 	if (bytes === undefined) return undefined
-	const current = decodeFileText(bytes)
-	if (current === undefined) return { error: unreadableFileText(bytes.length) }
+	const decoded = decodeUtf8ForEdit(bytes, key)
+	if (!decoded.ok) return { error: decoded.error }
+	const current = decoded.text
 	const problem = freshnessProblem(context, key, current)
 	return problem
 		? { error: problem.error, ...(problem.facts ? { facts: problem.facts } : {}) }
@@ -234,8 +236,9 @@ export const NotebookEditTool = defineTool({
 					`${key} is larger than this tool reads. Change it with \`edit\` or a shell command. The file was not changed.`,
 				)
 			}
-			const before = decodeFileText(bytes)
-			if (before === undefined) return failure(unreadableFileText(bytes.length))
+			const decoded = decodeUtf8ForEdit(bytes, key)
+			if (!decoded.ok) return failure(decoded.error)
+			const before = decoded.text
 			const stale = freshnessProblem(context, key, before)
 			if (stale) return stale
 

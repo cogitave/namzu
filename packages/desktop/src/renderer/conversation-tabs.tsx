@@ -780,7 +780,7 @@ export function ConversationTabs({
 										variant="ghost-muted"
 										size="icon-sm"
 										aria-label="New terminal tab"
-										title="New terminal (Ctrl+Shift+`)"
+										title={`New terminal (${actions?.mac ? 'Cmd' : 'Ctrl'}+Shift+\`)`}
 										disabled={busy}
 										onClick={terminals.onNew}
 									>

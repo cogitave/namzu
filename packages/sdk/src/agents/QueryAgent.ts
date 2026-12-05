@@ -77,6 +77,8 @@ const configRoutes = {
 	toolsets: 'query',
 	advisory: 'query',
 	authorizationGate: 'query',
+	backgroundJobs: 'query',
+	backgroundJobOwner: 'query',
 	sandboxProvider: 'query',
 	sandboxTeardownTimeoutMs: 'query',
 	outsideRootAccess: 'query',

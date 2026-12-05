@@ -53,6 +53,7 @@ const SERVER_KEYS = {
 	instructions: true,
 	alwaysLoad: true,
 	skills: true,
+	tasks: true,
 } satisfies Record<keyof McpServerSpec, true>
 
 export function strictServerProblem(entry: unknown): string | undefined {

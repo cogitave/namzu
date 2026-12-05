@@ -324,7 +324,8 @@ export function connectWebSocketSource(options: WebSocketSourceOptions): JobSour
 					// reading at the length field.
 					oversize = true
 					host.notice(webSocketDroppedNotice(), { final: true })
-					client.terminate()
+					// The receiver has already started a 1009 close. Let the close
+					// frame reach the peer and let the library enforce its deadline.
 					return
 				}
 				if (!opened) {
@@ -356,7 +357,7 @@ export function connectWebSocketSource(options: WebSocketSourceOptions): JobSour
 				}
 				// A normal or going-away close is the stream ending; anything else,
 				// and a connection that never opened, is a failure.
-				end(opened && (code === 1000 || code === 1001 || code === 1005) ? 0 : 1)
+				end(opened && !oversize && (code === 1000 || code === 1001 || code === 1005) ? 0 : 1)
 			})
 		})
 		.catch((error: unknown) => {

@@ -96,6 +96,29 @@ flow("the welcome screen has one wordmark, in the sidebar", {}, async (w) => {
  * Settings pages
  * ---------------------------------------------------------------------------------------------- */
 
+flow("Settings resets the content scroll on section changes and scrolls to search results", {}, async (w) => {
+	await resize(w, 1000, 460);
+	await openSettings(w, "Appearance");
+	// Keep Updates scrollable even on builds that show fewer update controls.
+	await w.page.addStyleTag({ content: "#settings-content { max-height: 160px; }" });
+	const pane = w.page.locator("#settings-content");
+	const scrollTop = await pane.evaluate((el) => {
+		el.scrollTop = el.scrollHeight;
+		return el.scrollTop;
+	});
+	assert.ok(scrollTop > 0, "Appearance was scrolled");
+
+	await openSettings(w, "Updates");
+	assert.equal(await pane.evaluate((el) => el.scrollTop), 0, "Updates starts at the top");
+
+	await w.page.getByRole("searchbox", { name: "Search settings" }).fill("Code font");
+	await pane.getByRole("button", { name: /^Code font Appearance/ }).click();
+	const target = pane.getByRole("textbox", { name: "Code font", exact: true });
+	await expect(target).toBeFocused();
+	await expect(target).toBeInViewport({ ratio: 1 });
+	assert.ok(await pane.evaluate((el) => el.scrollTop > 0), "the pane scrolled to Code font");
+});
+
 flow("Settings has one heading per page, no control-less shell row, and a search that reads Turkish capitals", {}, async (w) => {
 	await openProject(w);
 	await openSettings(w, "General");

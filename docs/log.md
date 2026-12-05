@@ -1,9 +1,29 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Exec exit codes](cli/exec-exit-codes.md) documents exit 64 for blank values supplied to options that select permissions, an output schema, a conversation, a model, a provider, or a working directory.
+- **Update** [Eval](cli/eval.md) documents the accepted `--timeout-ms` range. Invalid values exit 3 before suites load.
+- **Update** [MCP servers](cli/mcp-servers.md#the-connect-deadline) describes how a stdio server that closes during startup is reported.
+- **Update** [Structured exec output](cli/exec-json.md#explicit-input-and-output-formats) documents the diagnostics and exit code for a corrupt preferences file. `.changeset/cli-exec-preferences-error.md`.
+- **Update** [Shell completion](cli/completion.md) describes Zsh path completion for option values and positional arguments.
+- **Update** [Terminal design](cli/terminal-design.md#the-question-card) describes how question cards and the model picker keep the focused option visible on short terminals.
+- **Update** [Plan mode](cli/plan-mode.md#presenting-the-plan) describes how the approval choices scroll in a short terminal.
+- **Update** [Google request errors](cli/google.md#request-errors-and-retry-delays) explains streaming errors and retry delays from the response body.
+- **Update** [Language server navigation](sdk/lsp.md), [decision models](sdk/decision.md), and [AG-UI clients](sdk/ag-ui.md) document response routing, decision validation and deadlines, and current adapter requirements. The telemetry, live, and files package guides cover exporter setup, playback cancellation, and storage backends.
+- **Update** [Desktop Settings](cli/desktop.md#settings-and-the-search-overlay) describes where the content pane scrolls when choosing a section or a search result.
+- **Update** [The browser host](sdk/browser-host.md) reports an HTTP authentication handoff when Chromium rejects a navigation before the page loads. `.changeset/browser-basic-auth-handoff.md`.
+- **Update** [Desktop approval cards](cli/desktop.md#the-composer-its-popups-and-approval-cards) restore keyboard focus when they close. `.changeset/desktop-approval-focus.md`.
+- **Update** [Desktop](cli/desktop.md) documents stronger Default light code contrast and matching typography for finished activity times.
+- **Update** [Desktop](cli/desktop.md) documents the macOS shortcut labels and editing keys, device-pixel captures, and the Windows x64 staging target.
+- **Update** [macOS test coverage](cli/macos-ci.md) records the test fixture requirements, and [Monitor](sdk/monitor-tool.md#websocket-source) documents close code 1009 for oversized WebSocket frames.
+- **Update** [Kubernetes sandbox tests](sdk/kubernetes-sandbox.md#running-sandbox-tests-locally) document the scratch directory, DNS loopback targets and the owned-session quiesce test’s Linux requirement. `.changeset/sandbox-macos-test-fixtures.md`.
+- **Update** [Desktop engine updates](cli/desktop-engine-updates.md) explains how Updates and About display the running engine version. `.changeset/desktop-engine-version-label.md`.
 - **Update** [Schedules](sdk/schedules.md) documents calendar and clock validation for ISO instants with an explicit offset. `.changeset/sdk-reject-invalid-iso-schedule-dates.md`.
 - **Update** [Schedules](sdk/schedules.md) explains how explicit weekday steps can reach Sunday at `7`.
 - **Update** [Computer use host](sdk/computer-use-host.md#the-macos-helper-windows-the-controls-tree-and-scroll) documents the signing test stand-ins and the stubbed compiler probe in the desktop guard test.
+- **Update** [Delegated work](cli/delegated-work.md): a message to a running agent moves that agent's open foreground command to the background as a job instead of waiting for it to return, so the agent reads the message at its next turn; the reply says the command was moved, not stopped. `.changeset/hand-over-command-for-a-message.md`.
+- **Update** [The bash tool](sdk/bash-tool.md#moving-a-running-command-to-the-background): the message reason for hand-over also covers a delegated child, whose turn carries the host's job registry under an owner of its own.
+- **Update** [File tools](sdk/file-tool-limits.md#a-file-that-is-not-utf-8-text): `edit` and `notebook_edit` refuse a target whose bytes are not UTF-8 and leave it byte-for-byte unchanged, instead of re-encoding it. `.changeset/sdk-edit-refuses-undecodable-files.md`.
 - **Update** [Model prices](sdk/model-prices.md), [Spend by day and model](cli/cost.md) and [Token budgets](sdk/token-budgets.md) describe cache-inclusive token counts, length and cache-lifetime pricing, subscription usage and conversation-tree spend.
 - **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Update** [Skills](cli/skills.md) explains why `exec --skills` exits 64 before the turn when a requested skill is unavailable. `.changeset/cli-exec-required-skills.md`.
@@ -55,6 +75,7 @@
 - **Update** [Headless run flags](cli/run-flags.md), [Streaming output](cli/exec-json.md), and [Project state](cli/project-state.md) cover argument validation, ordered settings layers, terminal history errors, and clearer resume failures. `.changeset/cli-headless-arguments.md`.
 - **Update** [Project state](cli/project-state.md) and [Skills](cli/skills.md) document exit code 64 for missing flag values in history and JSON skill queries. `.changeset/cli-host-query-usage-errors.md`.
 - **Update** [Project state](cli/project-state.md) documents that `namzu history` rejects unknown options and positional arguments before reading a conversation. `.changeset/cli-history-arguments.md`.
+- **Update** [Session storage](cli/session-storage.md#archived-conversations) documents listing active conversation IDs and archiving a conversation from the shell. `.changeset/cli-shell-conversation-archive.md`.
 - **Update** [Launch flags](cli/launch-flags.md), [session storage](cli/session-storage.md), [permission layers](cli/permission-layers.md) and [cost](cli/cost.md) document conversation ID validation, interactive failure exits, peer sends launched through Node and concise argument errors. `.changeset/cli-session-polish.md`.
 - **Update** Learning, scheduling, eval, Pal, provider, state, and startup commands now give clearer outcomes and usage errors. Catalogue refresh warnings identify the fallback in use. See `.changeset/operations-command-diagnostics.md`.
 - **Update** [Scheduled tasks](cli/scheduled-tasks.md) documents usage errors for script options on agent jobs and extra positional arguments.
@@ -66,6 +87,7 @@
 - **Update** [Provider retry](sdk/provider-retry.md) describes SSE framing in the generic HTTP and routing drivers. Both accept optional spaces after data field names and handle multiline events across chunk boundaries. `.changeset/provider-sse-framing.md`.
 - **Update** [Streaming transport timeouts](sdk/cancellation-and-timeouts.md#streaming-transport-timeouts) documents fresh per-read deadlines and the shared SDK helper for the HTTP, OpenRouter and Google drivers.
 - **Update** [Provider retry](sdk/provider-retry.md) documents how Google classifies connection failures, timeouts, invalid streaming JSON, and malformed function calls so recoverable turns can pause. .changeset/google-classify-stream-failures.md.
+- **Update** [Zen streaming errors](sdk/zen.md) documents the server error for malformed JSON and the omission of frame contents.
 - **Update** [Provider retry](sdk/provider-retry.md), [Provider capabilities](sdk/native-provider-capabilities.md#google-thinking-levels), [Model lists](sdk/model-lists.md) and [Zen setup](sdk/zen.md) describe stream diagnostics and cancellation, model-specific effort, local listing failures, and the installation correction.
 - **Update** [Prompt cache lifetime](sdk/prompt-cache-lifetime.md) describes how paused turns sum cache writes by lifetime, and [Sandbox egress profiles](sdk/sandbox-egress-profiles.md) describes how Unicode hostnames are validated and matched.
 - **Creation** [SDK and CLI test scratch directories](test-scratch-directories.md) documents the short temporary roots used for Unix socket fixtures.
@@ -100,6 +122,7 @@
 - **Update** [Exec](cli/exec-json.md#settings-for-unattended-runs) and [settings](cli/config-command.md) document strict validation and skipping the user config for headless runs.
 
 ## 2026-12-04
+- **Update** [Tool servers](cli/mcp-servers.md#a-call-the-server-runs-as-a-task), [MCP protocol eras](sdk/mcp-protocol-eras.md#tasks-a-call-the-server-turns-into-a-task-runs-as-a-job): a `tools/call` a 2026-07-28 server answers with a task is registered in the background job registry before the call returns, so the turn is no longer held open and its deadline no longer cancels the server's work; the model reads the task's result from the job's exit notice or `job`, and stopping the job sends `tasks/cancel`; the job belongs to the session in the CLI and to the turn in an SDK host that binds per turn, and a result the job's text output cannot carry is named with its media type and size rather than written as base64. New `BackgroundJobRegistry.registerExternal` (`startExternal` on an owner-bound ref), `MCPRequestOptions.onTask` and `MCPIssuedTask`; the in-call wait stays available with `tasks: "inline"` per server, `MCPClientConfig.tasks: "inline"` or `NAMZU_MCP_TASKS=inline`. `.changeset/mcp-task-runs-as-a-job.md`.
 - **Update** [Model prices](sdk/model-prices.md) covers Haiku 5.5 offline availability and both prompt-length pricing tiers, including cache reads and writes.
 - **Update** [Kubernetes sandboxes](sdk/kubernetes-sandbox.md#permitting-hostname-families) documents the opt-in family admission companion, anchored ConfigMap patterns, and exact-only destination and DNS rules. Destination ports are pinned to single listed TCP ports in both companions, and the kube-dns rule refuses an endPort.
 - **Update** [Plan mode in the CLI](cli/plan-mode.md#presenting-the-plan): terminal plan approval can start a fresh session in the same project with the chosen permissions, the approved plan file, open todos and a short handover. The planning conversation records the new session ID. `.changeset/cli-plan-handover.md`.
@@ -204,6 +227,7 @@
 - **Update** [Desktop](cli/desktop.md): the check on whether a replaced tab holds anything unsent is now the host's own answer (`unsentOfTab`: `gone`, `empty` or `unsent`), since the page's copy of the layout lags the host's and a tab closed or moved in that gap was still read and refused.
 
 ## 2026-12-02
+- **Update** [File tool limits](sdk/file-tool-limits.md) explains how deletions preserve line endings after partial matches and check uniqueness before removing a whole line.
 - **Update** [Escalations](sdk/escalations.md): a copy or move into a directory names the file it writes there, not only the directory, as a further write use marked `ShellPathUse.candidate` — the target directory joined to each source's base name (`--parents` keeps the source's own path instead), followed only when the spelling says "directory" on its own (the value of `-t`/`--target-directory`, a destination with `--parents`, or one written with a trailing slash or a final `.`/`..`), and not at all with `-T`/`--no-target-directory` — so a protected name that matches that file still asks instead of being bypassed by naming the directory. A `deny` rule is matched against the call's own text, which a derived name does not extend. The path is derived, never read from the disk. `.changeset/sdk-copy-into-a-directory-names-the-file.md`.
 - **Update** [Teammates](cli/teams.md#a-teammate-in-its-own-worktree): in an unattended run a teammate's held ask is refused with a sentence instead of parking its turn, and a teammate's worktree starts from the last fetched default branch without contacting origin. `.changeset/cli-unattended-teams.md`.
 - **Update** [Scheduled tasks](cli/scheduled-tasks.md#a-runs-helpers-save-before-the-time-limit): the watchdog's hard stop now also reaches teammates and background agents released with the turn: they are cancelled without the save grace, and the run closes its session before the process ends. `.changeset/cli-watchdog-stops-teammates.md`.

@@ -181,6 +181,7 @@ test("a picture that needs the view drawn shows one pixel of it in the window's 
 		const before = { state: state(), pixels: await picture() };
 		let during;
 		let refusals = 0;
+		const scale = await tab.contents.executeJavaScript("window.devicePixelRatio");
 		const real = tab.contents.capturePage.bind(tab.contents);
 		tab.contents.capturePage = async (...args) => {
 			if (!view.getVisible()) {
@@ -208,6 +209,7 @@ test("a picture that needs the view drawn shows one pixel of it in the window's 
 			duringSame: during ? during.pixels.equals(before.pixels) : null,
 			afterSame: after.pixels.equals(before.pixels),
 			pictureColours: colours.size,
+			scale,
 			pictureSize: taken ? taken.getSize() : null,
 		};
 	}, fresh);
@@ -230,7 +232,12 @@ test("a picture that needs the view drawn shows one pixel of it in the window's 
 	// The view is back hidden where it was.
 	assert.equal(report.after.visible, false, detail);
 	assert.deepEqual(report.after.bounds, report.before.bounds, detail);
-	// And the picture is the page itself, not a blank one, at the view's full size.
+	// The nonblank picture spans the full logical view, encoded in device pixels.
 	assert.ok(report.pictureColours > 1, `the picture is blank: ${detail}`);
-	assert.deepEqual(report.pictureSize, { width: 1280, height: 800 }, detail);
+	assert.equal(report.during.bounds.width, 1280, detail);
+	assert.equal(report.during.bounds.height, 800, detail);
+	assert.deepEqual(report.pictureSize, {
+		width: Math.round(report.during.bounds.width * report.scale),
+		height: Math.round(report.during.bounds.height * report.scale),
+	}, detail);
 });

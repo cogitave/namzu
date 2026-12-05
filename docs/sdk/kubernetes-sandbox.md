@@ -5417,6 +5417,11 @@ execution cases, PTY slave discovery, and live workspace session tests require
 Linux guest facilities such as `/proc` and util-linux `script`. The entrypoint
 syntax and source checks run independently of those cases.
 
+The test runner gives workers a short, canonical scratch directory for Unix
+socket paths and host-backed workspaces. The real-agent quiesce test for owned
+sessions requires Linux `/proc`. The DNS re-resolution test uses IPv4 and IPv6
+loopback on macOS so it can reach two targets on the same port.
+
 The agent address and workspace resume tests use secondary loopback addresses
 to verify which pod accepted a real connection. On other hosts, the tests probe
 the required addresses and skip cases that need an unavailable address.
