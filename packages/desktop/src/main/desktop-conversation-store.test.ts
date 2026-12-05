@@ -560,3 +560,20 @@ it('reads unknown archived drafts as empty while preserving active drafts and at
 	store.write(recovered)
 	expect(new DesktopConversationStore(root).read()).toEqual(active)
 })
+
+it('remembers the Recents filter with folds and tolerates unknown filters', () => {
+	const dir = directory()
+	const store = new DesktopConversationStore(dir)
+	store.write({ ...snapshot(), collapsedSections: ['projects'], sidebarFilter: 'needs-you' })
+	expect(new DesktopConversationStore(dir).read()).toMatchObject({
+		collapsedSections: ['projects'],
+		sidebarFilter: 'needs-you',
+	})
+	const file = join(dir, 'desktop-conversations.json')
+	const saved = JSON.parse(readFileSync(file, 'utf8'))
+	writeFileSync(file, JSON.stringify({ ...saved, sidebarFilter: 'unknown' }))
+	const reopened = new DesktopConversationStore(dir).read()
+	expect(reopened?.sidebarFilter).toBeUndefined()
+	expect(reopened?.collapsedSections).toEqual(['projects'])
+	expect(reopened?.conversations).toEqual(snapshot().conversations)
+})

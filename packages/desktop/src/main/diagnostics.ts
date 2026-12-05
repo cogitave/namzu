@@ -140,6 +140,7 @@ const OPERATIONS = new Set([
 	'projects',
 	'pals',
 	'sidebarCollapsed',
+	'setSidebarFilter',
 	'setSidebarSectionCollapsed',
 	'setSidebarSnapshot',
 	'acknowledgeNotice',

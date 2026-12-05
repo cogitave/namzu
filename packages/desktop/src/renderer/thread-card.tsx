@@ -3,7 +3,7 @@ import {
 	type BackgroundWorkStatus,
 	freshBackgroundWorkStatus,
 } from '../shared/background-work-protocol.js'
-import { conversationGlyph } from '../shared/conversation-status.js'
+import { conversationThreadGlyph } from '../shared/conversation-status.js'
 import type { ThreadState } from '../shared/projection.js'
 import type { ConversationView, ProjectGitView, ProjectView } from '../shared/protocol.js'
 import { ConversationContextMenu } from './conversation-actions-menu.js'
@@ -55,6 +55,7 @@ export function ThreadCard({
 	onClick,
 	rowActions,
 	projectLabel,
+	checkbox,
 	unread = false,
 }: {
 	conversation: ConversationView
@@ -66,6 +67,7 @@ export function ThreadCard({
 	rowActions?: ThreadRowActions
 	/** The project's name, shown after the title where rows from several projects share a list. */
 	projectLabel?: string
+	checkbox?: React.ReactNode
 	/** A turn finished here while no window showed this conversation. */
 	unread?: boolean
 }) {
@@ -107,17 +109,10 @@ export function ThreadCard({
 				? `${work.runningCount} ${work.runningCount === 1 ? 'process' : 'processes'} running in background${work.needsAttention ? '; background work needs attention' : ''}`
 				: 'Background work needs attention'
 			: undefined
-	// A stopped turn is not running, even before the host has settled it.
-	const busy = !!thread?.running && thread.stopReason === undefined
 	// The row's one mark. Main decides what is unread, so a conversation being looked at never is.
 	// With the setting off the row shows no mark; nothing else about it changes.
 	const marksOn = useStatusMarks()
-	const glyph = conversationGlyph({
-		permissions: marksOn ? (thread?.permissions ?? []) : [],
-		running: marksOn && busy,
-		error: marksOn && !!thread?.error,
-		unread: marksOn && unread,
-	})
+	const glyph = conversationThreadGlyph(marksOn ? thread : undefined, marksOn && unread)
 	const threadStatus = glyph.kind === 'idle' ? undefined : glyph.label
 	const archiveReason = archiveBlockedReason({
 		running: !!thread?.running,
@@ -129,8 +124,8 @@ export function ThreadCard({
 		[conversation.pinned ? 'Pinned' : undefined, threadStatus, workText]
 			.filter(Boolean)
 			.join('; ') || undefined
-	const archiveButton = rowActions?.archive
-	const pinButton = rowActions?.pin
+	const archiveButton = checkbox ? undefined : rowActions?.archive
+	const pinButton = checkbox ? undefined : rowActions?.pin
 	const actions = archiveButton || pinButton
 	const rowProps = {
 		'data-thread-item': true,
@@ -152,6 +147,7 @@ export function ThreadCard({
 	}
 	const rowChildren = (
 		<>
+			{checkbox}
 			<PreviewCard open={cardOpen && !menuOpen} onOpenChange={() => {}}>
 				<PreviewCardTrigger
 					render={

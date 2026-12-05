@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { ConversationView, ProjectView } from '../shared/protocol.js'
 import { ArchiveRestoreIcon } from './file-panel/file-icons.js'
 import { ROW_TITLE_CHARS, shortenTitle } from './short-title.js'
@@ -15,11 +16,15 @@ export function ArchivedThreadRow({
 	project,
 	busy,
 	onRestore,
+	checkbox,
+	selectable,
 }: {
 	conversation: ConversationView
 	project: ProjectView
 	/** A restore is running; no second one starts until it ends. */
 	busy: boolean
+	checkbox?: ReactNode
+	selectable?: boolean
 	onRestore: (view: ConversationView) => void
 }) {
 	return (
@@ -27,10 +32,16 @@ export function ArchivedThreadRow({
 			className="sidebar-thread-item sidebar-archived-row relative list-none"
 			data-thread-item
 			data-archived-row={conversation.id}
+			data-session-id={conversation.id}
 			data-removable
 			data-action-count="1"
 		>
-			<div className="sidebar-conversation-button relative w-full overflow-hidden rounded-md text-left text-sidebar-foreground select-none hover:bg-sidebar-row-hover">
+			{checkbox}
+			<div
+				tabIndex={selectable ? 0 : undefined}
+				aria-label={conversation.title}
+				className="sidebar-conversation-button relative w-full overflow-hidden rounded-md text-left text-sidebar-foreground select-none hover:bg-sidebar-row-hover"
+			>
 				<div className="conversation-row">
 					<span className="conversation-row-mark" aria-hidden="true" />
 					<span className="conversation-row-title" title={conversation.title}>
@@ -46,29 +57,31 @@ export function ArchivedThreadRow({
 					</span>
 				</div>
 			</div>
-			<div className="sidebar-thread-actions">
-				<Tooltip>
-					<TooltipTrigger
-						render={
-							<Button
-								variant="ghost-muted"
-								size="icon-xs"
-								className="sidebar-thread-action"
-								aria-label={`Restore ${conversation.title}`}
-								aria-disabled={busy || undefined}
-								onClick={() => {
-									if (!busy) onRestore(conversation)
-								}}
-							/>
-						}
-					>
-						<ArchiveRestoreIcon aria-hidden="true" />
-					</TooltipTrigger>
-					<TooltipPopup side="right" sideOffset={8}>
-						Restore
-					</TooltipPopup>
-				</Tooltip>
-			</div>
+			{!checkbox && (
+				<div className="sidebar-thread-actions">
+					<Tooltip>
+						<TooltipTrigger
+							render={
+								<Button
+									variant="ghost-muted"
+									size="icon-xs"
+									className="sidebar-thread-action"
+									aria-label={`Restore ${conversation.title}`}
+									aria-disabled={busy || undefined}
+									onClick={() => {
+										if (!busy) onRestore(conversation)
+									}}
+								/>
+							}
+						>
+							<ArchiveRestoreIcon aria-hidden="true" />
+						</TooltipTrigger>
+						<TooltipPopup side="right" sideOffset={8}>
+							Restore
+						</TooltipPopup>
+					</Tooltip>
+				</div>
+			)}
 		</li>
 	)
 }
