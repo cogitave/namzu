@@ -45,6 +45,12 @@ been independently checked, and budget/cancellation can stop verification.
 | 78 | A settings file could not be loaded. With `--strict-config`, this includes unknown keys and invalid values in every settings file the run loads. | Fix or remove the named setting or repair the file. |
 | killed by SIGTERM, SIGHUP or SIGINT (a shell shows 143, 129, 130) | The invocation was stopped from outside. It gave the session's writer lease back before it died, and stderr names the session and says where the signal found the turn: mid-flight, the turn is left **interrupted**, not closed; waiting out a provider pause (`--wait-for-provider`), it stays **paused** at the checkpoint stderr names and is not resumed; after it ended (the session still closing, for example a slow `session_end` hook), it is recorded and the reply may already be on stdout. | For an interrupted turn, the next run in that conversation closes it when it never reached a checkpoint, and `/resume` or `namzu drain` continues it when it did (`namzu drain --abandon` or `/abandon` closes it on purpose); for a paused one, `/resume` or `namzu drain` continues it from its checkpoint. Any of them works at once; nothing waits for the lease to expire. A turn that ended needs nothing. |
 
+`namzu exec` and `namzu -p` exit 64 before starting a model session if
+`--permission-mode`, `--output-schema`, `--resume` (`-r`), `--model`,
+`--provider`, or `--cwd` is given an empty or whitespace-only value. This
+applies to a separate argument and to a value supplied with `=`. In streaming
+JSON mode the diagnostic is an `error` event followed by `done`.
+
 ## Prompts that start with a dash
 
 `namzu exec` and `namzu -p` reject unknown options before sending a model
