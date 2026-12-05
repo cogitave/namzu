@@ -38,6 +38,28 @@ function parseHostQueryFlags(ctx: CommandContext, rawArgs: readonly string[]) {
 	}
 }
 
+function parseHistoryFlags(
+	rawArgs: readonly string[],
+): { session: string | null; cwd: string | null } | { error: string } {
+	const flags = { session: null as string | null, cwd: null as string | null }
+	for (let i = 0; i < rawArgs.length; i++) {
+		const arg = rawArgs[i]
+		const [option] = arg.split('=', 1)
+		if (option !== '--session' && option !== '--cwd') {
+			return { error: `unknown option: ${arg}` }
+		}
+		const value = arg === option ? rawArgs[++i] : arg.slice(option.length + 1)
+		if (value === undefined || (arg === option && (value === '--session' || value === '--cwd'))) {
+			return { error: `${option} takes a value` }
+		}
+		if (arg === option && value.startsWith('-')) {
+			return { error: `unknown option: ${value}` }
+		}
+		flags[option === '--session' ? 'session' : 'cwd'] = value.trim() || null
+	}
+	return flags
+}
+
 export const historyCommand: CommandDef = {
 	name: 'history',
 	description: "Print a session's persisted messages as JSON (for host UIs)",
@@ -52,8 +74,11 @@ export const historyCommand: CommandDef = {
 		'exit status. With redirected stdout, lookup failures print [] and exit 0.',
 	].join('\n'),
 	handler: async ({ ctx, rawArgs }) => {
-		const flags = parseHostQueryFlags(ctx, rawArgs)
-		if (flags === null) return EXIT_USAGE
+		const flags = parseHistoryFlags(rawArgs)
+		if ('error' in flags) {
+			ctx.formatter.error({ message: flags.error })
+			return EXIT_USAGE
+		}
 		const fail = (message: string): number => {
 			if (process.stdout.isTTY) {
 				ctx.formatter.error({ message: terminalDisplayText(message) })

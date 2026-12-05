@@ -54,6 +54,7 @@
 - **Update** [Streaming exec](cli/exec-json.md) and [exec exit codes](cli/exec-exit-codes.md) describe clean exit and session cleanup when a stdout pipe reader closes early. `.changeset/cli-exec-closed-stdout.md`.
 - **Update** [Headless run flags](cli/run-flags.md), [Streaming output](cli/exec-json.md), and [Project state](cli/project-state.md) cover argument validation, ordered settings layers, terminal history errors, and clearer resume failures. `.changeset/cli-headless-arguments.md`.
 - **Update** [Project state](cli/project-state.md) and [Skills](cli/skills.md) document exit code 64 for missing flag values in history and JSON skill queries. `.changeset/cli-host-query-usage-errors.md`.
+- **Update** [Project state](cli/project-state.md) documents that `namzu history` rejects unknown options and positional arguments before reading a conversation. `.changeset/cli-history-arguments.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.
