@@ -13,6 +13,7 @@
 - **Update** [Scheduled tasks in Desktop](cli/desktop-scheduled.md) now appears in the title-bar navigation history. Back returns to the previous screen and Forward reopens Scheduled.
 - **Update** [Computer use settings](cli/computer-use-settings.md#turning-it-on-in-an-open-conversation): enabling Computer Use can save into an empty YAML settings document with a document marker or an explicit null, while keeping its comments. `.changeset/cli-save-empty-yaml-settings.md`.
 - **Update** [Scheduled tasks in Desktop](cli/desktop-scheduled.md) and [Scheduler services](cli/scheduler-service.md) document the bundled Windows command and how it registers the scheduler.
+- **Update** [File tools](sdk/file-tool-limits.md#file-permissions): `edit` refuses read-only files and preserves existing modes on the host and in local sandboxes. `.changeset/sdk-edit-preserves-file-permissions.md`
 
 ## 2026-12-04
 - **Update** [Model prices](sdk/model-prices.md) covers Haiku 5.5 offline availability and both prompt-length pricing tiers, including cache reads and writes.

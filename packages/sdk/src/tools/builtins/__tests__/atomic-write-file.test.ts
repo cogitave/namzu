@@ -1,4 +1,5 @@
 import {
+	chmodSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -42,6 +43,26 @@ describe('atomicWriteFile', () => {
 		await atomicWriteFile(file, 'x', { mode: 0o600 })
 		expect(statSync(file).mode & 0o777).toBe(0o600)
 	})
+
+	it.skipIf(!linkable)(
+		'leaves a file untouched if it becomes read-only before commit',
+		async () => {
+			const root = tempDir()
+			const file = join(root, 'file.md')
+			writeFileSync(file, 'original', { mode: 0o600 })
+
+			await expect(
+				atomicWriteFile(file, 'replacement', {
+					beforeCommit: async () => {
+						chmodSync(file, 0o444)
+					},
+				}),
+			).rejects.toMatchObject({ code: 'EACCES' })
+			expect(readFileSync(file, 'utf8')).toBe('original')
+			expect(statSync(file).mode & 0o7777).toBe(0o444)
+			expect(readdirSync(root)).toEqual(['file.md'])
+		},
+	)
 
 	it.skipIf(!linkable)(
 		'by default writes through a link and keeps it, as the file tools do',

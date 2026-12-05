@@ -1,15 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { constants, accessSync, existsSync, realpathSync } from 'node:fs'
-import {
-	readFile as fsReadFile,
-	writeFile as fsWriteFile,
-	mkdir,
-	open,
-	readdir,
-	rename,
-	rm,
-	stat,
-} from 'node:fs/promises'
+import { readFile as fsReadFile, open, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import { NAMZU } from '../../constants/telemetry/index.js'
@@ -28,6 +19,7 @@ import {
 // every bug the original's comment was written to record.
 import { killTree } from '../../process/kill-tree.js'
 import { SESSION_CHILD_ENV } from '../../process/session-child.js'
+import { atomicWriteResolvedFile } from '../../tools/builtins/atomic-write-file.js'
 import { withSafeGitConfig } from '../../tools/git-config-env.js'
 import { resolveWithinAny, resolveWithinAnyReal } from '../../tools/paths.js'
 import type { SandboxId } from '../../types/ids/index.js'
@@ -759,12 +751,7 @@ class LocalSandbox implements Sandbox {
 		}
 
 		const resolved = await resolveWithinAnyReal(this.roots, path)
-		await mkdir(dirname(resolved), { recursive: true })
-
-		// Convention 8: Atomic write (write-tmp-rename)
-		const tmpPath = `${resolved}.tmp.${Date.now()}`
-		await fsWriteFile(tmpPath, content)
-		await rename(tmpPath, resolved)
+		await atomicWriteResolvedFile(resolved, content)
 
 		this.log.debug('File written', { 'namzu.sandbox.path': resolved })
 	}

@@ -120,6 +120,24 @@ describe('layoutTable', () => {
 		expect(separators(header ?? '')).toEqual([0, 11, 19])
 	})
 
+	it.each([32, 120])('aligns Unicode table columns at %i cells', (width) => {
+		const layout = layoutTable(
+			table(
+				'| Dosya | Durum |\n|---|---|\n| ölçü.txt | Dosya salt okunur durumda |\n| 漢字 🎉 | Yazılabilir |',
+			),
+			width,
+		)
+		expect(layout.mode).toBe('grid')
+		const rows = layout.lines.map(text).filter((line) => line.startsWith('│'))
+		expect(rows.length).toBeGreaterThanOrEqual(3)
+		const dividerColumns = rows.map((row) => {
+			const [, first, second] = row.split('│')
+			return [stringWidth(`│${first}`), stringWidth(`│${first}│${second}`)]
+		})
+		for (const columns of dividerColumns) expect(columns).toEqual(dividerColumns[0])
+		for (const line of layout.lines) expect(cells(line)).toBeLessThanOrEqual(width)
+	})
+
 	it('never lets a grid row grow past the limit', () => {
 		for (const width of [36, 76, 116, 156]) {
 			const layout = layoutTable(table(), width)
