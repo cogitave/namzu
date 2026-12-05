@@ -1,3 +1,5 @@
+import { pickWindowTarget } from './window-target.js'
+
 interface MainWindow {
 	isDestroyed(): boolean
 	isMinimized(): boolean
@@ -9,13 +11,10 @@ interface MainWindow {
 export function openMainWindow<T extends MainWindow>(options: {
 	windows: [string, T][]
 	pending: string[]
-	preferred?: string
+	focusOrder: ReadonlyMap<string, number>
 	create(): void
 }): T | undefined {
-	const live = options.windows.filter(
-		([id, window]) => !window.isDestroyed() && !options.pending.includes(id),
-	)
-	const target = (live.find(([id]) => id === options.preferred) ?? live[0])?.[1]
+	const target = pickWindowTarget(options.windows, options.focusOrder, options.pending)
 	if (!target) {
 		options.create()
 		return

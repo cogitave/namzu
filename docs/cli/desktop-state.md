@@ -79,15 +79,19 @@ the time it was written.
 
 ## How it was closed
 
-`cleanShutdown` is written false when the app starts and true as the last step of a quit, after
-everything is flushed. A window that is still alive may write after that (a resize, a late
+`cleanShutdown` is written false when the app starts and true after a clean quit. On a Windows session-end event or a shutdown signal on Linux
+or macOS, Namzu saves the sidebar snapshot, view state and window bounds synchronously. It marks
+the run clean only after all three saves succeed. A window that is still alive may write after that (a resize, a late
 renderer message): the write is kept, but the file keeps saying the run ended cleanly, so the next
 start is not mistaken for a crash.
 
-| Kind of key | Quit, update restart, reboot | Close to the tray | Crash or kill |
+| Kind of key | Quit, update restart, or a completed session-end save | Close to the tray | Crash or kill |
 |---|---|---|---|
 | `always` (layout, panes, sidebar, appearance, panel open, panel tabs, window mode) | restored | untouched, the process is alive | restored from the last checkpoint (at most the last 500 ms is lost) |
 | `soft` (a conversation's presentation, such as which panel tab was in front) | restored | untouched | reset to its default |
+
+The automated test emits the session-end signal and ends the process. A real Windows logoff was
+not exercised.
 
 After a crash nothing reopens a dialog or resumes a half-done action: no message is sent again and
 no tool runs again. A conversation whose last turn is `interrupted` in the log says so honestly,
