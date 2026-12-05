@@ -388,6 +388,7 @@ function parseUsage(
 		totalTokens: raw.total_tokens ?? promptTokens + completionTokens,
 		cachedTokens: raw.prompt_tokens_details?.cached_tokens ?? 0,
 		cacheWriteTokens: 0,
+		billingRoute: 'api',
 		...servedSpeed(servedTier, requestedSpeed),
 	}
 }

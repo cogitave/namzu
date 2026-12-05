@@ -124,11 +124,12 @@ export class GuardCoordinator {
 	}
 
 	beforeIteration(recorder: TurnRecorder, abortSignal: AbortSignal): GuardCheckResult {
+		const cost = recorder.treeCostInfo ?? recorder.costInfo
 		const limitState = {
 			aborted: abortSignal.aborted,
 			totalTokens: recorder.tokenUsage.totalTokens,
-			totalCost: recorder.costInfo.totalCost,
-			unpricedTokens: recorder.costInfo.unpricedTokens,
+			totalCost: cost.totalCost,
+			unpricedTokens: cost.unpricedTokens,
 			currentIteration: recorder.currentIteration,
 			startTime: this.startTime,
 		}
@@ -149,6 +150,16 @@ export class GuardCoordinator {
 				forceFinalize: false,
 				stopReason: limitResult.reason,
 				isCancelled: limitResult.reason === 'cancelled',
+			}
+		}
+
+		const ancestorStop = recorder.budget?.ancestorCostStop()
+		if (ancestorStop) {
+			return {
+				shouldStop: true,
+				forceFinalize: false,
+				stopReason: ancestorStop,
+				isCancelled: false,
 			}
 		}
 

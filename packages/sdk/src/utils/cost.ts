@@ -28,6 +28,13 @@ export interface CacheRates {
 	 * a quietly wrong total.
 	 */
 	readonly writeCostPer1M?: number
+	/**
+	 * What a write costs when the entry was asked to live for one hour
+	 * (`TokenUsage.cacheWriteTtlTokens.oneHour`, or `cacheTtlMs` of one hour
+	 * when the vendor gives no split). Absent means the vendor has no separate
+	 * price and every write is charged at {@link CacheRates.writeCostPer1M}.
+	 */
+	readonly writeCostPer1MOneHour?: number
 }
 
 export interface LongContextRates {
@@ -38,6 +45,10 @@ export interface LongContextRates {
 	readonly cacheReadCostPer1M: number
 	/** Falls back to the base cache-write rate when omitted. */
 	readonly cacheWriteCostPer1M?: number
+	/** Falls back to the base one-hour cache-write rate when omitted. */
+	readonly cacheWriteCostPer1MOneHour?: number
+	/** Published fast-mode multiplier for this tier. */
+	readonly fastMultiplier?: number
 }
 
 export interface ModelPricing {
@@ -64,6 +75,12 @@ export interface ModelPricing {
 	 * writes. Absent means one rate card at every length.
 	 */
 	longContext?: LongContextRates
+	/**
+	 * The vendor's multiple of every rate on this card when the call ran with
+	 * US-only inference (`TokenUsage.inferenceGeo === 'us'`). Absent means no
+	 * published surcharge for this model.
+	 */
+	usMultiplier?: number
 	/**
 	 * What the vendor charges per 1,000 hosted web searches
 	 * (`TokenUsage.webSearchRequests`). Absent means no published search price:
@@ -113,7 +130,9 @@ function priceTokens(usage: TokenUsage, pricing: ModelPricing): Priced {
 		return { cost: 0, cacheDiscount: 0, unpriced: usage.totalTokens }
 	}
 	if (usage.speed === 'fast') {
-		const multiplier = pricing.fastMultiplier
+		const multiplier = usesLongContext(usage, pricing)
+			? pricing.longContext?.fastMultiplier
+			: pricing.fastMultiplier
 		if (multiplier === undefined) {
 			return { cost: 0, cacheDiscount: 0, unpriced: usage.totalTokens }
 		}
@@ -128,6 +147,7 @@ function priceTokens(usage: TokenUsage, pricing: ModelPricing): Priced {
 }
 
 function countPromptTokens(usage: TokenUsage, cache: CacheRates | undefined): number {
+	if (usage.cacheTokensInPrompt !== undefined) return usage.promptTokens
 	return (
 		usage.fullPromptTokens ??
 		usage.promptTokens +
@@ -136,10 +156,39 @@ function countPromptTokens(usage: TokenUsage, cache: CacheRates | undefined): nu
 	)
 }
 
+/** Cache-write tokens split into the one-hour entry and the rest. */
+function splitWrites(usage: TokenUsage): { oneHour: number; rest: number } {
+	const total = usage.cacheWriteTokens
+	const split = usage.cacheWriteTtlTokens
+	if (split !== undefined) {
+		const oneHour = Math.min(Math.max(split.oneHour ?? 0, 0), total)
+		return { oneHour, rest: total - oneHour }
+	}
+	return usage.cacheTtlMs === 3_600_000 ? { oneHour: total, rest: 0 } : { oneHour: 0, rest: total }
+}
+
 function priceStandard(usage: TokenUsage, basePricing: ModelPricing): Priced {
+	const priced = priceStandardTokens(usage, basePricing)
+	const us = basePricing.usMultiplier
+	if (us === undefined || usage.inferenceGeo !== 'us') return priced
+	return {
+		cost: priced.cost * us,
+		cacheDiscount: priced.cacheDiscount * us,
+		unpriced: priced.unpriced,
+	}
+}
+
+function usesLongContext(usage: TokenUsage, pricing: ModelPricing): boolean {
+	return (
+		pricing.longContext !== undefined &&
+		countPromptTokens(usage, pricing.cache) > pricing.longContext.aboveInputTokens
+	)
+}
+
+function priceStandardTokens(usage: TokenUsage, basePricing: ModelPricing): Priced {
 	const tier = basePricing.longContext
 	const pricing: ModelPricing =
-		tier && countPromptTokens(usage, basePricing.cache) > tier.aboveInputTokens
+		tier && usesLongContext(usage, basePricing)
 			? {
 					...basePricing,
 					inputCostPer1M: tier.inputCostPer1M,
@@ -150,6 +199,8 @@ function priceStandard(usage: TokenUsage, basePricing: ModelPricing): Priced {
 									...basePricing.cache,
 									readCostPer1M: tier.cacheReadCostPer1M,
 									writeCostPer1M: tier.cacheWriteCostPer1M ?? basePricing.cache.writeCostPer1M,
+									writeCostPer1MOneHour:
+										tier.cacheWriteCostPer1MOneHour ?? basePricing.cache.writeCostPer1MOneHour,
 								},
 							}
 						: {}),
@@ -171,18 +222,23 @@ function priceStandard(usage: TokenUsage, basePricing: ModelPricing): Priced {
 	// Never negative: a driver that reports more cached tokens than prompt
 	// tokens is contradicting itself, and clamping keeps that from turning into
 	// a credit on the bill.
-	const billableInput = cache.promptIncludesCacheReads
-		? Math.max(0, usage.promptTokens - usage.cachedTokens)
-		: usage.promptTokens
+	const cacheInPrompt =
+		usage.cacheTokensInPrompt ?? (cache.promptIncludesCacheReads ? usage.cachedTokens : 0)
+	const billableInput = Math.max(0, usage.promptTokens - cacheInPrompt)
 
 	const writesRated = cache.writeCostPer1M !== undefined
+	const writes = splitWrites(usage)
+	const writeCost = writesRated
+		? perMillion(writes.rest, cache.writeCostPer1M as number) +
+			perMillion(writes.oneHour, cache.writeCostPer1MOneHour ?? (cache.writeCostPer1M as number))
+		: 0
 
 	return {
 		cost:
 			perMillion(billableInput, pricing.inputCostPer1M) +
 			perMillion(usage.completionTokens, pricing.outputCostPer1M) +
 			perMillion(usage.cachedTokens, cache.readCostPer1M) +
-			(writesRated ? perMillion(usage.cacheWriteTokens, cache.writeCostPer1M as number) : 0),
+			writeCost,
 		// Reported, not subtracted. The saving is already inside `cost` — the
 		// reads were charged at the read rate rather than the input rate — so
 		// taking it off again would double-count it. This field was previously
@@ -194,6 +250,8 @@ function priceStandard(usage: TokenUsage, basePricing: ModelPricing): Priced {
 }
 
 export function calculateCost(usage: TokenUsage, pricing: ModelPricing): CostInfo {
+	if (usage.billingRoute === 'subscription')
+		return { ...ZERO_COST, includedTokens: usage.totalTokens }
 	const priced = priceUsage(usage, pricing)
 	return {
 		inputCostPer1M: pricing.inputCostPer1M,
@@ -223,6 +281,7 @@ function isFresh(current: CostInfo): boolean {
 	return (
 		current.totalCost === 0 &&
 		current.unpricedTokens === 0 &&
+		current.includedTokens === undefined &&
 		current.inputCostPer1M === undefined &&
 		current.outputCostPer1M === undefined
 	)
@@ -264,11 +323,20 @@ export function accumulateCost(
 	additionalUsage: TokenUsage,
 	pricing: ModelPricing,
 ): CostInfo {
+	if (additionalUsage.billingRoute === 'subscription') {
+		return {
+			totalCost: current.totalCost,
+			cacheDiscount: current.cacheDiscount,
+			unpricedTokens: current.unpricedTokens,
+			includedTokens: (current.includedTokens ?? 0) + additionalUsage.totalTokens,
+		}
+	}
 	const priced = priceUsage(additionalUsage, pricing)
 	const rates = priced.unpriced > 0 ? {} : ratesFor(current, pricing)
 	return {
 		...rates,
 		totalCost: current.totalCost + priced.cost,
+		...includedUsage(current),
 		cacheDiscount: current.cacheDiscount + priced.cacheDiscount,
 		unpricedTokens: current.unpricedTokens + priced.unpriced,
 	}
@@ -290,6 +358,7 @@ export function accumulateUnpricedCost(current: CostInfo, additionalUsage: Token
 		totalCost: current.totalCost,
 		cacheDiscount: current.cacheDiscount,
 		unpricedTokens: current.unpricedTokens + additionalUsage.totalTokens,
+		...includedUsage(current),
 	}
 }
 
@@ -305,9 +374,14 @@ export function accumulateUnpricedCost(current: CostInfo, additionalUsage: Token
 export function accumulateReportedCost(current: CostInfo, reportedCostUsd: number): CostInfo {
 	return {
 		totalCost: current.totalCost + reportedCostUsd,
+		...includedUsage(current),
 		cacheDiscount: current.cacheDiscount,
 		unpricedTokens: current.unpricedTokens,
 	}
+}
+
+function includedUsage(cost: CostInfo): Pick<CostInfo, 'includedTokens'> {
+	return cost.includedTokens === undefined ? {} : { includedTokens: cost.includedTokens }
 }
 
 /** Whether a usage frame carries a usable vendor-reported cost. */
@@ -317,10 +391,22 @@ export function hasReportedCost(
 	return Number.isFinite(usage.reportedCostUsd) && (usage.reportedCostUsd as number) >= 0
 }
 
+/**
+ * Round half up on the decimal digits, not on the binary float:
+ * `(0.995).toFixed(2)` is `'0.99'` because 0.995 is stored as 0.99499999...
+ * The tiny relative nudge brings a value that is a decimal tie in the vendor's
+ * rate card back onto it.
+ */
+function roundDecimal(usd: number, digits: number): string {
+	const scale = 10 ** digits
+	return (Math.round(usd * scale * (1 + Number.EPSILON * 8)) / scale).toFixed(digits)
+}
+
 export function formatCost(usd: number): string {
 	if (usd === 0) return '$0.00'
-	if (usd < 0.01) return `$${usd.toFixed(4)}`
-	return `$${usd.toFixed(2)}`
+	if (usd > 0 && usd < 0.0001) return '<$0.0001'
+	if (usd < 0.01) return `$${roundDecimal(usd, 4)}`
+	return `$${roundDecimal(usd, 2)}`
 }
 
 /**
@@ -333,6 +419,13 @@ export function formatCost(usd: number): string {
  * to follow.
  */
 export function describeCost(cost: CostInfo): string {
+	if (cost.includedTokens !== undefined) {
+		const plan = `included in your plan (${cost.includedTokens.toLocaleString('en-US')} tokens)`
+		const { includedTokens: _included, ...metered } = cost
+		return cost.totalCost === 0 && cost.unpricedTokens === 0
+			? plan
+			: `${describeCost(metered)} + ${plan}`
+	}
 	if (cost.unpricedTokens === 0) return formatCost(cost.totalCost)
 	if (cost.totalCost === 0) {
 		return `unknown (${cost.unpricedTokens} tokens at no known rate)`

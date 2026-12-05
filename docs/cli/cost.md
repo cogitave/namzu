@@ -10,7 +10,12 @@ generated: { by: process:claude-code, at: 2026-11-12T00:00:00Z }
 
 # Spend by day and model
 
-`/cost` in the terminal shows the latest reply and, beneath it, the total of the replies finished in the open conversation since it was opened on this screen. Two more forms show what the
+`/cost` shows the latest reply and the active conversation’s saved usage,
+including work from its sub-agents. After resume, rewind or clear, it reads
+the conversation now open. A call awaiting a log write may be missing from
+the saved total. The terminal status line and Desktop cost display use the
+same reading. The spend report also rolls sub-agent work into the parent
+row under largest conversations. Two more forms show what the
 conversations on this machine cost over a number of days, and where it went:
 
 - `/cost days [n]` in the terminal;
@@ -57,10 +62,9 @@ route is the one that served the turn.
 - Money is always an estimate from list prices, and the page and the JSON say
   so. It is not a bill.
 - A route is shown as `not billed (local)` only when the catalogue says it bills
-  nothing per token (a local server). Whether a subscription or a free quota
-  paid for a call is not in the record, so the view does not claim it. A
-  conversation run through an outside engine is counted and noted: how that
-  engine bills is not recorded either.
+  nothing per token. Calls recorded on a subscription route show “included in
+  your plan” and the number of tokens covered. Older records keep the billing
+  information saved when the calls ran.
 
 ### Kinds of work, and what the record cannot say
 
@@ -105,8 +109,8 @@ earlier turn.
 
 ## Reconciliation
 
-A conversation's cost is the sum of what its turns settled (an open turn counts
-up to its last recorded figure). The report's total is the sum of that figure
+A conversation’s cost sums its replies and all descendant agent logs. Open turns
+count through their last saved usage record. The report's total is the sum of that figure
 for the conversations in the window, and every cut (days, models, projects,
 kinds) adds up to the same total. A test asserts it on fixtures that include a
 conversation that crosses midnight, one that used two models, one with
@@ -179,7 +183,7 @@ status line and the Desktop ring. It is listed in the catalogue with the line
 and the model loads it with `search_tools` when it is asked. A session that loads
 every tool (`toolLoading: 'eager'`) still sends it with each request.
 
-It folds the conversation's own session log, and can read no other, with the same fold the ledger uses
+It folds the conversation's own session log and the logs of the sub-agents it started (under `<id>/subagents/`, to any depth), and can read no other, with the same fold the ledger uses
 (`fold.ts`), so what the model reads and what `/cost days` shows come from one
 place, and it prices nothing itself. It answers in plain lines:
 
@@ -201,11 +205,13 @@ place, and it prices nothing itself. It answers in plain lines:
 - one line saying the calls still to come in the running turn, including the reply
   that quotes the figure, are not counted yet, so the model gives it as the cost
   so far and not as the final total;
+- a line saying how many sub-agent conversations are included and what they cost,
+  when any logged a call;
 - one line on what is not included: side requests such as the conversation title,
-  and the work of sub-agents (their own conversations), and that the provider's
+  and that the provider's
   dashboard has the account total.
 
-A conversation with no finished model call yet says that no cost is recorded,
+An empty saved record reports that no usage is available yet,
 not that it was free. The figure is the ledger as it stands at the moment of the
 call; the calls that follow it in the same turn (including the reply that quotes
 it) are added by the next reading.

@@ -71,7 +71,7 @@
 			"promptIncludesCacheReads": false,
 			"reportsCacheWrites": true,
 			"webSearchPer1000": 10,
-			"note": "The last two rows exist because the driver's own offline catalogue offers those models and this table did not price them — a lookup-key gap that reads as `cost unknown` and is invisible to the generator's own check, which only proves the module matches this file. `providers/anthropic` asserts the two lists agree. Vendor list prices, every row checked against its pricing page on the `verified` date. Cache read is the vendor's published 0.1x of the input rate, except on the six models it prices differently: 0.05x on claude-opus-5-5 and claude-sonnet-5-5 and 0.025x on claude-fable-5-1, claude-mythos-5-1, claude-fable-5-2 and claude-mythos-5-2, entered at the published rate rather than derived. The claude-haiku-5-5 tiers were checked on 2026-12-04 at https://platform.claude.com/docs/en/about-claude/pricing. The higher rates apply to the whole request above 100,000 prompt tokens, including cache reads and writes in the threshold count. Cache write is its published 1.25x for the five-minute entry, which is the default TTL and the one the driver's `cacheControl: { type: 'auto' }` asks for. claude-sonnet-5 launched at an introductory $2/$10 with $3/$15 scheduled from 2026-09-01, and this table recorded the scheduled rate; the vendor has since made $2/$10 the standard price and cancelled the increase. The table has no time dimension, so a future promotional window is still recorded at the list rate and over-reported rather than mis-modelled.",
+			"note": "The last two rows exist because the driver's own offline catalogue offers those models and this table did not price them — a lookup-key gap that reads as `cost unknown` and is invisible to the generator's own check, which only proves the module matches this file. `providers/anthropic` asserts the two lists agree. Vendor list prices, every row checked against its pricing page on the `verified` date. Cache read is the vendor's published 0.1x of the input rate, except on the six models it prices differently: 0.05x on claude-opus-5-5 and claude-sonnet-5-5 and 0.025x on claude-fable-5-1, claude-mythos-5-1, claude-fable-5-2 and claude-mythos-5-2, entered at the published rate rather than derived. The claude-haiku-5-5 tiers were checked on 2026-12-04 at https://platform.claude.com/docs/en/about-claude/pricing. The higher rates apply to the whole request above 100,000 prompt tokens, including cache reads and writes in the threshold count. Cache write is its published 1.25x for the five-minute entry, which is the default TTL and the one the driver's `cacheControl: { type: 'auto' }` asks for. The one-hour rate is 2x input. The direct API applies a 1.1x US-only surcharge on eligible models. claude-sonnet-5 launched at an introductory $2/$10 with $3/$15 scheduled from 2026-09-01, and this table recorded the scheduled rate; the vendor has since made $2/$10 the standard price and cancelled the increase. The table has no time dimension, so a future promotional window is still recorded at the list rate and over-reported rather than mis-modelled.",
 			"models": [
 				{
 					"id": "claude-fable-5-2",
@@ -79,7 +79,9 @@
 					"outputPer1M": 40,
 					"cacheReadPer1M": 0.2,
 					"cacheWritePer1M": 10,
-					"fastMultiplier": 2
+					"fastMultiplier": 2,
+					"cacheWrite1hPer1M": 16,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-mythos-5-2",
@@ -87,21 +89,27 @@
 					"outputPer1M": 40,
 					"cacheReadPer1M": 0.2,
 					"cacheWritePer1M": 10,
-					"fastMultiplier": 2
+					"fastMultiplier": 2,
+					"cacheWrite1hPer1M": 16,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-fable-5-1",
 					"inputPer1M": 10,
 					"outputPer1M": 50,
 					"cacheReadPer1M": 0.25,
-					"cacheWritePer1M": 12.5
+					"cacheWritePer1M": 12.5,
+					"cacheWrite1hPer1M": 20,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-mythos-5-1",
 					"inputPer1M": 10,
 					"outputPer1M": 50,
 					"cacheReadPer1M": 0.25,
-					"cacheWritePer1M": 12.5
+					"cacheWritePer1M": 12.5,
+					"cacheWrite1hPer1M": 20,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-opus-5-5",
@@ -109,28 +117,36 @@
 					"outputPer1M": 20,
 					"cacheReadPer1M": 0.2,
 					"cacheWritePer1M": 5,
-					"fastMultiplier": 2
+					"fastMultiplier": 2,
+					"cacheWrite1hPer1M": 8,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-sonnet-5-5",
 					"inputPer1M": 2,
 					"outputPer1M": 10,
 					"cacheReadPer1M": 0.1,
-					"cacheWritePer1M": 2.5
+					"cacheWritePer1M": 2.5,
+					"cacheWrite1hPer1M": 4,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-fable-5",
 					"inputPer1M": 10,
 					"outputPer1M": 50,
 					"cacheReadPer1M": 1,
-					"cacheWritePer1M": 12.5
+					"cacheWritePer1M": 12.5,
+					"cacheWrite1hPer1M": 20,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-mythos-5",
 					"inputPer1M": 10,
 					"outputPer1M": 50,
 					"cacheReadPer1M": 1,
-					"cacheWritePer1M": 12.5
+					"cacheWritePer1M": 12.5,
+					"cacheWrite1hPer1M": 20,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-opus-5",
@@ -138,7 +154,9 @@
 					"outputPer1M": 25,
 					"cacheReadPer1M": 0.5,
 					"cacheWritePer1M": 6.25,
-					"fastMultiplier": 2
+					"fastMultiplier": 2,
+					"cacheWrite1hPer1M": 10,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-opus-4-8",
@@ -146,35 +164,44 @@
 					"outputPer1M": 25,
 					"cacheReadPer1M": 0.5,
 					"cacheWritePer1M": 6.25,
-					"fastMultiplier": 2
+					"cacheWrite1hPer1M": 10,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-opus-4-7",
 					"inputPer1M": 5,
 					"outputPer1M": 25,
 					"cacheReadPer1M": 0.5,
-					"cacheWritePer1M": 6.25
+					"cacheWritePer1M": 6.25,
+					"cacheWrite1hPer1M": 10,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-opus-4-6",
 					"inputPer1M": 5,
 					"outputPer1M": 25,
 					"cacheReadPer1M": 0.5,
-					"cacheWritePer1M": 6.25
+					"cacheWritePer1M": 6.25,
+					"cacheWrite1hPer1M": 10,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-sonnet-5",
 					"inputPer1M": 2,
 					"outputPer1M": 10,
 					"cacheReadPer1M": 0.2,
-					"cacheWritePer1M": 2.5
+					"cacheWritePer1M": 2.5,
+					"cacheWrite1hPer1M": 4,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-sonnet-4-6",
 					"inputPer1M": 3,
 					"outputPer1M": 15,
 					"cacheReadPer1M": 0.3,
-					"cacheWritePer1M": 3.75
+					"cacheWritePer1M": 3.75,
+					"cacheWrite1hPer1M": 6,
+					"usMultiplier": 1.1
 				},
 				{
 					"id": "claude-haiku-5-5",
@@ -182,12 +209,15 @@
 					"outputPer1M": 0.5,
 					"cacheReadPer1M": 0.01,
 					"cacheWritePer1M": 0.125,
+					"cacheWrite1hPer1M": 0.2,
+					"usMultiplier": 1.1,
 					"longContext": {
 						"aboveInputTokens": 100000,
 						"inputPer1M": 0.5,
 						"outputPer1M": 2.5,
 						"cacheReadPer1M": 0.05,
-						"cacheWritePer1M": 0.625
+						"cacheWritePer1M": 0.625,
+						"cacheWrite1hPer1M": 1
 					}
 				},
 				{
@@ -195,35 +225,40 @@
 					"inputPer1M": 1,
 					"outputPer1M": 5,
 					"cacheReadPer1M": 0.1,
-					"cacheWritePer1M": 1.25
+					"cacheWritePer1M": 1.25,
+					"cacheWrite1hPer1M": 2
 				},
 				{
 					"id": "claude-sonnet-4",
 					"inputPer1M": 3,
 					"outputPer1M": 15,
 					"cacheReadPer1M": 0.3,
-					"cacheWritePer1M": 3.75
+					"cacheWritePer1M": 3.75,
+					"cacheWrite1hPer1M": 6
 				},
 				{
 					"id": "claude-sonnet-4-5",
 					"inputPer1M": 3,
 					"outputPer1M": 15,
 					"cacheReadPer1M": 0.3,
-					"cacheWritePer1M": 3.75
+					"cacheWritePer1M": 3.75,
+					"cacheWrite1hPer1M": 6
 				},
 				{
 					"id": "claude-opus-4",
 					"inputPer1M": 15,
 					"outputPer1M": 75,
 					"cacheReadPer1M": 1.5,
-					"cacheWritePer1M": 18.75
+					"cacheWritePer1M": 18.75,
+					"cacheWrite1hPer1M": 30
 				},
 				{
 					"id": "claude-opus-4-1",
 					"inputPer1M": 15,
 					"outputPer1M": 75,
 					"cacheReadPer1M": 1.5,
-					"cacheWritePer1M": 18.75
+					"cacheWritePer1M": 18.75,
+					"cacheWrite1hPer1M": 30
 				}
 			]
 		},
@@ -245,7 +280,8 @@
 						"aboveInputTokens": 272000,
 						"inputPer1M": 16,
 						"outputPer1M": 60,
-						"cacheReadPer1M": 0.8
+						"cacheReadPer1M": 0.8,
+						"fastMultiplier": 2
 					}
 				},
 				{
@@ -270,7 +306,8 @@
 						"aboveInputTokens": 272000,
 						"inputPer1M": 4,
 						"outputPer1M": 15,
-						"cacheReadPer1M": 0.2
+						"cacheReadPer1M": 0.2,
+						"fastMultiplier": 2
 					}
 				},
 				{
@@ -295,7 +332,8 @@
 						"aboveInputTokens": 272000,
 						"inputPer1M": 4,
 						"outputPer1M": 15,
-						"cacheReadPer1M": 0.2
+						"cacheReadPer1M": 0.2,
+						"fastMultiplier": 2
 					}
 				},
 				{
@@ -320,7 +358,8 @@
 						"aboveInputTokens": 272000,
 						"inputPer1M": 2,
 						"outputPer1M": 7.5,
-						"cacheReadPer1M": 0.1
+						"cacheReadPer1M": 0.1,
+						"fastMultiplier": 2
 					}
 				},
 				{
@@ -333,7 +372,8 @@
 						"aboveInputTokens": 272000,
 						"inputPer1M": 20,
 						"outputPer1M": 75,
-						"cacheReadPer1M": 2
+						"cacheReadPer1M": 2,
+						"fastMultiplier": 2
 					}
 				},
 				{
@@ -358,7 +398,8 @@
 						"aboveInputTokens": 272000,
 						"inputPer1M": 0.2,
 						"outputPer1M": 0.75,
-						"cacheReadPer1M": 0.02
+						"cacheReadPer1M": 0.02,
+						"fastMultiplier": 2
 					}
 				},
 				{
@@ -371,7 +412,8 @@
 						"aboveInputTokens": 272000,
 						"inputPer1M": 4,
 						"outputPer1M": 15,
-						"cacheReadPer1M": 0.4
+						"cacheReadPer1M": 0.4,
+						"fastMultiplier": 2
 					}
 				},
 				{
@@ -379,35 +421,68 @@
 					"inputPer1M": 5,
 					"outputPer1M": 30,
 					"cacheReadPer1M": 0.5,
-					"fastMultiplier": 2
+					"fastMultiplier": 2,
+					"longContext": {
+						"aboveInputTokens": 272000,
+						"inputPer1M": 10,
+						"outputPer1M": 45,
+						"cacheReadPer1M": 1,
+						"fastMultiplier": 2
+					}
 				},
 				{
 					"id": "gpt-5.6-terra",
 					"inputPer1M": 2,
 					"outputPer1M": 12,
 					"cacheReadPer1M": 0.2,
-					"fastMultiplier": 2
+					"fastMultiplier": 2,
+					"longContext": {
+						"aboveInputTokens": 272000,
+						"inputPer1M": 4,
+						"outputPer1M": 18,
+						"cacheReadPer1M": 0.4,
+						"fastMultiplier": 2
+					}
 				},
 				{
 					"id": "gpt-5.6-luna",
 					"inputPer1M": 0.2,
 					"outputPer1M": 1.2,
 					"cacheReadPer1M": 0.02,
-					"fastMultiplier": 2
+					"fastMultiplier": 2,
+					"longContext": {
+						"aboveInputTokens": 272000,
+						"inputPer1M": 0.4,
+						"outputPer1M": 1.8,
+						"cacheReadPer1M": 0.04,
+						"fastMultiplier": 2
+					}
 				},
 				{
 					"id": "gpt-5.5",
 					"inputPer1M": 5,
 					"outputPer1M": 30,
 					"cacheReadPer1M": 0.5,
-					"fastMultiplier": 2.5
+					"fastMultiplier": 2.5,
+					"longContext": {
+						"aboveInputTokens": 272000,
+						"inputPer1M": 10,
+						"outputPer1M": 45,
+						"cacheReadPer1M": 1
+					}
 				},
 				{
 					"id": "gpt-5.4",
 					"inputPer1M": 2.5,
 					"outputPer1M": 15,
 					"cacheReadPer1M": 0.25,
-					"fastMultiplier": 2
+					"fastMultiplier": 2,
+					"longContext": {
+						"aboveInputTokens": 272000,
+						"inputPer1M": 5,
+						"outputPer1M": 22.5,
+						"cacheReadPer1M": 0.5
+					}
 				},
 				{
 					"id": "gpt-5.4-mini",

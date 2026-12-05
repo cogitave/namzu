@@ -3046,6 +3046,13 @@ export function contextCleanupLines(
 
 /** Keep unknown prices distinct from measured zero, in status and cost alike. */
 function costAmount(cost: CostInfo): string {
+	if (cost.includedTokens !== undefined) {
+		const { includedTokens, ...metered } = cost
+		const plan = `included in your plan (${includedTokens.toLocaleString('en-US')} tokens)`
+		return metered.totalCost === 0 && metered.unpricedTokens === 0
+			? plan
+			: `${costAmount(metered)} + ${plan}`
+	}
 	if (cost.unpricedTokens > 0) {
 		return cost.totalCost > 0 ? `at least $${cost.totalCost.toFixed(4)}` : 'not known'
 	}
@@ -3058,6 +3065,19 @@ export interface SessionSpend {
 	readonly tokens: number
 	readonly totalCost: number
 	readonly unpricedTokens: number
+	readonly includedTokens?: number
+	/**
+	 * Set when the figures began from the conversation's saved log (a resumed
+	 * conversation): `replies` then counts only the replies finished since.
+	 */
+	readonly resumed?: boolean
+	/** What the sub-agents this conversation started cost, from their logs; already part of the figures above. */
+	readonly agents?: {
+		readonly tokens: number
+		readonly totalCost: number
+		readonly unpricedTokens: number
+		readonly includedTokens?: number
+	}
 }
 
 /** Add one finished reply's own usage to a conversation's running total. */
@@ -3070,6 +3090,8 @@ export function addSessionSpend(
 		tokens: (total?.tokens ?? 0) + reply.totalTokens,
 		totalCost: (total?.totalCost ?? 0) + reply.cost.totalCost,
 		unpricedTokens: (total?.unpricedTokens ?? 0) + reply.cost.unpricedTokens,
+		...(total?.resumed ? { resumed: true } : {}),
+		...(total?.agents ? { agents: total.agents } : {}),
 	}
 }
 
@@ -3079,18 +3101,21 @@ export function renderCost(
 	details = false,
 	sessionSpend: SessionSpend | null = null,
 ): string {
-	if (usage === null) return 'No usage reported yet. Send a message to begin.'
-	const lines = [
-		'Latest reply',
-		`Tokens: ${usage.totalTokens.toLocaleString('en-US')}`,
-		`Cost: ${costAmount(usage.cost)}`,
-	]
-	if (usage.cost.unpricedTokens > 0) {
+	if (usage === null && sessionSpend === null) return 'No usage reported yet.'
+	const lines =
+		usage === null
+			? []
+			: [
+					'Latest reply',
+					`Tokens: ${usage.totalTokens.toLocaleString('en-US')}`,
+					`Cost: ${costAmount(usage.cost)}`,
+				]
+	if (usage && usage.cost.unpricedTokens > 0) {
 		lines.push(
 			`${usage.cost.unpricedTokens.toLocaleString('en-US')} tokens have no known price and are left out of the cost.`,
 		)
 	}
-	if (usage.budget) {
+	if (usage?.budget) {
 		lines.push(
 			`With the agents it started: ${usage.budget.treeTokens.toLocaleString('en-US')} tokens`,
 		)
@@ -3103,27 +3128,38 @@ export function renderCost(
 		if (usage.budget.poisoned)
 			lines.push('Further spending is blocked until usage for those requests is confirmed.')
 	}
-	if (sessionSpend !== null && sessionSpend.replies > 0) {
-		const total = { totalCost: sessionSpend.totalCost, unpricedTokens: sessionSpend.unpricedTokens }
+	if (sessionSpend !== null && (sessionSpend.replies > 0 || sessionSpend.tokens > 0)) {
+		const total = {
+			totalCost: sessionSpend.totalCost,
+			unpricedTokens: sessionSpend.unpricedTokens,
+			includedTokens: sessionSpend.includedTokens,
+		}
 		lines.push(
 			'',
-			`This conversation (${plural(sessionSpend.replies, 'finished reply', 'finished replies')})`,
+			sessionSpend.resumed
+				? 'This conversation'
+				: `This conversation (${plural(sessionSpend.replies, 'finished reply', 'finished replies')})`,
 			`Tokens: ${sessionSpend.tokens.toLocaleString('en-US')}`,
 			`Cost: ${costAmount({ ...total, cacheDiscount: 0 })}`,
 		)
+		if (sessionSpend.agents && sessionSpend.agents.tokens > 0) {
+			lines.push(
+				`With the agents it started: ${costAmount({ ...sessionSpend.agents, cacheDiscount: 0 })}, already counted above.`,
+			)
+		}
 	}
 	if (details) {
 		lines.push(
-			'Latest-reply figures cover that reply’s own model calls, excluding delegated work and earlier replies. The conversation figures add up the replies finished since it was opened here.',
+			'The conversation figures cover saved calls and include sub-agents. Calls awaiting a log write may still be missing.',
 		)
-		if (usage.cost.unpricedTokens > 0) {
+		if (usage && usage.cost.unpricedTokens > 0) {
 			lines.push('Missing prices do not mean those tokens were free.')
-		} else {
+		} else if (usage && usage.cost.includedTokens === undefined) {
 			lines.push('All reported tokens have a known rate.')
 		}
-		if (usage.cost.cacheDiscount > 0)
+		if (usage && usage.cost.cacheDiscount > 0)
 			lines.push(`Cache discount: $${usage.cost.cacheDiscount.toFixed(4)}`)
-		if (usage.context && usage.context.windowTokens > 0) {
+		if (usage?.context && usage.context.windowTokens > 0) {
 			lines.push('', ...contextMeasurement(usage, true), '/context details for automatic cleanup.')
 		}
 		if (compaction) lines.push(`Cleanup passes in this conversation: ${compaction.passes}.`)

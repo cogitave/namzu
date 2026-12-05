@@ -2175,6 +2175,26 @@ describe('/resume, /copy and /cost arguments', () => {
 		expect(renderCost({ totalTokens: 250, cost })).not.toContain('This conversation')
 	})
 
+	it('/cost after a resume shows the saved total, with the agents it started, and keeps adding', () => {
+		const cost = { totalCost: 0.05, cacheDiscount: 0, unpricedTokens: 0 } as never
+		// what the saved record says: $2.00 in all, $0.50 of it the agents'
+		const seeded = {
+			replies: 0,
+			tokens: 90_000,
+			totalCost: 2,
+			unpricedTokens: 0,
+			resumed: true,
+			agents: { tokens: 20_000, totalCost: 0.5, unpricedTokens: 0 },
+		}
+		const next = addSessionSpend(seeded, { totalTokens: 100, cost })
+		expect(next.totalCost).toBeCloseTo(2.05, 9)
+		expect(next.resumed).toBe(true)
+		const text = renderCost({ totalTokens: 100, cost }, null, false, next)
+		expect(text).toContain('This conversation\nTokens: 90,100\nCost: $2.0500')
+		expect(text).toContain('With the agents it started: $0.5000, already counted above.')
+		expect(text).not.toContain('finished repl')
+	})
+
 	it('/cost does not call a partly priced total complete', () => {
 		const cost = { totalCost: 0.02, cacheDiscount: 0, unpricedTokens: 40 } as never
 		const total = addSessionSpend(null, { totalTokens: 100, cost })

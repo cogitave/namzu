@@ -31,7 +31,9 @@ export interface StatusLinePayloadInput {
 	readonly effort?: string | undefined
 	readonly agentName?: string | undefined
 	readonly pr?: PrFooterState | undefined
-	readonly totalCostUsd: number
+	readonly totalCostUsd?: number
+	readonly includedTokens?: number
+	readonly unpricedTokens?: number
 	readonly sessionStartedAt: number
 	readonly now: number
 	/** Tokens in the context now and the model's window; absent before the first answer. */
@@ -79,7 +81,9 @@ export function buildStatusLinePayload(input: StatusLinePayloadInput): Record<st
 		},
 		version: input.version,
 		cost: {
-			total_cost_usd: input.totalCostUsd,
+			...(input.totalCostUsd === undefined ? {} : { total_cost_usd: input.totalCostUsd }),
+			...(input.includedTokens === undefined ? {} : { included_tokens: input.includedTokens }),
+			...(input.unpricedTokens ? { unpriced_tokens: input.unpricedTokens } : {}),
 			total_duration_ms: Math.max(0, input.now - input.sessionStartedAt),
 		},
 		...(contextWindow ? { context_window: contextWindow } : {}),

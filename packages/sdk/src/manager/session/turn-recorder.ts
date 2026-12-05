@@ -420,6 +420,10 @@ export class TurnRecorder {
 			: this.#turn.costInfo
 	}
 
+	get treeCostInfo(): CostInfo {
+		return this.budget?.treeCost ?? this.costInfo
+	}
+
 	get currentIteration(): number {
 		return this.#turn.currentIteration
 	}
@@ -565,15 +569,23 @@ export class TurnRecorder {
 		this.#turn.tokenUsage = accumulateTokenUsage(this.#turn.tokenUsage, counted)
 		// What the provider says it charged wins over a rate card; the card is
 		// the fallback for a call that reported nothing.
-		if (hasReportedCost(usage)) {
+		if (usage.billingRoute === 'subscription') {
+			this.#turn.costInfo = {
+				...this.#turn.costInfo,
+				includedTokens: (this.#turn.costInfo.includedTokens ?? 0) + usage.totalTokens,
+			}
+		} else if (hasReportedCost(usage)) {
 			this.#turn.costInfo = accumulateReportedCost(this.#turn.costInfo, usage.reportedCostUsd)
-			return
+		} else {
+			const pricing = this.#resolvePricing(servedBy)
+			const pricedUsage =
+				servedBy.providerId === 'anthropic' ? usage : { ...usage, inferenceGeo: undefined }
+			this.#turn.costInfo =
+				pricing === undefined
+					? accumulateUnpricedCost(this.#turn.costInfo, usage)
+					: accumulateCost(this.#turn.costInfo, pricedUsage, pricing)
 		}
-		const pricing = this.#resolvePricing(servedBy)
-		this.#turn.costInfo =
-			pricing === undefined
-				? accumulateUnpricedCost(this.#turn.costInfo, usage)
-				: accumulateCost(this.#turn.costInfo, usage, pricing)
+		this.budget?.recordCost(this.#turn.costInfo, this.#turn.tokenUsage.totalTokens)
 	}
 
 	/**
@@ -618,6 +630,18 @@ export class TurnRecorder {
 		this.#turn.costInfo = { ...costInfo }
 		this.#turn.currentIteration = currentIteration
 		this.budget?.recordUsage(tokenUsage)
+		const recorded = this.budget?.recordedCost
+		if (recorded && recorded.tokens >= tokenUsage.totalTokens) {
+			const measured = this.tokenUsage
+			this.#turn.costInfo = {
+				...recorded.cost,
+				unpricedTokens:
+					recorded.cost.unpricedTokens + Math.max(0, measured.totalTokens - recorded.tokens),
+			}
+			this.#turn.tokenUsage = measured
+		} else {
+			this.budget?.recordCost(costInfo, tokenUsage.totalTokens)
+		}
 		this.#syncBudget()
 	}
 

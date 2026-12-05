@@ -59,7 +59,8 @@ function run(opts: {
 	providerId: string
 	model: string
 	costLimitUsd?: number
-	usage?: Partial<typeof USAGE>
+	pricing?: import('../../../utils/cost.js').ModelPricing
+	usage?: Partial<import('../../../types/common/index.js').TokenUsage>
 	maxIterations?: number
 	tokenBudget?: number
 	withEchoTool?: boolean
@@ -93,6 +94,7 @@ function run(opts: {
 
 	return drainQuery({
 		provider,
+		pricing: opts.pricing,
 		...(opts.fallbackProviders ? { fallbackProviders: opts.fallbackProviders } : {}),
 		retry: false,
 		toolsets: [tools],
@@ -266,3 +268,28 @@ describe('costLimitUsd when the cost cannot be measured', () => {
 		expect(settled.costInfo.unpricedTokens).toBeGreaterThan(0)
 	})
 })
+
+it.each(['anthropic', 'bedrock', 'google'])(
+	'applies US-only pricing only to the direct API (%s)',
+	async (providerId) => {
+		const turn = await run({
+			providerId,
+			model: 'test',
+			usage: { inferenceGeo: 'us', billingRoute: 'api' },
+			pricing: { inputCostPer1M: 1, outputCostPer1M: 1, usMultiplier: 1.1 },
+		})
+		expect(turn.costInfo.totalCost).toBeCloseTo(providerId === 'anthropic' ? 2.2 : 2)
+	},
+)
+
+it.each(['anthropic', 'codex'])(
+	'records subscription tokens without a per-token charge (%s)',
+	async (providerId) => {
+		const turn = await run({ providerId, model: 'test', usage: { billingRoute: 'subscription' } })
+		expect(turn.costInfo).toMatchObject({
+			totalCost: 0,
+			unpricedTokens: 0,
+			includedTokens: 2_000_000,
+		})
+	},
+)

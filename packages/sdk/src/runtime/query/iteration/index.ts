@@ -1509,6 +1509,7 @@ export class IterationOrchestrator {
 						usage: recorder.tokenUsage,
 						budget: recorder.budget?.summary(),
 						cost: recorder.costInfo,
+						...(response.usage.billingRoute ? { billingRoute: response.usage.billingRoute } : {}),
 						...(response.usage.cacheTtlMs !== undefined
 							? {
 									cache: {

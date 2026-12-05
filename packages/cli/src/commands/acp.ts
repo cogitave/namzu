@@ -818,7 +818,7 @@ export interface CliAcpRuntimeOptions {
 	 * the protocol bridge has had it. The desktop host reads usage and compaction
 	 * here, which the shared bridge leaves out. It must not throw or wait.
 	 */
-	readonly observeEvent?: (sessionId: string, event: SessionEvent) => void
+	readonly observeEvent?: (sessionId: string, event: SessionEvent, logPath?: string) => void
 	/**
 	 * Sees what the model saw after a `computer_use` call, made small, with its wire
 	 * session id. The desktop host shows it beside the call. It must not throw or wait.
@@ -1500,7 +1500,11 @@ export function createCliAcpRuntime(
 				}
 				try {
 					contextTracker.observe(sessionId, event)
-					runtimeOptions.observeEvent?.(sessionId, event)
+					runtimeOptions.observeEvent?.(
+						sessionId,
+						event,
+						record.conversations?.paths.sessionLog({ sessionId: asSessionId(sessionId) }),
+					)
 					titleFeed?.observe(sessionId, event)
 				} catch {
 					/* An observer is a view of the turn, never part of it. */
@@ -2847,8 +2851,8 @@ export async function runAcpCommand(
 				: {}),
 			...(usageFeed
 				? {
-						observeEvent: (id, event) => {
-							usageFeed.observe(id, event)
+						observeEvent: (id, event, logPath) => {
+							usageFeed.observe(id, event, logPath)
 							if (event.type === 'turn_completed' || event.type === 'turn_failed')
 								void limitsFeed?.noteTurnEnd()
 							announceOutcome(id, event, announce)
