@@ -485,6 +485,30 @@ describe('EditTool', () => {
 		expect(readFileSync(file).equals(original)).toBe(true)
 	})
 
+	// The big-endian UTF-32 mark is `00 00 FE FF`, which starts with two NUL
+	// bytes that are themselves valid UTF-8; only the `FE FF` after them fails
+	// to decode, so without its own check the refusal would blame an invalid
+	// sequence rather than the mark that actually explains the file.
+	it('reports a UTF-32 big-endian byte-order mark and leaves the file untouched', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
+		const file = join(dir, 'utf32be.txt')
+		const original = Buffer.from([
+			0x00, 0x00, 0xfe, 0xff, 0x00, 0x00, 0x00, 0x61, 0x00, 0x00, 0x00, 0x0a,
+		])
+		writeFileSync(file, original)
+
+		const result = await EditTool.execute(
+			{ path: 'utf32be.txt', old_string: 'alpha', new_string: 'gamma', replace_all: false },
+			makeContext(dir),
+		)
+
+		expect(result.success).toBe(false)
+		expect(result.error).toContain(file)
+		expect(result.error).toContain('byte-order mark')
+		expect(result.error).not.toContain('invalid UTF-8 sequence')
+		expect(readFileSync(file).equals(original)).toBe(true)
+	})
+
 	it('refuses a file with an invalid UTF-8 byte and leaves it untouched', async () => {
 		const dir = mkdtempSync(join(tmpdir(), 'namzu-edit-'))
 		const file = join(dir, 'latin1.txt')

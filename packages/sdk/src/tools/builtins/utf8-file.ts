@@ -25,8 +25,22 @@ export type Utf8Text =
  * file that has one is accepted with the mark in its text. An edit below the
  * mark keeps it where it is; only an insertion before the first line puts new
  * text ahead of it.
+ *
+ * Both orders are listed for both widths. `FF FE` also opens a little-endian
+ * UTF-32 mark (`FF FE 00 00`) and `FE FF` a big-endian UTF-16 one, so the two
+ * byte pairs cover three of the four; `00 00 FE FF` is the big-endian UTF-32
+ * mark, which has no 16-bit signature of its own and needs its own check.
  */
 function startsWithWideBom(bytes: Buffer): boolean {
+	if (
+		bytes.length >= 4 &&
+		bytes[0] === 0x00 &&
+		bytes[1] === 0x00 &&
+		bytes[2] === 0xfe &&
+		bytes[3] === 0xff
+	) {
+		return true
+	}
 	return (
 		bytes.length >= 2 &&
 		((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))
