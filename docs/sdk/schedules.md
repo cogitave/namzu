@@ -40,6 +40,8 @@ The unions `ScheduleDecision`, `ScheduleSkipReason` and `ScheduleMissedReason` m
 
 Nothing is rounded silently. `every 30s` is refused and names `every 1m`; `every 90s` names `every 1m` and `every 2m`. An `at` in the past, an `at` inside a spring-forward gap, a cron expression with no occurrence in five years (`0 0 30 2 *`), and `L`, `W`, `#`, `?`, a sixth (seconds) field and `@reboot` are all refused; `ScheduleValidationError.token` names what was refused.
 
+Local times and ISO instants both reject invalid calendar dates, such as February 29 in a non-leap year. Hours run from `00` to `23`.
+
 `every` is elapsed time in UTC, `anchorAt + k·everyMs` for k ≥ 1, so `every 1d` drifts an hour against the wall clock across a DST change. Use cron for "every day at 09:00".
 
 ## Cron semantics
