@@ -73,7 +73,7 @@ import type {
 	VsockTransportOptions,
 	WireSandboxAgentHandle,
 } from './transport.js'
-import { VsockAgentTransport } from './transport.js'
+import { VsockAgentTransport, validateReceiveLimits } from './transport.js'
 
 /**
  * Trim trailing slashes without a regex.
@@ -159,6 +159,7 @@ const RETIREMENT_TIMEOUT_MS = 5_000
  * on the first `create()`.
  */
 export function buildFirecrackerBackend(config: FirecrackerBackendInternalConfig): SandboxBackend {
+	validateReceiveLimits(config.transport ?? {})
 	const readiness = resolveReadinessOptions(
 		'firecracker',
 		config.readyTimeoutMs,

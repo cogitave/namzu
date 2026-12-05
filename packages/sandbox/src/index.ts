@@ -1240,6 +1240,10 @@ export interface KubernetesBackendConfig {
 	 * it did — so an older guest image behaves exactly as it does today.
 	 */
 	readonly streamHeartbeatMs?: number
+	/** Maximum announced guest reply payload, in bytes. */
+	readonly maxReceiveFrameBytes?: number
+	/** Maximum buffered guest reply frame, including its nine-byte wire header. */
+	readonly maxReceiveBufferBytes?: number
 	/**
 	 * Extra labels written onto every `SandboxClaim` this backend POSTs —
 	 * `metadata.labels` only, never the pod's own labels. Unset means no
@@ -1700,6 +1704,12 @@ function kubernetesInternalConfig(
 		...(backend.ingress !== undefined ? { ingress: backend.ingress } : {}),
 		...(backend.apiRequestTimeoutMs !== undefined
 			? { apiRequestTimeoutMs: backend.apiRequestTimeoutMs }
+			: {}),
+		...(backend.maxReceiveFrameBytes !== undefined
+			? { maxReceiveFrameBytes: backend.maxReceiveFrameBytes }
+			: {}),
+		...(backend.maxReceiveBufferBytes !== undefined
+			? { maxReceiveBufferBytes: backend.maxReceiveBufferBytes }
 			: {}),
 		...(backend.streamHeartbeatMs !== undefined
 			? { streamHeartbeatMs: backend.streamHeartbeatMs }

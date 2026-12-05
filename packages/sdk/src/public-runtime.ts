@@ -1073,6 +1073,7 @@ export type {
 	LocalSandboxProviderOptions,
 	SandboxFileWalkExec,
 } from './sandbox/index.js'
+export { SandboxLimitError } from './sandbox/limit-error.js'
 
 // The classified provider-failure surface: a driver states what went wrong
 // first-hand, and the turn boundary reads it to choose between a pause and a
