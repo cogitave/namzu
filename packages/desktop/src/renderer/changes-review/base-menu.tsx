@@ -21,6 +21,7 @@ type Load<T> = { state: 'loading' } | { state: 'error' } | { state: 'ready'; val
 
 export function BaseMenu({
 	base,
+	parent,
 	context,
 	branches,
 	commits,
@@ -28,6 +29,7 @@ export function BaseMenu({
 	onOpenCompare,
 }: {
 	base: ChangesBase
+	parent?: string | null
 	context: BaseContext
 	branches: Load<BranchesReply>
 	commits: Load<CommitsReply>
@@ -35,7 +37,7 @@ export function BaseMenu({
 	/** The "Compare against" list opened: read the branches and commits now. */
 	onOpenCompare: () => void
 }) {
-	const label = chipLabel(base, context)
+	const label = chipLabel(base, context, parent)
 	const { rows, compare } = baseRows(base, context)
 	const checked = rows.find((row) => row.checked)?.id
 	const [query, setQuery] = useState('')
@@ -56,7 +58,13 @@ export function BaseMenu({
 				if (!open) setQuery('')
 			}}
 		>
-			<Menu.Trigger className="changes-chip" aria-label={`Diff scope: ${label.text}`}>
+			<Menu.Trigger
+				className="changes-chip"
+				title={
+					base.kind === 'commit' && context.repository ? 'Changes made by this commit' : undefined
+				}
+				aria-label={`Diff scope: ${label.text}`}
+			>
 				{label.from && label.to ? (
 					<>
 						<span className="changes-chip-side changes-chip-from">{label.from}</span>
@@ -79,6 +87,7 @@ export function BaseMenu({
 							onValueChange={(value) => {
 								if (value === 'all') onChoose({ kind: 'all' })
 								else if (value === 'uncommitted') onChoose({ kind: 'uncommitted' })
+								else if (value === 'conversation') onChoose({ kind: 'conversation' })
 							}}
 						>
 							{rows.map((row) => (
@@ -185,17 +194,7 @@ export function BaseMenu({
 													) : (
 														<Menu.RadioGroup
 															value={commitSha}
-															onValueChange={(sha) =>
-																onChoose({
-																	kind: 'commit',
-																	sha,
-																	subject:
-																		commits.state === 'ready'
-																			? commits.value.commits.find((entry) => entry.sha === sha)
-																					?.subject
-																			: undefined,
-																})
-															}
+															onValueChange={(sha) => onChoose({ kind: 'commit', sha })}
 														>
 															{commitHits.map((commit) => (
 																<Menu.RadioItem

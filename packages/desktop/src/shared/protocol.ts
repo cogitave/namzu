@@ -977,6 +977,7 @@ export type ProjectCompareBase =
 export type ProjectCompareRequest =
 	| { op: 'branches' }
 	| { op: 'commits' }
+	| { op: 'resolve'; base: ProjectCompareBase }
 	| { op: 'changes'; base: ProjectCompareBase; hideWhitespace?: boolean }
 	| { op: 'diff'; base: ProjectCompareBase; path: string }
 
@@ -993,6 +994,7 @@ export type ProjectCompareReply =
 			/** All commits behind HEAD, for "n older commits not shown". */
 			total: number
 	  }
+	| { op: 'resolve'; exists: boolean; parent?: string | null }
 	| ({ op: 'changes' } & ProjectChangesView)
 	| ({ op: 'diff' } & ProjectDiffView)
 	/** A git read ran past its bound: an expected answer for a big repository or a busy machine. */

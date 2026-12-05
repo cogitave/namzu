@@ -1033,15 +1033,16 @@ export function App({
 	// Tied to its conversation, so a switch never shows another conversation's file for a frame.
 	const [changesFocusState, setChangesFocusState] = useState<{
 		sessionId: string
-		focus: { path: string }
+		focus: { path?: string; turn: number }
 	}>()
 	const changesFocus =
 		changesFocusState?.sessionId === sessionId ? changesFocusState.focus : undefined
 	const focusChangesFile = useCallback(
-		(path: string | undefined) =>
-			setChangesFocusState(path ? { sessionId, focus: { path } } : undefined),
+		(path: string | undefined, turn: number) =>
+			setChangesFocusState({ sessionId, focus: { path, turn } }),
 		[sessionId],
 	)
+	const clearChangesFocus = useCallback(() => setChangesFocusState(undefined), [])
 	// The drawer opens from the details popover, so closing it returns focus to the popover's icon.
 	const [limitsView, setLimitsViewState] = useState<LimitsNotification | undefined>(() =>
 		readStoredLimits(viewState, Date.now()),
@@ -7119,6 +7120,7 @@ export function App({
 						tools={thread.tools}
 						timeline={thread.timeline}
 						focus={changesFocus}
+						onFocusHandled={clearChangesFocus}
 						scopeKey={sessionId}
 						projectRoot={project?.path}
 						source={workingTree}
@@ -8514,8 +8516,8 @@ export function App({
 																	onWorkDisclosureChange={(key, open) =>
 																		onWorkDisclosureChange(sessionId, key, open)
 																	}
-																	onOpenTurnChanges={(path) => {
-																		focusChangesFile(path)
+																	onOpenTurnChanges={(path, turn) => {
+																		focusChangesFile(path, turn)
 																		openPane('changes')
 																	}}
 																	onOpenChangedFile={projectFiles ? openChangedFile : undefined}

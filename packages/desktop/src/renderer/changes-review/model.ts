@@ -150,8 +150,28 @@ export function mergeReceipts(receipts: readonly Receipt[]): ReviewFile[] {
 export function conversationFiles(input: {
 	tools: Record<string, Tool>
 	timeline?: ThreadState['timeline']
+	turn?: number
 }): ReviewFile[] {
-	return mergeReceipts(receiptsOf(input.tools, input.timeline))
+	const receipts = receiptsOf(input.tools, input.timeline)
+	const turnIds =
+		input.turn === undefined
+			? undefined
+			: new Set(
+					input.timeline?.flatMap((entry) =>
+						entry.kind === 'tool' && entry.turn === input.turn ? [entry.id] : [],
+					),
+				)
+	const canonical = canonicalPaths(receipts.map((receipt) => receipt.path))
+	const scoped = turnIds
+		? receipts
+				.filter((receipt) => turnIds.has(receipt.id))
+				.map((receipt) => ({ ...receipt, path: canonical(receipt.path) }))
+		: receipts
+	return mergeReceipts(scoped).map((file) => {
+		if (!file.edits || !file.content) return file
+		const { edits: _edits, ...net } = file
+		return file.partial || file.cut ? net : { ...net, ...receiptCounts(file.content) }
+	})
 }
 
 /** Beside the bar: which cut files the open one does not already explain. Absent when none. */

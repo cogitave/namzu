@@ -84,6 +84,20 @@ describe('the registry', () => {
 		expect(defineOf('')).toBeUndefined()
 	})
 
+	it('bounds review positions and registers soft restore', () => {
+		const key = 'namzu.changes.position.review'
+		const def = defineOf(key)
+		expect(def).toMatchObject({
+			scope: 'conversation',
+			restore: 'soft',
+			maxBytes: 65536,
+			maxEntries: 500,
+		})
+		expect(def?.ownerOf?.(key)).toBe('review')
+		const { store } = open(fakeDisk())
+		expect(store.set(key, 'x'.repeat(65537))).toBe('too-large')
+	})
+
 	it('gives every key a unique id, a positive cap and a way to match', () => {
 		const ids = STATE_KEYS.map((def) => def.id)
 		expect(new Set(ids).size).toBe(ids.length)
@@ -357,9 +371,10 @@ describe('removing a conversation', () => {
 		const { store } = open(disk)
 		store.set('namzu.workspace.presentation:gone', '{}')
 		store.set('namzu.workspace.files:gone', '[]')
+		store.set('namzu.changes.position.gone', '{}')
 		store.set('namzu.workspace.presentation:live', '{}')
 		store.set('namzu.sidebar-collapsed', 'true')
-		expect(store.forgetConversation('gone')).toBe(2)
+		expect(store.forgetConversation('gone')).toBe(3)
 		expect(Object.keys(store.snapshot()).sort()).toEqual([
 			'namzu.sidebar-collapsed',
 			'namzu.workspace.presentation:live',

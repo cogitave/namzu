@@ -7,6 +7,7 @@ import type {
 	ProjectCompareRequest,
 	ProjectDiffView,
 } from '../../shared/protocol.js'
+import { receiptOf } from '../changes-totals.js'
 import { ListTreeIcon } from '../icons.js'
 import { plainErrorText } from '../plain-error.js'
 import { BaseMenu, type BranchesReply, type CommitsReply } from './base-menu.js'
@@ -15,8 +16,8 @@ import {
 	type BaseSource,
 	type ChangesBase,
 	DEFAULT_BASE,
+	describeCompare,
 	effectiveBase,
-	sourceOf,
 } from './base.js'
 import { richDiffVerdict } from './diff-gate.js'
 import type { DiffBody } from './diff-pane.js'
@@ -26,14 +27,7 @@ import { FlatFileList } from './flat-list.js'
 import { GoToFile } from './go-to-file-popover.js'
 import { ChangesHeaderSlot, publishChangesHeader } from './header-store.js'
 import { createLimiter } from './limiter.js'
-import {
-	type ReviewFile,
-	buildTree,
-	conversationFiles,
-	keyStep,
-	receiptsOf,
-	stepFile,
-} from './model.js'
+import { type ReviewFile, buildTree, conversationFiles, keyStep, stepFile } from './model.js'
 import {
 	type ChangesDisplay,
 	LIST_FIT_WIDTH,
@@ -48,7 +42,17 @@ import { ReviewTreeView } from './tree.js'
 import { ViewMenu } from './view-menu.js'
 import { type ViewedState, fingerprintOf, viewedState } from './viewed.js'
 import './review.css'
-import { viewState } from '../view-state.js'
+import { useStateKey, viewState } from '../view-state.js'
+import {
+	type ReviewPosition,
+	baseAfterResolve,
+	capOpenOverrides,
+	positionForFiles,
+	readReviewPosition,
+} from './position.js'
+
+const CONVERSATION_BASE = { kind: 'conversation' } as const
+type FileFocus = { path?: string; turn?: number }
 
 type Tool = Extract<AcpSessionUpdate, { kind: 'tool_call' }>
 
@@ -107,9 +111,10 @@ export function ChangesReview({
 	timeline,
 	dark,
 	focus,
+	onFocusHandled,
 	source,
 	refreshToken,
-	scopeKey = 'default',
+	scopeKey,
 	projectRoot,
 	onOpenFile,
 	onOpenInEditor,
@@ -122,7 +127,8 @@ export function ChangesReview({
 	timeline?: ThreadState['timeline']
 	dark: boolean
 	/** The file to scroll to first; a new object scrolls to it again. */
-	focus?: { path: string }
+	focus?: FileFocus
+	onFocusHandled?: () => void
 	source?: WorkingTreeSource
 	/** Changes when a turn settles, so the working tree is read again. */
 	refreshToken?: number
@@ -145,7 +151,37 @@ export function ChangesReview({
 			return next
 		})
 	}, [])
-	const [base, setBase] = useState<ChangesBase>(DEFAULT_BASE)
+	const [storedPosition, writePosition] = useStateKey(`namzu.changes.position.${scopeKey ?? ''}`)
+	const [localPosition, setLocalPosition] = useState<string | null>(null)
+	const rawPosition = scopeKey ? storedPosition : localPosition
+	const position = useMemo(() => readReviewPosition(rawPosition), [rawPosition])
+	const savePosition = useCallback(
+		(next: ReviewPosition) => {
+			const write = scopeKey ? writePosition : setLocalPosition
+			write(
+				JSON.stringify({
+					...next,
+					openOverrides: capOpenOverrides(next.openOverrides),
+				}),
+			)
+		},
+		[scopeKey, writePosition],
+	)
+	const [historicalFocus, setHistoricalFocus] = useState<FileFocus>()
+	const base = focus ? CONVERSATION_BASE : position.base
+	const ref = base.kind === 'branch' ? base.ref : undefined
+	const sha = base.kind === 'commit' ? base.sha : undefined
+	const compareBase = useMemo(
+		() =>
+			ref ? { kind: 'branch' as const, ref } : sha ? { kind: 'commit' as const, sha } : undefined,
+		[ref, sha],
+	)
+	const [resolved, setResolved] = useState<{
+		base: ChangesBase
+		source: WorkingTreeSource
+		exists: boolean
+		parent?: string | null
+	}>()
 	const [version, setVersion] = useState(0)
 	const [goOpen, setGoOpen] = useState(false)
 	const root = useRef<HTMLDivElement>(null)
@@ -216,7 +252,35 @@ export function ChangesReview({
 		defaultBranch: probe.state === 'ready' ? (probe.branches?.defaultBranch ?? null) : null,
 	}
 	const used = effectiveBase(base, context)
-	const baseSource: BaseSource = sourceOf(base, context)
+	const resolveNow =
+		resolved?.base === compareBase && resolved?.source === source ? resolved : undefined
+	const resolving = Boolean(compareBase && source?.compare && !resolveNow)
+	// biome-ignore lint/correctness/useExhaustiveDependencies: refresh revalidates the saved comparison.
+	useEffect(() => {
+		if (!compareBase || !source?.compare) return
+		let live = true
+		source.compare({ op: 'resolve', base: compareBase }).then(
+			(reply) => {
+				if (live)
+					setResolved({
+						base: compareBase,
+						source,
+						exists: baseAfterResolve(compareBase, reply) === compareBase,
+						parent: reply?.op === 'resolve' ? reply.parent : undefined,
+					})
+			},
+			() => {
+				if (live) setResolved({ base: compareBase, source, exists: true })
+			},
+		)
+		return () => {
+			live = false
+		}
+	}, [compareBase, source, refreshToken, version])
+	useEffect(() => {
+		if (resolveNow?.exists === false) savePosition({ base: DEFAULT_BASE, openOverrides: {} })
+	}, [resolveNow, savePosition])
+	const baseSource = describeCompare(base, context, resolveNow?.parent).source
 	// Hiding whitespace needs git's own comparison, so the host's read gives way to it.
 	const canHideWhitespace = baseSource.via !== 'receipts' && Boolean(source?.compare)
 	const via: BaseSource =
@@ -230,7 +294,14 @@ export function ChangesReview({
 	const [remote, setRemote] = useState<Remote>()
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new token or version asks again.
 	useEffect(() => {
-		if (!source || via.via === 'receipts' || probe.state !== 'ready') return
+		if (
+			!source ||
+			via.via === 'receipts' ||
+			probe.state !== 'ready' ||
+			resolving ||
+			resolveNow?.exists === false
+		)
+			return
 		let live = true
 		const request =
 			via.via === 'host'
@@ -248,25 +319,39 @@ export function ChangesReview({
 		return () => {
 			live = false
 		}
-	}, [source, viaKey, probe.state, version, refreshToken])
+	}, [source, viaKey, probe.state, version, refreshToken, resolving, resolveNow?.exists])
 	const remoteNow = remote?.key === viaKey ? remote : undefined
 
-	// Receipts change on every streamed update; the merged files only when one finishes.
-	const signature = receiptsOf(tools, timeline)
-		.map((receipt) => receipt.id)
-		.join('|')
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands for the receipts.
-	const receiptFiles = useMemo(
-		() => (via.via === 'receipts' ? conversationFiles({ tools, timeline }) : []),
-		[via.via, signature],
-	)
+	// A reply link keeps that turn's patch for the linked file while the review is open.
+	const target = focus ?? historicalFocus
+	const receiptFiles = useMemo(() => {
+		if (via.via !== 'receipts') return []
+		const all = conversationFiles({ tools, timeline })
+		if (target?.turn === undefined || target.path === undefined) return all
+		const historical = conversationFiles({ tools, timeline, turn: target.turn }).find(
+			(file) => file.path === target.path,
+		)
+		if (!historical) return all
+		return all.some((file) => file.path === historical.path)
+			? all.map((file) => (file.path === historical.path ? historical : file))
+			: [...all, historical]
+	}, [via.via, tools, timeline, target])
+	const shellNote =
+		via.via === 'receipts' &&
+		Object.values(tools).some(
+			(tool) =>
+				(tool.status === 'completed' || tool.status === 'failed') &&
+				(tool.title === 'bash' || tool.facts?.kind === 'command') &&
+				!receiptOf(tool),
+		)
+
 	const files: ReviewFile[] = useMemo(() => {
 		if (via.via === 'receipts') return receiptFiles
 		return remoteNow?.state === 'ready' && remoteNow.view
 			? remoteNow.view.files.map((file) => ({ ...file }))
 			: []
 	}, [via.via, receiptFiles, remoteNow])
-	const loading = probe.state === 'loading' || (via.via !== 'receipts' && !remoteNow)
+	const loading = via.via !== 'receipts' && (probe.state === 'loading' || resolving || !remoteNow)
 	const failed = remoteNow?.state === 'error' ? remoteNow.message : undefined
 
 	// Display order: grouped by kind when asked; the stack and the list read the same order.
@@ -281,19 +366,22 @@ export function ChangesReview({
 		() => tree.folders.filter((id) => !collapsedFolders.has(id)),
 		[tree, collapsedFolders],
 	)
-	const [selected, setSelected] = useState<string>()
-
-	// Which sections are open: the person's own choices over the default rule.
-	const [overrides, setOverrides] = useState<{ key: string; open: Record<string, boolean> }>({
-		key: viaKey,
-		open: {},
-	})
-	const openMap = overrides.key === viaKey ? overrides.open : {}
+	const currentPosition = useMemo(
+		() =>
+			positionForFiles(
+				position,
+				files.map((file) => file.path),
+			),
+		[position, files],
+	)
+	const selected = focus ? undefined : currentPosition.anchor
+	const openMap = focus ? {} : currentPosition.openOverrides
 	const defaultOpen = (index: number) =>
 		ordered.length <= OPEN_ALL_UP_TO || index < OPEN_FIRST_OTHERWISE
-	const isOpen = (file: ReviewFile, index: number) => openMap[file.path] ?? defaultOpen(index)
+	const isOpen = (file: ReviewFile, index: number) =>
+		(Object.hasOwn(openMap, file.path) ? openMap[file.path] : undefined) ?? defaultOpen(index)
 	const setOpen = (path: string, open: boolean) =>
-		setOverrides({ key: viaKey, open: { ...openMap, [path]: open } })
+		savePosition({ ...currentPosition, anchor: path, openOverrides: { ...openMap, [path]: open } })
 
 	// The text of each file, read when its section comes near and is open.
 	const [bodies, setBodies] = useState<Record<string, DiffBody>>({})
@@ -359,7 +447,7 @@ export function ChangesReview({
 		})
 
 	// Marks as viewed, kept on this machine by conversation and base.
-	const marksKey = storageKey(scopeKey, viaKey)
+	const marksKey = storageKey(scopeKey ?? 'default', viaKey)
 	const [marksState, setMarksState] = useState<{ key: string; marks: Record<string, string> }>(
 		() => ({
 			key: marksKey,
@@ -382,49 +470,38 @@ export function ChangesReview({
 		writeMarks(marksKey, next)
 	}
 
-	// Jumping: open the section and bring it to the top of the stack.
-	const [jump, setJump] = useState<{ path: string; n: number }>()
-	const jumpTo = useCallback(
-		(path: string) => {
-			setSelected(path)
-			setOverrides((all) => ({
-				...all,
-				open: { ...(all.key === viaKey ? all.open : {}), [path]: true },
-				key: viaKey,
-			}))
-			setJump((previous) => ({ path, n: (previous?.n ?? 0) + 1 }))
-		},
-		[viaKey],
-	)
+	// Restore the anchor once its file list is available, leaving its open state intact.
+	const [jump, setJump] = useState<string>()
+	const jumpTo = (path: string) => {
+		setOpen(path, true)
+		setJump(path)
+	}
+	const restoredAnchor = useRef<string | undefined>(undefined)
 	useLayoutEffect(() => {
-		if (!jump) return
-		const el = [
-			...(stack.current?.querySelectorAll<HTMLElement>('[data-file-section]') ?? []),
-		].find((node) => node.dataset.path === jump.path)
+		const path = jump ?? selected
+		if (!path || loading || (!jump && restoredAnchor.current === path)) return
+		const el = Array.from(
+			stack.current?.querySelectorAll<HTMLElement>('[data-file-section]') ?? [],
+		).find((node) => node.dataset.path === path)
 		if (!el || !stack.current) return
 		stack.current.scrollTo({ top: el.offsetTop })
-	}, [jump])
+		restoredAnchor.current = path
+		if (jump) setJump(undefined)
+	}, [jump, selected, loading])
 
-	// A click on a reply's change row names one file: open the pane there. The file may only be
-	// in the wider list, so the base widens once before giving up.
-	const [pending, setPending] = useState<string>()
-	const [seenFocus, setSeenFocus] = useState(focus)
-	if (seenFocus !== focus) {
-		setSeenFocus(focus)
-		if (focus) setPending(focus.path)
-	}
-	// biome-ignore lint/correctness/useExhaustiveDependencies: runs when the list settles.
 	useEffect(() => {
-		if (!pending || loading) return
-		if (files.some((file) => file.path === pending)) {
-			jumpTo(pending)
-			setPending(undefined)
-		} else if (used !== 'conversation' && used.kind === 'uncommitted' && context.defaultBranch) {
-			setBase({ kind: 'all' })
-		} else {
-			setPending(undefined)
-		}
-	}, [pending, loading, files, used, context.defaultBranch])
+		if (!focus) return
+		const path =
+			focus.path && files.some((file) => file.path === focus.path) ? focus.path : undefined
+		setHistoricalFocus(focus)
+		savePosition({
+			base: CONVERSATION_BASE,
+			openOverrides: path ? { [path]: true } : {},
+			anchor: path,
+		})
+		setJump(path)
+		onFocusHandled?.()
+	}, [focus, files, savePosition, onFocusHandled])
 
 	const copy = (text: string, done: string) => onCopy?.(text, done)
 	const fromWorking = via.via !== 'receipts'
@@ -489,10 +566,15 @@ export function ChangesReview({
 			title: (
 				<BaseMenu
 					base={base}
+					parent={resolveNow?.parent}
 					context={context}
 					branches={branches}
 					commits={commits}
-					onChoose={(next) => setBase(next)}
+					onChoose={(next) => {
+						setHistoricalFocus(undefined)
+						restoredAnchor.current = undefined
+						savePosition({ base: next, openOverrides: {} })
+					}}
 					onOpenCompare={() => {
 						void loadBranches()?.catch(() => setBranches({ state: 'error' }))
 						if (source?.compare)
@@ -538,15 +620,15 @@ export function ChangesReview({
 						tooLargeToExpand={tooLargeToExpand}
 						shortcut={SHORTCUT_LIST}
 						onCollapseAll={() =>
-							setOverrides({
-								key: viaKey,
-								open: Object.fromEntries(ordered.map((file) => [file.path, false])),
+							savePosition({
+								...currentPosition,
+								openOverrides: Object.fromEntries(ordered.map((file) => [file.path, false])),
 							})
 						}
 						onExpandAll={() =>
-							setOverrides({
-								key: viaKey,
-								open: Object.fromEntries(ordered.map((file) => [file.path, true])),
+							savePosition({
+								...currentPosition,
+								openOverrides: Object.fromEntries(ordered.map((file) => [file.path, true])),
 							})
 						}
 						onRefresh={() => {
@@ -589,7 +671,7 @@ export function ChangesReview({
 		? 'Loading changes'
 		: failed
 			? 'Couldn’t load the changes'
-			: used !== 'conversation' && used.kind === 'uncommitted'
+			: used.kind === 'uncommitted'
 				? 'No uncommitted changes'
 				: 'No changes to show'
 	const side = listSide(display.listPosition)
@@ -698,6 +780,11 @@ export function ChangesReview({
 						)}
 					</div>
 				</>
+			)}
+			{shellNote && (
+				<p className="changes-note">
+					File changes made by shell commands may be missing from this list.
+				</p>
 			)}
 		</div>
 	)
