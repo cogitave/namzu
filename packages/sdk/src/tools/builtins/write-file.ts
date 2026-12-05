@@ -1,10 +1,11 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import type { ToolContext, ToolResult } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { defineTool } from '../defineTool.js'
 import { resolveAllowedFile, resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { refuseSandboxHomePath } from '../posix-path.js'
 import { atomicWriteFile } from './atomic-write-file.js'
 import { clip } from './classifier-input.js'
 import { fingerprintContent, staleFileError } from './content-fingerprint.js'
@@ -12,6 +13,7 @@ import { withFileMutationLock } from './file-mutation-lock.js'
 import { fileWriteResult } from './file-write-result.js'
 import { jsonStringEscapes } from './json-string-hint.js'
 import { notebookRefusal } from './notebook-guard.js'
+import { readRegularFile } from './read-regular-file.js'
 import { staleBeforeReview } from './stale-before-review.js'
 
 const inputSchema = z
@@ -159,6 +161,7 @@ export const WriteFileTool = defineTool({
 		// The sandbox has its own root, so its path is checked as typed. The
 		// host path is checked below, once containment has resolved symlinks.
 		if (sandbox) {
+			refuseSandboxHomePath(valid.path)
 			const notebook = notebookRefusal(valid.path, content)
 			if (notebook) return { success: false as const, output: '', error: notebook }
 		}
@@ -291,7 +294,7 @@ function enforceFreshOverwrite(
 
 async function readHostFileIfPresent(hostPath: string): Promise<string | undefined> {
 	try {
-		return await readFile(hostPath, 'utf-8')
+		return await readRegularFile(hostPath, 'Write')
 	} catch (error) {
 		if (isMissingFileError(error)) return undefined
 		throw error

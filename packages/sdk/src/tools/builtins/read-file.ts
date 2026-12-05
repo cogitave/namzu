@@ -5,11 +5,13 @@ import type { ToolContext, ToolResult } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { defineTool } from '../defineTool.js'
 import { resolveAllowedFile, resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { refuseSandboxHomePath } from '../posix-path.js'
 import { resolveRetainedOutput } from '../retained-output.js'
 import { looksBinary } from '../text-window.js'
 import { toolIsAvailable } from '../tool-is-available.js'
 import { TEXT_MAX_INPUT_BYTES, readBoundedChunks, readBoundedFile } from './bounded-file-read.js'
 import { fingerprintContent } from './content-fingerprint.js'
+import { decodeFileText } from './file-text.js'
 import {
 	type MediaRead,
 	NOTEBOOK_MAX_BYTES,
@@ -98,6 +100,7 @@ export const ReadFileTool = defineTool({
 		const allowed =
 			retained === undefined ? await resolveAllowedFile(context, input.path) : undefined
 		if (context.sandbox && retained === undefined && allowed === undefined) {
+			refuseSandboxHomePath(input.path)
 			const sandbox = context.sandbox
 			const buffer = await readBoundedChunks(
 				(offset, length) =>
@@ -108,7 +111,7 @@ export const ReadFileTool = defineTool({
 			)
 			const media = await readMediaFile(buffer, input.path, input, context, true)
 			if (media) return media
-			const binaryGuidance = describeStructuredBinaryRead(input.path, shellAvailable)
+			const binaryGuidance = describeStructuredBinaryRead(input.path, true, shellAvailable)
 			if (binaryGuidance) {
 				return {
 					success: false,
@@ -126,8 +129,8 @@ export const ReadFileTool = defineTool({
 					},
 				}
 			}
-			const content = buffer.toString('utf-8')
-			if (looksBinary(content))
+			const content = decodeFileText(buffer)
+			if (content === undefined || looksBinary(content))
 				return unreadableAsText(input.path, buffer.length, true, shellAvailable)
 			const capped = renderCappedRead(content, buffer.length, input, capOptions(input, context))
 			if (!capped.ok) return refusedRead(input.path, buffer.length, capped.message, true)
@@ -167,7 +170,7 @@ export const ReadFileTool = defineTool({
 		)
 		const media = await readMediaFile(buffer, filePath, input, context, false)
 		if (media) return media
-		const binaryGuidance = describeStructuredBinaryRead(filePath, shellAvailable)
+		const binaryGuidance = describeStructuredBinaryRead(filePath, false, shellAvailable)
 		if (binaryGuidance) {
 			return {
 				success: false,
@@ -184,8 +187,8 @@ export const ReadFileTool = defineTool({
 				},
 			}
 		}
-		const content = buffer.toString('utf-8')
-		if (looksBinary(content))
+		const content = decodeFileText(buffer)
+		if (content === undefined || looksBinary(content))
 			return unreadableAsText(filePath, buffer.length, false, shellAvailable)
 		const capped = renderCappedRead(content, buffer.length, input, capOptions(input, context))
 		if (!capped.ok) return refusedRead(filePath, buffer.length, capped.message, false)
@@ -295,6 +298,10 @@ async function readMediaFile(
 			)
 		}
 	}
+	const notebookText = kind === 'notebook' ? decodeFileText(buffer) : undefined
+	if (kind === 'notebook' && notebookText === undefined) {
+		return unreadableAsText(path, buffer.length, sandboxed, toolIsAvailable(context, 'bash'))
+	}
 	const media: MediaRead =
 		kind === 'pdf'
 			? await readPdfPages(buffer, input.pages, path, context.abortSignal)
@@ -303,7 +310,7 @@ async function readMediaFile(
 	// A notebook shown whole is a read like any other: the body is what a later
 	// edit of it is checked against, and `notebook_edit` refuses a notebook the
 	// session has not read.
-	if (kind === 'notebook') context.fileReadTracker?.recordRead(path, buffer.toString('utf-8'))
+	if (notebookText !== undefined) context.fileReadTracker?.recordRead(path, notebookText)
 	const text = media.parts
 		.filter((part) => part.type === 'text')
 		.map((part) => part.text)
@@ -477,29 +484,45 @@ function unchangedRead(
 	}
 }
 
-function describeStructuredBinaryRead(path: string, shellAvailable: boolean): string | null {
-	const ext = extname(path).toLowerCase()
-	if (ext === '.docx')
-		return buildStructuredBinaryGuidance(path, 'DOCX', 'python-docx', shellAvailable)
-	if (ext === '.pptx')
-		return buildStructuredBinaryGuidance(path, 'PPTX', 'python-pptx', shellAvailable)
-	if (ext === '.xlsx')
-		return buildStructuredBinaryGuidance(path, 'XLSX', 'openpyxl', shellAvailable)
-	return null
-}
-
-function buildStructuredBinaryGuidance(
+function describeStructuredBinaryRead(
 	path: string,
-	format: string,
-	extractor: string,
+	sandboxed: boolean,
 	shellAvailable: boolean,
-): string {
+): string | null {
+	const format = extname(path).slice(1).toUpperCase()
+	const environment = sandboxed ? 'in the sandbox' : 'on the host'
+	let extraction: string
+	switch (format) {
+		case 'DOCX':
+			extraction = pythonExtractorGuidance('python-docx', 'docx', environment)
+			break
+		case 'DOCM':
+			extraction = `Use Python's zipfile and XML tools ${environment} to extract text from word/document.xml without running macros.`
+			break
+		case 'PPTX':
+			extraction = pythonExtractorGuidance('python-pptx', 'pptx', environment)
+			break
+		case 'XLSX':
+		case 'XLSM':
+			extraction = pythonExtractorGuidance('openpyxl', 'openpyxl', environment)
+			break
+		case 'ODT':
+			extraction = pythonExtractorGuidance('odfpy', 'odf', environment)
+			break
+		default:
+			return null
+	}
 	const description = `The file "${path}" is a ${format} document package, not UTF-8 text.`
 	if (!shellAvailable) return description
 	return [
 		description,
 		'Do not use the read/cat tools as evidence for this raw file.',
-		`Extract its text with shell/Python tooling already available in the sandbox (${extractor}), write the extracted text or summary under scratch, then read that text file.`,
+		extraction,
+		'Write the extracted text or summary under scratch, then read that text file.',
 		'If extraction fails, report the exact filename and extraction error instead of claiming the attachment is unavailable.',
 	].join('\n')
+}
+
+function pythonExtractorGuidance(pkg: string, module: string, environment: string): string {
+	return `Check for the ${pkg} extractor ${environment} with python3 -c "import ${module}". If the module is missing, you may need python3 -m pip install ${pkg} in that Python environment before extracting text.`
 }

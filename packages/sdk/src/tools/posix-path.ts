@@ -1,3 +1,5 @@
+import { isHomeRelativePath } from './paths.js'
+
 /**
  * Path arithmetic in the SANDBOX's coordinate system.
  *
@@ -52,6 +54,13 @@ export function relativePosix(from: string, to: string): string {
 
 	const up = fromSegments.slice(shared).map(() => '..')
 	return [...up, ...toSegments.slice(shared)].join('/')
+}
+
+/** The sandbox adapter does not expose the guest's home directory. */
+export function refuseSandboxHomePath(candidate: string | undefined): void {
+	if (isHomeRelativePath(candidate)) {
+		throw new Error('Use an explicit sandbox path instead of ~ or ~/.')
+	}
 }
 
 /**

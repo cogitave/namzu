@@ -60,6 +60,9 @@
 - **Update** [Scheduled tasks](cli/scheduled-tasks.md) documents usage errors for script options on agent jobs and extra positional arguments.
 - **Update** [Session storage](cli/session-storage.md#invalid-application-home) documents the configuration error and doctor check for an invalid `NAMZU_HOME`.
 - **Update** [Launch flags](cli/launch-flags.md#--tools) and [Handing a task back](sdk/hand-back.md#the-guidance) describe how the model prompt omits guidance and skill listings for excluded tools. `.changeset/only-offered-tool-guidance.md`.
+- **Update** [File tools](sdk/file-tool-limits.md#edit-and-write) refuse invalid UTF-8 before editing text files or notebooks, leaving the original bytes untouched.
+- **Update** [Tool execution and sandboxing](cli/tool-boundary.md) describes home path expansion, regular-file checks for mutations, and missing search path errors. `.changeset/sdk-file-tool-path-errors.md`.
+- **Update** [File tool limits](sdk/file-tool-limits.md) describes host and sandbox extractor checks for document packages and adds guidance for macro-enabled documents and OpenDocument text.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

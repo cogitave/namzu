@@ -51,6 +51,7 @@ registerMock()
 const dirs: string[] = []
 
 afterEach(async () => {
+	vi.unstubAllEnvs()
 	await removeTempDirs(dirs)
 	dirs.length = 0
 })
@@ -92,13 +93,20 @@ async function readOutside(input: {
 	readonly outsideRootAccess?: 'refuse' | 'review'
 	readonly rules?: AuthorizationRule[]
 	readonly permissionMode?: 'plan'
+	readonly useHomePath?: boolean
 }) {
-	const { cwd, file } = await layout()
+	const { cwd, file, outside } = await layout()
+	if (input.useHomePath) {
+		vi.stubEnv(process.platform === 'win32' ? 'USERPROFILE' : 'HOME', outside)
+		vi.stubEnv('NAMZU_GUARD_TEMP_DIR', '1')
+	}
 	const tools = testToolset(ReadFileTool)
 	const registry = new ToolManager({ toolsets: [tools], messages: () => [] })
 	const resumeHandler = vi.fn(input.resumeHandler(registry))
 	const call: MockTurn = {
-		toolCalls: [{ id: 'r1', name: 'read', args: { path: file } }],
+		toolCalls: [
+			{ id: 'r1', name: 'read', args: { path: input.useHomePath ? '~/notes.txt' : file } },
+		],
 		finishReason: 'tool_calls',
 	}
 	const sessionId = generateSessionId()
@@ -140,27 +148,31 @@ async function readOutside(input: {
 }
 
 describe('a path outside the working directory, on a host turn', () => {
-	it('is asked about rather than refused, and read once approved', async () => {
-		const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'approve' }))
-		const { texts, file, audit } = await readOutside({
-			outsideRootAccess: 'review',
-			resumeHandler: (registry) => createReviewHandler({ mode: 'prompt', prompt, registry }),
-		})
+	it.each([false, true])(
+		'asks about an outside read and runs it once approved (home path: %s)',
+		async (useHomePath) => {
+			const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'approve' }))
+			const { texts, file, audit } = await readOutside({
+				useHomePath,
+				outsideRootAccess: 'review',
+				resumeHandler: (registry) => createReviewHandler({ mode: 'prompt', prompt, registry }),
+			})
 
-		// `read` is read-only and review-exempt; it was asked about anyway,
-		// and the request named the path it reaches.
-		expect(prompt).toHaveBeenCalledTimes(1)
-		expect(prompt.mock.calls[0]?.[0].toolCalls[0]?.escalation).toEqual({ outsidePaths: [file] })
-		expect(texts.join('\n')).toContain('OUTSIDE_CONTENT')
-		expect(audit).toContainEqual(
-			expect.objectContaining({
-				action: 'outside_root_access',
-				tool: 'read',
-				resource: file,
-				outcome: 'approved',
-			}),
-		)
-	})
+			// `read` is read-only and review-exempt; it was asked about anyway,
+			// and the request named the path it reaches.
+			expect(prompt).toHaveBeenCalledTimes(1)
+			expect(prompt.mock.calls[0]?.[0].toolCalls[0]?.escalation).toEqual({ outsidePaths: [file] })
+			expect(texts.join('\n')).toContain('OUTSIDE_CONTENT')
+			expect(audit).toContainEqual(
+				expect.objectContaining({
+					action: 'outside_root_access',
+					tool: 'read',
+					resource: file,
+					outcome: 'approved',
+				}),
+			)
+		},
+	)
 
 	it('is not read when the person declines', async () => {
 		const prompt = vi.fn<ToolReviewPrompt>(async () => ({ kind: 'reject', feedback: 'no' }))
