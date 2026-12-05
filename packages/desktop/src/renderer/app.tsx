@@ -5980,6 +5980,18 @@ export function App({
 	// The stop row below the transcript draws whenever it has a failure to say or a retry to offer, and
 	// carries the time the reply stopped; the reply's own turn then draws no second clock above it.
 	const stopShownBelow = replyFailures.length > 0 || Boolean(api.retryTurn && thread.retry)
+	const retrySavedMessage =
+		replyFailures.some((failure) => failure.actions.includes('try-again')) &&
+		!thread.retry &&
+		!thread.retryNotice
+	const retryUnavailable =
+		!sessionId || project?.status !== 'ready' || frozen
+			? 'Reopen this conversation to try again.'
+			: thread.running || loading || restoringTabs
+				? 'Wait for this conversation’s active work to finish.'
+				: !api.retryLastTurn
+					? 'Update Namzu to try this saved message again.'
+					: thread.retryLastTurnUnavailable
 	const stopTime = turnEndTime(thread, thread.turn) ?? thread.messages.at(-1)?.time
 	const putMessageBack = (text: string) => {
 		draftsRef.current[sessionId] = text
@@ -8598,6 +8610,8 @@ export function App({
 									<TurnRecovery
 										key={recoveryKey(sessionId, replyFailures)}
 										retry={thread.retry}
+										retrySavedMessage={retrySavedMessage}
+										retryUnavailable={retryUnavailable}
 										model={retryModel}
 										failures={replyFailures}
 										time={stopTime}
@@ -8627,7 +8641,14 @@ export function App({
 																await retryTurn(sessionId, retry.turnId, retry.checkpointId)
 															})
 													}
-												: undefined
+												: retrySavedMessage && !retryUnavailable
+													? () =>
+															void act(async () => {
+																if (choice.provider)
+																	await applyRoute(sessionId, choice, autoRouting.active)
+																await api.retryLastTurn?.(sessionId)
+															})
+													: undefined
 										}
 									/>
 								</div>

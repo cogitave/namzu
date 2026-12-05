@@ -415,6 +415,7 @@ function cancelledAssistantReplies(records: readonly SessionRecord[]) {
 interface HistoryTurnView {
 	turnId: string
 	userMessageId: string
+	repeated?: true
 	order: number
 	status: 'completed' | 'failed' | 'cancelled' | 'paused' | 'interrupted'
 	reason?: string
@@ -592,11 +593,17 @@ function historyWork(
 	const turns = new Map<string, HistoryTurnView>()
 	const ambiguousTurns = new Set<string>()
 	for (const record of records) {
-		if (record.type === 'turn_started' && retainedIds.has(record.userMessageId)) {
+		if (record.type === 'turn_started') {
+			const origin =
+				record.origin?.protocol === 'desktop' ? record.origin.externalTurnId : undefined
+			const repeated = origin?.startsWith('retry:') ? origin.slice('retry:'.length) : undefined
+			const userMessageId = repeated ?? record.userMessageId
+			if (!retainedIds.has(userMessageId)) continue
 			if (turns.has(record.turnId)) ambiguousTurns.add(record.turnId)
 			turns.set(record.turnId, {
 				turnId: record.turnId,
-				userMessageId: record.userMessageId,
+				userMessageId,
+				...(repeated ? { repeated: true } : {}),
 				order: record.seq,
 				status: 'interrupted',
 				reason: 'interrupted',
@@ -675,17 +682,19 @@ function historyWork(
 	const selectedTurns = [...turns.values()]
 		.filter((turn) => {
 			const prompt = anchors.find(
-				(anchor) =>
-					anchor.messageId === turn.userMessageId &&
-					anchor.turnId === turn.turnId &&
-					rows[anchor.index]?.role === 'user',
+				(anchor) => anchor.messageId === turn.userMessageId && rows[anchor.index]?.role === 'user',
 			)
 			const own = anchors.filter((anchor) => anchor.turnId === turn.turnId)
 			// Compaction can retain/reorder old bodies. Ambiguous order supplies no work anchor.
 			return (
 				!ambiguousTurns.has(turn.turnId) &&
 				prompt &&
-				own[0] === prompt &&
+				(turn.repeated
+					? prompt.turnId !== turn.turnId &&
+						prompt.order < turn.order &&
+						own[0] &&
+						prompt.index < own[0].index
+					: prompt.turnId === turn.turnId && own[0] === prompt) &&
 				own.every(
 					(anchor, index) =>
 						anchor.order > turn.order &&
@@ -943,6 +952,10 @@ export function createDesktopHostExtensions(
 	}),
 	/** Progress of a long step (a marketplace read, a plugin plan) goes to the app through this. */
 	notify?: (method: string, params: Record<string, unknown>) => void,
+	repeatFailedPrompt?: (
+		id: string,
+		options: AcpSessionPromptParams['options'],
+	) => Promise<AcpSessionPromptResult>,
 ) {
 	const cwd = canonicalProjectPath(directory)
 	const pal = () => palAtWorkspace(cwd)
@@ -1287,6 +1300,18 @@ export function createDesktopHostExtensions(
 							id,
 							turnId,
 							checkpointId,
+							params.options as AcpSessionPromptParams['options'],
+						)
+					},
+				}
+			: {}),
+		...(repeatFailedPrompt
+			? {
+					'namzu/sessions/retry-last-turn': async (params: Record<string, unknown>) => {
+						if (Object.keys(params).some((key) => key !== 'sessionId' && key !== 'options'))
+							throw new Error('Retry accepts a conversation and message settings.')
+						return repeatFailedPrompt(
+							await ownedSession(params),
 							params.options as AcpSessionPromptParams['options'],
 						)
 					},

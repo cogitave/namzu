@@ -462,7 +462,7 @@ export function describeFailure(raw: string, providerLabel?: string): FriendlyFa
 	return withDetails(
 		{
 			kind: 'other',
-			text: 'Something went wrong and this reply could not finish. Your message is saved. Try again.',
+			text: 'Something went wrong and this reply could not finish. Your message is saved.',
 			actions: ['try-again'],
 		},
 		message,
