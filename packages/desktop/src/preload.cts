@@ -87,6 +87,7 @@ const api: DesktopApi = {
 	},
 	openExternal: (url) => invoke('openExternal', url),
 	copyText: (text) => invoke('copyText', text),
+	pasteTerminal: () => invoke('pasteTerminal'),
 	linkPreview: (url) => invoke('linkPreview', url),
 	linkPreviewImage: (url, kind) => invoke('linkPreviewImage', url, kind),
 	localSpeechState: () => invoke('localSpeechState'),

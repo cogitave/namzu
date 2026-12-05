@@ -1,4 +1,5 @@
 import { Dialog } from '@base-ui/react/dialog'
+import { KeyboardIcon } from 'lucide-react'
 import {
 	Activity,
 	Bell,
@@ -100,6 +101,7 @@ import {
 	visibleNavGroups,
 } from './settings-model.js'
 import { Row, SegmentedControl, SelectControl, Switch } from './settings-row.js'
+import { CommandShortcutsSection } from './settings-shortcut.js'
 import { ShortcutBox } from './settings-shortcut.js'
 import { StoragePanel, TrustedFoldersPanel } from './settings-storage.js'
 import type { Appearance } from './sidebar.js'
@@ -134,6 +136,7 @@ const SECTION_ICONS: Record<SettingsSection, IconComponent> = {
 	notifications: Bell as IconComponent,
 	terminal: SquareTerminal as IconComponent,
 	desktop: Monitor as IconComponent,
+	keyboard: KeyboardIcon as IconComponent,
 	privacy: ShieldCheck as IconComponent,
 	telemetry: Activity as IconComponent,
 	updates: DownloadIcon,
@@ -610,6 +613,7 @@ function SectionBody(props: SectionProps) {
 			{props.section === 'updates' && <UpdatesSection {...props} />}
 			{props.section === 'desktop' && <DesktopSection {...props} />}
 			{props.section === 'privacy' && <PrivacySection {...props} />}
+			{props.section === 'keyboard' && <CommandShortcutsSection settings={props.settings} />}
 			{props.section === 'terminal' && <TerminalSettings {...props} />}
 			{props.section === 'agent' && <AgentRows {...props} />}
 			{props.section !== 'agent' && ENGINE_ROW_SECTIONS.includes(props.section) && (

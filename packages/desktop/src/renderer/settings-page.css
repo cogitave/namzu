@@ -1544,3 +1544,35 @@ input.settings-config-number {
 .settings-privacy-list > li + li {
 	margin-top: 6px;
 }
+
+.command-shortcuts-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.command-shortcuts-controls input {
+	max-width: 100%;
+}
+
+.command-shortcut-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 16px;
+	padding: 9px 0;
+	border-bottom: 1px solid var(--border);
+	overflow-wrap: anywhere;
+}
+
+.command-shortcut-row [role="alert"] {
+	flex-basis: 100%;
+	margin: 0;
+}
+
+.command-shortcut-aliases {
+	display: block;
+}

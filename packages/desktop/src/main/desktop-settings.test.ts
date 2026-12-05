@@ -19,6 +19,7 @@ it('starts on the documented defaults without writing anything', () => {
 	const onError = vi.fn()
 	const store = new DesktopSettingsStore({ file, onError })
 	expect(store.get()).toEqual({
+		commandShortcuts: {},
 		startup: 'continue',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: true,
@@ -74,6 +75,7 @@ it('validates a change, saves it atomically, and survives a restart', () => {
 		onChange: (settings, previous) => changes.push([settings, previous]),
 	})
 	expect(store.set({ startup: 'home', autoDownloadUpdates: false })).toEqual({
+		commandShortcuts: {},
 		startup: 'home',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: false,
@@ -121,6 +123,7 @@ it('validates a change, saves it atomically, and survives a restart', () => {
 	expect(changes).toHaveLength(1)
 	expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
 		version: 1,
+		commandShortcuts: {},
 		startup: 'home',
 		retrustOnConfigChange: true,
 		autoDownloadUpdates: false,

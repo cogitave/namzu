@@ -1091,6 +1091,7 @@ export interface DesktopApi {
 	openExternal?(url: string): Promise<void>
 	/** Explicit plain-text copy; bounded to 4 MiB UTF-8 and never truncated. */
 	copyText?(text: string): Promise<void>
+	pasteTerminal?(): Promise<void>
 	/** One directory of a project, ignored paths hidden; `dir` '' is the root. */
 	listProjectDirectory?(projectId: string, dir: string): Promise<ProjectFileEntry[]>
 	/** Every project path for quick open; `truncated` when a cap was hit. */

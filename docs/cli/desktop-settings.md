@@ -14,6 +14,15 @@ generated:
 Desktop Settings shows the keys of the user config file (`$NAMZU_HOME/config.yaml`) next to its own
 preferences. Desktop does not know the keys. The engine describes them and Desktop draws what it is told.
 
+## Desktop keyboard shortcuts
+
+**Settings → Keyboard** edits the app's `commandShortcuts` map in
+`desktop-settings.json`. Each key is a stable command ID. An absent entry
+uses the command's defaults, and an empty string clears every default for
+that command. A saved override replaces all of the command's defaults.
+Older settings files open with the defaults, and unknown command IDs are
+ignored. Changes apply immediately. See [In-app command shortcuts](desktop.md#in-app-command-shortcuts).
+
 ## One list
 
 Each descriptor also carries a typed default, plain-worded choices and an apply time: see [The setting description](setting-description.md).

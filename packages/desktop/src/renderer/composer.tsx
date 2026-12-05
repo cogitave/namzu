@@ -23,6 +23,7 @@ import type { DesktopTurnHandoff } from '../shared/protocol.js'
 import { usableProviders } from '../shared/provider-connections.js'
 import type { QuestionResponse } from '../shared/question-protocol.js'
 import { AttachmentList } from './attachment-list.js'
+import { useCommandShortcuts } from './command-shortcuts-context.js'
 import { type AddMenuToolServers, ComposerAddMenu } from './composer-add-menu.js'
 import { ComposerApproval } from './composer-approval.js'
 import { caretPoint, copyBoxText } from './composer-caret.js'
@@ -358,6 +359,7 @@ export function Composer({
 	const centered = empty && !compact
 	// The tray only helps before the first message. It stays mounted for its short exit.
 	const trayWanted = centered
+	const commandShortcuts = useCommandShortcuts()
 	const [trayPresent, trayDone] = usePresence(trayWanted, sessionId)
 	const approvalDisabled = !connected || !toolsAvailable || draftDisabled || harnessBusy
 	const [dragging, setDragging] = useState(false)
@@ -1217,6 +1219,9 @@ export function Composer({
 												keepPasteNotice.current = false
 												const target = event.currentTarget
 												const key = decideComposerKey({
+													overrides: commandShortcuts,
+													code: event.code,
+													getModifierState: (modifier) => event.getModifierState(modifier),
 													key: event.key,
 													shiftKey: event.shiftKey,
 													altKey: event.altKey,

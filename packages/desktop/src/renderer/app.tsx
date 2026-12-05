@@ -6,6 +6,13 @@ import {
 	freshBackgroundWorkStatus,
 } from '../shared/background-work-protocol.js'
 import { MAX_BROWSER_TABS } from '../shared/browser-pane.js'
+import {
+	COMMANDS,
+	type CommandId,
+	commandHint,
+	commandKeyAllowed,
+	commandPressed,
+} from '../shared/commands.js'
 import { resolveComposerSendOptions } from '../shared/composer-send-options.js'
 import { applyOrdered, hasGap, rebase } from '../shared/event-order.js'
 import type { LimitsNotification } from '../shared/limits-protocol.js'
@@ -65,6 +72,7 @@ import { type ChangeTotals, changeTotals, receiptOf } from './changes-totals.js'
 import { ChatErrorBanner } from './chat-error-banner.js'
 import { applyClosedTabEvent } from './closed-tab.js'
 import { CommandPalette, type CommandPaletteItem } from './command-palette.js'
+import { CommandShortcutsContext } from './command-shortcuts-context.js'
 import { CommitDialog } from './commit-dialog.js'
 import { changedPaths, commitButtonState } from './commit-model.js'
 import { unlessSlow } from './compare-reply.js'
@@ -962,31 +970,6 @@ export function App({
 		const control = document.querySelector<HTMLButtonElement>('button[aria-label="Toggle sidebar"]')
 		control?.focus({ preventScroll: true })
 	}, [sideCollapsed])
-	useEffect(() => {
-		const key = (event: KeyboardEvent) => {
-			if (
-				!context.current.focused ||
-				context.current.frozen ||
-				event.isComposing ||
-				event.keyCode === 229 ||
-				event.defaultPrevented
-			)
-				return
-			if (commandOpen || settingsOpenRef.current) return
-			// Ctrl+Shift+B is the Browser pane's.
-			if (
-				(event.ctrlKey || event.metaKey) &&
-				event.key.toLowerCase() === 'b' &&
-				!event.altKey &&
-				!event.shiftKey
-			) {
-				event.preventDefault()
-				toggleSidebar()
-			}
-		}
-		window.addEventListener('keydown', key)
-		return () => window.removeEventListener('keydown', key)
-	}, [toggleSidebar, commandOpen])
 	const setAppearance = onAppearanceChange
 	/** The task the Scheduled page opens as soon as its list has it (the created card's link). */
 	const [scheduledFocus, setScheduledFocus] = useState<string>()
@@ -1007,6 +990,7 @@ export function App({
 	const [customizeTab, setCustomizeTab] = useState<CustomizeTab>('skills')
 	// Read at all times: it decides whether the strip of tabs or the bar stands above the conversation.
 	const desktopSettings = useDesktopSettings(api, true)
+	const commandShortcuts = desktopSettings.settings?.commandShortcuts
 	useAppearancePrefs(desktopSettings.settings)
 	const tabsHint = useMemo(() => readShowTabsHint(viewState), [])
 	const showTabs = desktopSettings.settings?.showConversationTabs ?? tabsHint
@@ -6420,17 +6404,19 @@ export function App({
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
-			if (
-				!context.current.focused ||
-				context.current.frozen ||
-				event.isComposing ||
-				event.keyCode === 229
-			)
-				return
+			if (!context.current.focused || context.current.frozen || !commandKeyAllowed(event)) return
 			if (event.defaultPrevented) return
 			// The dialog owns the keyboard while it is open: nothing behind it reacts.
 			if (settingsOpenRef.current) return
-			if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+			const target = event.target instanceof HTMLElement ? event.target : undefined
+			const typing = target?.isContentEditable || target?.matches('input, textarea, select')
+			const terminalInput = target?.classList.contains('xterm-helper-textarea')
+			const acceptsWindowChord =
+				!typing || terminalInput || event.ctrlKey || event.metaKey || event.altKey
+			const pressed = (id: CommandId) =>
+				(acceptsWindowChord || commandShortcuts?.[id] === undefined) &&
+				commandPressed(id, event, macPlatform, commandShortcuts)
+			if (pressed('command-palette')) {
 				event.preventDefault()
 				if (commandOpen) setCommandOpen(false)
 				else openCommands()
@@ -6438,38 +6424,33 @@ export function App({
 			}
 			// Modal dismissal must never become a cancellation of the underlying turn.
 			if (commandOpen || creatingPal || editingPal) return
-			const pane = paneChord(event, macPlatform)
+			if (pressed('toggle-sidebar')) {
+				event.preventDefault()
+				toggleSidebar()
+				return
+			}
+			const pane = acceptsWindowChord ? paneChord(event, macPlatform, commandShortcuts) : undefined
 			if (pane && headerActionsVisibleRef.current) {
 				event.preventDefault()
 				togglePaneRef.current(pane)
 				return
 			}
-			if (
-				(event.metaKey || event.ctrlKey) &&
-				event.shiftKey &&
-				!event.altKey &&
-				(event.code === 'Backquote' || event.key === '`' || event.key === '~')
-			) {
+			if (pressed('new-terminal')) {
 				event.preventDefault()
 				void act(() => openShellRef.current())
 				return
 			}
-			const tabAction = tabChord(event, { mac: macPlatform })
-			if (tabAction && runTabChordRef.current(tabAction)) {
+			const tabAction = tabChord(event, { mac: macPlatform, overrides: commandShortcuts })
+			if (tabAction && acceptsWindowChord && runTabChordRef.current(tabAction)) {
 				event.preventDefault()
 				return
 			}
-			if (
-				(event.metaKey || event.ctrlKey) &&
-				!event.altKey &&
-				!event.shiftKey &&
-				event.key === ','
-			) {
+			if (pressed('open-settings')) {
 				event.preventDefault()
 				openSettingsRef.current()
 				return
 			}
-			if (event.key === 'Escape') {
+			if (pressed('dismiss-or-cancel')) {
 				if (computerPage) {
 					showPalChat()
 					return
@@ -6485,31 +6466,26 @@ export function App({
 			// Dialogs own the keyboard, and a chord only means an action when it is not AltGr or IME input.
 			const shortcut =
 				sessionId && !renamingConversation && !removingConversation
-					? conversationShortcut(event, macPlatform)
+					? conversationShortcut(event, macPlatform, commandShortcuts, Boolean(typing))
 					: null
 			if (shortcut && shortcutRunner.current(shortcut)) {
 				event.preventDefault()
 				return
 			}
-			if (
-				(event.metaKey || event.ctrlKey) &&
-				!event.altKey &&
-				!event.shiftKey &&
-				event.key.toLowerCase() === 'o'
-			) {
+			if (api.openDataFolder && pressed('open-support-logs')) {
+				event.preventDefault()
+				void act(() => api.openDataFolder?.('diagnostics') ?? Promise.resolve())
+				return
+			}
+			if (pressed('open-project')) {
 				event.preventDefault()
 				if (!loading) void act(openProject)
 			}
-			if (
-				(event.metaKey || event.ctrlKey) &&
-				!event.altKey &&
-				!event.shiftKey &&
-				event.key.toLowerCase() === 'n'
-			) {
+			if (pressed('new-conversation')) {
 				event.preventDefault()
 				if (!loading) void act(newConversation)
 			}
-			if (event.altKey && event.key === 'ArrowUp' && sessionId && !pageOpen) {
+			if (pressed('edit-queued') && sessionId && !pageOpen) {
 				event.preventDefault()
 				void act(() => editQueued())
 			}
@@ -6540,8 +6516,10 @@ export function App({
 		renamingConversation,
 		removingConversation,
 		macPlatform,
+		commandShortcuts,
+		toggleSidebar,
 	])
-	const shortcutModifier = /Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl'
+	const paletteKeys = (id: CommandId) => commandHint(id, macPlatform, commandShortcuts)?.split('+')
 	// Conversations that were never written in are left out, and each one is listed once: the
 	// newest few as "Recent", the rest under "Conversations".
 	const paletteConversations = [
@@ -6578,7 +6556,7 @@ export function App({
 			label: 'New conversation',
 			group: 'Actions',
 			icon: <SquarePenIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, 'N'],
+			shortcut: paletteKeys('new-conversation'),
 			disabled: loading,
 			onAction: () => void act(newConversation),
 		},
@@ -6587,7 +6565,7 @@ export function App({
 			label: 'New terminal',
 			group: 'Actions',
 			icon: <TerminalIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, 'Shift', '`'],
+			shortcut: paletteKeys('new-terminal'),
 			keywords: ['shell', 'command line', 'console', 'cli'],
 			disabled: loading || !terminalReady,
 			onAction: () => void act(openShellTerminal),
@@ -6597,11 +6575,19 @@ export function App({
 			label: 'New terminal to the right',
 			group: 'Actions',
 			icon: <SplitRightIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, 'Shift', '\\'],
+			shortcut: paletteKeys('terminal-right'),
 			keywords: ['split', 'beside', 'side by side', 'shell'],
 			disabled: loading || !terminalReady,
 			onAction: () => newTabMenuAction('terminal-right'),
 		},
+		...(['terminal', 'browser', 'files'] as const).map((pane) => ({
+			id: `toggle-${pane}`,
+			label: COMMANDS[`toggle-${pane}`].label,
+			group: 'Actions',
+			shortcut: paletteKeys(`toggle-${pane}`),
+			disabled: !headerActionsVisibleRef.current,
+			onAction: () => togglePaneRef.current(pane),
+		})),
 		{
 			id: 'terminal-below',
 			label: 'New terminal below',
@@ -6636,7 +6622,7 @@ export function App({
 						label: 'Find in terminal',
 						group: 'Actions',
 						icon: <SearchIcon aria-hidden="true" />,
-						shortcut: [shortcutModifier, 'F'],
+						shortcut: paletteKeys('find-in-terminal'),
 						keywords: ['search', 'terminal'],
 						onAction: () => openTerminalFind(activeTerminal.id),
 					},
@@ -6646,7 +6632,7 @@ export function App({
 			id: 'rename-conversation',
 			label: 'Rename conversation',
 			group: 'Actions',
-			shortcut: [shortcutModifier, 'Alt', 'R'],
+			shortcut: paletteKeys('rename-conversation'),
 			disabled: !conversationChordReady,
 			onAction: () => void shortcutRunner.current('rename'),
 		},
@@ -6654,7 +6640,7 @@ export function App({
 			id: 'pin-conversation',
 			label: frontConversation?.pinned ? 'Unpin conversation' : 'Pin conversation',
 			group: 'Actions',
-			shortcut: [shortcutModifier, 'Alt', 'P'],
+			shortcut: paletteKeys('pin-conversation'),
 			disabled: !conversationChordReady,
 			onAction: () => void shortcutRunner.current('pin'),
 		},
@@ -6662,7 +6648,7 @@ export function App({
 			id: 'archive-conversation',
 			label: 'Archive conversation',
 			group: 'Actions',
-			shortcut: [shortcutModifier, 'Shift', 'A'],
+			shortcut: paletteKeys('archive-conversation'),
 			disabled: !conversationChordReady,
 			onAction: () => void shortcutRunner.current('archive'),
 		},
@@ -6683,8 +6669,7 @@ export function App({
 			id: 'close-tab',
 			label: 'Close tab',
 			group: 'Tabs',
-			shortcut: [shortcutModifier, 'W'],
-			meta: 'In a terminal: Ctrl+F4',
+			shortcut: paletteKeys('close-tab'),
 			keywords: ['tab', 'close'],
 			disabled: !frontTabId,
 			onAction: () => void runTabChord({ kind: 'close' }),
@@ -6701,8 +6686,7 @@ export function App({
 			id: 'next-tab',
 			label: 'Next tab',
 			group: 'Tabs',
-			shortcut: ['Ctrl', 'Tab'],
-			meta: `${shortcutModifier}+1 to 9 picks a tab`,
+			shortcut: paletteKeys('next-tab'),
 			keywords: ['switch', 'tab'],
 			disabled: stripIds.length < 2,
 			onAction: () => void runTabChord({ kind: 'next' }),
@@ -6711,7 +6695,7 @@ export function App({
 			id: 'previous-tab',
 			label: 'Previous tab',
 			group: 'Tabs',
-			shortcut: ['Ctrl', 'Shift', 'Tab'],
+			shortcut: paletteKeys('previous-tab'),
 			keywords: ['switch', 'tab'],
 			disabled: stripIds.length < 2,
 			onAction: () => void runTabChord({ kind: 'previous' }),
@@ -6720,7 +6704,7 @@ export function App({
 			id: 'move-tab-left',
 			label: 'Move tab left',
 			group: 'Tabs',
-			shortcut: ['Ctrl', 'Shift', 'PageUp'],
+			shortcut: paletteKeys('move-tab-left'),
 			keywords: ['reorder', 'tab'],
 			disabled: stripIds.length < 2,
 			onAction: () => void runTabChord({ kind: 'move', delta: -1 }),
@@ -6729,7 +6713,7 @@ export function App({
 			id: 'move-tab-right',
 			label: 'Move tab right',
 			group: 'Tabs',
-			shortcut: ['Ctrl', 'Shift', 'PageDown'],
+			shortcut: paletteKeys('move-tab-right'),
 			keywords: ['reorder', 'tab'],
 			disabled: stripIds.length < 2,
 			onAction: () => void runTabChord({ kind: 'move', delta: 1 }),
@@ -6739,7 +6723,7 @@ export function App({
 			label: 'Settings',
 			group: 'Actions',
 			icon: <SettingsIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, ','],
+			shortcut: paletteKeys('open-settings'),
 			keywords: [
 				'preferences',
 				'options',
@@ -6764,7 +6748,7 @@ export function App({
 			label: `Add project: ${USE_EXISTING_FOLDER_LABEL.toLowerCase()}`,
 			group: 'Actions',
 			icon: <FolderIcon aria-hidden="true" />,
-			shortcut: [shortcutModifier, 'O'],
+			shortcut: paletteKeys('open-project'),
 			keywords: ['new project', 'open folder'],
 			disabled: loading,
 			onAction: () => void act(openProject),
@@ -7455,7 +7439,7 @@ export function App({
 		const live = pals.find((item) => item.id === waiting.id)
 		if (live) void act(() => openPalRef.current(live))
 	}, [palsLoading, pals, act, navigationSuperseded])
-	return (
+	const content = (
 		<LinkRoutedToasts route={routeLink} focused={focused} pane={paneRoot}>
 			{focused &&
 				shell &&
@@ -9058,5 +9042,10 @@ export function App({
 				)}
 			</main>
 		</LinkRoutedToasts>
+	)
+	return (
+		<CommandShortcutsContext.Provider value={commandShortcuts}>
+			{content}
+		</CommandShortcutsContext.Provider>
 	)
 }

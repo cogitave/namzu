@@ -340,8 +340,8 @@ describe('long response time', () => {
 })
 
 describe('the left column groups', () => {
-	it('lists every section exactly once, in four groups', () => {
-		expect(SETTINGS_NAV_GROUPS).toHaveLength(4)
+	it('lists every section exactly once, including Keyboard', () => {
+		expect(SETTINGS_NAV_GROUPS.at(-1)).toEqual(['keyboard'])
 		expect([...SETTINGS_NAV_GROUPS.flat()].sort()).toEqual([...SETTINGS_SECTIONS].sort())
 	})
 

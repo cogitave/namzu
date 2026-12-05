@@ -1,31 +1,45 @@
+import {
+	type CommandId,
+	type CommandShortcuts,
+	commandHint,
+	menuAccelerator,
+} from '../shared/commands.js'
 import type { TabCommand } from '../shared/protocol.js'
 
 export interface TabMenuItem {
 	label: string
-	accelerator: string
-	/**
-	 * Windows and Linux: show the shortcut but let the key reach the window, which runs the same
-	 * action itself. With a registered accelerator the menu would take Ctrl+W before a focused
-	 * terminal could hand it on, and a press could run the action twice.
-	 */
-	registerAccelerator: boolean
+	accelerator?: string
+	registerAccelerator: false
 	click: () => void
+}
+
+/** The renderer owns key dispatch, including when a settings control records a chord. */
+export function commandMenuKeys(
+	platform: NodeJS.Platform,
+	id: CommandId,
+	label: string,
+	overrides?: CommandShortcuts,
+): Pick<TabMenuItem, 'label' | 'accelerator' | 'registerAccelerator'> {
+	if (platform === 'darwin') {
+		// The native menu cannot show an accelerator without registering it on this platform.
+		const hint = commandHint(id, true, overrides)
+		return { label: hint ? `${label} (${hint})` : label, registerAccelerator: false }
+	}
+	return { label, accelerator: menuAccelerator(id, overrides), registerAccelerator: false }
 }
 
 /** The File menu's tab entries. Each one asks the focused window to run its own tab action. */
 export function tabMenuItems(
 	platform: NodeJS.Platform,
 	send: (command: TabCommand) => void,
+	overrides?: CommandShortcuts,
 ): TabMenuItem[] {
-	const registered = platform === 'darwin'
 	return [
-		{ label: 'Close tab', accelerator: 'CmdOrCtrl+W', command: 'close' as const },
-		{ label: 'Next tab', accelerator: 'Ctrl+Tab', command: 'next' as const },
-		{ label: 'Previous tab', accelerator: 'Ctrl+Shift+Tab', command: 'previous' as const },
-	].map(({ label, accelerator, command }) => ({
-		label,
-		accelerator,
-		registerAccelerator: registered,
+		{ label: 'Close tab', id: 'close-tab' as const, command: 'close' as const },
+		{ label: 'Next tab', id: 'next-tab' as const, command: 'next' as const },
+		{ label: 'Previous tab', id: 'previous-tab' as const, command: 'previous' as const },
+	].map(({ label, id, command }) => ({
+		...commandMenuKeys(platform, id, label, overrides),
 		click: () => send(command),
 	}))
 }

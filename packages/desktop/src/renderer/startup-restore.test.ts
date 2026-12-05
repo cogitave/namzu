@@ -49,6 +49,7 @@ describe('launch seed', () => {
 	const boot = (launch: boolean): DesktopBoot => ({
 		launch,
 		settings: {
+			commandShortcuts: {},
 			startup: 'continue',
 			retrustOnConfigChange: true,
 			autoDownloadUpdates: true,
@@ -117,6 +118,7 @@ describe('sidebar seed', () => {
 	const boot = (launch: boolean): DesktopBoot => ({
 		launch,
 		settings: {
+			commandShortcuts: {},
 			startup: 'continue',
 			retrustOnConfigChange: true,
 			autoDownloadUpdates: true,
