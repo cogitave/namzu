@@ -1419,7 +1419,7 @@ function ModelBrowser({
 			{memoryApi?.setModelMemory && !managing && (
 				<button
 					type="button"
-					className="model-picker-more"
+					className="model-picker-manage"
 					onClick={() => {
 						setQuery('')
 						setManaging(true)
