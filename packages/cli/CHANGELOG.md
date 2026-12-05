@@ -1,5 +1,52 @@
 # @namzu/cli
 
+## 64.0.0
+
+### Major Changes
+
+- 9fa9c86: Use the global `--format json` or `--format yaml` with `namzu doctor` and `namzu config list|get|set|unset` for structured output. The existing JSON final result from `namzu --format json exec` (including `-p`) and structured reports from `eval` still work.
+
+  `agents`, `resume`, `watch`, and `workspaces` now exit 64 when given the global `--format json` or `--format yaml`. Previously those invocations could run and show their usual terminal output. Remove the flag or use `--format text` to keep that behavior.
+
+### Minor Changes
+
+- d2ef0d3: Conversation cost includes delegated work in the terminal, spend report and Desktop. The terminal reads the active conversation’s saved log when displaying cost. Subscription requests display their tokens as included in your plan. The spend report adds `includedTokens` for recorded subscription usage.
+- 841b23d: Use `namzu exec` or `namzu -p` with `--strict-config` to stop on invalid or unknown settings, or `--ignore-user-config` to skip your personal config while keeping project settings, credentials, and saved sign-ins. The flags can be combined.
+- e95855f: The model picker no longer shows an empty list when a provider's live model list is slow. It waits 30 seconds instead of 3, opens at once on the last good list of that provider and account (or on Namzu's pick), marked as refreshing, and swaps in the live list when it arrives. On a timeout or failure it says so and offers Ctrl+R to ask again. `namzu providers list --json` rows gain `modelsSource` (`live`, `cached` or `none`), `modelsCachedAt` and `modelsAgeSeconds`; a provider that answered before no longer reports an empty `models` array. A script that read only `models` needs no change; one that treated a non-empty `models` as live should check `modelsSource`. New file `model-listings.json` in the Namzu home.
+- 111233b: Edit your own or project skills from Desktop Customize, or copy a skill and its supporting files under a new name and edit it independently. Desktop hosts advertise the optional `skillsChange` group for these actions.
+- f373d35: Use `namzu mcp add -s local` for a tool server you want to keep private to one project. The default scope remains `user`. New shared servers can be reviewed and started in an open terminal or Desktop conversation. `namzu mcp test` identifies servers waiting for approval, and the command gate accepts expanded arguments to a literal `namzu mcp add` command.
+- 11f9dce: `/btw [question]` opens a temporary chat for follow-up questions. Closing it discards its messages. In Desktop, use **Fork** to keep a separate copy in the sidebar. In the terminal, press Esc to return to the main composer.
+
+### Patch Changes
+
+- 6c5e1be: A completion gate's command now starts with `NAMZU_STARTED_BY_SESSION=1`, like every other process a session starts, so a person-only command (`namzu send`, `namzu mcp approve`) run from a gate is refused as a session's. Nothing a caller does has to change.
+- 53c7c46: Save successful model lists before `namzu providers list` exits and retain lists from providers that answer concurrently. The model picker explains a failed refresh before showing the retry shortcut.
+- cdd3f10: The built-in `pdf` skill now tells the model never to read a table without `pdftotext -layout`, to treat a wrapped or empty cell as part of its own row, to look at the page picture and match a row there before stating any value from it, and to say plainly when a value comes only from extracted text. Before, a cell could be read from a neighbouring student's row and given as fact. Nothing a caller does has to change.
+- 6fd2543: Keep `search_tools` out of restricted turns when the selected tools need no discovery. For example, `namzu exec --tools "read"` offers only `read`.
+- 4733761: Show which file edits rewind cannot undo, including sandboxed writes. The picker counts those files and the confirmation names their paths and why they cannot be restored.
+- ae329c8: Enable Computer Use and save other settings when your user configuration is an empty YAML document with a document marker or an explicit null. Existing comments are preserved.
+- 8249f37: `namzu skills list` run from your home folder no longer lists a skill as shadowing its own path: skill folders that resolve to the same real path are read once. Two different files of one name still shadow each other.
+- 0ea572e: `namzu state` no longer reports Namzu's own sockets under `run/` (`netctl.sock`, `<session-id>.sock`) as `unsupported_entry`, so a healthy home scans complete. A socket anywhere else is still reported. Nothing a caller does has to change.
+- 4766828: A conversation name chosen while its reply is running is now kept on disk as well, so closing Namzu before the reply ends no longer loses it: it is written when the reply ends, when the conversation closes, or at the next start.
+- 07bf9ac: Renaming a conversation from the sidebar while its reply is still running no longer fails with "busy"; the name is kept and saved when the reply ends. Closes #1334.
+- 436d797: When a setting cannot be saved on Windows (for example the "Turn on computer use?" card), Namzu now says why and what to do instead of "Run with --debug for details": it asks Windows again when it did not answer, waits out a file another program is holding, clears a read-only mark once, and names access it cannot remove together with the way out (an administrator, or `NAMZU_HOME` inside your own profile).
+- a0ddb6c: Use `namzu schedule` from Desktop's terminal on Windows with the bundled runtime. The schedule service starts that runtime in Node mode after you sign in. The service list keeps its columns aligned for names with wide characters.
+- 3bcf258: A folder now counts as a repository checkout only when its `.git` holds valid Git metadata: a repository directory with `HEAD`, `objects` and `refs`, or a linked-worktree file whose `gitdir:` line points at an existing directory. An empty or malformed `.git` entry no longer ends the search for project instructions, skills and ignore files, and no longer makes a temporary folder look like it sits inside a repository. If you create a bare `.git` directory by hand in a fixture or script to mark a project root, run `git init` there instead. The SDK also exports `hasGitCheckoutMarker(directory)` for hosts that need the same check. The SDK test runner now fails a run when a fixture leaves files outside its own temporary directory.
+- Updated dependencies [c8afbd7]
+- Updated dependencies [e78b68e]
+- Updated dependencies [bec3ce8]
+- Updated dependencies [e44c412]
+- Updated dependencies [60786c4]
+- Updated dependencies [4ec8314]
+- Updated dependencies [9b3775f]
+- Updated dependencies [d271a4b]
+- Updated dependencies [3bcf258]
+  - @namzu/browser@3.2.3
+  - @namzu/anthropic@7.3.0
+  - @namzu/openai@4.9.0
+  - @namzu/sandbox@49.1.0
+  - @namzu/sdk@74.1.0
+
 ## 63.3.0
 
 ### Minor Changes
