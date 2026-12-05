@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [File tool limits](sdk/file-tool-limits.md#one-shape-per-call) documents how `insertLine` handles line endings and empty files. `.changeset/sdk-edit-insert-line-endings.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

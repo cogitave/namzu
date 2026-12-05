@@ -156,6 +156,10 @@ the message shows both accepted shapes, one per line, as `Single edit: {...}` an
 `edits` with nothing beside it is refused the same way. The `edit` description tells the model to read the file with `read` first (a shell read does not count) and not to read it back after a successful edit, since the result is the confirmation. The read-before-edit rule, the uniqueness of `old_string`,
 path containment and the notebook check apply to the canonical edit exactly as before.
 
+`insertLine` uses CRLF when the file contains any CRLF line break and LF otherwise. It normalizes
+existing and inserted line breaks to that ending, including in mixed-ending files. It preserves the
+file's final line break if present. Inserting into an empty file adds no leading blank line.
+
 `edit` matches `old_string` exactly, but recovers a few differences that are not the model being wrong about
 the text, only about one interchangeable detail — the cases below, tried in this
 order: a straight quote against the file's curly one (`' ' " "`) or the reverse, and a `\uXXXX` escape where
