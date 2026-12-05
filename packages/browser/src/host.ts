@@ -681,9 +681,12 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		const url = tab.page.url()
 		const verdict = this.policy.landing(url)
 		if (verdict.allowed) return
-		this.notes.push(
-			`Tab ${tab.id} ended up on ${verdict.origin}: ${verdict.reason}. It was cleared to about:blank.`,
-		)
+		// An internal error page belongs to a failed load. Clear it without
+		// leaving a policy notice for the next successful call.
+		if (!url.startsWith('chrome-error:')) {
+			const note = `Tab ${tab.id} ended up on ${verdict.origin}: ${verdict.reason}. It was cleared to about:blank.`
+			if (!this.notes.includes(note)) this.notes.push(note)
+		}
 		const blank = tab.page
 			.goto('about:blank')
 			.catch(() => undefined)

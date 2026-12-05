@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Browser host](sdk/browser-host.md) clears internal error pages without leaving a notice on the next successful navigation and reports identical policy clearance notices once per result. `.changeset/browser-error-page-notices.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
