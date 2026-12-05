@@ -7,17 +7,15 @@ on:
   pull_request:
     paths:
       - '.github/workflows/macos.yml'
-      - 'packages/cli/**'
-      - 'packages/sdk/**'
-      - 'packages/computer-use/**'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
 
 permissions:
   contents: read
 
-# Advisory while we establish a macOS baseline. Report failures in this workflow.
+# Advisory while we establish a macOS baseline (issue #1480). This workflow is
+# deliberately not part of ci.yml or release.yml and not in the release gates;
+# it runs weekly, on demand, and on a change to this file. Failures are
+# reported here, never hidden: known macOS-only test problems are fixed or
+# skipped by name in the tests, not by continue-on-error.
 jobs:
   test:
     name: ${{ matrix.name }}
@@ -48,7 +46,13 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # The macOS runner has 7 GB of memory, so Node's default old-space limit
+      # is about 2 GB, and the CLI bundle build (tsc --build) runs out of it
+      # (JavaScript heap out of memory). The Linux runners have more memory and
+      # a larger default. Raise the limit for the build only.
       - name: Build the packages
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm -r build
 
       - name: Create a scratch home for tests
