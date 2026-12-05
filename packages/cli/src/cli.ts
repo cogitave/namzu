@@ -19,6 +19,7 @@ import { Command, CommanderError, Option } from 'commander'
 import stringWidth from 'string-width'
 
 import { registerCompletion } from './commands/completion.js'
+import type { DoctorCommandContext } from './commands/doctor.js'
 import { REASONING_EFFORT_LEVELS } from './commands/effort-levels.js'
 import { EXEC_VALUE_OPTIONS } from './commands/exec-value-options.js'
 import {
@@ -842,6 +843,15 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		return recoveryCtx
 	}
 
+	const getDoctorContext = (): DoctorCommandContext => {
+		try {
+			return getContext()
+		} catch (error) {
+			if (!(error instanceof runtime().NamzuHomeError)) throw error
+			return { ...getRecoveryContext(), homeError: error }
+		}
+	}
+
 	// Learning must stay reachable with broken config. Its turn action resolves
 	// this bridge only after trusting the bound cwd.
 	const getLearningContext = () =>
@@ -893,6 +903,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 		worktreeCommand,
 		githubCommand,
 	]) {
+		if (def === doctorCommand) {
+			registerCommandOrLazy(program, def, { getContext: getDoctorContext, setExitCode })
+			continue
+		}
 		registerCommandOrLazy(program, def, {
 			getContext:
 				def === learnCommand || def === learningCommand
@@ -1604,6 +1618,10 @@ export async function runCli(opts: RunCliOptions): Promise<number> {
 	} catch (err) {
 		if (err instanceof CommanderError) {
 			return mapCommanderError(err)
+		}
+		if (rt !== undefined && err instanceof rt.NamzuHomeError) {
+			process.stderr.write(`${err.message}\n`)
+			return EXIT_BAD_CONFIG
 		}
 		// A config file the operator can fix. The message names the file and
 		// what is wrong with it; a stack trace would only point at the reader
