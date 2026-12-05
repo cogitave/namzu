@@ -312,7 +312,7 @@ function browserWaysForward(name: string, setting: BrowserWindowsSetting): strin
 	const first =
 		setting === 'look'
 			? `change Browser windows in Settings (computerUse.browserWindows) to Ask, so Namzu may click and type in ${name} once they allow it`
-			: `allow Namzu to click and type in ${name} for this conversation`
+			: `select Allow for this conversation on the approval card to let Namzu click and type in ${name}`
 	return `Ways forward to offer the person, in plain words: ${first}; or continue in Namzu's own browser (the browser tool), where they sign in once; or they click in ${name} themselves while you guide them from screenshots.`
 }
 
@@ -323,7 +323,7 @@ export function browserWindowsGuidance(setting: BrowserWindowsSetting): string {
 	if (setting === 'act')
 		return `Browser windows are worked like any other application. The browser tool is Namzu's own browser, where the person signs in once; the person's own open browser is here. ${care}`
 	if (setting === 'ask')
-		return `A browser window is only looked at until the person allows more: the first action aimed at one asks them whether Namzu may click and type in that browser for this conversation, and only their answer allows it. If it is refused or not asked yet, offer the person the ways forward in plain words: allow it for this conversation; continue in Namzu's own browser (the browser tool), where they sign in once; or they click while you guide them from screenshots. ${care}`
+		return `A browser window is only looked at until the person allows more: the first action that needs this access asks them whether Namzu may click and type in that browser for this conversation. Tell them to select Allow for this conversation on the browser-window approval card. A message in chat does not grant access. Do not claim to have verified their current Browser windows setting. If approval is missing or refused, offer the person the ways forward in plain words: answer the card when it is available; continue in Namzu's own browser (the browser tool), where they sign in once; or they click while you guide them from screenshots. ${care}`
 	return "A browser window is only looked at: act on a page with the browser tool, which is Namzu's own browser, where the person signs in once. To work in the browser window the person already has open, they can allow it in Settings (Browser windows), or click there themselves while you guide them from screenshots."
 }
 
@@ -3862,7 +3862,7 @@ export function createComputerUseTool(
 			browserDeclined.set(key, String(context.turnId))
 			return `The person said not now to clicking and typing in ${name}. Nothing was done. ${ways('ask')}`
 		}
-		return `computer_use only looks at ${name}, a browser: the question whether Namzu may act there was not answered. Nothing was done. ${ways('ask')}`
+		return `The question to allow clicking and typing in ${name} was not answered. The approval card may not have been shown. Nothing was done. If the person still wants this, try again on the next turn so they can answer the card. ${ways('ask')}`
 	}
 
 	/**

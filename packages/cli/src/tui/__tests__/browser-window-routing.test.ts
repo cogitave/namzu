@@ -8,6 +8,7 @@ describe('what the model is told about the person’s own browser window', () =>
 			expect(text, setting).toContain('desktop browser window that is already open')
 			expect(text, setting).toContain('separate Namzu-managed browser profile')
 			expect(text, setting).not.toMatch(/reload/i)
+			expect(text, setting).toContain('Do not claim to have verified')
 		}
 	})
 
@@ -21,8 +22,8 @@ describe('what the model is told about the person’s own browser window', () =>
 
 	it('ask names the three ways forward and the asks that stay', () => {
 		const text = browserWindowRouting('ask')
-		expect(text).toContain('only their answer allows it')
-		expect(text).toContain('allow it for this conversation')
+		expect(text).toContain('select Allow for this conversation on the browser-window approval card')
+		expect(text).toContain('A message in chat does not grant access')
 		expect(text).toContain('Namzu browser profile, where they sign in once')
 		expect(text).toContain('password field')
 		expect(text).toContain('organisation-wide admin settings')
@@ -30,7 +31,7 @@ describe('what the model is told about the person’s own browser window', () =>
 
 	it('act still keeps the asks that stay', () => {
 		const text = browserWindowRouting('act')
-		expect(text).toContain('click and type in their own browser windows')
+		expect(text).toContain('work in the open window directly when computer_use permits it')
 		expect(text).toContain('accept terms')
 	})
 })

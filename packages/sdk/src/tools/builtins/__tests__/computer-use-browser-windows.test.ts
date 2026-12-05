@@ -107,7 +107,7 @@ function build(app: string, options: ComputerUseToolOptions) {
 	return { tool: createComputerUseTool(host, { settleMs: 0, ...options }), touched }
 }
 
-const WAYS = ['for this conversation', "Namzu's own browser", 'while you guide them'] as const
+const WAYS = ['Allow for this conversation', "Namzu's own browser", 'while you guide them'] as const
 
 describe('computerUse.browserWindows: the tier decision per setting', () => {
 	it('look refuses a click and says the three ways forward', async () => {
@@ -158,15 +158,19 @@ describe('computerUse.browserWindows: the tier decision per setting', () => {
 			browserWindows: 'ask',
 			askBrowserWindow: ask,
 		})
+		await run(tool, { type: 'screenshot', window_id: '0x1' }, 'turn-1')
 		const first = await run(tool, CLICK, 'turn-1')
 		expect(first.success).toBe(false)
+		expect(first.error).toContain('The person said not now')
 		for (const text of WAYS) expect(first.error).toContain(text)
 		expect((await run(tool, CLICK, 'turn-1')).success).toBe(false)
 		expect(ask).toHaveBeenCalledTimes(1)
 		expect(touched).toEqual([])
-		await run(tool, CLICK, 'turn-2')
-		expect(ask).toHaveBeenCalledTimes(2)
 		expect(tool.browserGrants()).toEqual([])
+		ask.mockResolvedValueOnce('allow')
+		expect(await run(tool, CLICK, 'turn-2')).toMatchObject({ success: true })
+		expect(ask).toHaveBeenCalledTimes(2)
+		expect(tool.browserGrants()).toEqual(['Brave'])
 	})
 })
 
@@ -210,13 +214,22 @@ describe('the browser grant', () => {
 		expect(touched).toEqual([])
 	})
 
-	it('an unanswered question is not a yes', async () => {
-		const { tool, touched } = build('brave-browser', {
-			browserWindows: 'ask',
-			askBrowserWindow: async () => 'unavailable',
-		})
-		expect((await run(tool, CLICK)).success).toBe(false)
+	it('reports an unanswered question and allows retry on the next turn', async () => {
+		const ask = vi.fn(async (): Promise<BrowserWindowAnswer> => 'allow')
+		ask.mockResolvedValueOnce('unavailable')
+		const { tool, touched } = build('chrome', { browserWindows: 'ask', askBrowserWindow: ask })
+		await run(tool, { type: 'screenshot', window_id: '0x1' }, 'turn-1')
+		const result = await run(tool, CLICK, 'turn-1')
+		expect(result.success).toBe(false)
+		expect(result.error).toContain('was not answered')
+		expect(result.error).toContain('try again on the next turn')
+		expect(result.error).not.toContain('said not now')
 		expect(touched).toEqual([])
+		expect(await run(tool, CLICK, 'turn-2')).toMatchObject({ success: true })
+		expect(ask).toHaveBeenCalledTimes(2)
+	})
+
+	it('does not act when asking throws', async () => {
 		const thrown = build('brave-browser', {
 			browserWindows: 'ask',
 			askBrowserWindow: async () => {
