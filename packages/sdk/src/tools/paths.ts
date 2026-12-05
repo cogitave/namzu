@@ -1,6 +1,14 @@
 import { lstat, realpath } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+
+export function isHomeRelativePath(path: string | undefined): boolean {
+	return path === '~' || path?.startsWith('~/') === true
+}
+
+export function expandHomePath(path: string): string {
+	return isHomeRelativePath(path) ? join(homedir(), path.slice(1)) : path
+}
 
 /**
  * Resolve a caller-supplied path against a root, refusing anything that
@@ -135,7 +143,7 @@ export async function pathOutsideRoots(
 		await resolveWithinAnyReal(roots, candidate)
 		return undefined
 	} catch {
-		return resolve(resolve(first), candidate)
+		return resolve(first, expandHomePath(candidate))
 	}
 }
 
@@ -152,11 +160,13 @@ function describeRoots(roots: readonly string[]): string {
 export function resolveWithinAny(roots: readonly string[], candidate: string | undefined): string {
 	const [first, ...rest] = roots
 	if (first === undefined) throw new Error('No root to resolve within.')
-	if (rest.length === 0) return resolveWithin(first, candidate)
+	if (rest.length === 0) {
+		return resolveWithin(first, candidate === undefined ? undefined : expandHomePath(candidate))
+	}
 	const resolved =
 		candidate === undefined || candidate === ''
 			? resolve(first)
-			: resolve(resolve(first), candidate)
+			: resolve(first, expandHomePath(candidate))
 	for (const root of roots) {
 		if (isWithin(root, resolved)) return resolveWithin(root, resolved)
 	}
@@ -172,11 +182,13 @@ export async function resolveWithinAnyReal(
 ): Promise<string> {
 	const [first, ...rest] = roots
 	if (first === undefined) throw new Error('No root to resolve within.')
-	if (rest.length === 0) return resolveWithinReal(first, candidate)
+	if (rest.length === 0) {
+		return resolveWithinReal(first, candidate === undefined ? undefined : expandHomePath(candidate))
+	}
 	const resolved =
 		candidate === undefined || candidate === ''
 			? resolve(first)
-			: resolve(resolve(first), candidate)
+			: resolve(first, expandHomePath(candidate))
 	let firstError: unknown
 	for (const root of roots) {
 		try {

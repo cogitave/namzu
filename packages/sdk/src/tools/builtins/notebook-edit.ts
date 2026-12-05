@@ -4,6 +4,7 @@ import type { ToolContext, ToolResult } from '../../types/tool/index.js'
 import type { ToolFacts } from '../../types/tool/presentation.js'
 import { defineTool } from '../defineTool.js'
 import { resolveWithinAnyReal, toolRoots } from '../paths.js'
+import { refuseSandboxHomePath } from '../posix-path.js'
 import { atomicWriteFile } from './atomic-write-file.js'
 import { clip } from './classifier-input.js'
 import { CURRENT_ON_DISK, movedSinceRead, staleFileError } from './content-fingerprint.js'
@@ -218,6 +219,7 @@ export const NotebookEditTool = defineTool({
 		return withFileMutationLock(lockKey, async () => {
 			let bytes: Buffer | undefined
 			if (context.sandbox) {
+				refuseSandboxHomePath(key)
 				try {
 					bytes = await context.sandbox.readFile(key)
 				} catch {

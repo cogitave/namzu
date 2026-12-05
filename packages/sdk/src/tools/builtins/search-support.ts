@@ -1,7 +1,20 @@
+import { stat } from 'node:fs/promises'
 import { isAbsolute, join as joinPath, posix, relative, sep } from 'node:path'
 
 import { subscribeToAbort } from '../../utils/abort.js'
 import { readPositiveIntEnv } from '../../utils/env.js'
+
+/** Report a missing host search root separately from an empty search. */
+export async function missingSearchRoot(path: string): Promise<boolean> {
+	try {
+		await stat(path)
+		return false
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code
+		if (code === 'ENOENT' || code === 'ENOTDIR') return true
+		throw error
+	}
+}
 
 /**
  * How long grep and glob search before they return what they have. The tool
