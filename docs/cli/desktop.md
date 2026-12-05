@@ -5018,6 +5018,8 @@ and nothing the model said about its action.
   button's name) and are on the buttons' tooltips ("Accept · Enter", "Reject · Esc", and on a risky one "Reject ·
   Enter or Esc" and "Accept · Ctrl+Enter. This one looks risky, so Enter rejects it.") and on `aria-keyshortcuts`.
   Esc while a menu is open closes the menu, not the card.
+  If the card took focus when it opened, closing it returns focus to the previous control
+  when that control is still available and focus is still on the card.
 - **The "..." menu** on the box (on the header when a card has no box) holds **Tell Namzu what to do instead**
   (which turns the foot into the note field, as before), **Wrap lines** and **Copy** (the change as a patch, the
   command, or the message).
