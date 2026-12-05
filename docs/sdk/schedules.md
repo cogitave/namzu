@@ -48,6 +48,8 @@ Local times and ISO instants both reject invalid calendar dates, such as Februar
 
 Fields are minute, hour, day of month, month (`jan`–`dec`), day of week (`sun`–`sat`, `0` and `7` both Sunday), with lists, ranges and steps. When both day fields are restricted a day matches if **either** matches (Vixie cron): `0 0 13 * 5` fires on the 13th and on every Friday.
 
+A weekday step with an explicit start can reach `7`. For example, `7/1` matches Sunday and `5/2` matches Friday and Sunday. Wildcard steps such as `*/2` count from `0` through `6`.
+
 A cron spec is evaluated in its own IANA zone through `Intl.DateTimeFormat`. The walk is a local day at a time; a day with no offset change is computed arithmetically, and only a day whose offset changes is examined slot by slot. That is where the DST rule applies, and it is cronie's:
 
 - **Fixed-time expressions** — minute and hour are single values or lists, with no `*` and no step. A time a spring-forward skips fires once, at the first instant after the gap (`30 2 * * *` in New York fires at 03:00 on that day). A time a fall-back repeats fires once, at the first occurrence.
