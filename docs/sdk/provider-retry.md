@@ -39,6 +39,11 @@ drivers ignore comments and metadata fields, accept a space immediately after
 `data:` if present, and join multiple data lines with a newline before decoding
 the payload.
 
+The Google driver reports request timeouts and interrupted reads as network
+failures. Invalid streaming JSON and a `MALFORMED_FUNCTION_CALL` finish reason
+are retryable server failures. Both report a fixed description that excludes
+the response contents.
+
 Two failures on the way to the provider are classified as `network` but are not
 retried, because the same request meets the same obstacle again: a proxy that
 answered the tunnel request with a refusal (a 407 asks for credentials) and a
