@@ -5,6 +5,7 @@
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.
 - **Update** [Desktop](cli/desktop.md#the-browser-pane): a popup of a person's Browser pane tab (a sign-in with an outside provider) is the new tab itself, keeping its opener and posted form, instead of a fresh tab that loads only its address. `.changeset/desktop-browser-popup-keeps-opener.md`.
+- **Update** [Browser host](sdk/browser-host.md): the pane transport takes up a tab that was not ready at connect time when a page is asked for, and names the real reason a tab cannot be used instead of saying the pane does not let the agent open tabs. `.changeset/browser-pane-tab-retry.md`.
 
 ## 2026-12-04
 - **Update** [Model prices](sdk/model-prices.md) covers Haiku 5.5 offline availability and both prompt-length pricing tiers, including cache reads and writes.
