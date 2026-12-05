@@ -1,5 +1,32 @@
 # @namzu/desktop
 
+## 0.8.21
+
+### Patch Changes
+
+- a8d0d37: Conversation cost includes delegated work in the terminal, spend report and Desktop. The terminal reads the active conversation’s saved log when displaying cost. Subscription requests display their tokens as included in your plan. The spend report adds `includedTokens` for recorded subscription usage.
+- a8d0d37: Edit your own or project skills from Desktop Customize, or copy a skill and its supporting files under a new name and edit it independently. Desktop hosts advertise the optional `skillsChange` group for these actions.
+- a8d0d37: Signing in to a site through an outside provider in the Browser pane (Continue with Google, a government sign-in portal) no longer stops on a blank tab. A popup the page opens is now the new tab itself, so the page can point it at the provider afterwards, receive the result, and close it; before, the popup's address was loaded into an unrelated tab and the opener was lost. Nothing needs to be done.
+- a8d0d37: A notification for a finished reply now shows the reply's first 80 characters instead of "Finished" (a turn with no reply text keeps "Finished"), and the Windows app registers its identity so the toast is shown under Namzu.
+- a8d0d37: Fix Windows installer builds that rejected optional WebAssembly fallbacks for the bundled native parser.
+- a8d0d37: Keep View options reachable at minimum window width by moving pane toggles into the menu when the conversation header runs out of room.
+- a8d0d37: Keep the Meet your Pal title clear of the window navigation buttons with the sidebar expanded or collapsed.
+- 82bcb1b: Plugins can be turned on or off from Customize while a project's tool server approval card is open. The card no longer counts as active work.
+- a8d0d37: Renaming a conversation from the sidebar while its reply is still running no longer fails with "busy"; the name is kept and saved when the reply ends. Closes #1334.
+- a8d0d37: Reopen the last conversation when you click the tray icon, choose Open Namzu, or launch Namzu again while it is running in the tray.
+- a8d0d37: Include Scheduled in the title-bar navigation history so Back returns to the previous screen and Forward reopens Scheduled.
+- a8d0d37: Use `namzu schedule` from Desktop's terminal on Windows with the bundled runtime. The schedule service starts that runtime in Node mode after you sign in. The service list keeps its columns aligned for names with wide characters.
+- a8d0d37: Use `namzu mcp add -s local` for a tool server you want to keep private to one project. The default scope remains `user`. New shared servers can be reviewed and started in an open terminal or Desktop conversation. `namzu mcp test` identifies servers waiting for approval, and the command gate accepts expanded arguments to a literal `namzu mcp add` command.
+- a8d0d37: `/btw [question]` opens a temporary chat for follow-up questions. Closing it discards its messages. In Desktop, use **Fork** to keep a separate copy in the sidebar. In the terminal, press Esc to return to the main composer.
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+- Updated dependencies [a8d0d37]
+  - @namzu/sdk@74.1.0
+
 ## 0.8.20
 
 ### Patch Changes
