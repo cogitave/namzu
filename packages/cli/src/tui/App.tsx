@@ -1,7 +1,6 @@
 import { ConfigLoadError, pendingProjectMcpServers } from '../config/load.js'
 import { DEFAULT_SHOW_TURN_DURATION } from '../config/turn-duration-default.js'
 import { type TurnGuardKey, type TurnGuards, resolveTurnGuards } from '../config/turn-guards.js'
-import { findSlashCommand } from './slash-parse.js'
 import { TURN_LIMIT_FIELDS, turnLimitCommands } from './turn-limits-settings.js'
 /**
  * TUI root. Composes the banner, transcript, composer, status bar, and
@@ -1011,6 +1010,7 @@ import {
 	mergeHostCommands,
 	parseSlash,
 	renderOutcome,
+	resolveSlashCommand,
 	reviewPrompt,
 	runSlash,
 	slashTiming,
@@ -15342,7 +15342,9 @@ function AppBody({
 				const confirmed = mainCommandConfirmedRef.current === value
 				if (confirmed) mainCommandConfirmedRef.current = null
 				const parsed = confirmed ? null : parseSlash(text)
-				const builtin = parsed ? findSlashCommand(hostCommands, parsed.name) : undefined
+				const builtin = parsed
+					? resolveSlashCommand(parsed.name, hostCommands, userCommands).builtin
+					: undefined
 				const handling = builtin ? agentViewCommandClass(builtin.name) : undefined
 				if (handling?.kind === 'block') {
 					restore(handling.notice)

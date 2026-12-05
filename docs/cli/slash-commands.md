@@ -36,6 +36,13 @@ use the same case and accent folding as [composer triggers](composer-triggers.md
 For example, `/SKİ` finds `/skills`, `HAİKU` matches `Haiku`, and `İKİNCİ`
 matches `ikinci`. You can also submit `/SKİLLS` to open the skills screen.
 
+When you run a slash command or ask `/help` about it, the exact spelling wins
+before case and accent folding. Built-in spellings are reserved. A saved
+command named `Review.md` runs as `/Review` in the terminal and in
+`namzu exec "/Review"`, while `/review` names the built-in. If there is no
+exact match, the terminal tries folded built-in names before folded saved
+commands. The slash palette puts an exact match first.
+
 ## Completing arguments
 
 Press Tab after a command and a space to fill in the first matching argument. Press Tab
@@ -116,8 +123,7 @@ completes the type. If there is no match, Tab leaves the argument as typed.
 Bare `/help` opens the searchable command picker. `/help permissions` and
 `/help /permissions` instead show that command's usage, description and any
 reason it is currently unavailable. Reading help does not invoke the target
-command. Names match exactly and are case-sensitive, as they are during
-execution. An unknown name or multiple target words produces guidance rather
+command. Help uses the same exact spelling and folding rules as execution. An unknown name or multiple target words produces guidance rather
 than opening or running another command.
 
 CLI command usage is declared alongside its action. Kernel commands retain
