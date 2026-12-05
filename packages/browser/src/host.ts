@@ -1123,24 +1123,37 @@ export class PlaywrightBrowserHost implements BrowserHost {
 		}
 		await this.dismissPendingDialog(tab)
 		const checkpoint = await this.beginDocumentResponseChange(tab)
+		const notesBefore = this.notes.length
+		const urlBefore = tab.page.url()
 		try {
 			await tab.page.goto(verdict.url, { waitUntil: 'domcontentloaded' })
 		} catch (error) {
 			await this.finishDocumentResponseChange(tab, checkpoint).catch(() => undefined)
-			const message = firstLine(error)
+			const reason = firstLine(error)
 			// An origin auth challenge can reject goto before the document commits.
-			if (/^page\.goto: net::ERR_INVALID_AUTH_CREDENTIALS\b/.test(message)) {
+			if (/^page\.goto: net::ERR_INVALID_AUTH_CREDENTIALS\b/.test(reason)) {
 				await this.settle(tab)
 				throw this.humanRequired('http-auth', verdict.url)
 			}
-			if (/ERR_UNEXPECTED_PROXY_AUTH/.test(message)) {
+			if (reason.includes('ERR_UNEXPECTED_PROXY_AUTH')) {
 				await this.settle(tab)
 				throw new Error(
 					'The browser refused an HTTP 407 proxy response before the page loaded. Proxy access is unavailable or its response is invalid; no usable password prompt was identified. Tell the user the proxy refused this request.',
 				)
 			}
-			if (!/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED|Download is starting/.test(message)) {
-				throw new Error(`Could not open ${verdict.url}: ${message}`)
+			// A download is an answer to the navigation, not a failure; its note
+			// says so. An abort or block that was superseded by a redirect has
+			// moved the tab to another page and is read as before. Otherwise the
+			// old document is still in place and its snapshot and sign-in
+			// signals do not describe the requested navigation.
+			const download = reason.includes('Download is starting')
+			const superseded =
+				/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED/.test(reason) &&
+				tab.page.url() !== urlBefore &&
+				tab.page.url() !== 'about:blank'
+			if (!download && !superseded) {
+				const details = this.notes.splice(notesBefore).join(' ')
+				throw new Error(`Could not open ${verdict.url}: ${reason}${details ? `\n${details}` : ''}`)
 			}
 		}
 		await this.finishDocumentResponseChange(tab, checkpoint)
