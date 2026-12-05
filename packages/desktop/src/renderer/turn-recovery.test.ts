@@ -161,3 +161,19 @@ it('never tells the person to send again when the reply cannot be repeated', () 
 		expect(one?.text, raw).not.toMatch(/\.\./)
 	}
 })
+
+it('gives a failed reply a visible Try again action and explains when it is unavailable', () => {
+	const failures = [describeFailure('TypeError: could not decode reply')]
+	const html = render({ failures, retrySavedMessage: true, onRetry: () => {} })
+	expect(html).toContain('this reply could not finish')
+	expect(html).toContain('>Try again</button>')
+	expect(html).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>Try again<\/button>/)
+	for (const reason of [
+		'Wait for this conversation’s active work to finish.',
+		'Reopen this conversation to try again.',
+	]) {
+		const unavailable = render({ failures, retrySavedMessage: true, retryUnavailable: reason })
+		expect(unavailable).toMatch(/<button[^>]*\sdisabled=""[^>]*>Try again<\/button>/)
+		expect(unavailable).toContain(reason)
+	}
+})

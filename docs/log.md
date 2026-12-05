@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop](cli/desktop.md#trying-a-failed-reply-again) can try a failed reply again with the saved message and attachments. [ACP](sdk/agent-client-protocol.md#explicit-paused-turn-recovery) documents host-owned prompt admission. `.changeset/desktop-retry-failed-reply.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

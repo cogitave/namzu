@@ -1469,6 +1469,7 @@ function register(): void {
 		['send', 0],
 		['sendCurrent', 0],
 		['retryTurn', 0],
+		['retryLastTurn', 0],
 		['stopHandoff', 0],
 		['continueWithoutReply', 0],
 		['reopenLastMessage', 0],
@@ -2653,6 +2654,7 @@ function register(): void {
 			options?: Omit<DesktopSendOptions, 'attachmentIds'>,
 		) => operator.retryTurn(id, turnId, checkpointId, options),
 	)
+	handle('retryLastTurn', (id: string) => operator.retryLastTurn(id))
 	handle('stopHandoff', (id: string) => operator.stopHandoff(id))
 	handle('continueWithoutReply', (id: string) => operator.continueWithoutReply(id))
 	handle('reopenLastMessage', (id: string) => operator.reopenLastMessage(id))

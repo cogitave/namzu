@@ -39,8 +39,8 @@ export function recoveryKey(conversationId: string, failures: readonly FriendlyF
 
 /**
  * What a stopped reply says and what can be done: plain words first, then the same quiet action
- * row a settled reply ends with (Retry and Copy as icons, other ways on as small text, Details as
- * a text toggle, the time). Retry appears only when the runtime holds a target it can repeat.
+ * row a settled reply ends with. A failed reply can try its saved message again. A paused reply
+ * can resume from the checkpoint the runtime supplies.
  */
 export function TurnRecovery({
 	retry,
@@ -49,6 +49,8 @@ export function TurnRecovery({
 	model,
 	time,
 	onRetry,
+	retrySavedMessage,
+	retryUnavailable,
 	onAction,
 }: {
 	retry?: DesktopTurnRetry
@@ -59,13 +61,15 @@ export function TurnRecovery({
 	/** When the stop was observed; absent when the time is unknown. */
 	time?: ChatMessage['time']
 	onRetry?: () => void
+	retrySavedMessage?: boolean
+	retryUnavailable?: string
 	onAction?: (action: OtherAction) => void
 }) {
 	const [open, setOpen] = useState(false)
 	const detailsId = useId()
 	const canRetry = Boolean(retry && onRetry)
 	if (failures.length === 0 && !canRetry) return null
-	const actions = recoveryActions(failures, canRetry)
+	const actions = recoveryActions(failures, canRetry || !!retrySavedMessage)
 	const others = actions.filter((action): action is OtherAction => action !== 'try-again')
 	const details = failures.map((failure) => failure.details).filter(Boolean)
 	const copyText = [failures.map((failure) => failure.text).join('\n'), ...details]
@@ -90,7 +94,9 @@ export function TurnRecovery({
 						</span>
 					) : undefined
 				}
-				onRetry={canRetry ? onRetry : undefined}
+				onRetry={canRetry || retrySavedMessage ? onRetry : undefined}
+				retryText={retrySavedMessage && actions.includes('try-again') ? 'Try again' : undefined}
+				retryUnavailable={retrySavedMessage ? retryUnavailable : undefined}
 				retryLabel={retryLabel}
 				retryTooltip={retryLabel}
 				retryDisabled={disabled}

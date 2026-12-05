@@ -310,13 +310,22 @@ export class ACPServer {
 		const retry = this.options.gateway.retry
 		if (!retry)
 			throw new AcpError(ACP_ERROR_CODES.INVALID_REQUEST, 'This agent cannot retry paused turns.')
-		return this.onSessionPrompt(
-			{ sessionId, prompt: '', ...(options ? { options } : {}) },
-			(request) => {
-				const { prompt: _prompt, attachments: _attachments, ...context } = request
-				return retry.call(this.options.gateway, { ...context, turnId, checkpointId })
-			},
-		)
+		return this.runHostPrompt(sessionId, options, (request) => {
+			const { prompt: _prompt, attachments: _attachments, ...context } = request
+			return retry.call(this.options.gateway, { ...context, turnId, checkpointId })
+		})
+	}
+
+	/** Run a host-owned turn with the session's normal prompt admission and cancellation. */
+	async runHostPrompt(
+		sessionId: string,
+		options: AcpSessionPromptParams['options'],
+		run: AcpAgentGateway['prompt'],
+	): Promise<AcpSessionPromptResult> {
+		this.requireInitialized()
+		this.requirePermissionCapability()
+		if (this.stopped) throw new Error('The ACP server is stopped.')
+		return this.onSessionPrompt({ sessionId, prompt: '', options }, run)
 	}
 
 	/**

@@ -280,6 +280,7 @@ import { readUnreadFile, writeUnreadFile } from './unread-file.js'
 const ENGINE_ALREADY_OPEN = 'is already open or being loaded on this connection'
 
 interface PendingMessage {
+	repeatFailed?: true
 	id: string
 	prompt: string
 	files: OwnedAttachment[]
@@ -6501,6 +6502,39 @@ export class Operator {
 			if (session.taskRead === operation) session.taskRead = undefined
 		}
 	}
+	async retryLastTurn(sessionId: string): Promise<void> {
+		const session = this.session(sessionId)
+		if (session.running || session.admitting || this.changingPlugins.has(sessionId))
+			throw new ExpectedHostAnswer('Wait for this conversation’s active work to finish.')
+		if (!session.hasPrompted)
+			throw new ExpectedHostAnswer('Send your saved draft from the message box.')
+		if (
+			session.projection.stopReason !== 'error' ||
+			session.projection.retry ||
+			session.projection.retryNotice
+		)
+			throw new ExpectedHostAnswer('This reply is no longer available to try again.')
+		this.assertPalAdmission(session.view.palId)
+		const admission = Symbol('failed reply retry admission')
+		session.admitting = admission
+		try {
+			await this.reattach(session)
+			if (!session.client.supportsRetryLastTurn())
+				throw new ExpectedHostAnswer('Update Namzu to try this saved message again.')
+			if (this.conversations.get(sessionId) !== session || session.admitting !== admission)
+				throw new ExpectedHostAnswer('This conversation is no longer available.')
+			this.startRun(session, {
+				id: randomUUID(),
+				prompt: '',
+				files: [],
+				repeatFailed: true,
+				draftRevision: session.draftRevision ?? 0,
+				options: this.draftSettings(sessionId).options,
+			})
+		} finally {
+			if (session.admitting === admission) session.admitting = undefined
+		}
+	}
 	async retryTurn(
 		sessionId: string,
 		turnId: string,
@@ -7122,6 +7156,13 @@ export class Operator {
 				!session.view.palId &&
 				(!session.view.harness || session.view.harness === 'namzu') &&
 				session.client.supportsLiveInput(),
+			...(session.projection.stopReason === 'error'
+				? !session.hasPrompted
+					? { retryLastTurnUnavailable: 'Send your saved draft from the message box.' }
+					: !session.client.supportsRetryLastTurn()
+						? { retryLastTurnUnavailable: 'Update Namzu to try this saved message again.' }
+						: {}
+				: {}),
 			queued: session.queue.map((item) => item.prompt),
 			queuedItems: session.queue.map((item) => ({
 				id: item.id,
@@ -7147,7 +7188,7 @@ export class Operator {
 		void running.then(clear, clear)
 	}
 	private async run(session: Conversation, item: PendingMessage): Promise<void> {
-		const { prompt, files, options, pasted } = item
+		const { prompt, files, options, pasted, repeatFailed } = item
 		const hadPrompted =
 			session.hasPrompted &&
 			(!session.view.palId ||
@@ -7164,6 +7205,7 @@ export class Operator {
 			kind: 'prompt',
 			sessionId: session.view.id,
 			prompt,
+			...(repeatFailed ? { repeatFailed } : {}),
 			...(files.length ? { attachments: files.map((file) => ({ ...file.view })) } : {}),
 		})
 		this.state(session)
@@ -7203,10 +7245,10 @@ export class Operator {
 				file.images ? file.images : file.image ? [file.image] : [],
 			)
 			const result = (await session.client.request(
-				'session/prompt',
+				repeatFailed ? 'namzu/sessions/retry-last-turn' : 'session/prompt',
 				{
 					sessionId: session.runtimeSessionId,
-					prompt: content,
+					...(!repeatFailed ? { prompt: content } : {}),
 					...(images.length ? { attachments: images } : {}),
 					...(options && session.client.supportsPromptOptions() ? { options } : {}),
 					// `prompt` leads `content`, so its offsets still hold.
@@ -7246,6 +7288,7 @@ export class Operator {
 			this.state(session, engineFailureText(error))
 		} finally {
 			if (
+				!repeatFailed &&
 				!hadPrompted &&
 				failed &&
 				!this.closing &&

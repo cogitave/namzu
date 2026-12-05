@@ -7,6 +7,7 @@ import {
 	type ExternalRefTarget,
 	HostCommandRegistry,
 	type Message,
+	type MessageAttachment,
 	type MustAskCall,
 	type Origin,
 	type PalEnvironmentLease,
@@ -90,11 +91,13 @@ import {
 	type CliSessionScope,
 	closeSessions,
 	loadConversation,
+	loadConversationSnapshot,
 	loadResumableConversation,
 	openSessionScope,
 	openSessions,
 	readConversationFacts,
 	recordGeneratedTitle,
+	requireWritableConversation,
 	titlesOf,
 } from '../integrations/sessions/store.js'
 import { resolveNamzuHome } from '../integrations/state/home.js'
@@ -534,6 +537,7 @@ export interface CliTurnUndo {
 
 export interface CliAcpRuntime {
 	readonly gateway: AcpAgentGateway
+	readonly repeatFailedPrompt?: AcpAgentGateway['prompt']
 	/**
 	 * The small model's commit message for a conversation's changed files, or undefined when it has
 	 * none or cannot answer. Counted like any side request; never asked without a person's click.
@@ -1422,8 +1426,8 @@ export function createCliAcpRuntime(
 		return waitForOperation(construction, signal)
 	}
 
-	const gateway: AcpAgentGateway = {
-		load: async (sessionId, requestedCwd) => {
+	const prompts = {
+		load: async (sessionId: string, requestedCwd?: string) => {
 			if (!requestedCwd) throw new Error('A project is required to load a conversation.')
 			const root = resolveNamzuHome()
 			const trust = deps.decideTrust({ cwd: requestedCwd, trustFlag: false })
@@ -1438,18 +1442,21 @@ export function createCliAcpRuntime(
 				reading.close()
 			}
 		},
-		prompt: async ({
-			sessionId,
-			prompt,
-			attachments,
-			options,
-			pasted,
-			cwd,
-			onEvent,
-			signal,
-			ask,
-			history,
-		}) => {
+		run: async (
+			{
+				sessionId,
+				prompt,
+				attachments,
+				options,
+				pasted,
+				cwd,
+				onEvent,
+				signal,
+				ask,
+				history,
+			}: Parameters<AcpAgentGateway['prompt']>[0],
+			repeatFailed = false,
+		) => {
 			let record: AcpRuntimeRecord
 			try {
 				record = await ensureSession(sessionId, cwd, signal)
@@ -1457,17 +1464,57 @@ export function createCliAcpRuntime(
 				if (signal.aborted) return { stopReason: 'cancelled' }
 				throw error
 			}
-			if (
-				record.session.imageAttachmentsSupported === false &&
-				attachments?.some((file) => file.type !== 'document')
+			let repeatedMessageId: string | undefined
+			let requiredAttachments: readonly MessageAttachment[] | undefined = attachments
+			if (repeatFailed) {
+				const reading = await openReadScope(record.cwd, resolveNamzuHome())
+				try {
+					assertReadTrust(record.cwd, reading.state)
+					const target = await deps.resolveSession(sessionId)
+					await requireWritableConversation(reading.state, target.sessionId, 'try again')
+					const saved = await loadConversationSnapshot(reading.state, target.sessionId)
+					const records = [...saved.records].reverse()
+					const end = records.find(
+						(entry) =>
+							entry.type === 'turn_started' ||
+							entry.type === 'turn_completed' ||
+							entry.type === 'turn_failed' ||
+							entry.type === 'turn_paused' ||
+							entry.type === 'turn_resuming',
+					)
+					if (end?.type !== 'turn_failed' || end.failure?.code === 'abandoned')
+						throw new Error('There is no saved failed message to try again.')
+					const start = records.find(
+						(entry) => entry.type === 'turn_started' && entry.turnId === end.turnId,
+					)
+					if (start?.type !== 'turn_started')
+						throw new Error('There is no saved failed message to try again.')
+					// A retry turn starts without another user row. Its origin links to the same message.
+					const origin =
+						start.origin?.protocol === 'desktop' ? start.origin.externalTurnId : undefined
+					const messageId = origin?.startsWith('retry:')
+						? origin.slice('retry:'.length)
+						: start.userMessageId
+					const last = saved.messages.find(
+						(message) => message.id === messageId && message.role === 'user' && !message.source,
+					)
+					if (last?.role !== 'user')
+						throw new Error('There is no saved failed message to try again.')
+					repeatedMessageId = messageId
+					prompt = last.content ?? ''
+					requiredAttachments = last.attachments
+				} finally {
+					reading.close()
+				}
+			}
+			const mediaKinds = requiredAttachments?.map((file) =>
+				file.type === 'stored' ? file.kind : (file.type ?? 'image'),
 			)
+			if (record.session.imageAttachmentsSupported === false && mediaKinds?.includes('image'))
 				throw new Error(
 					'This model cannot receive images. Choose a model that supports images before sending this attachment.',
 				)
-			if (
-				record.session.documentAttachmentsSupported === false &&
-				attachments?.some((file) => file.type === 'document')
-			)
+			if (record.session.documentAttachmentsSupported === false && mediaKinds?.includes('document'))
 				throw new Error(
 					'This model cannot receive documents. Choose a model that supports documents before sending this attachment.',
 				)
@@ -1483,7 +1530,7 @@ export function createCliAcpRuntime(
 			let liveInbox: LivePromptInbox | undefined
 			let liveTurn: { mode: PermissionMode } | undefined
 			// A conversation with no name is asked for one beside each turn until it has one.
-			if (prompt.trim().length > 0) titleFeed?.expect(sessionId, prompt)
+			if (!repeatFailed && prompt.trim().length > 0) titleFeed?.expect(sessionId, prompt)
 			const routedEvent = (event: SessionEvent): void => {
 				if (
 					event.type === 'turn_completed' ||
@@ -1568,7 +1615,8 @@ export function createCliAcpRuntime(
 					previous: previousSentAt(history as Message[]),
 				})
 				const userMessage: Message = timeNote ? { ...pastedMessage, timeNote } : pastedMessage
-				const messages = [...(history as Message[]), userMessage]
+				// The kernel already reads the durable conversation for a fresh turn.
+				const messages = repeatFailed ? [] : [...(history as Message[]), userMessage]
 				const settings = validateComposerSendSettings(
 					options,
 					record.session,
@@ -1633,6 +1681,9 @@ export function createCliAcpRuntime(
 					...(staleResults ? { clearStaleToolResults: staleResults } : {}),
 					// The words the person sent: a target such as +500k is read from these only.
 					typedInput: prompt,
+					...(repeatedMessageId
+						? { origin: { protocol: 'desktop', externalTurnId: `retry:${repeatedMessageId}` } }
+						: {}),
 					currentPermissionMode: () => turn.mode,
 					// A run of answers with no verdict ends the turn in the kernel, and the
 					// refusal on each held-back call's card says the turn was stopped (the
@@ -1701,6 +1752,10 @@ export function createCliAcpRuntime(
 				void titleFeed?.flush(sessionId)
 			}
 		},
+	}
+	const gateway: AcpAgentGateway = {
+		load: prompts.load,
+		prompt: (request) => prompts.run(request),
 		retry: async ({ sessionId, turnId, checkpointId, options, cwd, signal, onEvent, ask }) => {
 			const record = await ensureSession(sessionId, cwd, signal)
 			if (!record.conversations || !record.session.resumePaused)
@@ -1988,6 +2043,7 @@ export function createCliAcpRuntime(
 
 	return {
 		gateway,
+		repeatFailedPrompt: (request) => prompts.run(request, true),
 		presenter,
 		turnUndo,
 		suggestCommitMessage: async (sessionId, request, signal) => {
@@ -2688,7 +2744,8 @@ export function handoffWindow(browser: {
 export function desktopServerExtensions(
 	runtime: CliAcpRuntime,
 	cwd: string,
-	server: Pick<ACPServer, 'getSessionCwd' | 'retrySession'>,
+	server: Pick<ACPServer, 'getSessionCwd' | 'retrySession'> &
+		Partial<Pick<ACPServer, 'runHostPrompt'>>,
 	palInboxStart?: CliPalInboxStarter,
 	terminals?: Pick<TerminalHost, 'extensions'>,
 	limits?: Pick<LimitsFeed, 'refresh'>,
@@ -2696,6 +2753,8 @@ export function desktopServerExtensions(
 	browserPane?: Pick<AcpPaneLink, 'extensions'>,
 	notify?: (method: string, params: Record<string, unknown>) => void,
 ): Readonly<Record<string, (params: Record<string, unknown>) => unknown>> {
+	const runHostPrompt = server.runHostPrompt?.bind(server)
+	const repeatFailedPrompt = runtime.repeatFailedPrompt
 	return {
 		...createDesktopHostExtensions(
 			runtime,
@@ -2708,6 +2767,9 @@ export function desktopServerExtensions(
 			limits,
 			undefined,
 			notify,
+			runHostPrompt && repeatFailedPrompt
+				? (id, options) => runHostPrompt(id, options, repeatFailedPrompt)
+				: undefined,
 		),
 		...terminals?.extensions,
 		// What the app says about the agent's tab in its Browser pane. Always listed, so the app
@@ -2908,6 +2970,7 @@ export async function runAcpCommand(
 						process.cwd(),
 						{
 							getSessionCwd: (id) => server.getSessionCwd(id),
+							runHostPrompt: (id, options, run) => server.runHostPrompt(id, options, run),
 							retrySession: (id, turnId, checkpointId, options) =>
 								server.retrySession(id, turnId, checkpointId, options),
 						},

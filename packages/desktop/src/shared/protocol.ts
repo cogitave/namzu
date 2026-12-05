@@ -837,6 +837,7 @@ export type DesktopEvent = (
 			kind: 'prompt'
 			sessionId: string
 			prompt: string
+			repeatFailed?: true
 			attachments?: AttachmentView[]
 	  }
 	| {
@@ -881,6 +882,7 @@ export type DesktopEvent = (
 			sessionId: string
 			running: boolean
 			liveInputSupported?: boolean
+			retryLastTurnUnavailable?: string
 			queued: string[]
 			queuedItems?: QueuedMessageView[]
 			error?: string
@@ -1607,6 +1609,7 @@ export interface DesktopApi {
 		prompt: string,
 		options?: DesktopSendOptions,
 	): Promise<'accepted' | 'queued'>
+	retryLastTurn?(id: string): Promise<void>
 	retryTurn?(
 		sessionId: string,
 		turnId: string,

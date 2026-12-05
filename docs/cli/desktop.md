@@ -5438,9 +5438,8 @@ unavailable" after a reload, as it was; so does a call a TUI user declined, sinc
 the TUI does not report that yet.
 A turn stopped while an action waited for an answer ends "Stopped. The command waiting for
 your answer was not run." (or "The change ... was not made."). The newest settled reply has a
-**Retry** button beside Copy, and a failed turn's error line has one too: both send the
-same question again as a new message, and neither appears for a question that carried files
-or while a paused turn waits for its own Retry. A message's clock is a button named "Sent at ..." (the
+**Retry** button beside Copy for a question that did not carry files.
+It asks the same question as a new message. A message's clock is a button named "Sent at ..." (the
 person's message) or "Received at ..." (a reply). The "Edited
 *file*" card keeps the file name whole and moves its buttons to a second line before the
 name loses a letter.
@@ -5451,8 +5450,7 @@ running are marked `closedWhileRunning` in the saved conversation, and the next 
 that conversation with "Stopped because Namzu was closed." until a new message is sent. The line shows whether the engine wrote the stop itself (`cancelled`), went away first and the next start closed the turn as failed (`error`), or went away before anything recorded an end (`interrupted`): the closing, not the engine's timing, is what the person is told.
 Under that line the conversation says in one line what the reply's own actions did (for example "1 action
 finished before it stopped; 1 did not"; an action that failed is counted as failed, never as finished) when it took any, and offers one button, **Ask Namzu to continue**,
-with the line "This sends a new message. The stopped reply cannot be resumed." The engine can retry only a
-turn that paused on a provider error (`namzu/sessions/retry`); a turn cut off by closing the app has no
+with the line "This sends a new message. The stopped reply cannot be resumed." A turn cut off by closing the app has no
 checkpoint to resume from, so the button sends "Please continue from where you stopped." as an ordinary new
 message, on the model chosen now. Sending any message, that one included, settles the old stop. The button
 is absent where a message cannot be sent now (an untrusted folder, no provider, a reply running).
@@ -5571,6 +5569,14 @@ already included chunks are not appended twice. Closing the app waits for the
 runtime processes it owns to stop, including a connection already terminated
 by a signal. A failed connection offers Reconnect; stopped work is never
 silently replayed.
+
+### Trying a failed reply again
+
+When a reply ends with a general error, **Try again** starts a fresh turn in the same
+conversation using the saved message and attachments. The original user message stays
+in the transcript once, and any draft you are editing stays in the message box.
+If the conversation is busy or unavailable, the action says what to do next.
+A reply paused with a checkpoint uses its existing resume controls.
 
 ### Tool servers in Settings
 

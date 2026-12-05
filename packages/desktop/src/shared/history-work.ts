@@ -20,6 +20,8 @@ export interface HistoryMessageAnchor {
 export interface HistoryTurn {
 	turnId: string
 	userMessageId: string
+	/** A fresh attempt anchored to an earlier user message. */
+	repeated?: true
 	order: number
 	status: 'completed' | 'failed' | 'cancelled' | 'paused' | 'interrupted'
 	/** A symbolic runtime classification, never provider/error/guardrail prose. */
@@ -246,6 +248,7 @@ export function restoreHistoryWork(
 			!record(turn) ||
 			!id(turn.turnId) ||
 			!id(turn.userMessageId) ||
+			(turn.repeated !== undefined && turn.repeated !== true) ||
 			!count(turn.order) ||
 			!['completed', 'failed', 'cancelled', 'paused', 'interrupted'].includes(turn.status) ||
 			turns.has(turn.turnId)
@@ -278,9 +281,13 @@ export function restoreHistoryWork(
 			.sort((a, b) => a.index - b.index)
 		if (
 			!prompt ||
-			prompt.turnId !== turn.turnId ||
 			messages[prompt.index]?.role !== 'user' ||
-			own[0] !== prompt ||
+			(turn.repeated
+				? prompt.turnId === turn.turnId ||
+					prompt.order >= turn.order ||
+					!own[0] ||
+					prompt.index >= own[0].index
+				: prompt.turnId !== turn.turnId || own[0] !== prompt) ||
 			own.some(
 				(anchor, index) =>
 					anchor.order <= turn.order ||

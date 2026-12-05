@@ -339,6 +339,7 @@ const api: DesktopApi = {
 	moveAttachments: (owner, target) => invoke('moveAttachments', owner, target),
 	send: (id, prompt, options) => invoke('send', id, prompt, options),
 	sendCurrent: (id, prompt, options) => invoke('sendCurrent', id, prompt, options),
+	retryLastTurn: (id) => invoke('retryLastTurn', id),
 	retryTurn: (id, turnId, checkpointId, options) =>
 		invoke('retryTurn', id, turnId, checkpointId, options),
 	stopHandoff: (id) => invoke('stopHandoff', id),
