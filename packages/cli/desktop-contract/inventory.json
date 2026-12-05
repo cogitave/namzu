@@ -180,6 +180,11 @@
     "abandonPaused": [
       "namzu/sessions/abandon-paused"
     ],
+    "agents": [
+      "namzu/agents/list",
+      "namzu/agents/read",
+      "namzu/agents/stop"
+    ],
     "turnUndo": [
       "namzu/turns/undo-status",
       "namzu/turns/undo-preview",

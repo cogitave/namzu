@@ -8166,6 +8166,38 @@ export class Operator {
 			return null
 		return readContextReport(result)
 	}
+	agentSupport(sessionId: string): boolean {
+		const session = this.session(sessionId)
+		return (
+			!session.view.palId &&
+			(!session.view.harness || session.view.harness === 'namzu') &&
+			session.client.supportsAgents()
+		)
+	}
+	async listAgents(sessionId: string) {
+		if (!this.agentSupport(sessionId)) throw new Error('Delegated work is unavailable.')
+		const session = this.session(sessionId)
+		return await session.client.request('namzu/agents/list', {
+			sessionId: session.runtimeSessionId,
+		})
+	}
+	async readAgent(sessionId: string, childSessionId: string, cursor?: number) {
+		if (!this.agentSupport(sessionId)) throw new Error('Delegated work is unavailable.')
+		const session = this.session(sessionId)
+		return await session.client.request('namzu/agents/read', {
+			sessionId: session.runtimeSessionId,
+			childSessionId,
+			cursor,
+		})
+	}
+	async stopAgent(sessionId: string, childSessionId: string) {
+		if (!this.agentSupport(sessionId)) throw new Error('Delegated work is unavailable.')
+		const session = this.session(sessionId)
+		return await session.client.request('namzu/agents/stop', {
+			sessionId: session.runtimeSessionId,
+			childSessionId,
+		})
+	}
 	async readJob(sessionId: string, jobId: string): Promise<unknown> {
 		const session = this.session(sessionId)
 		if (typeof jobId !== 'string' || jobId.length > 400) throw new Error('Invalid job.')

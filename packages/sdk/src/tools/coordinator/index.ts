@@ -17,6 +17,7 @@ import { defineTool } from '../defineTool.js'
 import { wrapUntrusted } from '../untrusted-envelope.js'
 import { buildAskUserQuestionTool } from './ask-user-question.js'
 import { failureLabel, taskSucceeded } from './outcome.js'
+import { delegationFacts, delegationProgress } from './progress.js'
 export { ASK_USER_QUESTION_TOOL_NAME } from './ask-user-question.js'
 import { resolvePlanDependencies } from './plan-dependencies.js'
 import { describeWaitTimeout, waitForTaskWithBounds } from './wait-with-idle-bound.js'
@@ -537,6 +538,7 @@ export function buildCoordinatorTools(opts: CoordinatorToolsOptions): ToolDefini
 
 	const createTask = defineTool({
 		name: 'create_task',
+		presentCall: ({ description }) => ({ kind: 'generic', label: description.slice(0, 240) }),
 		description: `Launch a task on a specialized agent.${backgroundClause} Available agents: ${agentIds.join(', ')}. Prefer compact assignments; for large context, write/read shared workspace files and pass filenames or references. To launch multiple tasks in parallel, call this tool multiple times in a single assistant turn — the runtime executes every tool_use block from one response concurrently and delivers all tool_results together, so 'fan out 8 specialists' is one assistant message with 8 create_task blocks. Do not race: until a worker's result reaches you, you know nothing about it — never fabricate, summarise or predict what it will say, in any form.`,
 		inputSchema: z.object({
 			agent_id: agentIdEnum.describe('Which agent to run'),
@@ -665,6 +667,7 @@ export function buildCoordinatorTools(opts: CoordinatorToolsOptions): ToolDefini
 					agentId: agent_id,
 					prompt,
 					workingDirectory: cwd,
+					onEvent: delegationProgress(_context),
 					runtimeContext: opts.runtimeContext,
 					...(planStepId ? { planStepId } : {}),
 					...(planId ? { planId } : {}),
@@ -782,6 +785,7 @@ export function buildCoordinatorTools(opts: CoordinatorToolsOptions): ToolDefini
 				// lets `wait_for_task` and `agent_task_list` reach the output.
 				return {
 					success: true,
+					facts: delegationFacts(handle, description),
 					output: `Launched ${agent_id} in the background as task ${handle.taskId}. You are not waiting on it: keep working, and its result will arrive as a task notification. To fetch it yourself, call wait_for_task with this task_id.`,
 					data: {
 						task_id: handle.taskId,
@@ -814,6 +818,7 @@ export function buildCoordinatorTools(opts: CoordinatorToolsOptions): ToolDefini
 			if (outcome.kind === 'timeout') {
 				return {
 					success: false,
+					facts: delegationFacts(gateway.getTask(handle.taskId) ?? handle, description),
 					output: describeWaitTimeout(outcome),
 					data: { task_id: handle.taskId, agent_id, timed_out: outcome.cause },
 				}
@@ -850,6 +855,7 @@ export function buildCoordinatorTools(opts: CoordinatorToolsOptions): ToolDefini
 
 			return {
 				success,
+				facts: delegationFacts(completed, description),
 				// Framed, because a delegated worker is the component MOST
 				// likely to have consumed something nobody here wrote. It was
 				// handed a task like "read these files and report", it ran

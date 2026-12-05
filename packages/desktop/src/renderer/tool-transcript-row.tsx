@@ -101,6 +101,8 @@ export function ToolTranscriptRow({
 	quiet?: boolean
 }) {
 	const actions = useContext(ActivityActionsContext)
+	const delegation = actions?.delegation
+	const [stopping, setStopping] = useState(false)
 	const [focused, setFocused] = useState(false)
 	const tool = thread.tools[id]
 	const presentation = toolTranscriptPresentation(thread, id)
@@ -233,6 +235,53 @@ export function ToolTranscriptRow({
 				? [quietTime, took].filter(Boolean).join('. ') || undefined
 				: undefined,
 	}
+	const delegate = tool.facts?.kind === 'delegate' ? tool.facts : undefined
+	const recordedChild = tool.childSessionId ?? delegate?.childSessionId
+	const liveAgent = recordedChild
+		? delegation?.live?.get(`session:${recordedChild}`)
+		: delegation?.live?.get(`tool:${tool.toolCallId}`)
+	const child = recordedChild ?? liveAgent?.sessionId
+	const childStatus = tool.childStatus ?? delegate?.childStatus
+	const liveProgress =
+		tool.progress?.message ?? (liveAgent?.running ? liveAgent.activity : undefined)
+	const canStop =
+		liveAgent?.running ??
+		(!tool.historicalStatus && (childStatus === 'running' || childStatus === 'pending'))
+	if (kind === 'delegate')
+		return (
+			<div {...props}>
+				<div className="tool-trigger tool-summary">
+					<Icon className="tool-icon" aria-hidden="true" />
+					{liveAgent?.status === 'cancelled' ? <span className="tool-label">Stopped</span> : text}
+					{trailing}
+				</div>
+				{liveProgress && (
+					<output className="tool-progress">{plainTerminalText(liveProgress)}</output>
+				)}
+				{child && delegation && (
+					<div>
+						<button
+							type="button"
+							onClick={() => delegation.open(child, delegate?.description ?? 'Delegated work')}
+						>
+							Open transcript
+						</button>
+						{canStop && (
+							<button
+								type="button"
+								disabled={stopping}
+								onClick={() => {
+									setStopping(true)
+									void delegation.stop(child).finally(() => setStopping(false))
+								}}
+							>
+								Stop
+							</button>
+						)}
+					</div>
+				)}
+			</div>
+		)
 	if (opens && file && actions)
 		return (
 			<div {...props}>

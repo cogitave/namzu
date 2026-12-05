@@ -2,6 +2,7 @@ import {
 	type ChildSessionSummary,
 	type PrepareStepContext,
 	createTurnContextEntry,
+	generateMessageId,
 	generateSessionId,
 	generateTurnId,
 } from '@namzu/sdk'
@@ -199,3 +200,32 @@ it.each([200, 201, 1000])(
 		expect(omitted).toBe(count - MAX_LISTED_SAVED_AGENTS)
 	},
 )
+
+it('reads committed child transcript rows while work is open and after it settles', async () => {
+	const fixture = await home()
+	const parent = await parentSession(fixture)
+	const child = await spawnChild(fixture, parent, { description: 'inspect fixture' })
+	const turn = generateTurnId()
+	await child.writer.beginTurn(turn, 'Read the fixture')
+	const history = createSavedAgentHistory({
+		index: await fixture.index(),
+		paths: fixture.paths,
+		session: { sessionId: parent.sessionId },
+	})
+	expect((await history.transcript(child.sessionId)).messages).toMatchObject([
+		{ role: 'user', content: 'Read the fixture' },
+	])
+	await child.writer.append({
+		type: 'message',
+		turnId: turn,
+		messageId: generateMessageId(),
+		role: 'assistant',
+		content: { role: 'assistant', content: 'Read complete' },
+	})
+	await child.writer.completeTurn(turn, 'Read complete', 10)
+	await endChild(parent, child.sessionId, 'completed', 10)
+	expect((await history.transcript(child.sessionId)).messages).toContainEqual(
+		expect.objectContaining({ role: 'assistant', content: 'Read complete' }),
+	)
+	await expect(history.transcript(generateSessionId())).rejects.toThrow('No saved agent')
+})

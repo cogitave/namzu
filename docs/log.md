@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Desktop delegated work](cli/desktop.md#delegated-work) documents live child activity, transcript inspection and child-specific stopping. [Delegation events](sdk/delegation-events.md#tool-activity) describes the tool updates. `.changeset/desktop-delegated-work.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

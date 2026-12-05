@@ -69,6 +69,10 @@ export class RuntimeClient extends EventEmitter {
 	private promptPasted = false
 	private turnRetry = false
 	private turnUndo = false
+	private agents = false
+	supportsAgents(): boolean {
+		return this.agents
+	}
 	private abandonPaused = false
 	/** An older runtime cannot close a paused turn without repeating it. */
 	supportsAbandonPaused(): boolean {
@@ -471,6 +475,7 @@ export class RuntimeClient extends EventEmitter {
 		this.turnRetry = offers('turnRetry')
 		this.abandonPaused = offers('abandonPaused')
 		this.turnUndo = offers('turnUndo')
+		this.agents = offers('agents')
 		this.liveInput = offers('liveInput')
 		this.livePermissionMode = offers('livePermissionMode')
 		this.questionAnswer = offers('questionAnswer')

@@ -572,3 +572,21 @@ describe('a generated image', () => {
 		expect(actionRunLabel([run('image')], true)).toBe('Generating an image')
 	})
 })
+
+it('labels a delegated child while waiting and after it stops', () => {
+	const view = { kind: 'generic', label: 'Çalışma 🧪 東京' } as const
+	const thread = start(view, 'Agent')
+	expect(toolTranscriptPresentation(thread, key)).toMatchObject({
+		kind: 'delegate',
+		label: 'Waiting for Çalışma 🧪 東京',
+	})
+	const stopped = result(thread, view, 'failed', 'Agent')
+	stopped.tools[key] = {
+		...stopped.tools[key]!,
+		facts: { kind: 'delegate', description: view.label, childStatus: 'canceled' },
+	}
+	expect(toolTranscriptPresentation(stopped, key)).toMatchObject({
+		kind: 'delegate',
+		label: 'Stopped',
+	})
+})

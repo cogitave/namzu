@@ -324,6 +324,8 @@ type AcpLiveSession = Pick<
 	| 'jobs'
 	| 'readJob'
 	| 'stopJob'
+	| 'stopSubagent'
+	| 'subagents'
 	| 'monitors'
 	| 'plugins'
 	| 'reasoningEffortLevels'
@@ -650,6 +652,14 @@ export interface CliAcpRuntime {
 	 * revoked it in the desktop, so the engine asks again. Returns whether it was held.
 	 */
 	revokeBrowserGrant?(sessionId: string, app: string): boolean
+	liveAgents?(sessionId: string): readonly {
+		sessionId?: string
+		status: string
+		completedAt?: number
+		latestActivity?: string
+		toolUseId?: string
+	}[]
+	stopAgent?(sessionId: string, childSessionId: string): boolean
 	jobs(sessionId: string): readonly import('@namzu/sdk').BackgroundJob[]
 	readJob(sessionId: string, jobId: string): unknown
 	stopJob(sessionId: string, jobId: string): Promise<unknown>
@@ -2596,6 +2606,18 @@ export function createCliAcpRuntime(
 				autoCompact: true,
 				gathering,
 			})
+		},
+		liveAgents: (sessionId) =>
+			records
+				.get(sessionId)
+				?.session.subagents?.getSnapshot()
+				.filter((child) => !child.replayed) ?? [],
+		stopAgent: (sessionId, childSessionId) => {
+			const session = records.get(sessionId)?.session
+			const child = session?.subagents
+				?.getSnapshot()
+				.find((child) => !child.replayed && child.sessionId === childSessionId)
+			return child ? (session?.stopSubagent?.(child.viewId) ?? false) : false
 		},
 		jobs: (sessionId) => records.get(sessionId)?.session.jobs?.() ?? [],
 		readJob: (sessionId, jobId) => {

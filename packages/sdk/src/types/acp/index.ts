@@ -301,6 +301,8 @@ export type AcpSessionUpdate =
 	 */
 	| {
 			readonly kind: 'tool_call'
+			readonly childSessionId?: string
+			readonly childStatus?: import('../agent/task.js').AgentTaskState
 			readonly toolCallId: string
 			readonly title: string
 			readonly status: 'pending' | 'completed' | 'failed'

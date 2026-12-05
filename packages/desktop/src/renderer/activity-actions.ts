@@ -1,6 +1,12 @@
 import { createContext } from 'react'
-import type { JobView } from '../shared/protocol.js'
+import type { JobView, LiveAgentActivity } from '../shared/protocol.js'
 import type { TurnChanges } from './turn-changes.js'
+
+export interface DelegationActions {
+	live?: ReadonlyMap<string, LiveAgentActivity>
+	open: (child: string, label: string) => void
+	stop: (child: string) => Promise<void>
+}
 
 /**
  * What an action row may do for its turn: show an edit in the Changes panel, or a file in a tab.
@@ -8,6 +14,7 @@ import type { TurnChanges } from './turn-changes.js'
  * built per turn from inputs the turn already compares, so a settled turn still skips.
  */
 export interface ActivityActions {
+	delegation?: DelegationActions
 	/** The turn's completed edits; absent while it has none yet. */
 	changes?: TurnChanges
 	/** The folder the conversation works in, to turn a relative path into the full one. */

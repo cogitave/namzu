@@ -132,6 +132,12 @@ export type ToolFailureReason =
  */
 export type ToolFacts =
 	| {
+			readonly kind: 'delegate'
+			readonly description?: string
+			readonly childSessionId?: string
+			readonly childStatus?: import('../agent/task.js').AgentTaskState
+	  }
+	| {
 			readonly kind: 'command'
 			/** The command line, on the call. */
 			readonly command?: string

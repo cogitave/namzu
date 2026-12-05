@@ -101,6 +101,12 @@ function categoryPhrase(
 		RunCategory,
 		[string, string, (count: number) => string, (count: number) => string]
 	> = {
+		delegate: [
+			'delegated work',
+			'waiting for delegated work',
+			(n) => `delegated ${n} tasks`,
+			(n) => `waiting for ${n} delegated tasks`,
+		],
 		create: [
 			'created a file',
 			'creating a file',
