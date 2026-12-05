@@ -60,7 +60,7 @@ function startDeadListener(path: string): Promise<Server> {
 }
 
 function socketPath(): string {
-	const dir = mkdtempSync(join(tmpdir(), 'namzu-peers-endpoint-test-'))
+	const dir = mkdtempSync(join(tmpdir(), 'ep-'))
 	dirs.push(dir)
 	return join(dir, 'sess.sock')
 }
@@ -822,7 +822,7 @@ describe('createPeerEndpoint: warns once per peer per minute when an outstanding
 
 describe('createPeerEndpoint: default verifySender', () => {
 	function registryDir(): string {
-		const dir = mkdtempSync(join(tmpdir(), 'namzu-peers-endpoint-registry-'))
+		const dir = mkdtempSync(join(tmpdir(), 'reg-'))
 		dirs.push(dir)
 		return dir
 	}
