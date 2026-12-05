@@ -808,9 +808,8 @@ export class PlaywrightBrowserHost implements BrowserHost {
 
 	private humanRequired(
 		reason: BrowserHumanRequiredError['reason'],
-		tab: Tab,
+		url: string,
 	): BrowserHumanRequiredError {
-		const url = tab.page.url()
 		const loginCommand = this.loginCommandFor(url)
 		return new BrowserHumanRequiredError(reason, originOf(url), {
 			profile: this.profile,
@@ -882,7 +881,7 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			...(this.options.signInDetection ? { signInDetection: this.options.signInDetection } : {}),
 		}
 		const reason = classifyHumanRequired(signals, classifier)
-		if (reason) throw this.humanRequired(reason, tab)
+		if (reason) throw this.humanRequired(reason, url)
 		// A page with a password field that did not stop the turn: say so once
 		// per address, so the model reports it instead of trying to type.
 		const notice = signInNotice(
@@ -1088,14 +1087,20 @@ export class PlaywrightBrowserHost implements BrowserHost {
 			await tab.page.goto(verdict.url, { waitUntil: 'domcontentloaded' })
 		} catch (error) {
 			await this.finishDocumentResponseChange(tab, checkpoint).catch(() => undefined)
-			if (/ERR_UNEXPECTED_PROXY_AUTH/.test(firstLine(error))) {
+			const message = firstLine(error)
+			// An origin auth challenge can reject goto before the document commits.
+			if (/^page\.goto: net::ERR_INVALID_AUTH_CREDENTIALS\b/.test(message)) {
+				await this.settle(tab)
+				throw this.humanRequired('http-auth', verdict.url)
+			}
+			if (/ERR_UNEXPECTED_PROXY_AUTH/.test(message)) {
 				await this.settle(tab)
 				throw new Error(
 					'The browser refused an HTTP 407 proxy response before the page loaded. Proxy access is unavailable or its response is invalid; no usable password prompt was identified. Tell the user the proxy refused this request.',
 				)
 			}
-			if (!/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED|Download is starting/.test(firstLine(error))) {
-				throw new Error(`Could not open ${verdict.url}: ${firstLine(error)}`)
+			if (!/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED|Download is starting/.test(message)) {
+				throw new Error(`Could not open ${verdict.url}: ${message}`)
 			}
 		}
 		await this.finishDocumentResponseChange(tab, checkpoint)
