@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Learning in the CLI](cli/learning.md) describes how to inspect built-in learning cycles, including their outcomes, reasons and events. `.changeset/cli-inspect-session-learning.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04
