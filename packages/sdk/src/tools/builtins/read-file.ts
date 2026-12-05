@@ -11,7 +11,7 @@ import { looksBinary } from '../text-window.js'
 import { toolIsAvailable } from '../tool-is-available.js'
 import { TEXT_MAX_INPUT_BYTES, readBoundedChunks, readBoundedFile } from './bounded-file-read.js'
 import { fingerprintContent } from './content-fingerprint.js'
-import { decodeFileText, unreadableFileText } from './file-text.js'
+import { decodeFileText } from './file-text.js'
 import {
 	type MediaRead,
 	NOTEBOOK_MAX_BYTES,
@@ -300,7 +300,7 @@ async function readMediaFile(
 	}
 	const notebookText = kind === 'notebook' ? decodeFileText(buffer) : undefined
 	if (kind === 'notebook' && notebookText === undefined) {
-		return unreadableAsText(path, buffer.length, sandboxed)
+		return unreadableAsText(path, buffer.length, sandboxed, toolIsAvailable(context, 'bash'))
 	}
 	const media: MediaRead =
 		kind === 'pdf'
