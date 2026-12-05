@@ -5438,9 +5438,16 @@ unavailable" after a reload, as it was; so does a call a TUI user declined, sinc
 the TUI does not report that yet.
 A turn stopped while an action waited for an answer ends "Stopped. The command waiting for
 your answer was not run." (or "The change ... was not made."). The newest settled reply has a
-**Retry** button beside Copy, and a failed turn's error line has one too: both send the
-same question again as a new message, and neither appears for a question that carried files
-or while a paused turn waits for its own Retry. A message's clock is a button named "Sent at ..." (the
+**Retry** button beside Copy. This sends the same question as a new message and is
+unavailable for a question that carried files or while a paused turn waits for recovery.
+If a provider connection drops or times out, the failed reply shows **Try again** when the
+engine can retry the saved turn. Choose it when the connection returns. This keeps the
+original message and uses the engine's saved retry point. Reconnecting alone does not repeat
+the request because it cannot establish whether the provider processed the request or whether
+the turn already took actions. When there is no retry point, the error explains that and asks
+you to review any completed work before sending the message again. If the engine specifically
+refuses a saved retry, use **Continue without this reply** when offered to put the message
+back in the composer. A message's clock is a button named "Sent at ..." (the
 person's message) or "Received at ..." (a reply). The "Edited
 *file*" card keeps the file name whole and moves its buttons to a second line before the
 name loses a letter.

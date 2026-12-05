@@ -11,6 +11,7 @@ export function MessageActions({
 	children,
 	onRetry,
 	retryLabel = 'Retry',
+	showRetryLabel,
 	retryTooltip = 'Retry: ask the same thing again',
 	retryDisabled,
 	copyLabel,
@@ -22,8 +23,9 @@ export function MessageActions({
 	children?: ReactNode
 	/** Present only on the newest reply once it has settled: asks the same thing again. */
 	onRetry?: () => void
-	/** The accessible name of the retry icon; a failed reply names the model it will use. */
+	/** The accessible name of the retry button. */
 	retryLabel?: string
+	showRetryLabel?: boolean
 	retryTooltip?: string
 	retryDisabled?: boolean
 	/** The accessible name of the copy icon. */
@@ -43,16 +45,16 @@ export function MessageActions({
 					<TooltipTrigger
 						render={
 							<Button
-								size="icon-xs"
+								size={showRetryLabel ? 'xs' : 'icon-xs'}
 								variant="ghost-muted"
-								className="message-retry-button size-6"
+								className={showRetryLabel ? 'message-actions-text' : 'message-retry-button size-6'}
 								aria-label={retryLabel}
 								disabled={retryDisabled}
 								onClick={onRetry}
 							/>
 						}
 					>
-						<RefreshIcon aria-hidden="true" />
+						{showRetryLabel ? retryLabel : <RefreshIcon aria-hidden="true" />}
 					</TooltipTrigger>
 					<TooltipPopup>{retryTooltip}</TooltipPopup>
 				</Tooltip>
