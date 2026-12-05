@@ -1724,6 +1724,7 @@ function register(): void {
 				launch,
 				sidebar: sidebarSnapshot.get(),
 				collapsedSections: operator.sidebarCollapsed(),
+				sidebarFilter: operator.sidebarFilter(),
 				notice,
 			} satisfies DesktopBoot
 		} catch (error) {
@@ -2192,6 +2193,7 @@ function register(): void {
 	})
 	handle('projects', () => operator.projectsForWindow())
 	handle('pals', () => operator.listPals())
+	handle('setSidebarFilter', (value: unknown) => operator.setSidebarFilter(value))
 	handle('sidebarCollapsed', () => operator.sidebarCollapsed())
 	handle('acknowledgeNotice', (id: unknown) => {
 		const damagedAcknowledged = damagedNotices.acknowledge(id)

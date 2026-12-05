@@ -211,6 +211,7 @@ const api: DesktopApi = {
 	runWindowMenuItem: (id) => invoke('runWindowMenuItem', id),
 	projects: () => invoke('projects'),
 	pals: () => invoke('pals'),
+	setSidebarFilter: (filter) => invoke('setSidebarFilter', filter),
 	sidebarCollapsed: () => invoke('sidebarCollapsed'),
 	setSidebarSectionCollapsed: (id, collapsed) =>
 		invoke('setSidebarSectionCollapsed', id, collapsed),

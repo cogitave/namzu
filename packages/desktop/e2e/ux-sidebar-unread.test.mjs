@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, repoRoot, send } from "./harness.mjs";
+import { createWorld, dispose, expect, launch, openProject, picture, pictureDir, relaunch, repoRoot, send } from "./harness.mjs";
 
 const T = 60000;
 const SHOTS = pictureDir(process.env.NAMZU_E2E_SHOTS, join(repoRoot, "research/sidebar-unread-20261107"));
@@ -247,6 +247,161 @@ test("a conversation waiting for approval shows its own mark in the list", { tim
 		await status(page, "alpha chat");
 		await picture(page, { path: join(SHOTS, "approval-mark.png") });
 		assert.deepEqual(w.faults, [], "the renderer raised no uncaught errors");
+		failed = false;
+	} finally {
+		await dispose(w, { failed });
+	}
+});
+
+test("Recents filters three projects and a guarded archive batch uses one Undo", { timeout: 480000 }, async () => {
+	const approval = "Approval fixture";
+	const unread = "Unread fixture";
+	const running = "Running fixture";
+	const w = await createWorld({
+		rules: [
+			{ match: /Approval fixture/, steps: [
+				{ tool: "write", args: { path: "out.txt", content: "Fixture output\n" } },
+				{ text: "Wrote the file." },
+			] },
+			{ match: /Running fixture/, steps: [{ hold: "sidebar-batch", text: "Held reply finished." }] },
+			{ match: /Unread fixture/, steps: [{ hold: "sidebar-unread", text: "Unread reply finished." }] },
+			{ match: /fixture/i, steps: [{ text: "Fixture reply." }] },
+		],
+		env: { SHELL: "/bin/sh" },
+	});
+	let failed = true;
+	try {
+		await launch(w);
+		let page = w.page;
+		await openProject(w);
+		const newTab = () => page.getByRole("button", { name: "New conversation tab" }).click();
+		const reply = async (prompt) => {
+			await send(w, prompt);
+			await expect(page.getByText("Fixture reply.", { exact: true }).first()).toBeVisible({ timeout: T });
+			await turnOver(page);
+		};
+		await send(w, approval);
+		await expect(page.getByRole("button", { name: "Accept", exact: true }).first()).toBeVisible({ timeout: T });
+		for (let project = 0; project < 3; project += 1) {
+			if (project > 0) {
+				const path = join(w.root, `project-${project}`);
+				mkdirSync(join(path, ".git"), { recursive: true });
+				await w.app.evaluate((_, folder) => { globalThis.__e2eDialog.open = [folder]; }, path);
+				await page.getByRole("button", { name: "Add new project", exact: true }).first().click();
+				await page.getByRole("menuitem", { name: "Use an existing folder" }).click();
+				await expect(page.locator("[data-project-group]")).toHaveCount(project + 1, { timeout: T });
+			}
+			const start = project === 0 ? 1 : 0;
+			const end = project === 2 ? 4 : 5;
+			for (let index = start; index < end; index += 1) {
+				if (project === 0 || index > 0) await newTab();
+				if (project === 0 && index === 1) {
+					await send(w, unread);
+					await status(page, unread, "running");
+				} else {
+					await reply(`Quiet fixture ${project}-${index}`);
+					if (project === 0 && index === 2) {
+						w.model.release("sidebar-unread");
+						await status(page, unread, "unread");
+					}
+				}
+			}
+		}
+		await newTab();
+		await send(w, running);
+		await status(page, running, "running");
+		const fixtureCount = await page.evaluate(async () => {
+			const projects = (await window.namzu.projects()).filter((project) => !project.isChat);
+			const rows = (await Promise.all(projects.map((project) => window.namzu.conversations(project.id)))).flat();
+			return [projects.length, rows.filter((item) => item.title.includes("fixture")).length];
+		});
+		assert.deepEqual(fixtureCount, [3, 15]);
+		// A first reply in a project that was just added can end before the window reports it as viewed.
+		// This test needs exactly one unread conversation, so it reads the quiet ones as seen.
+		await page.evaluate(async () => {
+			const projects = (await window.namzu.projects()).filter((project) => !project.isChat);
+			const rows = (await Promise.all(projects.map((project) => window.namzu.conversations(project.id)))).flat();
+			for (const item of rows) if (item.title.startsWith("Quiet fixture")) await window.namzu.setConversationUnread(item.id, false);
+		});
+
+		const recents = () => page.locator(".sidebar-recents");
+		const filter = (name) => recents().getByRole("button", { name: `Recents filter: ${name}` });
+		const list = () => recents().locator("[data-thread-item]");
+		const projects = page.locator('[data-sidebar-section="Projects"]');
+		await projects.getByRole("button", { name: /^Projects/ }).click();
+		await projects.getByRole("button", { name: "Show conversations that need you" }).click();
+		await expect(filter("Needs you")).toBeVisible({ timeout: T });
+		await expect(list().first().locator(".sidebar-conversation-button")).toHaveAttribute("aria-label", approval, { timeout: T });
+		await expect(list()).toHaveCount(3, { timeout: T });
+		assert.deepEqual(await list().evaluateAll((rows) => rows.map((item) => item.dataset.status)), ["permission", "running", "unread"]);
+
+		await recents().getByRole("button", { name: approval, exact: true }).click();
+		await expect(page.getByRole("button", { name: "Accept", exact: true }).first()).toBeVisible({ timeout: T });
+
+		await filter("Needs you").click();
+		await expect(list()).toHaveCount(1, { timeout: T });
+		await expect(list().first()).toHaveAttribute("data-status", "running");
+		await recents().getByRole("button", { name: running, exact: true }).click();
+		await expect(page.getByRole("button", { name: "Stop" }).first()).toBeVisible({ timeout: T });
+		await filter("Running").click();
+		// All again: the ten most recent, plus the older conversation still waiting on its approval.
+		await expect(list()).toHaveCount(11, { timeout: T });
+
+		const runningRow = recents().getByRole("button", { name: running, exact: true });
+		await runningRow.focus();
+		await page.keyboard.press("Control+Space");
+		const footer = () => page.getByRole("group", { name: "Selected conversations" });
+		await expect(footer()).toContainText("1 selected");
+		for (const width of [1280, 1000, 640]) {
+			await w.app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(size, 820), width);
+			await page.waitForFunction((size) => Math.abs(window.innerWidth - size) < 24, width);
+			if (width === 640) {
+				await page.getByRole("button", { name: "Toggle sidebar" }).click();
+				await expect(page.locator("#namzu-sidebar")).toHaveClass(/\bopen\b/);
+			}
+			// The drawer slides in at 640px, so the footer's position settles after the class does.
+			await expect.poll(async () => {
+				const box = await footer().boundingBox();
+				return box ? [Math.round(box.x) >= 0, Math.round(box.x + box.width) <= width] : [false, false];
+			}, { timeout: T, message: `selection footer fits at ${width}px` }).toEqual([true, true]);
+			await expect(filter("All")).toBeVisible();
+		}
+		await runningRow.focus();
+		await page.keyboard.press("Escape");
+		await expect(footer()).toHaveCount(0);
+		await expect(runningRow).toBeFocused();
+
+		// The open conversation anchors the range. One Shift-click selects four and one click archives.
+		const ids = await list().evaluateAll((rows) => rows.map((item) => item.dataset.status));
+		const at = ids.indexOf("running");
+		assert.ok(at >= 0);
+		const end = at + 3 < ids.length ? at + 3 : at - 3;
+		assert.ok(ids.slice(Math.min(at, end), Math.max(at, end) + 1).every((kind) => kind === undefined || kind === "running"));
+		await list().nth(end).locator(".sidebar-conversation-button").click({ modifiers: ["Shift"] });
+		await expect(footer()).toContainText("4 selected");
+		await footer().getByRole("button", { name: "Archive", exact: true }).click();
+		await expect(page.getByText("Archived 3, 1 is still running.", { exact: true })).toHaveCount(1, { timeout: T });
+		const archivedCount = () => page.evaluate(async () => {
+			const projects = (await window.namzu.projects()).filter((project) => !project.isChat);
+			return (await Promise.all(projects.map((project) => window.namzu.archivedConversations(project.id)))).flat().length;
+		});
+		assert.equal(await archivedCount(), 3);
+		await expect(recents().locator("[data-thread-item]", { hasText: running })).toHaveAttribute("data-status", "running");
+		await page.getByRole("button", { name: "Undo", exact: true }).click();
+		await expect.poll(archivedCount, { timeout: T }).toBe(0);
+
+		await filter("All").click();
+		await expect(filter("Needs you")).toBeVisible();
+		w.model.release("sidebar-batch");
+		await turnOver(page);
+		await relaunch(w);
+		page = w.page;
+		await expect(filter("Needs you")).toBeVisible({ timeout: T });
+		await filter("Needs you").press("Enter");
+		await expect(filter("Running")).toBeFocused();
+		await filter("Running").press("Enter");
+		await expect(filter("All")).toBeVisible();
+		assert.deepEqual(w.faults, []);
 		failed = false;
 	} finally {
 		await dispose(w, { failed });

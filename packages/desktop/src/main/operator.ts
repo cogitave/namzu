@@ -230,9 +230,11 @@ import {
 } from '../shared/schedule-protocol.js'
 import type { DesktopSettings } from '../shared/settings-protocol.js'
 import {
+	type SidebarFilter,
 	type SidebarSectionId,
 	collapsedSectionsFrom,
 	isSidebarSection,
+	sidebarFilterFrom,
 } from '../shared/sidebar-sections.js'
 import { readTaskUpdate, readTasks } from '../shared/task-protocol.js'
 import { TITLE_NOTIFICATION, readTitleNotice } from '../shared/title-protocol.js'
@@ -762,6 +764,8 @@ export class Operator {
 	private readonly unreadPals = new Set<string>()
 	/** Conversations whose turn ended while no window showed them; main alone decides this. */
 	private readonly unreadConversations: ConversationUnread
+	/** Which Recents filter the person chose; survives a restart. */
+	private recentsFilter: SidebarFilter = 'all'
 	/** Sidebar sections the person folded away; survives a restart. */
 	private readonly collapsedSections = new Set<SidebarSectionId>()
 	constructor(
@@ -848,6 +852,7 @@ export class Operator {
 				for (const [engine, item] of Object.entries(this.savedDesktop?.lastModels ?? {}))
 					this.lastModels.set(engine, { ...item })
 				for (const palId of this.savedDesktop?.unreadPals ?? []) this.unreadPals.add(palId)
+				this.recentsFilter = sidebarFilterFrom(this.savedDesktop?.sidebarFilter)
 				for (const id of this.savedDesktop?.collapsedSections ?? []) this.collapsedSections.add(id)
 				for (const item of this.savedDesktop?.attachments ?? [])
 					this.attachmentFiles.set(item.view.id, structuredClone(item))
@@ -1000,6 +1005,7 @@ export class Operator {
 			})),
 			...(this.lastModels.size ? { lastModels: Object.fromEntries(this.lastModels) } : {}),
 			...(this.unreadPals.size ? { unreadPals: [...this.unreadPals] } : {}),
+			sidebarFilter: this.recentsFilter,
 			...(this.collapsedSections.size
 				? { collapsedSections: collapsedSectionsFrom([...this.collapsedSections]) }
 				: {}),
@@ -1149,6 +1155,15 @@ export class Operator {
 		const available = pals.filter((pal) => !this.deletedPals.has(pal.id))
 		for (const pal of available) this.palRecords.set(pal.id, pal)
 		return available
+	}
+	sidebarFilter(): SidebarFilter {
+		return this.recentsFilter
+	}
+	setSidebarFilter(value: unknown): void {
+		const filter = sidebarFilterFrom(value)
+		if (filter === this.recentsFilter) return
+		this.recentsFilter = filter
+		this.persistDesktop(true)
 	}
 	/** The sidebar sections the person folded away. */
 	sidebarCollapsed(): SidebarSectionId[] {

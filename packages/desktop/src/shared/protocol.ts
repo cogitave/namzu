@@ -113,7 +113,7 @@ import type {
 	SettingsChangeResult,
 	SettingsSection,
 } from './settings-protocol.js'
-import type { SidebarSectionId } from './sidebar-sections.js'
+import type { SidebarFilter, SidebarSectionId } from './sidebar-sections.js'
 import type { SidebarSnapshot } from './sidebar-snapshot.js'
 import type { SignInStart, SignInStatus } from './sign-in-protocol.js'
 import type { TerminalTabView } from './terminal-tabs.js'
@@ -1121,6 +1121,7 @@ export interface DesktopBoot {
 	sidebar?: SidebarSnapshot
 	/** The sections the person folded, so the first frame already shows them folded. */
 	collapsedSections?: SidebarSectionId[]
+	sidebarFilter?: SidebarFilter
 	/**
 	 * One plain sentence about files this start set aside because they were damaged. It is handed
 	 * to every window, including one reloaded after a crash, until a window acknowledges it.
@@ -1484,6 +1485,8 @@ export interface DesktopApi {
 	runWindowMenuItem(id: string): Promise<void>
 	projects(): Promise<ProjectView[]>
 	pals(): Promise<PalView[]>
+	/** The Recents filter the person chose; kept by main across restarts. */
+	setSidebarFilter?(filter: SidebarFilter): Promise<void>
 	/** Sidebar sections the person folded away; kept by main across restarts. */
 	sidebarCollapsed?(): Promise<SidebarSectionId[]>
 	setSidebarSectionCollapsed?(id: SidebarSectionId, collapsed: boolean): Promise<SidebarSectionId[]>

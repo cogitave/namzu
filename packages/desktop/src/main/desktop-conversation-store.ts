@@ -15,7 +15,12 @@ import type { ImageAttachment } from '@namzu/sdk'
 import { MAX_ATTACHMENT_BYTES } from '../shared/attachment-limits.js'
 import type { AttachmentView, ConversationView, DraftSettings } from '../shared/protocol.js'
 import { isReviewModeId } from '../shared/review-modes.js'
-import { type SidebarSectionId, collapsedSectionsFrom } from '../shared/sidebar-sections.js'
+import {
+	type SidebarFilter,
+	type SidebarSectionId,
+	collapsedSectionsFrom,
+	sidebarFilterFrom,
+} from '../shared/sidebar-sections.js'
 import { type AdmittedAttachment, admitAttachment, validateAttachmentBatch } from './attachments.js'
 import { projectDraftOwner } from './project-draft-owner.js'
 
@@ -55,6 +60,7 @@ export interface DesktopConversationSnapshot {
 	unreadPals?: string[]
 	/** Sidebar sections the person folded away; absent means every section is open. */
 	collapsedSections?: SidebarSectionId[]
+	sidebarFilter?: SidebarFilter
 }
 export interface SavedLastModel {
 	provider: string
@@ -286,6 +292,7 @@ function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachment
 		'lastModels',
 		'unreadPals',
 		'collapsedSections',
+		'sidebarFilter',
 		'attachments',
 	])
 	if (value.version !== 1) throw new Error('Unsupported saved desktop conversation version.')
@@ -331,6 +338,7 @@ function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachment
 		new Set(conversations.map((item) => item.view.id)),
 	)
 	const collapsed = collapsedSectionsFrom(value.collapsedSections)
+	const filter = sidebarFilterFrom(value.sidebarFilter)
 	return {
 		version: 1,
 		projects,
@@ -339,6 +347,7 @@ function metadata(input: unknown): Omit<DesktopConversationSnapshot, 'attachment
 		...(archived.length ? { archivedDrafts: archived } : {}),
 		...(value.lastModels === undefined ? {} : { lastModels: lastModels(value.lastModels) }),
 		...(value.unreadPals === undefined ? {} : { unreadPals: unreadPals(value.unreadPals) }),
+		...(filter === 'all' ? {} : { sidebarFilter: filter }),
 		...(collapsed.length ? { collapsedSections: collapsed } : {}),
 	}
 }
@@ -420,6 +429,7 @@ function parsed(input: unknown): DesktopConversationSnapshot {
 		'lastModels',
 		'unreadPals',
 		'collapsedSections',
+		'sidebarFilter',
 		'attachments',
 	])
 	const result = {
@@ -540,6 +550,7 @@ export class DesktopConversationStore {
 			'lastModels',
 			'unreadPals',
 			'collapsedSections',
+			'sidebarFilter',
 			'attachmentFile',
 		])
 		if (
@@ -567,6 +578,7 @@ export class DesktopConversationStore {
 			lastModels: value.lastModels,
 			unreadPals: value.unreadPals,
 			collapsedSections: value.collapsedSections,
+			sidebarFilter: value.sidebarFilter,
 			archivedDrafts: value.version === 2 ? value.archivedDrafts : undefined,
 		})
 		const sessionIds = new Set([
@@ -594,6 +606,7 @@ export class DesktopConversationStore {
 			'lastModels',
 			'unreadPals',
 			'collapsedSections',
+			'sidebarFilter',
 			'attachments',
 		])
 		const incoming = array(value.attachments, 131_072)

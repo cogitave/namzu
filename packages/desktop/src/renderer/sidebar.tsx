@@ -2,10 +2,11 @@ import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState 
 import type { BackgroundWorkStatus } from '../shared/background-work-protocol.js'
 import type { ThreadState } from '../shared/projection.js'
 import type { ConversationView, ProjectView } from '../shared/protocol.js'
-import type { SidebarSectionId } from '../shared/sidebar-sections.js'
+import type { SidebarFilter, SidebarSectionId } from '../shared/sidebar-sections.js'
 import type { TerminalTabView } from '../shared/terminal-tabs.js'
 import { ADD_PROJECT_LABEL, AddProjectMenu } from './add-project-menu.js'
 import { ArchivedThreadRow } from './archived-thread-row.js'
+import type { ConversationBatchAction } from './conversation-actions.js'
 import { compareConversationOrder } from './conversation-order.js'
 import {
 	ArchiveIcon,
@@ -28,6 +29,13 @@ import {
 	nextArchiveView,
 } from './sidebar-archive.js'
 import { recentSections } from './sidebar-date-groups.js'
+import {
+	type SidebarSelection,
+	filterLabels,
+	filterSidebarRows,
+	nextSidebarFilter,
+	selectSidebarRow,
+} from './sidebar-filter.js'
 import { createSidebarListMotion } from './sidebar-motion.js'
 import { conversationsAttention, hasVisibleBackgroundWork } from './sidebar-section-attention.js'
 import { SidebarSection } from './sidebar-section.js'
@@ -104,6 +112,9 @@ export function Sidebar({
 	onLocateProject,
 	onOpenProjectFolder,
 	archive,
+	filter = 'all',
+	onFilterChange,
+	onBatch,
 	pals,
 	terminals = [],
 	activeTerminalId,
@@ -156,6 +167,9 @@ export function Sidebar({
 	onOpenProjectFolder?: (project: ProjectView) => void
 	/** Absent when the host keeps no archive; the archive button and the Archived entries are then not offered. */
 	archive?: SidebarArchive
+	filter?: SidebarFilter
+	onFilterChange?: (filter: SidebarFilter) => void
+	onBatch?: (action: ConversationBatchAction, rows: ConversationView[]) => Promise<void>
 	pals?: ReactNode
 	/** Open terminal tabs; each is listed under its project with a terminal mark. */
 	terminals?: readonly TerminalTabView[]
@@ -207,21 +221,21 @@ export function Sidebar({
 			rows: conversations.filter((item) => item.projectId === project.id),
 		}))
 	const projectById = new Map(projects.map((project) => [project.id, project]))
-	const recentCandidates = [...new Map(conversations.map((item) => [item.id, item])).values()]
+	const candidates = [...new Map(conversations.map((item) => [item.id, item])).values()]
 		.filter((item) => projectById.has(item.projectId) && !projectById.get(item.projectId)?.missing)
 		.sort(compareConversationOrder)
-		.filter(
-			(item, index) =>
-				index < 10 ||
-				item.id === sessionId ||
-				threads[item.id]?.running ||
-				hasVisibleBackgroundWork(item, backgroundWork?.[item.id]),
-		)
+	const recentCandidates = candidates.filter(
+		(item, index) =>
+			index < 10 ||
+			item.id === sessionId ||
+			threads[item.id]?.running ||
+			hasVisibleBackgroundWork(item, backgroundWork?.[item.id]),
+	)
 	// A conversation is listed once: Recents holds only the ones their project's list is not
 	// showing (a collapsed project, or the part behind "Show more"), each with its project's name.
 	const listedUnderProject = new Set(
 		groups.flatMap(({ project, rows }) =>
-			collapsedProjects[project.id] === false
+			collapsedProjects[project.id] === false && !collapsedSections?.has('projects')
 				? visibleProjectRows(rows, {
 						expanded: Boolean(expandedLists[project.id]),
 						sessionId,
@@ -231,14 +245,14 @@ export function Sidebar({
 				: [],
 		),
 	)
-	const recent = recentCandidates.filter((item) => !listedUnderProject.has(item.id))
+	const recent =
+		filter === 'all'
+			? recentCandidates.filter((item) => !listedUnderProject.has(item.id))
+			: filterSidebarRows(candidates, filter, threads, unread)
 	const archiveView = archive?.view ?? 'recents'
 	const previousView = useRef(archiveView)
 	const swapped = useRef(false)
 	if (previousView.current !== archiveView) swapped.current = true
-	useEffect(() => {
-		previousView.current = archiveView
-	})
 	// An archived conversation of a project that is gone or missing has nowhere to return to.
 	const archiveRows =
 		archive?.load.status === 'ready'
@@ -250,14 +264,68 @@ export function Sidebar({
 	// Until the archive has been read, the count from the last run decides whether the section is there.
 	const archivedKnown =
 		archive?.load.status === 'ready' ? archiveRows.length : (archive?.rememberedCount ?? 0)
-	const emptyText = archive
-		? archiveEmptyText({
-				view: archiveView,
-				load:
-					archive.load.status === 'ready' ? { ...archive.load, rows: archiveRows } : archive.load,
-				recents: recent.length,
+	const [selection, setSelection] = useState<SidebarSelection>({ ids: new Set() })
+	const [batchBusy, setBatchBusy] = useState(false)
+	useEffect(() => {
+		if (previousView.current !== archiveView) setSelection({ ids: new Set() })
+		previousView.current = archiveView
+	}, [archiveView])
+	const clearSelection = () => setSelection({ ids: new Set() })
+	const selectRow = (id: string, range?: readonly string[]) => {
+		if (!batchBusy)
+			setSelection((current) => {
+				const start =
+					range && !current.anchor && range.includes(sessionId)
+						? { ids: current.ids, anchor: sessionId }
+						: current
+				return selectSidebarRow(start, id, range)
 			})
-		: ''
+	}
+	const checkbox: RowCheckbox = (view) =>
+		selection.ids.size > 0 && (
+			<input
+				type="checkbox"
+				className="sidebar-selection-checkbox"
+				aria-label={`Select ${view.title}`}
+				checked={selection.ids.has(view.id)}
+				disabled={batchBusy}
+				onChange={() => selectRow(view.id)}
+			/>
+		)
+	const selected = (archiveView === 'archived' ? archiveRows : candidates).filter((row) =>
+		selection.ids.has(row.id),
+	)
+	const runBatch = async (action: ConversationBatchAction) => {
+		if (!onBatch || batchBusy || selected.length === 0) return
+		setBatchBusy(true)
+		try {
+			await onBatch(action, selected)
+			clearSelection()
+		} finally {
+			setBatchBusy(false)
+		}
+	}
+	const changeFilter = (next: SidebarFilter) => {
+		clearSelection()
+		onFilterChange?.(next)
+	}
+	const emptyText =
+		archiveView === 'recents' && filter !== 'all'
+			? recent.length === 0
+				? filter === 'needs-you'
+					? 'Nothing needs you.'
+					: 'Nothing is running.'
+				: ''
+			: archive
+				? archiveEmptyText({
+						view: archiveView,
+						load:
+							archive.load.status === 'ready'
+								? { ...archive.load, rows: archiveRows }
+								: archive.load,
+						recents: recent.length,
+					})
+				: ''
 	const activeProjectId = sessionId
 		? (conversations.find((item) => item.id === sessionId)?.projectId ?? projectId)
 		: projectId
@@ -280,6 +348,52 @@ export function Sidebar({
 				inert={collapsed && !open}
 				aria-hidden={collapsed && !open}
 				aria-label="Projects and conversations"
+				data-selecting={selection.ids.size > 0 || undefined}
+				onClickCapture={(event) => {
+					if (!onBatch || !(event.target instanceof Element)) return
+					const row = event.target.closest<HTMLElement>('.sidebar-conversation-button')
+					const id = row?.closest<HTMLElement>('[data-thread-item]')?.dataset.sessionId
+					if (!id || !(selection.ids.size || event.shiftKey || event.ctrlKey || event.metaKey))
+						return
+					event.preventDefault()
+					event.stopPropagation()
+					const range = event.shiftKey
+						? [
+								...event.currentTarget.querySelectorAll<HTMLElement>(
+									'[data-thread-item][data-session-id]',
+								),
+							]
+								.filter((item) => item.getClientRects().length > 0 && !item.closest('[hidden]'))
+								.map((item) => item.dataset.sessionId ?? '')
+						: undefined
+					selectRow(id, range && [...new Set(range)])
+				}}
+				onKeyDownCapture={(event) => {
+					if (event.key === 'Escape' && selection.ids.size > 0) {
+						event.preventDefault()
+						event.stopPropagation()
+						const row =
+							event.target instanceof Element ? event.target.closest('[data-thread-item]') : null
+						clearSelection()
+						const focus =
+							row?.querySelector<HTMLElement>('.sidebar-conversation-button') ??
+							event.currentTarget.querySelector<HTMLElement>('.sidebar-new-conversation')
+						focus?.focus()
+					}
+					if (
+						!onBatch ||
+						event.key !== ' ' ||
+						!(event.ctrlKey || event.metaKey || event.shiftKey) ||
+						!(event.target instanceof Element) ||
+						!event.target.matches('.sidebar-conversation-button')
+					)
+						return
+					const id = event.target.closest<HTMLElement>('[data-thread-item]')?.dataset.sessionId
+					if (!id) return
+					event.preventDefault()
+					event.stopPropagation()
+					selectRow(id)
+				}}
 			>
 				<div className="sidebar-chrome relative flex h-(--frame-header-height) shrink-0 items-center gap-2 px-3 md:px-0">
 					<span className="sidebar-wordmark" data-sidebar-wordmark>
@@ -329,13 +443,17 @@ export function Sidebar({
 						label="Projects"
 						ariaLabel="Projects"
 						headingClassName="sidebar-section-heading"
+						onAttention={() => {
+							changeFilter('needs-you')
+							archive?.onViewChange('recents')
+						}}
 						{...sectionProps('projects')}
-						attention={conversationsAttention(
-							groups.flatMap(({ project, rows }) => (project.missing ? [] : rows)),
-							threads,
-							backgroundWork,
-							unread,
-						)}
+						attention={
+							conversationsAttention(candidates, threads, backgroundWork, unread) ??
+							(candidates.some((row) => threads[row.id]?.error)
+								? 'A conversation needs attention'
+								: undefined)
+						}
 						actions={
 							<AddProjectMenu
 								disabled={opening}
@@ -451,6 +569,7 @@ export function Sidebar({
 													}))
 												}
 												onConversation={(view) => onConversation(view, 'projects')}
+												checkbox={checkbox}
 												rowActions={rowActions}
 												quietMotion={quietMotion}
 											/>
@@ -486,11 +605,12 @@ export function Sidebar({
 							)}
 						</nav>
 					</SidebarSection>
-					{archiveSectionVisible({
-						view: archiveView,
-						recents: recent.length,
-						archived: archivedKnown,
-					}) && (
+					{(filter !== 'all' ||
+						archiveSectionVisible({
+							view: archiveView,
+							recents: onFilterChange ? candidates.length : recent.length,
+							archived: archivedKnown,
+						})) && (
 						<section
 							className="sidebar-recents"
 							aria-label={
@@ -509,6 +629,17 @@ export function Sidebar({
 										{archiveHeading(archiveView)}
 									</span>
 								</h2>
+								{archiveView === 'recents' && onFilterChange && (
+									<Button
+										variant="ghost-muted"
+										size="xs"
+										aria-label={`Recents filter: ${filterLabels[filter]}`}
+										title={`Show ${filterLabels[nextSidebarFilter[filter]]}`}
+										onClick={() => changeFilter(nextSidebarFilter[filter])}
+									>
+										{filterLabels[filter]}
+									</Button>
+								)}
 								{archive && (
 									<Tooltip>
 										<TooltipTrigger
@@ -520,7 +651,10 @@ export function Sidebar({
 													aria-label={archiveToggleLabel(archiveView)}
 													aria-pressed={archiveView === 'archived'}
 													data-archive-toggle
-													onClick={() => archive.onViewChange(nextArchiveView(archiveView))}
+													onClick={() => {
+														clearSelection()
+														archive.onViewChange(nextArchiveView(archiveView))
+													}}
 												/>
 											}
 										>
@@ -548,6 +682,8 @@ export function Sidebar({
 										onMore={archive.onMore}
 										loadingMore={archive.loadingMore}
 										onRetry={archive.onRetry}
+										checkbox={checkbox}
+										selectable={Boolean(onBatch)}
 										quietMotion={quietMotion}
 									/>
 								) : (
@@ -555,6 +691,8 @@ export function Sidebar({
 										{recent.length > 0 && (
 											<RecentList
 												rows={recent}
+												checkbox={checkbox}
+												groupByDay={filter === 'all'}
 												projects={projectById}
 												threads={threads}
 												backgroundWork={backgroundWork}
@@ -573,6 +711,48 @@ export function Sidebar({
 						</section>
 					)}
 				</div>
+				{selected.length > 0 && (
+					<fieldset className="sidebar-selection-bar">
+						<legend className="sr-only">Selected conversations</legend>
+						<span>{selected.length} selected</span>
+						{archiveView === 'archived' ? (
+							<Button
+								size="xs"
+								disabled={batchBusy || !!archive?.restoringId}
+								onClick={() => void runBatch('restore')}
+							>
+								Restore
+							</Button>
+						) : (
+							<>
+								{rowActions?.pin && (
+									<Button
+										size="xs"
+										disabled={batchBusy}
+										onClick={() =>
+											void runBatch(selected.every((row) => row.pinned) ? 'unpin' : 'pin')
+										}
+									>
+										{selected.every((row) => row.pinned) ? 'Unpin' : 'Pin'}
+									</Button>
+								)}
+								{rowActions?.archive && archive && (
+									<Button size="xs" disabled={batchBusy} onClick={() => void runBatch('archive')}>
+										Archive
+									</Button>
+								)}
+							</>
+						)}
+						<Button
+							size="icon-xs"
+							variant="ghost-muted"
+							aria-label="Clear selection"
+							onClick={clearSelection}
+						>
+							<XIcon aria-hidden="true" />
+						</Button>
+					</fieldset>
+				)}
 				{foot}
 			</aside>
 		</>
@@ -776,6 +956,8 @@ function TerminalList({
 	)
 }
 
+type RowCheckbox = (view: ConversationView) => ReactNode
+
 function ThreadList({
 	rows,
 	project,
@@ -788,6 +970,7 @@ function ThreadList({
 	onExpandedChange,
 	onConversation,
 	rowActions,
+	checkbox,
 	quietMotion,
 }: {
 	rows: ConversationView[]
@@ -801,6 +984,7 @@ function ThreadList({
 	onExpandedChange: (expanded: boolean) => void
 	onConversation: (view: ConversationView) => void
 	rowActions?: ThreadRowActions
+	checkbox: RowCheckbox
 	quietMotion?: () => boolean
 }) {
 	const limitedRows = visibleProjectRows(rows, {
@@ -829,6 +1013,7 @@ function ThreadList({
 					active={active && item.id === sessionId}
 					onClick={() => onConversation(item)}
 					rowActions={rowActions}
+					checkbox={checkbox(item)}
 				/>
 			))}
 			{hasExtra && (
@@ -848,6 +1033,7 @@ function ThreadList({
 }
 
 function RecentList({
+	groupByDay,
 	rows,
 	projects,
 	threads,
@@ -857,6 +1043,7 @@ function RecentList({
 	active,
 	onConversation,
 	rowActions,
+	checkbox,
 	quietMotion,
 }: {
 	rows: ConversationView[]
@@ -868,11 +1055,15 @@ function RecentList({
 	active: boolean
 	onConversation: (view: ConversationView) => void
 	rowActions?: ThreadRowActions
+	checkbox: RowCheckbox
+	groupByDay: boolean
 	quietMotion?: () => boolean
 }) {
 	const list = useThreadListMotion(quietMotion)
 	useLocalDay()
-	const sections = recentSections(rows, Date.now())
+	const sections = groupByDay
+		? recentSections(rows, Date.now())
+		: [{ key: 'filtered', label: '', rows }]
 	return (
 		<ul
 			ref={list}
@@ -881,13 +1072,15 @@ function RecentList({
 		>
 			{sections.map((section) => (
 				<Fragment key={section.key}>
-					<li
-						className="sidebar-day-heading list-none"
-						data-sidebar-key={`day:${section.key}`}
-						data-day-group={section.key}
-					>
-						<h3>{section.label}</h3>
-					</li>
+					{groupByDay && (
+						<li
+							className="sidebar-day-heading list-none"
+							data-sidebar-key={`day:${section.key}`}
+							data-day-group={section.key}
+						>
+							<h3>{section.label}</h3>
+						</li>
+					)}
 					{section.rows.map((item) => {
 						const project = projects.get(item.projectId)
 						return project ? (
@@ -901,6 +1094,7 @@ function RecentList({
 								active={active && item.id === sessionId}
 								onClick={() => onConversation(item)}
 								rowActions={rowActions}
+								checkbox={checkbox(item)}
 								projectLabel={project.isChat ? 'No project' : project.name}
 							/>
 						) : null
@@ -919,6 +1113,8 @@ function ArchivedList({
 	restoringId,
 	emptyText,
 	onRestore,
+	checkbox,
+	selectable,
 	onRetry,
 	onDelete,
 	onMore,
@@ -931,6 +1127,8 @@ function ArchivedList({
 	restoringId: string
 	emptyText: string
 	onRestore: (view: ConversationView) => void
+	checkbox: RowCheckbox
+	selectable: boolean
 	onRetry: () => void
 	onDelete?: SidebarArchive['onDelete']
 	onMore?: () => void
@@ -975,6 +1173,8 @@ function ArchivedList({
 				restoringId={restoringId}
 				onRestore={onRestore}
 				onDelete={onDelete}
+				checkbox={checkbox}
+				selectable={selectable}
 				quietMotion={quietMotion}
 			/>
 			{onMore && (
@@ -1000,6 +1200,8 @@ function ArchivedRows({
 	restoringId,
 	onRestore,
 	onDelete,
+	checkbox,
+	selectable,
 	quietMotion,
 }: {
 	rows: ConversationView[]
@@ -1007,6 +1209,8 @@ function ArchivedRows({
 	restoringId: string
 	onRestore: (view: ConversationView) => void
 	onDelete?: SidebarArchive['onDelete']
+	checkbox: RowCheckbox
+	selectable: boolean
 	quietMotion?: () => boolean
 }) {
 	const list = useThreadListMotion(quietMotion)
@@ -1026,6 +1230,8 @@ function ArchivedRows({
 						busy={restoringId !== ''}
 						onRestore={onRestore}
 						onDelete={item.canDeleteArchived ? onDelete : undefined}
+						checkbox={checkbox(item)}
+						selectable={selectable}
 					/>
 				) : null
 			})}

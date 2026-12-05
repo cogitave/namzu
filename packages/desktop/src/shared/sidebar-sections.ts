@@ -2,6 +2,12 @@
 export const SIDEBAR_SECTIONS = ['pals', 'projects'] as const
 export type SidebarSectionId = (typeof SIDEBAR_SECTIONS)[number]
 
+export type SidebarFilter = 'all' | 'needs-you' | 'running'
+
+export function sidebarFilterFrom(value: unknown): SidebarFilter {
+	return value === 'needs-you' || value === 'running' ? value : 'all'
+}
+
 export function isSidebarSection(value: unknown): value is SidebarSectionId {
 	return typeof value === 'string' && (SIDEBAR_SECTIONS as readonly string[]).includes(value)
 }

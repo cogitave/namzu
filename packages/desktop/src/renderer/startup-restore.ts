@@ -1,5 +1,5 @@
 import type { ConversationView, DesktopBoot, ProjectView } from '../shared/protocol.js'
-import type { SidebarSectionId } from '../shared/sidebar-sections.js'
+import type { SidebarFilter, SidebarSectionId } from '../shared/sidebar-sections.js'
 import type { SidebarSnapshot } from '../shared/sidebar-snapshot.js'
 
 /**
@@ -17,6 +17,7 @@ export function adoptBoot(value: DesktopBoot | undefined): void {
 		tabs: value.conversations,
 		snapshot: value.sidebar,
 		collapsedSections: value.collapsedSections ?? [],
+		sidebarFilter: value.sidebarFilter,
 	}
 }
 export function launchSeed(): DesktopBoot | undefined {
@@ -38,6 +39,7 @@ export interface SidebarSeed {
 	tabs: ConversationView[]
 	snapshot?: SidebarSnapshot
 	collapsedSections: SidebarSectionId[]
+	sidebarFilter?: SidebarFilter
 }
 let sidebar: SidebarSeed | undefined
 export function sidebarSeed(): SidebarSeed | undefined {

@@ -325,3 +325,20 @@ export function conversationSources(messages: readonly ChatMessage[]): Conversat
 	}
 	return sources
 }
+
+export type ConversationBatchAction = 'pin' | 'unpin' | 'archive' | 'restore'
+
+export function conversationBatchMessage(
+	action: ConversationBatchAction,
+	succeeded: number,
+	running: number,
+	other: number,
+): string {
+	const verb = { pin: 'Pinned', unpin: 'Unpinned', archive: 'Archived', restore: 'Restored' }[
+		action
+	]
+	const parts = [`${verb} ${succeeded}`]
+	if (running) parts.push(`${running} ${running === 1 ? 'is' : 'are'} still running`)
+	if (other) parts.push(`${other} could not be updated`)
+	return `${parts.join(', ')}.`
+}

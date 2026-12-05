@@ -4816,6 +4816,20 @@ of the file, and a saved `pals` only applies while the group exists (more than t
 `e2e/sidebar-sections.test.mjs` checks 0, 1 and 3 Pals have no heading, four make a group that folds, shows
 the dot for a Pal message while folded and stays folded after a restart, Projects folds from the keyboard
 with its + separate, and Recents has no toggle.
+**Recents filters and selection.** The control beside the archive button cycles through **All**,
+**Needs you**, and **Running**. Needs you shows approvals, questions, running conversations, errors
+and unread replies in that order. Running shows the rows with a running mark. Both filters look
+across projects, including folded projects, and show every match. Click the attention dot on the folded
+Projects heading to go straight to Needs you. The app remembers the filter with the sidebar folds.
+If the saved filter is unknown, Recents opens in All.
+
+Ctrl-click or Cmd-click a conversation to start selecting, or press Ctrl+Space on a focused row.
+Shift-click extends the selection between visible rows, starting from the open conversation when
+there is no selection yet. Use the checkboxes to adjust it and press
+Escape to leave selection mode. The footer offers Pin or Unpin and Archive, or Restore in the archived
+view. Each conversation keeps its usual action checks. The app reports skipped items in the batch
+notice, and one Undo brings back the conversations archived by the batch.
+
 **Status mark, unread and days.** A conversation row shows one status mark in the slot where its age is,
 and the mark is derived from facts the app holds, never from what the model wrote. From the one that needs the
 person most: a request waiting for an answer (the shield for an approval; a question mark for a question the model
@@ -4854,15 +4868,16 @@ carries one quiet icon button at its right edge, on the same right edge as the P
 (`e2e/ux-sidebar-archive-toggle.test.mjs` measures it to 1px). Its tooltip reads "Show archived
 conversations"; pressing it changes the heading to **Archived** (a short slide, none under reduced motion)
 and the list to the archived conversations of every project, newest first, each drawn like a Recents row
-with its project's name. The button stays pressed, with the tooltip "Back to recents". **Show more**
-adds the next page. **Restore** returns a conversation to Recents and its project. The **Delete**
-icon beside Restore opens a confirmation. Deletion is permanent and leaves project files and worktrees
-untouched. While the list loads there are placeholder rows; a read
+with its project's name. The button stays pressed, with the tooltip "Back to recents". An archived row is not a link
+(the app cannot open an archived conversation without bringing it back): **Restore**, a quiet icon with a tooltip where
+the pin and archive icons sit on a Recents row, returns a conversation to Recents and its project. **Show more**
+adds the next page. The **Delete** icon beside Restore opens a confirmation. Deletion is permanent and leaves project
+files and worktrees untouched. While the list loads there are placeholder rows; a read
 that fails is one plain sentence with a retry icon; with nothing archived the list says "Nothing is
 archived."; the notes ("Nothing is archived.", "No recent conversations.", a failed read) start where the row titles
 start; a project that cannot be read says so and does not hide the others. The project menu's "Archived conversations" switches the view and moves
 focus to the list, as the palette entry and the details menu do. The section shows whenever
-there is a recent or an archived conversation (with only archived ones, the Recents view says "No recent
+there are conversations to filter or restore (with only archived ones, the Recents view says "No recent
 conversations."), and always while the archived view is on. Each project's archive is read once, as that project
 connects and is trusted (main refuses the archive of a folder that is still connecting or not trusted), so the button
 knows whether to appear; a project that drops or stops being trusted is read again when it can answer once more, and every project
