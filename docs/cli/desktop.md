@@ -1794,6 +1794,8 @@ does not approve host access. The [Pal execution boundary](pals.md#computer-setu
 retains configured denials, pause, takeover and current writer/control checks.
 
 The Home sidebar puts **Create your first Pal** directly below New conversation.
+The **Meet your Pal** title sits to the right of the window navigation buttons
+with the sidebar expanded or collapsed.
 After creation it lists each Pal followed by **New Pal**, under a **Pals**
 heading. Four or more Pals appear in a collapsible **Pals** group. A Pal's tab
 carries its own character instead of a chat bubble. Creating a Pal from an empty,

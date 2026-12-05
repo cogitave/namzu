@@ -9,6 +9,7 @@
 - **Update** [Skills](cli/skills.md): the `pdf` skill extracts tables with `pdftotext -layout`, treats a wrapped or empty cell as part of its own row, and matches a row against the page picture before stating a value from it, saying so when it did not look. `.changeset/cli-pdf-skill-checks-table-rows.md`.
 - **Update** [Tool boundary](cli/tool-boundary.md): the macOS seatbelt profile reads `/Library/Developer/CommandLineTools`, `/Applications/Xcode.app/Contents/Developer` and xcrun's cache file (read-only), so the Apple tool shims such as `/usr/bin/python3` start inside the sandbox. `.changeset/sandbox-macos-xcrun-shims.md`.
 - **Update** [Desktop](cli/desktop.md): narrow conversation headers move the pane toggles into View options so the window controls leave the menu reachable. `.changeset/desktop-narrow-view-options.md`.
+- **Update** [Desktop](cli/desktop.md) places the **Meet your Pal** title clear of the window navigation buttons with the sidebar expanded or collapsed.
 
 ## 2026-12-04
 - **Update** [Model prices](sdk/model-prices.md) covers Haiku 5.5 offline availability and both prompt-length pricing tiers, including cache reads and writes.
