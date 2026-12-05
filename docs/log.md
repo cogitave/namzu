@@ -7,6 +7,7 @@
 - **Update** [Desktop Browser pane](cli/desktop.md#the-agents-browser-in-the-pane) and [Browser host](sdk/browser-host.md) describe retrying pane opens, creating additional agent tabs and reporting a switch to the engine’s own browser. `.changeset/browser-pane-tabs.md`.
 - **Update** [Turn undo](cli/turn-undo.md), [File checkpoints](cli/file-checkpoints.md) and [Desktop](cli/desktop.md#undoing-a-reply) describe undo for covered command and child edits, its workspace limits and the preview of files that cannot be restored.
 - **Update** [Plan mode](cli/plan-mode.md#approving-a-plan-in-desktop) explains how to review and approve a plan in Desktop, choose the next permission mode or send feedback to keep planning.
+- **Update** [Desktop](cli/desktop.md#files-beside-a-conversation) refreshes file previews, tree Git marks, and Changes after edits made outside the app. `.changeset/desktop-live-file-refresh.md`.
 - **Update** [Model prices](sdk/model-prices.md), [Spend by day and model](cli/cost.md) and [Token budgets](sdk/token-budgets.md) describe cache-inclusive token counts, length and cache-lifetime pricing, subscription usage and conversation-tree spend.
 - **Update** [Desktop packaging](cli/desktop.md) explains how the installer checks guarded native binding fallbacks. `.changeset/desktop-guarded-binding-fallbacks.md`.
 - **Update** [Skills](cli/skills.md) explains why `exec --skills` exits 64 before the turn when a requested skill is unavailable. `.changeset/cli-exec-required-skills.md`.

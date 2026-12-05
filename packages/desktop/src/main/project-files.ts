@@ -41,7 +41,7 @@ const hiddenFolder = () =>
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f]/
-const isHiddenName = (name: string) => {
+export const isHiddenName = (name: string) => {
 	const lower = name.toLowerCase()
 	return lower === '.git' || lower === 'node_modules'
 }

@@ -2920,6 +2920,7 @@ export class Operator {
 			event.kind !== 'terminals' &&
 			event.kind !== 'pal-deleted' &&
 			event.kind !== 'project-removed' &&
+			event.kind !== 'project-files-changed' &&
 			event.kind !== 'settings' &&
 			event.kind !== 'open-settings' &&
 			event.kind !== 'tab-command' &&
@@ -4676,6 +4677,15 @@ export class Operator {
 			throw new ExpectedHostAnswer('This project folder is not available.')
 		}
 		return [real, ...(project.view.path === real ? [] : [project.view.path])]
+	}
+	async projectWatchRoot(projectId: string): Promise<string | undefined> {
+		const view = this.projects.get(projectId)?.view
+		if (!view?.trusted || view.status !== 'ready' || view.isChat || view.palId || view.missing)
+			return undefined
+		return (await this.projectRoots(projectId).catch(() => []))[0]
+	}
+	invalidateProjectFiles(root: string): void {
+		this.projectFiles.invalidate(root)
 	}
 	async listProjectDirectory(projectId: string, dir: string): Promise<ProjectFileEntry[]> {
 		return this.projectFiles.list((await this.projectRoots(projectId))[0] as string, dir)

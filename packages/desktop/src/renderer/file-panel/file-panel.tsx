@@ -3,7 +3,7 @@ import type { DesktopApi } from '../../shared/protocol.js'
 import { FileTextIcon } from '../icons.js'
 import { Button } from '../ui/button.js'
 import { FolderTreeIcon } from './file-icons.js'
-import { FileTree, type TreeReveal } from './file-tree.js'
+import { type FileMark, FileTree, type TreeReveal } from './file-tree.js'
 import { FileBreadcrumb, FileView } from './file-view.js'
 import { type Editor, OpenInButton, type OpenTarget } from './open-in.js'
 import { isMarkdownPath } from './project-refs.js'
@@ -24,9 +24,14 @@ export function FilePanelBody({
 	onOpenPath,
 	onNotice,
 	refreshToken,
+	previewRefreshToken,
+	onExpandedFolders,
+	marks,
 }: {
-	/** Changes when a turn settles, so the open file and the tree read the disk again. */
 	refreshToken?: number
+	previewRefreshToken?: number
+	onExpandedFolders?: (folders: readonly string[]) => void
+	marks?: ReadonlyMap<string, FileMark>
 	api: DesktopApi
 	projectId: string
 	projectName: string
@@ -143,7 +148,7 @@ export function FilePanelBody({
 							editorLabel={editor?.label}
 							onOpenPath={open}
 							onOpenInEditor={() => openIn('editor')}
-							refreshToken={refreshToken}
+							refreshToken={previewRefreshToken ?? refreshToken}
 						/>
 					) : (
 						<div className="file-view-note">
@@ -161,6 +166,8 @@ export function FilePanelBody({
 						focusFilter={focusFilter}
 						onOpen={open}
 						refreshToken={refreshToken}
+						onExpandedFolders={onExpandedFolders}
+						marks={marks}
 					/>
 				)}
 			</div>

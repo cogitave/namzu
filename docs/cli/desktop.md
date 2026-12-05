@@ -3489,6 +3489,10 @@ under the writes, validates its arguments and the CLI's answer, and releases the
 
 ### Changes review view
 
+Edits saved outside Namzu refresh the visible project's change list and open diffs. The
+review keeps the selected file, open sections, scroll position and viewed marks as it
+refreshes. A changed diff can show that a file was viewed before its latest edit.
+
 The Changes pane is every changed file in one scroll, measured against a base the person picks. It has no
 scope switch and no totals bar (the counts are on the top bar's Changes button, on the reply's result line and in the
 Session pane). Its controls are in the pane's own 44 px header row, where a title would be: the **base chip**
@@ -4035,6 +4039,15 @@ the separate Pal chat, without model requests or computer actions.
 The conversation's right panel is resizable (see [The side panels](#the-side-panels) for its widths) and holds one ordered list of tabs: Changes, Activity and one tab per open file. All of them are ordinary closable tabs drawn by the same component (an icon, a label that truncates, a close button that shows on the active tab and on hover or focus, a middle click that closes); the active tab sits in a bordered, raised box and the others are plain muted text. Activity carries a small count while background work is running, in the warning colour when something needs attention. Arrow keys, Home and End move between tabs; Delete or Ctrl+W (Cmd+W) closes the focused one. The list and the active tab persist per conversation; a conversation saved before tabs existed gains Changes and Activity in front of its files and keeps the tab it was showing.
 
 The "+" opens a menu: Changes and Activity (each only while closed) and, after a separator, "Open file…", which opens quick open with the filter ready. The result line, the top bar's changes button and the details popover's Changes add the Changes tab at the front if it was closed and show it with the requested scope; the popover's Background work does the same for Activity. Closing the last tab leaves an empty panel with three quiet buttons (Changes, Activity, Open a file); the panel stays open until it is hidden. At the right of the strip, "Expand panel" / "Restore panel" makes the panel fill the pane and hides the conversation (Escape does not undo it, and the state is kept per conversation with the rest of the view state), and "Hide panel" closes the panel as the old close button did.  A file opens as a Markdown document (its YAML front matter as a Metadata table, "View source" for the raw text), as highlighted source, as an image, or as a plain note with "Open in" when it is binary or larger than 2 MiB (images: 4 MiB). A filter box searches the project by fuzzy match; below it a lazy folder tree shows the project. When a turn settles, the open file and the tree read the disk again.
+
+An editor save or terminal command also refreshes the visible project's file tree and Git
+marks. An open preview rereads its file when that path changes. Namzu groups nearby
+filesystem events into one refresh after 250 ms of quiet. On Linux it watches the
+project root, the folders of open file tabs, and the folders expanded in the file tree.
+On Windows and macOS it watches the project recursively. Dependency directories named
+`node_modules` are skipped, and Git internals are skipped except for HEAD and index
+updates. If watching fails or is unavailable, returning focus to the window refreshes
+the visible project.
 
 Replies turn paths and `code` spans that name a real project file into links that open the file at its line. Nothing becomes a link in a chat without a project or in a Pal conversation, and a reference that does not resolve stays plain text.
 

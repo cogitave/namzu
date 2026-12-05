@@ -844,7 +844,14 @@ export interface DesktopUndoResult {
 	copies?: { path: string; sha256: string }[]
 	replan?: DesktopUndoPreview
 }
+/** Empty paths mean the filesystem did not identify a file, or watching is unavailable. */
+export type ProjectFilesChanged = {
+	kind: 'project-files-changed'
+	projectId: string
+	paths: string[]
+}
 export type DesktopEvent = (
+	| ProjectFilesChanged
 	| BackgroundWorkStatusEvent
 	| {
 			kind: 'prompt'
@@ -1100,6 +1107,8 @@ export interface DesktopApi {
 	openExternal?(url: string): Promise<void>
 	/** Explicit plain-text copy; bounded to 4 MiB UTF-8 and never truncated. */
 	copyText?(text: string): Promise<void>
+	/** The visible project's folders to watch in this window. An absent project clears the watch. */
+	watchProjectFiles?(projectId?: string, folders?: readonly string[]): Promise<void>
 	/** One directory of a project, ignored paths hidden; `dir` '' is the root. */
 	listProjectDirectory?(projectId: string, dir: string): Promise<ProjectFileEntry[]>
 	/** Every project path for quick open; `truncated` when a cap was hit. */
