@@ -42,6 +42,7 @@ export function TurnResultLine({
 	onOpenFile,
 	undo,
 	onUndo,
+	onRedo,
 	onCopy,
 }: {
 	model: ResultLineModel
@@ -53,6 +54,7 @@ export function TurnResultLine({
 	/** Absent hides Undo: still streaming, nothing covered, or an older CLI. */
 	undo?: UndoCardView
 	onUndo?: () => void
+	onRedo?: () => void
 	onCopy?: (text: string) => void
 }) {
 	const opens = changes && onOpen
@@ -129,7 +131,7 @@ export function TurnResultLine({
 					{body}
 				</p>
 			)}
-			{(opens || canUndo) && (
+			{(opens || canUndo || onRedo) && (
 				<span className="turn-result-actions">
 					{opens && (
 						<button
@@ -139,6 +141,16 @@ export function TurnResultLine({
 							onClick={() => onOpen(largestFile(changes.files)?.path)}
 						>
 							View changes
+						</button>
+					)}
+					{onRedo && (
+						<button
+							type="button"
+							className="turn-result-action"
+							data-turn-action="redo"
+							onClick={onRedo}
+						>
+							Redo
 						</button>
 					)}
 					{canUndo && (

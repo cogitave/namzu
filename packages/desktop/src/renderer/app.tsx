@@ -1,6 +1,6 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { ArrowDown, MessageSquare, Minus } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import {
 	type BackgroundWorkStatus,
@@ -197,7 +197,7 @@ import {
 import { LinkRoutedToasts } from './link-route.js'
 import { LocalSpeechReadAloud } from './local-speech-settings.js'
 import { requestAddConnector } from './mcp-servers-model.js'
-import { ForkMessageAction, MessageActions } from './message-actions.js'
+import { ForkMessageAction, MessageActions, RewindMessageAction } from './message-actions.js'
 import {
 	invalidateModelCatalogueDisplayCache,
 	modelCatalogueDisplayCacheForApi,
@@ -1132,7 +1132,21 @@ export function App({
 		[updatePaneLayout],
 	)
 	const [renamingConversation, setRenamingConversation] = useState<ConversationView>()
-	const [undoingTurn, setUndoingTurn] = useState<{ sessionId: string; turnId: string }>()
+	const [undoingTurn, setUndoingTurn] = useState<{
+		sessionId: string
+		turnId: string
+		redo?: boolean
+	}>()
+	const [rewinding, setRewinding] = useState<{
+		view: ConversationView
+		before: ForkPrompt
+		both: boolean
+	}>()
+	const [restoreSupport, setRestoreSupport] = useState<{
+		owner: string
+		redo: boolean
+		rewind: boolean
+	}>()
 	// The sidebar's Recents section shows its archived conversations for this window only.
 	const [archiveView, setArchiveView] = useState<ArchiveView>('recents')
 	const [restoringArchived, setRestoringArchived] = useState('')
@@ -1987,6 +2001,25 @@ export function App({
 		running: thread.running,
 	})
 	const turnRunning = thread.running
+	const readyToRestore = !frozen && project?.status === 'ready'
+	useEffect(() => {
+		if (!sessionId || !readyToRestore) return
+		let current = true
+		void api
+			.turnRestoreSupport?.(sessionId)
+			.then((support) => {
+				if (current) setRestoreSupport({ owner: sessionId, ...support })
+			})
+			.catch(() => {
+				if (current) setRestoreSupport(undefined)
+			})
+		return () => {
+			current = false
+		}
+	}, [api, readyToRestore, sessionId])
+	const canRedo = readyToRestore && restoreSupport?.owner === sessionId && restoreSupport.redo
+	const canRewind =
+		readyToRestore && restoreSupport?.owner === sessionId && restoreSupport.rewind && api.rewindCode
 	const undoKept = useUndoKept(api.undoPreview, sessionId, thread.undo)
 	// A settled turn may have written files; the open file and the tree read the disk again.
 	const [{ tree: filesRefresh, preview: previewRefresh }, setFilesRefresh] = useState({
@@ -6218,13 +6251,25 @@ export function App({
 		!promptForkInput.isPal &&
 		(!conversation.harness || conversation.harness === 'namzu')
 			? ({ messageId }: ChatMessage, userOrdinal: number) => (
-					<ForkMessageAction
-						key={`${userOrdinal}:${messageId}`}
-						reason={promptForkReason ?? (!messageId ? 'Open the conversation again.' : undefined)}
-						onFork={() => {
-							if (messageId) void act(() => openFork(conversation, { userOrdinal, messageId }))
-						}}
-					/>
+					<Fragment key={`${userOrdinal}:${messageId}`}>
+						<ForkMessageAction
+							reason={promptForkReason ?? (!messageId ? 'Open the conversation again.' : undefined)}
+							onFork={() => {
+								if (messageId) void act(() => openFork(conversation, { userOrdinal, messageId }))
+							}}
+						/>
+						{canRewind && (
+							<RewindMessageAction
+								disabled={Boolean(promptForkReason || !messageId)}
+								onRestore={(choice) => {
+									if (!messageId) return
+									const before = { userOrdinal, messageId }
+									if (choice === 'conversation') void act(() => openFork(conversation, before))
+									else setRewinding({ view: conversation, before, both: choice === 'both' })
+								}}
+							/>
+						)}
+					</Fragment>
 				)
 			: undefined
 	const putMessageBack = (text: string) => {
@@ -8054,9 +8099,42 @@ export function App({
 								}
 							/>
 						)}
+						{rewinding && (
+							<ConfirmRemovalDialog
+								title={
+									rewinding.both ? 'Restore code and conversation?' : 'Restore code to this prompt?'
+								}
+								description={
+									rewinding.both
+										? 'Restore covered file changes from this prompt onward and open a new conversation from before it. Files changed outside those replies are left alone.'
+										: 'Restore covered file changes from this prompt onward. Files changed outside those replies are left alone.'
+								}
+								actionLabel={rewinding.both ? 'Restore both' : 'Restore code'}
+								pendingLabel="Restoring…"
+								tone="default"
+								returnFocus={() => input.current}
+								onClose={() => setRewinding(undefined)}
+								onConfirm={async () => {
+									if (!api.rewindCode || context.current.frozen)
+										throw new Error('Wait for this conversation to finish moving.')
+									const report = await api.rewindCode(rewinding.view.id, rewinding.before)
+									setFilesRefresh(refreshAllFiles)
+									const incomplete = report.kept > 0 || report.uncovered
+									const files = `${report.changed} ${report.changed === 1 ? 'file' : 'files'}`
+									notify(
+										incomplete
+											? `Restored ${files}. Some changes could not be restored.`
+											: `Restored ${files}.`,
+										{ tone: incomplete ? 'warning' : 'success' },
+									)
+									if (rewinding.both) await openFork(rewinding.view, rewinding.before)
+								}}
+							/>
+						)}
 						{undoingTurn && api.undoPreview && api.undoTurn && (
 							<UndoDialog
-								key={`undo:${undoingTurn.sessionId}:${undoingTurn.turnId}`}
+								key={`undo:${undoingTurn.sessionId}:${undoingTurn.turnId}:${undoingTurn.redo}`}
+								redo={undoingTurn.redo}
 								queued={threads[undoingTurn.sessionId]?.queued.length ?? 0}
 								onClose={() => setUndoingTurn(undefined)}
 								returnFocus={() => input.current}
@@ -8064,7 +8142,7 @@ export function App({
 									(api.undoPreview as NonNullable<typeof api.undoPreview>)(
 										undoingTurn.sessionId,
 										undoingTurn.turnId,
-										options,
+										undoingTurn.redo ? { redo: true } : options,
 									)
 								}
 								apply={async (planToken, options) => {
@@ -8074,12 +8152,16 @@ export function App({
 										undoingTurn.sessionId,
 										undoingTurn.turnId,
 										planToken,
-										options,
+										undoingTurn.redo ? { redo: true } : options,
 									)
 									// The files moved: the open file, the tree and the Changes view read the disk again.
 									if (result.status !== 'plan-changed') {
 										setFilesRefresh(refreshAllFiles)
-										const summary = undoNotice(result)
+										const summary = undoingTurn.redo
+											? result.status === 'applied'
+												? { text: 'Reply changes redone.', tone: 'success' as const }
+												: { text: 'Some files could not be redone.', tone: 'warning' as const }
+											: undoNotice(result)
 										notify(summary.text, {
 											tone: summary.tone,
 											action: {
@@ -9063,6 +9145,12 @@ export function App({
 																	onUndoTurn={
 																		api.undoPreview && api.undoTurn
 																			? (turnId) => setUndoingTurn({ sessionId, turnId })
+																			: undefined
+																	}
+																	onRedoTurn={
+																		canRedo && api.undoPreview && api.undoTurn
+																			? (turnId) =>
+																					setUndoingTurn({ sessionId, turnId, redo: true })
 																			: undefined
 																	}
 																	undoKept={undoKept}

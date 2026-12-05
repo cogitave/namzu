@@ -1,6 +1,7 @@
 // P0 flows against the real Electron app, the real CLI host and a scripted model.
 // Run: pnpm --filter @namzu/desktop build && xvfb-run -a node --test packages/desktop/e2e/
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import {
 	existsSync,
@@ -175,6 +176,69 @@ flow("undo a reply's file change", { rules: [WRITE] }, async (w) => {
 		false,
 		"the created file is removed again",
 	);
+});
+
+flow("redo a reply and refuse drift after preview", { rules: [WRITE] }, async (w) => {
+	await openProject(w);
+	await send(w, "Please write the file");
+	const card = w.page.getByRole("region", { name: "Permission to act" });
+	await card.getByRole("button", { name: "Accept", exact: true }).click();
+	await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
+	const file = join(w.project, "out.txt");
+	const treeHash = () => {
+		const hash = createHash("sha256");
+		for (const path of readdirSync(w.project, { withFileTypes: true })
+			.filter((entry) => entry.isFile()).map((entry) => entry.name).sort()) {
+			hash.update(JSON.stringify([path, readFileSync(join(w.project, path)).toString("base64")]));
+		}
+		return hash.digest("hex");
+	};
+	const afterEdit = treeHash();
+	const dialog = w.page.getByRole("dialog");
+	const undo = async () => {
+		await w.page.getByRole("button", { name: "More about this reply" }).click();
+		await w.page.getByRole("menuitem", { name: "Undo", exact: true }).click();
+		await dialog.getByRole("button", { name: "Undo 1 file" }).click();
+		await expect(dialog.getByText("Undo finished")).toBeVisible({ timeout: T });
+		await dialog.getByRole("button", { name: "Close" }).click();
+	};
+	const previewRedo = async () => {
+		await w.page.getByRole("button", { name: "Redo", exact: true }).click();
+		const confirm = dialog.getByRole("button", { name: "Redo changes" });
+		await expect(confirm).toBeEnabled({ timeout: T });
+		return confirm;
+	};
+	await undo();
+	assert.equal(existsSync(file), false);
+	await (await previewRedo()).click();
+	await expect(dialog.getByText("Redone.", { exact: true })).toBeVisible({ timeout: T });
+	assert.equal(treeHash(), afterEdit);
+	await dialog.getByRole("button", { name: "Close" }).click();
+
+	await undo();
+	const confirm = await previewRedo();
+	writeFileSync(file, "my changes");
+	await confirm.click();
+	await expect(dialog.getByText(/The files changed since this preview/)).toBeVisible({ timeout: T });
+	await expect(confirm).toBeDisabled();
+	assert.equal(readFileSync(file, "utf8"), "my changes");
+});
+
+flow("rewind code and conversation to a prompt", { rules: [WRITE] }, async (w) => {
+	await openProject(w);
+	await send(w, "Please write the file");
+	const card = w.page.getByRole("region", { name: "Permission to act" });
+	await card.getByRole("button", { name: "Accept", exact: true }).click();
+	await expect(w.page.getByText("Wrote out.txt.").first()).toBeVisible({ timeout: T });
+	await w.page.locator('[data-message-role="user"]').first().hover();
+	await w.page.getByRole("button", { name: "Rewind", exact: true }).click();
+	await expect(w.page.getByRole("menuitem", { name: "Restore code", exact: true })).toBeVisible();
+	await expect(w.page.getByRole("menuitem", { name: "Restore conversation", exact: true })).toBeVisible();
+	await w.page.getByRole("menuitem", { name: "Both", exact: true }).click();
+	await w.page.getByRole("alertdialog").getByRole("button", { name: "Restore both" }).click();
+	await expect(w.page.getByText("Restored 1 file.")).toBeVisible({ timeout: T });
+	await expect(w.page.getByRole("textbox", { name: "Message Namzu", exact: true })).toHaveValue("Please write the file", { timeout: T });
+	assert.equal(existsSync(join(w.project, "out.txt")), false);
 });
 
 const CHATS = [

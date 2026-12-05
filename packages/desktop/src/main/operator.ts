@@ -7204,13 +7204,51 @@ export class Operator {
 			completeness: page.completeness,
 		}
 	}
+	turnRestoreSupport(sessionId: string): { redo: boolean; rewind: boolean } {
+		const { client } = this.session(sessionId)
+		return { redo: client.turnRedo, rewind: client.turnRewind }
+	}
+
+	async rewindCode(sessionId: string, before: ForkPrompt) {
+		const session = this.namzuConversation(sessionId, 'be rewound')
+		this.assertForkIdle(session)
+		const client = session.client
+		if (!client.turnRewind) throw new ExpectedHostAnswer('Update Namzu to rewind to a prompt.')
+		const { userOrdinal, expectedText } = await this.forkPrompt(session, client, before)
+		this.assertForkIdle(session)
+		const admission = Symbol('rewind admission')
+		session.turn.holdAdmission(admission)
+		try {
+			const result = (await client.request('namzu/turns/rewind', {
+				sessionId: session.runtimeSessionId,
+				userOrdinal,
+				expectedText,
+			})) as { changed: number; kept: number; uncovered: boolean }
+			if (
+				!Number.isSafeInteger(result?.changed) ||
+				result.changed < 0 ||
+				!Number.isSafeInteger(result.kept) ||
+				result.kept < 0 ||
+				typeof result.uncovered !== 'boolean'
+			)
+				throw new Error('Namzu returned an invalid rewind result.')
+			return result
+		} finally {
+			try {
+				await this.refreshUndoQuietly(session)
+			} finally {
+				session.turn.releaseAdmission(admission)
+			}
+		}
+	}
+
 	async undoPreview(
 		sessionId: string,
 		turnId: string,
-		options?: { alsoUndoLater?: boolean },
+		options?: { alsoUndoLater?: boolean; redo?: boolean },
 	): Promise<DesktopUndoPreview> {
 		const session = this.session(sessionId)
-		if (!session.client.supportsTurnUndo())
+		if (options?.redo === true ? !session.client.turnRedo : !session.client.supportsTurnUndo())
 			throw new ExpectedHostAnswer('Update Namzu to undo a reply.')
 		if (typeof turnId !== 'string' || !turnId || turnId.length > 200)
 			throw new Error('Invalid turn.')
@@ -7219,17 +7257,21 @@ export class Operator {
 			(!options ||
 				typeof options !== 'object' ||
 				Array.isArray(options) ||
-				Object.keys(options).some((key) => key !== 'alsoUndoLater') ||
+				Object.keys(options).some((key) => key !== 'alsoUndoLater' && key !== 'redo') ||
+				(options.redo !== undefined && typeof options.redo !== 'boolean') ||
 				(options.alsoUndoLater !== undefined && typeof options.alsoUndoLater !== 'boolean'))
 		)
 			throw new Error('Invalid undo options.')
 		const client = session.client
 		const runtimeId = session.runtimeSessionId
-		const result = await client.request('namzu/turns/undo-preview', {
-			sessionId: runtimeId,
-			turnId,
-			...(options?.alsoUndoLater ? { alsoUndoLater: true } : {}),
-		})
+		const result = await client.request(
+			options?.redo ? 'namzu/turns/redo-preview' : 'namzu/turns/undo-preview',
+			{
+				sessionId: runtimeId,
+				turnId,
+				...(!options?.redo && options?.alsoUndoLater ? { alsoUndoLater: true } : {}),
+			},
+		)
 		if (
 			this.closing ||
 			this.conversations.get(sessionId) !== session ||
@@ -7254,7 +7296,7 @@ export class Operator {
 		const session = this.session(sessionId)
 		if (session.running || session.admitting || this.changingPlugins.has(sessionId))
 			throw new ExpectedHostAnswer('Wait for this conversation’s active work to finish.')
-		if (!session.client.supportsTurnUndo())
+		if (options?.redo === true ? !session.client.turnRedo : !session.client.supportsTurnUndo())
 			throw new ExpectedHostAnswer('Update Namzu to undo a reply.')
 		this.assertPalAdmission(session.view.palId, true)
 		if (
@@ -7271,7 +7313,10 @@ export class Operator {
 			(!options ||
 				typeof options !== 'object' ||
 				Array.isArray(options) ||
-				Object.keys(options).some((key) => key !== 'resolutions' && key !== 'alsoUndoLater') ||
+				Object.keys(options).some(
+					(key) => key !== 'resolutions' && key !== 'alsoUndoLater' && key !== 'redo',
+				) ||
+				(options.redo !== undefined && typeof options.redo !== 'boolean') ||
 				(options.alsoUndoLater !== undefined && typeof options.alsoUndoLater !== 'boolean') ||
 				(options.resolutions !== undefined &&
 					(!options.resolutions ||
@@ -7300,12 +7345,12 @@ export class Operator {
 				: undefined
 			let result: unknown
 			try {
-				result = await client.request('namzu/turns/undo', {
+				result = await client.request(options?.redo ? 'namzu/turns/redo' : 'namzu/turns/undo', {
 					sessionId: runtimeId,
 					turnId,
 					planToken,
-					...(resolutions ? { resolutions } : {}),
-					...(options?.alsoUndoLater ? { alsoUndoLater: true } : {}),
+					...(!options?.redo && resolutions ? { resolutions } : {}),
+					...(!options?.redo && options?.alsoUndoLater ? { alsoUndoLater: true } : {}),
 				})
 			} catch (failure) {
 				// A write that failed midway may still have changed files; the card must say so.
@@ -7319,6 +7364,21 @@ export class Operator {
 			try {
 				assertCurrent()
 			} catch {
+				return undone
+			}
+			if (options?.redo) {
+				if (undone.status !== 'plan-changed') {
+					const row = session.projection.undo?.[turnId]
+					if (row && undone.status === 'applied') {
+						const { undoneAt: _undoneAt, redoAvailable: _redoAvailable, ...applied } = row
+						this.emit({
+							kind: 'undo-status',
+							sessionId: session.view.id,
+							turns: [{ ...applied, status: 'applied' }],
+						})
+					}
+					await this.refreshUndoQuietly(session)
+				}
 				return undone
 			}
 			if (undone.status !== 'plan-changed') {

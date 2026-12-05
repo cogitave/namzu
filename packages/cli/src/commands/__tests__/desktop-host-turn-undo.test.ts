@@ -5,11 +5,13 @@ import {
 	MockLLMProvider,
 	ProviderRegistry,
 	asSessionId,
+	createUserMessage,
 	generateSessionId,
 	generateTurnId,
 } from '@namzu/sdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { git } from '../../__fixtures__/git-repo.js'
+import { recordTurn } from '../../__fixtures__/session-log.js'
 import { removeTempDir } from '../../__fixtures__/temp-dir.js'
 import { FileCheckpointStore } from '../../checkpoints/store.js'
 import {
@@ -571,6 +573,105 @@ describe('undo beside a live conversation', () => {
 		} finally {
 			closeSessions(f.state)
 			await f.owner.close()
+		}
+	})
+})
+
+describe('turn redo and rewind methods', () => {
+	it('validates requests and project ownership before planning or restoring', async () => {
+		const f = await editedConversation()
+		const { host, owner } = runtime()
+		const base = { sessionId: f.sessionId, turnId: f.turnId }
+		try {
+			await expect(host['namzu/turns/redo-preview']!({ ...base, force: true })).rejects.toThrow(
+				'only',
+			)
+			await expect(
+				host['namzu/turns/redo-preview']!({ ...base, turnId: '../escape' }),
+			).rejects.toThrow()
+			await expect(host['namzu/turns/redo']!({ ...base, planToken: 1 })).rejects.toThrow(
+				'planToken',
+			)
+			await expect(
+				host['namzu/turns/redo']!({ ...base, planToken: 'token', resolutions: {} }),
+			).rejects.toThrow('only')
+			await expect(
+				host['namzu/turns/redo-preview']!({ ...base, sessionId: generateSessionId() }),
+			).rejects.toThrow()
+			await expect(
+				host['namzu/turns/rewind']!({ sessionId: f.sessionId, userOrdinal: -1, expectedText: '' }),
+			).rejects.toThrow('Invalid')
+			await expect(
+				host['namzu/turns/rewind']!({
+					sessionId: f.sessionId,
+					userOrdinal: 0,
+					expectedText: 'stale',
+				}),
+			).rejects.toThrow('selected prompt')
+			expect(readFileSync(f.file, 'utf8')).toBe('v1')
+		} finally {
+			await owner.close()
+			closeSessions(f.state)
+		}
+	})
+
+	it('restores changed files from the selected durable prompt onward', async () => {
+		const f = await editedConversation()
+		const { host, owner, createSession } = runtime()
+		const laterTurn = generateTurnId()
+		const prompt = 'Change the file again'
+		const store = new FileCheckpointStore(
+			f.state.paths.fileHistory({ sessionId: f.sessionId }),
+			cwd,
+		)
+		try {
+			await recordTurn(f.state, f.sessionId, [createUserMessage('change a')], { turnId: f.turnId })
+			await recordTurn(f.state, f.sessionId, [createUserMessage(prompt)], { turnId: laterTurn })
+			await store.open()
+			store.beginTurn(prompt, laterTurn, { promptOrdinal: 1 })
+			await edit(store, laterTurn, f.file, 'v2')
+			await store.release()
+
+			expect(
+				await host['namzu/turns/rewind']!({
+					sessionId: f.sessionId,
+					userOrdinal: 1,
+					expectedText: prompt,
+				}),
+			).toEqual({ changed: 1, kept: 0, uncovered: false })
+			expect(readFileSync(f.file, 'utf8')).toBe('v1')
+			expect(createSession).not.toHaveBeenCalled()
+		} finally {
+			await store.release()
+			await owner.close()
+			closeSessions(f.state)
+		}
+	})
+
+	it('replays a cold reply only with its redo token', async () => {
+		const f = await editedConversation()
+		const { host, owner, createSession } = runtime()
+		const base = { sessionId: f.sessionId, turnId: f.turnId }
+		try {
+			const undo = (await host['namzu/turns/undo-preview']!(base)) as { planToken: string }
+			await host['namzu/turns/undo']!({ ...base, planToken: undo.planToken })
+			expect(await host['namzu/turns/redo']!({ ...base, planToken: undo.planToken })).toMatchObject(
+				{
+					status: 'plan-changed',
+					files: {},
+				},
+			)
+			const redo = (await host['namzu/turns/redo-preview']!(base)) as { planToken: string }
+			expect(await host['namzu/turns/redo']!({ ...base, planToken: redo.planToken })).toMatchObject(
+				{
+					status: 'applied',
+				},
+			)
+			expect(readFileSync(f.file, 'utf8')).toBe('v1')
+			expect(createSession).not.toHaveBeenCalled()
+		} finally {
+			await owner.close()
+			closeSessions(f.state)
 		}
 	})
 })

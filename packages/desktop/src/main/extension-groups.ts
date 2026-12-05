@@ -104,6 +104,8 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 	turnRetry: ['namzu/sessions/retry-status', 'namzu/sessions/retry'],
 	abandonPaused: ['namzu/sessions/abandon-paused'],
 	toolOutput: ['namzu/tools/output'],
+	turnRedo: ['namzu/turns/redo-preview', 'namzu/turns/redo'],
+	turnRewind: ['namzu/turns/rewind'],
 	turnUndo: ['namzu/turns/undo-status', 'namzu/turns/undo-preview', 'namzu/turns/undo'],
 	liveInput: ['namzu/conversations/input/status', 'namzu/conversations/input'],
 	livePermissionMode: ['namzu/session/set-permission-mode'],

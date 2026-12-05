@@ -73,6 +73,8 @@ export class RuntimeClient extends EventEmitter {
 	}
 	private turnRetry = false
 	private turnUndo = false
+	turnRedo = false
+	turnRewind = false
 	private agents = false
 	supportsAgents(): boolean {
 		return this.agents
@@ -506,6 +508,8 @@ export class RuntimeClient extends EventEmitter {
 		this.retryLastTurn = offers('retryLastTurn')
 		this.abandonPaused = offers('abandonPaused')
 		this.turnUndo = offers('turnUndo')
+		this.turnRedo = offers('turnRedo')
+		this.turnRewind = offers('turnRewind')
 		this.agents = offers('agents')
 		this.toolOutput = offers('toolOutput')
 		this.liveInput = offers('liveInput')

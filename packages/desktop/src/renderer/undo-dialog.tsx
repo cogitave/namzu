@@ -34,11 +34,13 @@ function Row({
 	choice,
 	onChoice,
 	disabled,
+	redo,
 }: {
 	file: DesktopUndoFile
 	choice: 'skip' | 'keep_copy'
 	onChoice: (choice: 'skip' | 'keep_copy') => void
 	disabled: boolean
+	redo?: boolean
 }) {
 	const name = `undo-choice:${file.turnId}:${file.path}`
 	return (
@@ -55,7 +57,7 @@ function Row({
 					<span className="undo-row-reason">
 						{file.reason ? conflictText[file.reason] : 'Left alone'}
 					</span>
-					{canKeepCopy(file) ? (
+					{!redo && canKeepCopy(file) ? (
 						<fieldset className="undo-choices" disabled={disabled}>
 							<legend className="sr-only">What to do with {file.rel}</legend>
 							<label>
@@ -96,6 +98,7 @@ export function UndoPlanBody({
 	queued,
 	notice,
 	disabled = false,
+	redo = false,
 }: {
 	preview: DesktopUndoPreview
 	choices: UndoChoices
@@ -105,6 +108,7 @@ export function UndoPlanBody({
 	queued: number
 	notice?: string
 	disabled?: boolean
+	redo?: boolean
 }) {
 	const own = preview.files.filter((file) => file.turnId === preview.turnId)
 	const later = preview.files.filter((file) => file.turnId !== preview.turnId)
@@ -121,6 +125,7 @@ export function UndoPlanBody({
 							choice={choices[file.path] ?? 'skip'}
 							onChoice={(choice) => onChoice(file.path, choice)}
 							disabled={disabled}
+							redo={redo}
 						/>
 					))}
 				</ul>
@@ -185,8 +190,9 @@ export function UndoPlanBody({
 				</p>
 			)}
 			<p className="undo-fine">
-				Undo uses saved versions of files. If a file changed since the reply, you can leave it alone
-				or restore it and keep a copy when available.
+				{redo
+					? 'Redo puts back the saved changes. If any file changed after Undo, Redo leaves the files alone.'
+					: 'Undo uses saved versions of files. If a file changed since the reply, you can leave it alone or restore it and keep a copy when available.'}
 			</p>
 		</div>
 	)
@@ -204,8 +210,10 @@ const resultText = {
 export function UndoResultBody({
 	result,
 	names,
+	redo,
 }: {
 	result: DesktopUndoResult
+	redo?: boolean
 	names: Record<string, string>
 }) {
 	const groups = [
@@ -217,9 +225,13 @@ export function UndoResultBody({
 	return (
 		<div className="undo-body">
 			<p className="undo-result-line" data-status={result.status}>
-				{result.status === 'undone'
-					? 'Undone.'
-					: 'Partly undone. Run Undo again to finish the files that were kept.'}
+				{redo
+					? result.status === 'applied'
+						? 'Redone.'
+						: 'Some files could not be redone. Review the result and try again.'
+					: result.status === 'undone'
+						? 'Undone.'
+						: 'Partly undone. Run Undo again to finish the files that were kept.'}
 			</p>
 			{groups.map(([label, files], index) => (
 				<ul key={label} className="undo-rows" aria-label={`Result for ${label}`} data-group={index}>
@@ -267,12 +279,14 @@ type Phase =
  * moved since the preview is shown again in place and never applied silently.
  */
 export function UndoDialog({
+	redo = false,
 	loadPreview,
 	apply,
 	queued,
 	onClose,
 	returnFocus,
 }: {
+	redo?: boolean
 	loadPreview: (options: { alsoUndoLater: boolean }) => Promise<DesktopUndoPreview>
 	apply: (planToken: string, options: DesktopUndoOptions) => Promise<DesktopUndoResult>
 	queued: number
@@ -290,6 +304,7 @@ export function UndoDialog({
 	const inFlight = useRef(false)
 	const mounted = useRef(true)
 	// The parent builds a new loader every render; the plan must not reload because of that.
+	const verb = redo ? 'Redo' : 'Undo'
 	const loader = useRef(loadPreview)
 	loader.current = loadPreview
 	// A slower earlier preview must not replace the plan the person is looking at.
@@ -300,34 +315,39 @@ export function UndoDialog({
 			mounted.current = false
 		}
 	}, [])
-	const load = useCallback(async (later: boolean, notice?: string) => {
-		const mine = ++generation.current
-		setPhase((current) => (current.kind === 'plan' ? current : { kind: 'loading' }))
-		setRefreshing(true)
-		try {
-			const preview = await loader.current({ alsoUndoLater: later })
-			if (!mounted.current || generation.current !== mine) return
-			for (const file of preview.files) names.current[file.path] = file.rel
-			setChoices((current) => normalizeChoices(preview, current))
-			setPhase({ kind: 'plan', preview, ...(notice ? { notice } : {}) })
-			setRefreshing(false)
-		} catch (failure) {
-			if (mounted.current && generation.current === mine) {
+	const load = useCallback(
+		async (later: boolean, notice?: string) => {
+			const mine = ++generation.current
+			setPhase((current) => (current.kind === 'plan' ? current : { kind: 'loading' }))
+			setRefreshing(true)
+			try {
+				const preview = await loader.current({ alsoUndoLater: later })
+				if (!mounted.current || generation.current !== mine) return
+				for (const file of preview.files) names.current[file.path] = file.rel
+				setChoices((current) => normalizeChoices(preview, current))
+				setPhase({ kind: 'plan', preview, ...(notice ? { notice } : {}) })
 				setRefreshing(false)
-				setPhase({
-					kind: 'error',
-					message: plainErrorText(failure, 'check the undo'),
-				})
+			} catch (failure) {
+				if (mounted.current && generation.current === mine) {
+					setRefreshing(false)
+					setPhase({
+						kind: 'error',
+						message: plainErrorText(failure, `check the ${verb.toLowerCase()}`),
+					})
+				}
 			}
-		}
-	}, [])
+		},
+		[verb],
+	)
 	useEffect(() => {
 		void load(false)
 	}, [load])
 	const preview = phase.kind === 'plan' ? phase.preview : undefined
 	const summary = preview ? summarize(preview, choices) : undefined
+	const blocked = redo && preview?.files.some((file) => file.action === 'conflict')
 	const confirm = async () => {
-		if (!preview || refreshing || inFlight.current || !summary || summary.changing === 0) return
+		if (blocked || !preview || refreshing || inFlight.current || !summary || summary.changing === 0)
+			return
 		inFlight.current = true
 		setApplying(true)
 		try {
@@ -345,14 +365,14 @@ export function UndoDialog({
 				setPhase({
 					kind: 'plan',
 					preview: replan,
-					notice: 'The files changed since this preview. Review the updated plan before undoing.',
+					notice: `The files changed since this preview. Review the updated plan before you ${verb.toLowerCase()}.`,
 				})
 			} else setPhase({ kind: 'done', result })
 		} catch (failure) {
 			if (mounted.current)
 				setPhase({
 					kind: 'error',
-					message: plainErrorText(failure, 'undo that'),
+					message: plainErrorText(failure, `${verb.toLowerCase()} that`),
 				})
 		} finally {
 			inFlight.current = false
@@ -375,12 +395,14 @@ export function UndoDialog({
 						className="undo-dialog dialog-popup max-w-xl"
 					>
 						<Dialog.Title className="dialog-title">
-							{phase.kind === 'done' ? 'Undo finished' : 'Undo this reply’s file changes?'}
+							{phase.kind === 'done' ? `${verb} finished` : `${verb} this reply’s file changes?`}
 						</Dialog.Title>
 						<Dialog.Description className="dialog-body">
 							{phase.kind === 'done'
 								? 'Here is what happened to each file.'
-								: 'Files go back to how they were before this reply edited them. Nothing changes until you confirm.'}
+								: redo
+									? 'Put back the file changes made by this reply.'
+									: 'Files go back to how they were before this reply edited them. Nothing changes until you confirm.'}
 						</Dialog.Description>
 						{phase.kind === 'loading' && (
 							<output className="undo-status">Checking the files…</output>
@@ -393,6 +415,7 @@ export function UndoDialog({
 						{phase.kind === 'plan' && (
 							<UndoPlanBody
 								preview={phase.preview}
+								redo={redo}
 								choices={choices}
 								onChoice={(path, choice) =>
 									setChoices((current) => ({ ...current, [path]: choice }))
@@ -408,7 +431,7 @@ export function UndoDialog({
 							/>
 						)}
 						{phase.kind === 'done' && (
-							<UndoResultBody result={phase.result} names={names.current} />
+							<UndoResultBody result={phase.result} names={names.current} redo={redo} />
 						)}
 						<div className="dialog-actions">
 							<Button
@@ -423,10 +446,14 @@ export function UndoDialog({
 							{phase.kind !== 'done' && (
 								<Button
 									type="button"
-									disabled={applying || refreshing || !summary || summary.changing === 0}
+									disabled={blocked || applying || refreshing || !summary || summary.changing === 0}
 									onClick={() => void confirm()}
 								>
-									{applying ? 'Undoing…' : primaryLabel(summary?.changing ?? 0)}
+									{applying
+										? `${verb}ing…`
+										: redo
+											? 'Redo changes'
+											: primaryLabel(summary?.changing ?? 0)}
 								</Button>
 							)}
 						</div>

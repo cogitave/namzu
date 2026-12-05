@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { restoreHistoryWork } from '../shared/history-work.js'
 import { applyEvent, emptyThread } from '../shared/projection.js'
 import type { DesktopTurnUndo, DesktopUndoFile, DesktopUndoPreview } from '../shared/protocol.js'
@@ -143,6 +143,21 @@ describe('undo card join', () => {
 		const thread = { ...emptyThread(), turns: { 1: {} }, undo: { x: row('applied') } }
 		expect(turnUndo(thread, 1, () => undefined)).toEqual({})
 	})
+	it('offers Redo only when the host and saved reply both support it', () => {
+		const onRedo = vi.fn()
+		const state = {
+			...emptyThread(),
+			turns: { 1: { turnId: 'turn-9' } },
+			undo: { 'turn-9': row('undone', { redoAvailable: true }) },
+		}
+		expect(turnUndo(state, 1, () => undefined).onRedo).toBeUndefined()
+		expect(
+			turnUndo({ ...state, running: true }, 1, () => undefined, undefined, onRedo).onRedo,
+		).toBeUndefined()
+		turnUndo(state, 1, () => undefined, undefined, onRedo).onRedo?.()
+		expect(onRedo).toHaveBeenCalledWith('turn-9')
+	})
+
 	it('says the undo state in the result line from that state, and offers Undo only in its menu', () => {
 		const cold = restoreHistoryWork(emptyThread(), rows, work)
 		const changes = turnChanges(cold).get(1)
