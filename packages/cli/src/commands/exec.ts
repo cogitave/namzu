@@ -788,6 +788,7 @@ async function execPrint(
 	const consume = async (stream: AsyncIterable<AgentEvent>): Promise<void> => {
 		stop.failed = null
 		stop.paused = null
+		let refusalExplanation: string | undefined
 		for await (const event of stream) {
 			if (event.kind === 'delta') text += event.text
 			else if (event.kind === 'tool-start')
@@ -804,6 +805,8 @@ async function execPrint(
 				pendingFallbackLine = describeModelRefusal(event)
 			else if (event.kind === 'model-refusal' && event.outcome === 'retry')
 				ctx.formatter.info(describeModelRefusal(event))
+			else if (event.kind === 'model-refusal' && event.outcome === 'declined')
+				refusalExplanation = event.explanation
 			else if (event.kind === 'error' || event.kind === 'paused') {
 				if (event.budget) measured.budget = event.budget
 				measured.providerFailure = event.providerError !== undefined
@@ -823,6 +826,7 @@ async function execPrint(
 				// supplies the final result after review and output guardrails;
 				// an explicit empty result must also replace earlier text.
 				if (event.text !== undefined) text = event.text
+				if (event.stopReason === 'refused' && refusalExplanation?.trim()) text = refusalExplanation
 				stopReason = event.stopReason
 				if (event.iterations !== undefined)
 					measured.iterations = (measured.iterations ?? 0) + event.iterations
