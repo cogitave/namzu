@@ -118,6 +118,9 @@ export function ModelPicker({
 	settings,
 	effort,
 	onEffortChange,
+	speed,
+	onSpeedChange,
+	running = false,
 	hypermode,
 	engineControl,
 	unchosen,
@@ -155,6 +158,9 @@ export function ModelPicker({
 	settings?: ComposerModelSettings | null
 	effort?: ReasoningEffort
 	onEffortChange?: (effort: ReasoningEffort | undefined) => void
+	speed?: 'fast' | 'ultrafast'
+	onSpeedChange?: (speed: 'fast' | 'ultrafast' | undefined) => void
+	running?: boolean
 	/** Hypermode for this conversation: the choice in force, and the way to change it. Absent where none is offered. */
 	hypermode?: { on: boolean; onChange: (on: boolean) => void }
 	/** Absent where engines are not offered, such as the Pal composer. */
@@ -273,7 +279,7 @@ export function ModelPicker({
 	const scope = `${projectId}:${sessionId ?? ''}`
 	const corrected = useRef('')
 	useEffect(() => {
-		if (disabled) return
+		if (disabled || running) return
 		const next = followCatalogue({ ...choice, model: modelId }, rows, provider?.defaultModel)
 		if (!next) {
 			corrected.current = ''
@@ -283,12 +289,12 @@ export function ModelPicker({
 		if (corrected.current === key) return
 		corrected.current = key
 		onChange(next)
-	}, [disabled, choice, modelId, rows, provider?.defaultModel, onChange, scope])
+	}, [disabled, running, choice, modelId, rows, provider?.defaultModel, onChange, scope])
 	// Nothing was ever chosen: settle on the source's recommended model once its list is known, so
 	// what the trigger shows is what a send uses.
 	const settled = useRef('')
 	useEffect(() => {
-		if (disabled || !unchosen || !provider) return
+		if (disabled || running || !unchosen || !provider) return
 		const start = startingRow(rows)
 		if (!start || start.id === modelId) return
 		const key = settleKey(scope, provider.id, start.id)
@@ -300,7 +306,7 @@ export function ModelPicker({
 			label: start.label,
 			auto: true,
 		})
-	}, [disabled, unchosen, provider, rows, modelId, onChange, scope])
+	}, [disabled, running, unchosen, provider, rows, modelId, onChange, scope])
 	const previousScope = useRef(scope)
 	useEffect(() => {
 		if (previousScope.current !== scope) {
@@ -348,7 +354,7 @@ export function ModelPicker({
 		? {
 				id: engine,
 				label: engineName,
-				disabled: engineControl.disabled || engineControl.busy || !engineControl.view,
+				disabled: running || engineControl.disabled || engineControl.busy || !engineControl.view,
 				onOpen: () => setView('engine'),
 				surface: engineControl.surface,
 			}
@@ -503,6 +509,38 @@ export function ModelPicker({
 									onChoose={choose}
 									auto={auto && { active: auto.active, onSelect: chooseAuto }}
 								/>
+								{onSpeedChange &&
+								browseProvider === choice.provider &&
+								settings?.speedTiers &&
+								(settings.speedTiers.length > 0 || speed) ? (
+									<fieldset className="space-y-1 border-t px-3 py-2 text-xs" disabled={running}>
+										<legend>Speed</legend>
+										<p className="text-muted-foreground">Applies to your next message</p>
+										<Button
+											type="button"
+											size="sm"
+											variant={!speed ? 'outline' : 'ghost'}
+											aria-pressed={!speed}
+											onClick={() => onSpeedChange(undefined)}
+										>
+											Standard speed
+										</Button>
+										{settings.speedTiers.map(({ tier, cost }) => (
+											<div key={tier} className="flex flex-wrap items-center gap-x-2">
+												<Button
+													type="button"
+													size="sm"
+													variant={speed === tier ? 'outline' : 'ghost'}
+													aria-pressed={speed === tier}
+													onClick={() => onSpeedChange(tier)}
+												>
+													{tier === 'fast' ? 'Fast' : 'Ultrafast'}
+												</Button>
+												<p className="text-muted-foreground">{cost}</p>
+											</div>
+										))}
+									</fieldset>
+								) : null}
 								{/* The control belongs to the model in use; beside another provider's list it would read as theirs, so it is left out. */}
 								{(onEffortChange || hypermode) &&
 									browseProvider === choice.provider &&
@@ -515,7 +553,7 @@ export function ModelPicker({
 											value={shownEffort?.value}
 											defaultValue={settings?.effortDefault}
 											loading={settings === null}
-											disabled={disabled}
+											disabled={disabled || running}
 											onChange={onEffortChange ?? (() => {})}
 											{...(hypermode
 												? {

@@ -3660,6 +3660,7 @@ export class Operator {
 				session.draft.length ||
 				this.attachments(session.view.id).length ||
 				session.draftSettings?.choice ||
+				session.draftSettings?.options?.speed !== undefined ||
 				session.draftSettings?.options?.effort !== undefined ||
 				session.draftSettings?.options?.hypermode !== undefined ||
 				session.draftSettings?.options?.permissionMode !== undefined
@@ -6452,6 +6453,8 @@ export class Operator {
 			throw new Error('Invalid reasoning effort.')
 		if (options?.permissionMode !== undefined && !isReviewModeId(options.permissionMode))
 			throw new Error('Invalid permission mode.')
+		if (options?.speed !== undefined && options.speed !== 'fast' && options.speed !== 'ultrafast')
+			throw new Error('Invalid speed choice.')
 		if (options?.hypermode !== undefined && typeof options.hypermode !== 'boolean')
 			throw new Error('Invalid hypermode choice.')
 		if (
@@ -6688,10 +6691,13 @@ export class Operator {
 			throw new Error('Invalid reasoning effort.')
 		if (options?.permissionMode !== undefined && !isReviewModeId(options.permissionMode))
 			throw new Error('Invalid permission mode.')
+		if (options?.speed !== undefined && options.speed !== 'fast' && options.speed !== 'ultrafast')
+			throw new Error('Invalid speed choice.')
 		if (options?.hypermode !== undefined && typeof options.hypermode !== 'boolean')
 			throw new Error('Invalid hypermode choice.')
 		if (
 			(options?.effort !== undefined ||
+				options?.speed !== undefined ||
 				options?.hypermode !== undefined ||
 				(options?.permissionMode !== undefined && options.permissionMode !== 'prompt')) &&
 			!session.client.supportsPromptOptions()
@@ -7508,6 +7514,7 @@ export class Operator {
 		return value || choice
 			? {
 					...(choice ? { choice: { ...choice } } : {}),
+					...(value?.modelPending ? { modelPending: true as const } : {}),
 					...(value?.options ? { options: { ...value.options } } : {}),
 					...(autoRouting !== undefined ? { autoRouting } : {}),
 				}
@@ -7528,11 +7535,15 @@ export class Operator {
 			typeof value !== 'object' ||
 			Array.isArray(value) ||
 			Object.keys(value).some(
-				(key) => key !== 'choice' && key !== 'options' && key !== 'autoRouting',
+				(key) => !['choice', 'options', 'autoRouting', 'modelPending'].includes(key),
 			)
 		)
 			throw new Error('Invalid draft settings.')
 		const next: DraftSettings = {}
+		if (value.modelPending !== undefined) {
+			if (value.modelPending !== true) throw new Error('Invalid pending model choice.')
+			next.modelPending = true
+		}
 		if (value.autoRouting !== undefined) {
 			if (typeof value.autoRouting !== 'boolean') throw new Error('Invalid draft Auto choice.')
 			next.autoRouting = value.autoRouting
@@ -7574,7 +7585,7 @@ export class Operator {
 				typeof options !== 'object' ||
 				Array.isArray(options) ||
 				Object.keys(options).some(
-					(key) => key !== 'effort' && key !== 'permissionMode' && key !== 'hypermode',
+					(key) => !['effort', 'permissionMode', 'hypermode', 'speed'].includes(key),
 				)
 			)
 				throw new Error('Invalid draft message settings.')
@@ -7590,7 +7601,11 @@ export class Operator {
 				throw new Error('Invalid reasoning effort.')
 			if (options.permissionMode !== undefined && !isReviewModeId(options.permissionMode))
 				throw new Error('Invalid permission mode.')
+			const { speed } = options
+			if (speed !== undefined && speed !== 'fast' && speed !== 'ultrafast')
+				throw new Error('Invalid speed choice.')
 			next.options = {
+				...(speed !== undefined ? { speed } : {}),
 				...(options.effort !== undefined ? { effort: options.effort } : {}),
 				...(options.hypermode !== undefined ? { hypermode: options.hypermode } : {}),
 				...(options.permissionMode !== undefined ? { permissionMode: options.permissionMode } : {}),
@@ -8007,6 +8022,9 @@ export class Operator {
 	async sendSpoken(sessionId: string, text: string): Promise<'accepted' | 'queued'> {
 		const session = this.session(sessionId)
 		const saved = this.draftSettings(sessionId)
+		const pending = session.draftSettings
+		if (saved.modelPending && session.running)
+			throw new ExpectedHostAnswer('Wait for the reply to finish to send with your selected model.')
 		if (!session.running) {
 			// The composer's rule: Auto is on only where the CLI offers it, never for a Pal or an
 			// external engine, and the person's saved choice wins over what the conversation started
@@ -8020,6 +8038,10 @@ export class Operator {
 			if (onAuto) await this.selectAuto(sessionId)
 			else if (saved.choice)
 				await this.selectProvider(sessionId, saved.choice.provider, saved.choice.model)
+			if (pending?.modelPending && session.draftSettings === pending) {
+				pending.modelPending = undefined
+				this.persistDesktop()
+			}
 		}
 		return this.sendCurrent(sessionId, text, saved.options ? { ...saved.options } : undefined)
 	}

@@ -105,8 +105,12 @@ function array(value: unknown, maximum: number): unknown[] {
 	return value
 }
 function settings(input: unknown): DraftSettings {
-	const value = record(input, ['choice', 'options', 'autoRouting'])
+	const value = record(input, ['choice', 'options', 'autoRouting', 'modelPending'])
 	const result: DraftSettings = {}
+	if (value.modelPending !== undefined) {
+		if (value.modelPending !== true) throw new Error('Invalid saved pending model choice.')
+		result.modelPending = true
+	}
 	if (value.autoRouting !== undefined) {
 		if (typeof value.autoRouting !== 'boolean') throw new Error('Invalid saved Auto choice.')
 		result.autoRouting = value.autoRouting
@@ -121,14 +125,18 @@ function settings(input: unknown): DraftSettings {
 		}
 	}
 	if (value.options !== undefined) {
-		const options = record(value.options, ['effort', 'permissionMode', 'hypermode'])
+		const options = record(value.options, ['effort', 'permissionMode', 'hypermode', 'speed'])
 		if (options.effort !== undefined && !EFFORTS.includes(string(options.effort, 20)))
 			throw new Error('Invalid saved reasoning effort.')
 		if (options.permissionMode !== undefined && !isReviewModeId(string(options.permissionMode, 20)))
 			throw new Error('Invalid saved permission mode.')
 		if (options.hypermode !== undefined && typeof options.hypermode !== 'boolean')
 			throw new Error('Invalid saved hypermode choice.')
+		const { speed } = options
+		if (speed !== undefined && speed !== 'fast' && speed !== 'ultrafast')
+			throw new Error('Invalid saved speed choice.')
 		result.options = {
+			...(speed !== undefined ? { speed } : {}),
 			...(options.hypermode === undefined ? {} : { hypermode: options.hypermode }),
 			...(options.effort === undefined
 				? {}

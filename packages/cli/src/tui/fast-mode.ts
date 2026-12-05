@@ -147,20 +147,35 @@ export function rateWords(multiplier: number): string {
 /** What turning the mode on costs, in plain words; a number only where a source states one. */
 export function fastOnMessage(verdict?: Extract<FastModeVerdict, { ok: true }>): string {
 	if (verdict === undefined) return 'Fast mode on · billed at twice the standard rate'
-	const { tier, rate } = verdict
-	if (rate.kind === 'billing') {
+	const label = verdict.tier === 'ultrafast' ? 'Ultrafast' : 'Fast mode'
+	return `${label} on · ${fastCost(verdict)}`
+}
+
+function fastCost({ tier, rate }: Extract<FastModeVerdict, { ok: true }>): string {
+	if (rate.kind === 'billing')
 		return rate.multiplier !== undefined
-			? `Fast mode on · billed at ${rateWords(rate.multiplier)} the standard rate`
-			: 'Fast mode on · billed above the standard rate'
-	}
-	if (tier === 'ultrafast') {
-		return rate.multiplier !== undefined
-			? `Ultrafast on · using your plan allowance ${rate.multiplier}x as fast`
-			: 'Ultrafast on · using much more of your plan allowance'
-	}
-	return rate.multiplier !== undefined
-		? `Fast mode on · using your plan allowance ${rate.multiplier}x as fast`
-		: 'Fast mode on · using more of your plan allowance'
+			? `billed at ${rateWords(rate.multiplier)} the standard rate`
+			: 'billed above the standard rate'
+	if (rate.multiplier !== undefined) return `using your plan allowance ${rate.multiplier}x as fast`
+	return tier === 'ultrafast'
+		? 'using much more of your plan allowance'
+		: 'using more of your plan allowance'
+}
+
+export async function describeSpeedTiers(
+	provider: string,
+	model: string,
+	advertised?: readonly FastTier[],
+): Promise<readonly { tier: FastTier; cost: string }[]> {
+	const tiers: readonly FastTier[] = ['fast', 'ultrafast']
+	const verdicts = await Promise.all(
+		tiers.map((tier) => fastModeVerdict(provider, model, { tier, advertised })),
+	)
+	return verdicts.flatMap((verdict) => {
+		if (!verdict.ok) return []
+		const cost = fastCost(verdict)
+		return [{ tier: verdict.tier, cost: `${cost.charAt(0).toUpperCase()}${cost.slice(1)}.` }]
+	})
 }
 
 /** The tier that was on has ended. */

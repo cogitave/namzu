@@ -137,4 +137,11 @@ export const ALLOWED = [
 		reason:
 			"The model writes its plan to the session's plan file, which lives outside the project; the file view offers to open that write, the read is refused by design and the view shows the plain refusal. The flow checks the plan card, not that view.",
 	},
+	{
+		source: "main",
+		files: ["model-next-message.test.mjs"],
+		pattern: /Error occurred in handler for 'namzu:selectProvider': Error: This provider is not configured\. Set it up in Namzu first\./,
+		reason:
+			"The flow withdraws the chosen route between the model list and the next send to check the pick stays visible with the reason and the message stays in the box; the refusal reaches the page as this rejection, which is what it must do.",
+	},
 ];

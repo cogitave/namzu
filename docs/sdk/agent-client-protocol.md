@@ -221,6 +221,12 @@ session's actual provider menu, including its configured fallbacks, and applies
 the captured review mode to that message's turn. These options do not rewrite
 saved global preferences or change a currently running turn.
 
+The CLI's `namzu/providers/settings` response includes `speedTiers` for the
+requested model, each with `tier` and a human-readable `cost`. An empty list
+means the host cannot confirm any accelerated tier. Clients can pass a tier
+from that list in `options.speed` (`fast` or `ultrafast`). Omitting it uses
+standard speed. The CLI checks support again before sending the prompt.
+
 Of the review modes, `bypass` and `classify` are accepted in prompt options only when the host lists them in `AcpServerOptions.promptPermissionModes`, advertised at initialization as `promptPermissionModes`. Without that, a prompt that asks for either fails with `INVALID_PARAMS` (`This agent does not accept the "bypass" permission mode in prompt settings.`) before a turn starts. The empty list is advertised as `[]` (the host closes both), which a client tells apart from an older host that sends no list. The CLI declares only the modes its configuration leaves open (`permissions.disableAutoMode` drops `classify`, `permissions.disableBypassMode` or the root guard drops `bypass`) and then applies `permissions.disableBypassMode`, the root guard and the auto-mode model check to the turn. The list is read from the configuration of the folder the host was started in (Desktop starts one host per project, in the project's folder, so each project advertises its own); a session opened in a different folder is still checked against that folder's configuration when a turn starts.
 
 `AcpSessionPromptParams.pasted` optionally lists the stretches of `prompt` the person pasted, as `{ start, end }` in UTF-16 units. The host opts in with `supportsPromptPasted: true`, advertised as `promptPasted: true`. A list that is not in order, overlaps, is empty, reaches past the prompt or holds more than 64 entries fails with `INVALID_PARAMS`, and a host that did not opt in refuses the field. The gateway sets those stretches apart in the model request ([Pasted text](pasted-text.md)); a prompt that arrives as plain text, with no ranges, stays as it is. The CLI opts in.

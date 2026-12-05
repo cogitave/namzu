@@ -2129,10 +2129,13 @@ export function App({
 		engine: permissionEngine,
 	})
 	/** The settings to save with a change: the person's Auto choice rides along unless it is being set. */
-	const keepAuto = (value: DraftSettings): DraftSettings =>
-		value.autoRouting === undefined && savedSettings.value.autoRouting !== undefined
-			? { ...value, autoRouting: savedSettings.value.autoRouting }
-			: value
+	const keepAuto = (value: DraftSettings): DraftSettings => ({
+		...(savedSettings.value.autoRouting !== undefined
+			? { autoRouting: savedSettings.value.autoRouting }
+			: {}),
+		...(savedSettings.value.modelPending ? { modelPending: true as const } : {}),
+		...value,
+	})
 	/** Applies the conversation's model the way a send does: Auto when it is on, else the picked model. */
 	const applyRoute = (
 		target: string,
@@ -6227,13 +6230,24 @@ export function App({
 		const prompt = draft
 		const attachmentIds = attached.get(owner).map((file) => file.id)
 		const pastedRanges = confirmedRanges(pasteRanges.current.get(owner), prompt)
+		const speedTiers = capabilities?.speedTiers
+		if (
+			settings.speed &&
+			(!capabilities || (speedTiers && !speedTiers.some(({ tier }) => tier === settings.speed)))
+		)
+			throw new Error(
+				'This speed is unavailable for the selected model. Choose Standard speed or wait for model settings.',
+			)
 		const options = {
 			...settings,
+			speed: speedTiers ? settings.speed : undefined,
 			effort: effortToSend(capabilities, settings.effort),
 			attachmentIds,
 			...(pastedRanges.length ? { pasted: pastedRanges } : {}),
 		}
 		const originalSettings = savedSettings.get(owner)
+		if (thread.running && originalSettings.modelPending)
+			throw new Error('Wait for the reply to finish to send with your selected model.')
 		const route = { ...choice }
 		const autoNow = autoRouting.active
 		const generation = navigation.current
@@ -6307,7 +6321,10 @@ export function App({
 				!palConversation &&
 				!!currentSender
 			if (!thread.running || usingCurrent) draftAdmissions.current.set(target, admission)
-			if (!thread.running) await applyRoute(target, route, autoNow)
+			if (!thread.running) {
+				const destination = target
+				await savedSettings.applyModel(destination, () => applyRoute(destination, route, autoNow))
+			}
 			if (usingCurrent && currentSender) {
 				const result = await currentSender(target, prompt, options)
 				if (result === 'queued') draftAdmissions.current.delete(target)
@@ -9204,6 +9221,8 @@ export function App({
 										restoringTabs)
 								}
 								choice={choice}
+								allowRunningModelPick={!palConversation}
+								deferredModel={savedSettings.value.modelPending}
 								choiceUnchosen={choiceUnchosen}
 								onChoiceChange={(value, source) => {
 									// A Pal has one model, the Pal's own: choosing here changes the Pal (the same
@@ -9222,9 +9241,16 @@ export function App({
 									void act(() =>
 										savedSettings.save(draftOwner, {
 											choice: value,
+											modelPending:
+												(source === 'person' && thread.running) || savedSettings.value.modelPending
+													? true
+													: undefined,
 											// The saved effort stays while the new model offers it; the effect below
 											// clears it once that model's levels are known and it does not.
-											options: settings,
+											options:
+												value.provider === choice.provider && value.model === choice.model
+													? settings
+													: { ...settings, speed: undefined },
 											// A model picked by hand ends Auto; the picker settling or refreshing a label does not.
 											...(source === 'person' && autoRouting.available
 												? { autoRouting: false }
@@ -9242,8 +9268,11 @@ export function App({
 													void act(() =>
 														savedSettings.save(draftOwner, {
 															choice,
-															options: settings,
+															options: { ...settings, speed: undefined },
 															autoRouting: true,
+															modelPending: thread.running
+																? true
+																: savedSettings.value.modelPending,
 														}),
 													),
 											}

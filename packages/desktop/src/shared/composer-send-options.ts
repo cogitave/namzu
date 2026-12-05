@@ -6,6 +6,7 @@ export function resolveComposerSendOptions(
 	palId?: string,
 ): Omit<DesktopSendOptions, 'attachmentIds'> {
 	return {
+		...(options?.speed ? { speed: options.speed } : {}),
 		...(options?.effort ? { effort: options.effort } : {}),
 		...(typeof options?.hypermode === 'boolean' ? { hypermode: options.hypermode } : {}),
 		permissionMode: options?.permissionMode ?? (palId ? 'auto' : 'prompt'),

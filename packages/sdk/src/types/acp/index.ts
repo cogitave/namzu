@@ -203,6 +203,8 @@ export interface AcpFsWriteParams {
 }
 
 export interface AcpPromptOptions {
+	/** An accelerated inference tier for this message when confirmed by the host. */
+	readonly speed?: 'fast' | 'ultrafast'
 	readonly effort?: ReasoningEffort
 	readonly permissionMode?: ReviewMode
 	/** The standing orchestration mode for this turn onward; the host decides whether it may run. */
