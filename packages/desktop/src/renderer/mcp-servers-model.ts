@@ -40,7 +40,21 @@ export function takeAddConnector(): boolean {
 	return asked
 }
 
+export function mcpRowActions(
+	server: Pick<McpServerView, 'state' | 'needsAuthorization' | 'hasSignIn'>,
+) {
+	const failed = server.state === 'failed'
+	return {
+		signIn: failed && server.needsAuthorization === true,
+		test: failed,
+		retry: failed,
+		signOut:
+			server.state !== 'waiting' && server.state !== 'needs-setup' && server.hasSignIn === true,
+	}
+}
+
 export interface McpServerRowView {
+	actions: ReturnType<typeof mcpRowActions>
 	name: string
 	origin: McpServerView['origin']
 	where: string
@@ -54,11 +68,15 @@ export interface McpServerRowView {
 
 export function mcpServerRowView(server: McpServerView): McpServerRowView {
 	return {
+		actions: mcpRowActions(server),
 		name: server.name,
 		origin: server.origin,
 		where: serverSourceLabel(server),
 		state: server.state,
-		stateLabel: STATE[server.state],
+		stateLabel:
+			server.state === 'failed' && server.needsAuthorization
+				? 'Needs authorization'
+				: STATE[server.state],
 		...(server.detail ? { detail: server.detail } : {}),
 		...((server.state === 'failed' || server.state === 'needs-setup') && server.reason
 			? { reason: server.reason }

@@ -10,6 +10,12 @@ import {
 import { ExpectedHostAnswer } from '../shared/expected-host-answer.js'
 import { FolderAccessTokens } from './folder-access.js'
 
+export function mcpServerActionName(value: unknown): string {
+	if (typeof value !== 'string' || !value.trim() || value.length > 64)
+		throw new ExpectedHostAnswer('Choose a tool server.')
+	return value
+}
+
 export interface UserMcpServersDeps {
 	read(): Promise<UserMcpServersView>
 	/** One server whole (arguments and address included), for the edit form and the question. */

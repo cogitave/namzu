@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { UserMcpServerView } from '../shared/config-lists-protocol.js'
+import type { SignInStatus } from '../shared/sign-in-protocol.js'
 import { ListEditor } from './config-settings-lists.js'
 import {
 	ADD_CONNECTOR_EVENT,
@@ -19,11 +20,12 @@ import {
 	variablesNote,
 	waitingServers,
 } from './mcp-servers-model.js'
+import type { McpServerRowView } from './mcp-servers-model.js'
 import { SettingsConfirmDialog } from './settings-confirm-dialog.js'
 import { SHOWN_WHEN_READABLE, isSettingsFileError } from './settings-file-error.js'
 import { Row } from './settings-row.js'
 import { Button } from './ui/button.js'
-import type { McpServersControls } from './use-mcp-servers.js'
+import type { McpRowActions, McpServersControls } from './use-mcp-servers.js'
 import type { UserMcpServersControls } from './use-user-mcp-servers.js'
 
 /** The form for one server: its name, then a command with arguments or an address. */
@@ -211,6 +213,155 @@ function OwnActions({
  * person's own settings, which can be added, changed and removed here. Variables and headers are
  * never read into this window.
  */
+function ConnectionActions({
+	row,
+	bridge,
+	reload,
+}: { row: McpServerRowView; bridge: McpRowActions; reload?: () => void }) {
+	const [attempt, setAttempt] = useState<{ attemptId: string; expiresAt: number }>()
+	const [busy, setBusy] = useState(false)
+	const [message, setMessage] = useState<string>()
+	const status = bridge.status
+	const refresh = useRef(reload)
+	refresh.current = reload
+	useEffect(() => {
+		if (!attempt) return
+		let active = true
+		let timer: ReturnType<typeof setTimeout>
+		const poll = async () => {
+			let next: SignInStatus
+			try {
+				next = await status(attempt.attemptId)
+			} catch {
+				next = { state: 'failed', reason: 'Lost contact with the sign-in service. Try again.' }
+			}
+			if (!active) return
+			if (next.state === 'pending') {
+				timer = setTimeout(poll, 500)
+				return
+			}
+			setAttempt(undefined)
+			if (next.state === 'connected') refresh.current?.()
+			setMessage(
+				next.state === 'connected'
+					? 'Signed in. Tools are available from the next turn.'
+					: 'reason' in next
+						? next.reason
+						: undefined,
+			)
+		}
+		timer = setTimeout(poll, 500)
+		return () => {
+			active = false
+			clearTimeout(timer)
+		}
+	}, [attempt, status])
+	const perform = async (action: 'login' | 'test' | 'retry' | 'logout') => {
+		setBusy(true)
+		setMessage(undefined)
+		try {
+			if (action === 'login') setAttempt(await bridge.start(row.name))
+			else {
+				const result = await bridge.run(row.name, action === 'logout' ? 'logout' : 'test')
+				const checked = result?.servers.find((server) => server.name === row.name)
+				setMessage(
+					action === 'logout'
+						? 'Signed out. Saved authorization is removed now.'
+						: checked?.state === 'connected'
+							? action === 'retry'
+								? 'Connected. Tools are available from the next turn.'
+								: 'The connection test passed.'
+							: (checked?.reason ?? 'The server did not connect.'),
+				)
+				reload?.()
+			}
+		} catch (error) {
+			setMessage(
+				error instanceof Error ? error.message : 'The tool server action failed. Try again.',
+			)
+			reload?.()
+		} finally {
+			setBusy(false)
+		}
+	}
+	const { signIn, test, retry, signOut } = row.actions
+	if (!signIn && !test && !retry && !signOut && !attempt && !message) return null
+	return (
+		<div className="mcp-server-main">
+			{attempt ? (
+				<>
+					<output>Complete sign-in in your browser. Tools are available from the next turn.</output>
+					<Button
+						variant="outline"
+						size="sm"
+						disabled={busy}
+						onClick={async () => {
+							setBusy(true)
+							try {
+								await bridge.cancel(attempt.attemptId)
+							} catch {
+								setMessage('Could not cancel sign-in. Try again.')
+							} finally {
+								setBusy(false)
+							}
+						}}
+					>
+						Cancel sign-in
+					</Button>
+				</>
+			) : (
+				<div className="settings-config-field">
+					{signIn && (
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={busy}
+							title="Tools are available from the next turn"
+							onClick={() => void perform('login')}
+						>
+							Sign in
+						</Button>
+					)}
+					{test && (
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={busy}
+							title="Check the connection now"
+							onClick={() => void perform('test')}
+						>
+							Test
+						</Button>
+					)}
+					{retry && (
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={busy}
+							title="Try connecting now. Tools are available from the next turn"
+							onClick={() => void perform('retry')}
+						>
+							Retry
+						</Button>
+					)}
+					{signOut && (
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={busy}
+							title="Remove saved authorization now"
+							onClick={() => void perform('logout')}
+						>
+							Sign out
+						</Button>
+					)}
+				</div>
+			)}
+			{message && <output>{message}</output>}
+		</div>
+	)
+}
+
 export function McpServersRows({
 	servers,
 	own,
@@ -389,6 +540,14 @@ export function McpServersRows({
 										{row.detail ? ` · ${row.detail}` : ''}
 									</span>
 									{row.reason && <span className="mcp-server-reason">{row.reason}</span>}
+									{servers.rowActions && (
+										<ConnectionActions
+											key={servers.rowActions.projectId}
+											row={row}
+											bridge={servers.rowActions}
+											reload={servers.reload}
+										/>
+									)}
 								</div>
 								<span className="settings-badge" data-tone={row.state}>
 									{row.stateLabel}

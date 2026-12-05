@@ -1993,6 +1993,9 @@ export interface AgentSession {
 	readonly pluginRemoteStatus?: () => PluginRemoteLive
 	/** Start or close the plugin remote servers to match what is on and approved now. */
 	readonly syncPluginServers?: () => void
+	readonly retryPluginMcpServer?: (name: string) => Promise<void>
+	/** Connect a tool server that failed when the session started, so its tools join the next turn. */
+	readonly retryMcpServer?: (name: string, spec: McpServerSpec) => Promise<void>
 	/**
 	 * The skills tool servers offer, for the `/` menu: each as `server:skill`
 	 * with its description. Empty until a server that was opted in answers.
@@ -8115,10 +8118,35 @@ export async function createAgentSession(
 			manager = makeManager()
 			previous.dispose()
 		},
+		retryMcpServer: async (name, spec) => {
+			let settled!: () => void
+			const done = new Promise<void>((resolve) => {
+				settled = resolve
+			})
+			const stop = mcp.onSettled((settledName) => {
+				if (settledName === name) settled()
+			})
+			try {
+				const additions = mcp.retryServer?.(name, spec)
+				if (!additions?.length) return
+				toolsets.push(...additions)
+				sessionToolsets = sessionToolsetsWith(
+					eagerToolsWithDelegation(eagerToolNames, delegationOffered),
+				)
+				busySessionToolsets = undefined
+				const previous = manager
+				manager = makeManager()
+				previous.dispose()
+				await done
+			} finally {
+				stop()
+			}
+		},
 		...(pluginRemote
 			? {
 					pluginRemoteStatus: () => pluginRemote.status(),
 					syncPluginServers: () => pluginRemote.sync(),
+					retryPluginMcpServer: (name: string) => pluginRemote.retryFailed(name),
 				}
 			: {}),
 		mcpActions: (review) =>

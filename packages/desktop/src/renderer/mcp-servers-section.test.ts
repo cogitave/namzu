@@ -320,3 +320,30 @@ describe('the approval notes of plugin servers', () => {
 		])
 	})
 })
+
+it('shows sign-in, test and retry for an authorization failure and sign-out for saved credentials', () => {
+	const current: McpServersView = {
+		servers: [
+			{ name: 'calendar', origin: 'your-config', state: 'failed', needsAuthorization: true },
+			{ name: 'mail', origin: 'your-config', state: 'connected', hasSignIn: true },
+			{ name: 'project', origin: 'project-file', state: 'waiting', needsAuthorization: true },
+		],
+	}
+	const rows = markup(
+		controls({
+			view: current,
+			rowActions: {
+				projectId: 'project',
+				start: vi.fn(),
+				status: vi.fn(),
+				cancel: vi.fn(),
+				run: vi.fn(),
+			},
+		}),
+	)
+	expect(rows).toContain('Needs authorization')
+	for (const label of ['Sign in', 'Test', 'Retry', 'Sign out']) {
+		expect(rows.split(`>${label}</button>`)).toHaveLength(2)
+		expect(markup(controls({ view: current }))).not.toContain(`>${label}</button>`)
+	}
+})

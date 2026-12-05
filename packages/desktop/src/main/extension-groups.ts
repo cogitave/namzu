@@ -39,6 +39,13 @@ export const OPTIONAL_EXTENSION_GROUPS = {
 	limits: ['namzu/limits/refresh'],
 	projectCommit: ['namzu/project/commit-preview', 'namzu/project/commit'],
 	projectPr: ['namzu/project/pr'],
+	mcpActions: [
+		'namzu/mcp/login',
+		'namzu/mcp/login/status',
+		'namzu/mcp/login/cancel',
+		'namzu/mcp/logout',
+		'namzu/mcp/test',
+	],
 	mcpServers: ['namzu/mcp/servers', 'namzu/mcp/approve'],
 	userMcpServers: [
 		'namzu/mcp/user-servers',

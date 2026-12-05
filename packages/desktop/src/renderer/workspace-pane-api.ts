@@ -64,6 +64,10 @@ export function createWorkspacePaneApi(
 		cancelSideChat,
 		conversationMarkdown,
 		projectGit,
+		startMcpSignIn,
+		mcpSignInStatus,
+		cancelMcpSignIn,
+		mcpServerAction,
 		mcpServers,
 		hooksView,
 		approveMcpServers,
@@ -492,6 +496,17 @@ export function createWorkspacePaneApi(
 				}
 			: {}),
 		...(projectGit ? { projectGit: (id) => invoke(() => projectGit(id), []) } : {}),
+		...(startMcpSignIn
+			? { startMcpSignIn: (id, name) => invoke(() => startMcpSignIn(id, name), []) }
+			: {}),
+		...(mcpSignInStatus ? { mcpSignInStatus: (id) => invoke(() => mcpSignInStatus(id), []) } : {}),
+		...(cancelMcpSignIn ? { cancelMcpSignIn: (id) => invoke(() => cancelMcpSignIn(id), []) } : {}),
+		...(mcpServerAction
+			? {
+					mcpServerAction: (id, name, action) =>
+						invoke(() => mcpServerAction(id, name, action), []),
+				}
+			: {}),
 		...(mcpServers ? { mcpServers: (id) => invoke(() => mcpServers(id), []) } : {}),
 		...(hooksView ? { hooksView: (id) => invoke(() => hooksView(id), []) } : {}),
 		...(approveMcpServers

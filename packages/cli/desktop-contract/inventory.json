@@ -106,6 +106,13 @@
     "projectPr": [
       "namzu/project/pr"
     ],
+    "mcpActions": [
+      "namzu/mcp/login",
+      "namzu/mcp/login/status",
+      "namzu/mcp/login/cancel",
+      "namzu/mcp/logout",
+      "namzu/mcp/test"
+    ],
     "mcpServers": [
       "namzu/mcp/servers",
       "namzu/mcp/approve"

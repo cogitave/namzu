@@ -73,6 +73,7 @@ interface OAuthRecord {
 }
 
 export interface McpOAuthProviderOptions {
+	readonly signal?: AbortSignal
 	/** The complete configured MCP URL, including its path and query. */
 	readonly endpoint: string
 	/** Existing credential-store test seam: the OS home, not NAMZU_HOME. */
@@ -463,6 +464,10 @@ export function createMcpOAuthProvider(options: McpOAuthProviderOptions): OAuthC
 	const redirect = requestedRedirect ?? initial?.redirectUrl
 	if (!redirect) throw new McpOAuthLoginRequiredError()
 	const home = options.home
+	const write = (change: Parameters<typeof updateRecord>[2]) => {
+		options.signal?.throwIfAborted()
+		return updateRecord(endpoint, home, change)
+	}
 	let observedTokens: string | null | undefined
 	let observedClient: string | null | undefined
 	return {
@@ -475,7 +480,7 @@ export function createMcpOAuthProvider(options: McpOAuthProviderOptions): OAuthC
 		state() {
 			if (!interactive) throw new McpOAuthLoginRequiredError()
 			const state = randomBytes(32).toString('base64url')
-			updateRecord(endpoint, home, (record) => {
+			write((record) => {
 				if (!record.discovery) {
 					throw new McpOAuthStoreError('MCP OAuth discovery is missing before redirect.')
 				}
@@ -505,7 +510,7 @@ export function createMcpOAuthProvider(options: McpOAuthProviderOptions): OAuthC
 			if (!ctx?.issuer || info.issuer !== ctx.issuer || !nonempty(info.client_id)) {
 				throw new McpOAuthStoreError('MCP OAuth client information is missing its issuer stamp.')
 			}
-			updateRecord(endpoint, home, (record) => {
+			write((record) => {
 				if (
 					observedClient === undefined ||
 					fingerprint(record.clientInformation) !== observedClient
@@ -551,7 +556,7 @@ export function createMcpOAuthProvider(options: McpOAuthProviderOptions): OAuthC
 			) {
 				throw new McpOAuthStoreError('MCP OAuth requires issuer-stamped Bearer tokens.')
 			}
-			updateRecord(endpoint, home, (record) => {
+			write((record) => {
 				if (record.issuer !== ctx.issuer || record.clientInformation?.issuer !== ctx.issuer) {
 					throw new McpOAuthStoreError(
 						'MCP OAuth token issuer does not match its client registration.',
@@ -579,7 +584,7 @@ export function createMcpOAuthProvider(options: McpOAuthProviderOptions): OAuthC
 		},
 		saveCodeVerifier(codeVerifier: string) {
 			if (!interactive || !nonempty(codeVerifier)) throw new McpOAuthLoginRequiredError()
-			updateRecord(endpoint, home, (record) => {
+			write((record) => {
 				if (!record.pending || record.pending.consumed) {
 					throw new McpOAuthStoreError('MCP OAuth login state is missing.')
 				}
@@ -595,7 +600,7 @@ export function createMcpOAuthProvider(options: McpOAuthProviderOptions): OAuthC
 		},
 		saveDiscoveryState(state: OAuthDiscoveryState) {
 			checkedDiscovery(state)
-			updateRecord(endpoint, home, (record) => ({ ...record, discovery: state }))
+			write((record) => ({ ...record, discovery: state }))
 		},
 		discoveryState() {
 			const record = readRecord(endpoint, home)
@@ -604,11 +609,12 @@ export function createMcpOAuthProvider(options: McpOAuthProviderOptions): OAuthC
 			return record?.pending?.consumed ? record.pending.discovery : record?.discovery
 		},
 		invalidateCredentials(scope) {
+			options.signal?.throwIfAborted()
 			if (scope === 'all') {
 				clearMcpOAuthCredentials(endpoint, home)
 				return
 			}
-			updateRecord(endpoint, home, (record) => {
+			write((record) => {
 				if (scope === 'tokens') {
 					if (observedTokens === undefined || fingerprint(record.tokens) !== observedTokens) {
 						throw new McpOAuthStoreError('MCP OAuth credential changed during token refresh.')

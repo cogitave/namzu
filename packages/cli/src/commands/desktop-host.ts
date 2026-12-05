@@ -123,6 +123,7 @@ import {
 import { readContextRequest } from './desktop-context.js'
 import { createProjectChanges } from './desktop-host-changes.js'
 import { type ProjectGitState, capMarkdown, createProjectGit } from './desktop-host-header.js'
+import { createDesktopMcpActions } from './desktop-host-mcp.js'
 import { createMemoryHost } from './desktop-host-memory.js'
 import { createDesktopPluginActions } from './desktop-host-plugins.js'
 import { projectPr } from './desktop-host-pr.js'
@@ -995,6 +996,12 @@ export function createDesktopHostExtensions(
 ) {
 	const cwd = canonicalProjectPath(directory)
 	const pal = () => palAtWorkspace(cwd)
+	const mcpActions = createDesktopMcpActions(
+		cwd,
+		() => Boolean(pal()),
+		(name) => runtime.retryPluginMcpServer?.(cwd, name),
+		(name, spec) => runtime.retryMcpServer?.(cwd, name, spec),
+	)
 	const scheduleView = createDesktopScheduleMethods({ pal: () => Boolean(pal()) })
 	const scheduleActions = createDesktopScheduleActions({ pal: () => Boolean(pal()) })
 	const pluginActions = createDesktopPluginActions({
@@ -2090,6 +2097,7 @@ export function createDesktopHostExtensions(
 			return projectGit(cwd)
 		},
 		/** The tool servers this project knows and where each stands; reads files, starts nothing. */
+		...(pal() ? {} : mcpActions.methods),
 		'namzu/mcp/servers': async (params: Record<string, unknown> = {}) => {
 			if (
 				!params ||
@@ -2104,6 +2112,7 @@ export function createDesktopHostExtensions(
 				cwd,
 				live: runtime.mcpStatus?.(cwd) ?? { connected: [], failed: [] },
 				plugins: pluginConfigFor(cwd),
+				decorate: mcpActions.row,
 			})
 		},
 		/** Which browser the engine would drive here, for the Connected browsers table; launches nothing. */

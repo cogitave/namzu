@@ -28,6 +28,7 @@ import {
 	openSessionIndex,
 } from '@namzu/sdk'
 import { limitsSources } from '../integrations/limits/sources.js'
+import type { McpServerSpec } from '../integrations/mcp/servers.js'
 import { runsInsideSession } from '../integrations/peers/process-ancestry.js'
 import { type LimitsFeed, createLimitsFeed } from './desktop-limits-feed.js'
 import { localSpendEstimate } from './desktop-limits-spend.js'
@@ -336,6 +337,8 @@ type AcpLiveSession = Pick<
 	| 'mcpStatus'
 	| 'startApprovedProjectServer'
 	| 'syncPluginServers'
+	| 'retryPluginMcpServer'
+	| 'retryMcpServer'
 	| 'pluginRemoteStatus'
 	| 'send'
 	| 'close'
@@ -422,6 +425,8 @@ function staleResultsDeps(sessionId: string): IdleCompactorDeps {
 }
 
 interface AcpRuntimeRecord {
+	pluginMcpRetries?: Set<string>
+	mcpRetries?: Map<string, McpServerSpec>
 	stopProjectMcpReview?: () => void
 	readonly conversations?: Awaited<ReturnType<typeof openSessions>>
 	readonly cwd: string
@@ -644,6 +649,9 @@ export interface CliAcpRuntime {
 	}
 	/** Start the plugin remote servers the person just approved, in this project's open conversations. */
 	syncPluginServers?(cwd: string): void
+	retryPluginMcpServer?(cwd: string, name: string): void
+	/** A tool server of the person's own configuration that failed at start: connect it again before the next turn. */
+	retryMcpServer?(cwd: string, name: string, spec: McpServerSpec): void
 	setPluginEnabled(
 		sessionId: string,
 		name: string,
@@ -1568,6 +1576,17 @@ export function createCliAcpRuntime(
 	// A name an earlier host kept for a conversation that is not open here is written now.
 	if (runtimeOptions.announce) void heldNames.applyStored().catch(() => {})
 
+	async function retryPluginMcpServers(record: AcpRuntimeRecord): Promise<void> {
+		const pending = record.pluginMcpRetries
+		const own = record.mcpRetries
+		record.pluginMcpRetries = undefined
+		record.mcpRetries = undefined
+		await Promise.all([
+			...[...(pending ?? [])].map((name) => record.session.retryPluginMcpServer?.(name)),
+			...[...(own ?? [])].map(([name, spec]) => record.session.retryMcpServer?.(name, spec)),
+		])
+	}
+
 	const prompts = {
 		load: async (sessionId: string, requestedCwd?: string) => {
 			if (!requestedCwd) throw new Error('A project is required to load a conversation.')
@@ -1702,6 +1721,8 @@ export function createCliAcpRuntime(
 			}
 			record.route = routedEvent
 			try {
+				if (record.pluginMcpRetries?.size || record.mcpRetries?.size)
+					await retryPluginMcpServers(record)
 				let stopReason: string | undefined
 				let failureMessage: string | undefined
 				let settledHistory: readonly Message[] | undefined
@@ -1974,6 +1995,8 @@ export function createCliAcpRuntime(
 					model: record.model,
 				})
 			try {
+				if (record.pluginMcpRetries?.size || record.mcpRetries?.size)
+					await retryPluginMcpServers(record)
 				let stopReason: string | undefined
 				let failureMessage: string | undefined
 				const undoNote = undoNotes.get(sessionId)?.join('\n\n')
@@ -2532,6 +2555,22 @@ export function createCliAcpRuntime(
 					...(mcpFailures.get(key) ?? []),
 					...[...pluginFailed].map(([name, reason]) => ({ name, reason })),
 				],
+			}
+		},
+		retryPluginMcpServer: (requestedCwd, name) => {
+			const key = mcpKey(requestedCwd)
+			for (const record of records.values()) {
+				if (record.ownedPal || mcpKey(record.cwd) !== key) continue
+				record.pluginMcpRetries ??= new Set()
+				record.pluginMcpRetries.add(name)
+			}
+		},
+		retryMcpServer: (requestedCwd, name, spec) => {
+			const key = mcpKey(requestedCwd)
+			for (const record of records.values()) {
+				if (record.ownedPal || mcpKey(record.cwd) !== key) continue
+				record.mcpRetries ??= new Map()
+				record.mcpRetries.set(name, spec)
 			}
 		},
 		syncPluginServers: (requestedCwd) => {

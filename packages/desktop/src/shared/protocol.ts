@@ -403,6 +403,8 @@ export type McpServerOrigin = 'your-config' | 'this-project' | 'project-file' | 
  */
 export type McpServerState = 'connected' | 'waiting' | 'failed' | 'idle' | 'needs-setup'
 export interface McpServerView {
+	needsAuthorization?: boolean
+	hasSignIn?: boolean
 	name: string
 	origin: McpServerOrigin
 	state: McpServerState
@@ -418,6 +420,7 @@ export interface McpServerView {
 	sends?: string[]
 }
 export interface McpServersView {
+	actionsSupported?: boolean
 	servers: McpServerView[]
 	/** Set when the project's settings could not be read. */
 	error?: string
@@ -1597,6 +1600,17 @@ export interface DesktopApi {
 	/** Commits the confirmed files of one conversation. Never pushes; a refusal carries git's own words. */
 	commit?(sessionId: string, request: CommitRequestView): Promise<CommitOutcomeView>
 	/** The project's tool servers and where each stands; null where the engine cannot say. */
+	startMcpSignIn?(
+		projectId: string,
+		name: string,
+	): Promise<Pick<SignInStart, 'attemptId' | 'expiresAt'>>
+	mcpSignInStatus?(attemptId: string): Promise<SignInStatus>
+	cancelMcpSignIn?(attemptId: string): Promise<SignInStatus>
+	mcpServerAction?(
+		projectId: string,
+		name: string,
+		action: 'test' | 'logout',
+	): Promise<McpServersView | null>
 	mcpServers?(projectId: string): Promise<McpServersView | null>
 	/**
 	 * What runs by itself in the project's folder (or, with no project, in the person's own settings);
