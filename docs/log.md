@@ -14,6 +14,7 @@
 - **Update** [The browser host](sdk/browser-host.md) reports an HTTP authentication handoff when Chromium rejects a navigation before the page loads. `.changeset/browser-basic-auth-handoff.md`.
 - **Update** [Desktop approval cards](cli/desktop.md#the-composer-its-popups-and-approval-cards) restore keyboard focus when they close. `.changeset/desktop-approval-focus.md`.
 - **Update** [Desktop](cli/desktop.md) documents stronger Default light code contrast and matching typography for finished activity times.
+- **Update** [Desktop](cli/desktop.md) documents the macOS shortcut labels and editing keys, device-pixel captures, and the Windows x64 staging target.
 - **Update** [Schedules](sdk/schedules.md) documents calendar and clock validation for ISO instants with an explicit offset. `.changeset/sdk-reject-invalid-iso-schedule-dates.md`.
 - **Update** [Schedules](sdk/schedules.md) explains how explicit weekday steps can reach Sunday at `7`.
 - **Update** [Computer use host](sdk/computer-use-host.md#the-macos-helper-windows-the-controls-tree-and-scroll) documents the signing test stand-ins and the stubbed compiler probe in the desktop guard test.

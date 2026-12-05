@@ -74,8 +74,7 @@ const CLIPPED_ROW = 80
 const PATH_ROW_MAX = 4096
 
 /** The key that answers yes from anywhere in the card, as the platform writes it. */
-const acceptKey = () =>
-	typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘↵' : 'Ctrl+Enter'
+const macApprovalKeys = () => /Mac/.test(globalThis.navigator?.platform ?? '')
 
 const lineWord = (count: number) => (count === 1 ? 'line' : 'lines')
 
@@ -535,16 +534,18 @@ export function ComposerApproval({
 		</Menu.Root>
 	)
 	const browserApp = appAccess?.browser === true
+	const macKeys = macApprovalKeys()
+	const acceptShortcut = macKeys ? 'Cmd+Enter' : 'Ctrl+Enter'
 	const acceptTip = appAccess
 		? browserApp
-			? 'Allow for this conversation · Ctrl+Enter. Enter says not now.'
-			: 'Allow · Ctrl+Enter. Enter says no.'
+			? `Allow for this conversation · ${acceptShortcut}. Enter says not now.`
+			: `Allow · ${acceptShortcut}. Enter says no.`
 		: screenMoment
 			? screenMoment.browser
-				? 'Allow for this conversation · Ctrl+Enter. Enter says not now.'
-				: 'Allow this app · Ctrl+Enter. Enter says not now.'
+				? `Allow for this conversation · ${acceptShortcut}. Enter says not now.`
+				: `Allow this app · ${acceptShortcut}. Enter says not now.`
 			: risky
-				? 'Accept · Ctrl+Enter. This one looks risky, so Enter rejects it.'
+				? `Accept · ${acceptShortcut}. This one looks risky, so Enter rejects it.`
 				: 'Accept · Enter'
 	const rejectTip = appAccess
 		? browserApp
@@ -890,7 +891,7 @@ export function ComposerApproval({
 												: 'Allow this app'
 											: 'Accept'}
 									<span className="approval-key" aria-hidden="true">
-										{acceptKey()}
+										{macKeys ? '⌘↵' : acceptShortcut}
 									</span>
 								</button>
 							</div>

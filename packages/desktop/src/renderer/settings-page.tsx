@@ -1241,7 +1241,13 @@ export function DesktopSection({
 				>
 					{DICTATION_CHOICES.map((choice) => (
 						<option key={choice.value} value={choice.value}>
-							{defaultMarked('dictation-shortcut', choice.value, choice.label)}
+							{defaultMarked(
+								'dictation-shortcut',
+								choice.value,
+								/Mac/.test(globalThis.navigator?.platform ?? '')
+									? choice.label.replace('Ctrl+', 'Cmd+')
+									: choice.label,
+							)}
 						</option>
 					))}
 				</SelectControl>
