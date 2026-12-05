@@ -27,10 +27,14 @@ generated: { by: human:bahadirarda, at: 2026-08-31T00:00:00Z }
 
 Implements the kernel's `LLMProvider` interface over the official OpenAI SDK.
 The package has two explicit transports: `OpenAIProvider` speaks Chat
-Completions with an API key, while `CodexProvider` speaks the account-routed
+Completions and Responses with an API key, while `CodexProvider` speaks the account-routed
 Responses backend with a ChatGPT subscription session. Installed only if you
 use either one — the kernel has no preferred vendor and no driver is a
 dependency of it.
+
+On the API-key Responses route, named `toolChoice` values use the Responses
+request format. Nonempty `stop` lists raise a `bad_request` error before
+sending the Responses request. Omit `stop` for models on that route.
 
 ## Install
 
