@@ -1,7 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
-- **Update** [File tools](sdk/file-tool-limits.md#a-file-that-is-not-utf-8-text): `edit` and `notebook_edit` refuse a target whose bytes are not UTF-8 and leave it byte-for-byte unchanged, instead of re-encoding it. `.changeset/sdk-edit-refuses-undecodable-files.md`.
+- **Update** [File tools](sdk/file-tool-limits.md#a-file-that-is-not-utf-8-text): `edit` and `notebook_edit` refuse a target whose bytes are not UTF-8 and leave it byte-for-byte unchanged; the refusal names the file, says it was not changed, and shows a `bash` conversion. `.changeset/sdk-edit-refuses-undecodable-files.md`.
 - **Update** [Schedules](sdk/schedules.md) documents calendar and clock validation for ISO instants with an explicit offset. `.changeset/sdk-reject-invalid-iso-schedule-dates.md`.
 - **Update** [Schedules](sdk/schedules.md) explains how explicit weekday steps can reach Sunday at `7`.
 - **Update** [Computer use host](sdk/computer-use-host.md#the-macos-helper-windows-the-controls-tree-and-scroll) documents the signing test stand-ins and the stubbed compiler probe in the desktop guard test.
