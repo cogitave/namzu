@@ -8,6 +8,7 @@ import {
 	useRef,
 	useState,
 } from 'react'
+import { unfinishedReply } from '../shared/history-work.js'
 import { type ThreadState, type TimelineEntry, threadPhase } from '../shared/projection.js'
 import type { ChatMessage } from '../shared/protocol.js'
 import {
@@ -16,7 +17,7 @@ import {
 	type DelegationActions,
 } from './activity-actions.js'
 import { AttachmentList } from './attachment-list.js'
-import { providerWaitAnnouncement, providerWaitText } from './friendly-errors.js'
+import { describeFailure, providerWaitAnnouncement, providerWaitText } from './friendly-errors.js'
 import { ChevronRightIcon } from './icons.js'
 import { Message, MessageContent, MessageFooter, timeDescription, timeRoleOf } from './message.js'
 import { TurnOutputs } from './output-card.js'
@@ -66,6 +67,7 @@ import {
 import { attentionFlags, turnAttention } from './turn-attention.js'
 import { type TurnChanges, turnChanges, turnUndo } from './turn-changes.js'
 import { AttentionFlags, TurnOutcomeLine, visibleOutcome } from './turn-outcome-line.js'
+import { TurnRecovery } from './turn-recovery.js'
 import { TurnResultLine } from './turn-result-line.js'
 import { turnResultModel } from './turn-result-model.js'
 import { Button } from './ui/button.js'
@@ -913,6 +915,12 @@ const TurnGroupView = memo(function TurnGroupView({
 			delegation,
 		],
 	)
+	const turn = thread.turns[group.turn]
+	const failure =
+		!live && !clockShownBelow && (turn?.error || turn?.stopReason === 'error')
+			? describeFailure(turn.error || unfinishedReply)
+			: undefined
+	const retry = turn?.stopReason === 'error' && failure?.actions.includes('try-again')
 	const clock = replyClock(thread, group, live)
 	return (
 		<ActivityActionsContext.Provider value={actionsValue}>
@@ -996,11 +1004,16 @@ const TurnGroupView = memo(function TurnGroupView({
 						))}
 					</Fragment>
 				))}
-				{clock?.at === 'turn' && !clockShownBelow && (
-					<Message from="assistant" className="message assistant turn-clock">
-						<MessageFooter time={clock.time} focusable />
-					</Message>
-				)}
+				{clock?.at === 'turn' &&
+					!clockShownBelow &&
+					!failure &&
+					!abandoned &&
+					(hasPublicActivity(group.activity, thread) ||
+						hasPublicActivity(group.answer, thread)) && (
+						<Message from="assistant" className="message assistant turn-clock">
+							<MessageFooter time={clock.time} focusable />
+						</Message>
+					)}
 				<TurnOutputs thread={thread} turn={group.turn} changes={changes} />
 				{!live && (
 					<TurnFoot
@@ -1013,7 +1026,17 @@ const TurnGroupView = memo(function TurnGroupView({
 						{...turnUndo(thread, group.turn, onUndoTurn, undoKept)}
 					/>
 				)}
-				{abandoned && <p className="notice">{terminalNotice('abandoned')}</p>}
+				{failure && (
+					<TurnRecovery
+						failures={[{ ...failure, actions: retry ? ['try-again'] : [] }]}
+						time={clock?.at === 'turn' ? clock.time : undefined}
+						retrySavedMessage={retry}
+						retryUnavailable={
+							retry ? 'Only the latest failed reply can be tried again.' : undefined
+						}
+					/>
+				)}
+				{abandoned && !failure && <p className="notice">{terminalNotice('abandoned')}</p>}
 			</div>
 		</ActivityActionsContext.Provider>
 	)
@@ -1164,7 +1187,10 @@ export function Transcript({
 		}),
 		[],
 	)
-	const notice = !thread.running ? turnNotice(thread, closedWhileRunning) : undefined
+	const notice =
+		!thread.running && thread.stopReason !== 'abandoned'
+			? turnNotice(thread, closedWhileRunning)
+			: undefined
 	const groups = transcriptTurns(thread)
 	const { timeline, tools } = thread
 	const planTurn = useMemo(() => latestPlanTurn({ timeline, tools }), [timeline, tools])

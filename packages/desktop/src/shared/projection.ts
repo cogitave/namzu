@@ -44,6 +44,7 @@ export interface TurnState {
 	recordedDurationMs?: number
 	turnId?: string
 	stopReason?: string
+	error?: string
 	reason?: string
 	result?: string
 	/** What the turn changed and what checked it, as the kernel recorded it; absent until it says. */
@@ -234,6 +235,8 @@ export function restoreMessages(thread: ThreadState, input: ChatMessage[]): Thre
 		reasoning: {},
 		activeReasoningId: undefined,
 		responding: false,
+		error: undefined,
+		retryLastTurnUnavailable: undefined,
 		stopReason: undefined,
 		reason: undefined,
 		result: undefined,
@@ -759,6 +762,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 					...thread.turns[Number(turn)],
 					turnId: event.turnId,
 					endedAt: undefined,
+					error: undefined,
 					stopReason: undefined,
 					reason: undefined,
 					result: undefined,
@@ -782,6 +786,10 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 		return {
 			...thread,
 			running: event.running,
+			turns:
+				event.error && thread.stopReason === 'error' && !thread.turns[thread.turn]?.error
+					? { ...thread.turns, [thread.turn]: { ...thread.turns[thread.turn], error: event.error } }
+					: thread.turns,
 			retryLastTurnUnavailable: event.retryLastTurnUnavailable,
 			// A settled turn has nothing left to confirm; pending/unknown stay visible.
 			liveInputs: event.running
@@ -1045,6 +1053,7 @@ function applyEventCore(previous: ThreadState, event: DesktopEvent): ThreadState
 				...thread.turns[turn],
 				...(at === undefined || thread.turns[turn]?.endedAt !== undefined ? {} : { endedAt: at }),
 				stopReason: update.stopReason,
+				...(update.error ? { error: update.error } : {}),
 				...(update.reason === undefined ? {} : { reason: update.reason }),
 				...(update.result === undefined ? {} : { result: update.result }),
 			},

@@ -404,7 +404,9 @@ it('holds the engine, where it runs and the way back behind More', () => {
 	)
 	expect(html).toContain('aria-label="Engine: Namzu"')
 	expect(html).toContain('aria-label="Where it runs"')
-	expect(html).toContain('Desktop: you chat with this engine in this window.')
+	expect(html).toContain(
+		'With CLI selected, sending opens this engine’s command line in a terminal tab.',
+	)
 	expect(html).toContain('Models')
 	// With fewer than two providers there is no filter to draw.
 	expect(html).not.toContain('Show models from')

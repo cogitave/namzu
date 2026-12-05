@@ -1,5 +1,13 @@
 # @namzu/cli
 
+## 65.1.1
+
+### Patch Changes
+
+- 0812020: Use Linux npm or pnpm for updates and migrations under WSL. When the required Linux package manager is missing, Namzu reports it and keeps the existing installation in place.
+- d359c7f: Keep subscription sign-ins working when another process rotates the refresh grant. Pick up the newer credential from the sign-in source before renewing and recheck that source if a grant is refused.
+- feb964a: Keep failed replies readable in Desktop after reopening a conversation, reconnecting, or sending another message. Restore the saved error when available and show a plain fallback when the journal has no message.
+
 ## 65.1.0
 
 ### Minor Changes

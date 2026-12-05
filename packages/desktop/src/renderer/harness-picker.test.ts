@@ -5,12 +5,12 @@ import type { HarnessView } from '../shared/protocol.js'
 import {
 	EngineInstallHelp,
 	EnginePanel,
-	SurfaceCaption,
+	type EngineSurfaceControl,
 	committableEngine,
 	engineLabel,
 	engineRowNote,
-	surfaceCaption,
 } from './harness-picker.js'
+import { ModelMore } from './model-picker-more.js'
 
 const view: HarnessView = {
 	selected: 'namzu',
@@ -116,12 +116,52 @@ describe('EngineInstallHelp', () => {
 	})
 })
 
-describe('SurfaceCaption', () => {
-	it('explains the side in force in one short line', () => {
-		expect(surfaceCaption('desktop')).toBe('Desktop: you chat with this engine in this window.')
-		expect(surfaceCaption('cli')).toBe('CLI: sending opens this engine in a terminal tab.')
-		expect(renderToStaticMarkup(createElement(SurfaceCaption, { value: 'cli' }))).toContain(
-			'terminal tab',
+describe('Desktop and CLI in More', () => {
+	const render = (surface: EngineSurfaceControl) =>
+		renderToStaticMarkup(
+			createElement(ModelMore, {
+				engine: { id: 'namzu', label: 'Namzu', disabled: false, onOpen: vi.fn(), surface },
+				shownProvider: 'openai',
+				inUseProvider: 'openai',
+				onPickProvider: vi.fn(),
+				onBack: vi.fn(),
+			}),
+		)
+	const radio = (html: string, label: string) =>
+		html.match(new RegExp(`<button[^>]*role="radio"[^>]*>${label}</button>`))?.[0]
+
+	it.each(['desktop', 'cli'] as const)(
+		'shows the saved %s choice and explains sending',
+		(value) => {
+			const html = render({ value, disabled: false, onChange: vi.fn() })
+			expect(radio(html, value === 'cli' ? 'CLI' : 'Desktop')).toContain('aria-checked="true"')
+			expect(radio(html, 'CLI')).toContain('aria-disabled="false"')
+			expect(html).toContain(
+				'<p class="surface-caption">With CLI selected, sending opens this engine’s command line in a terminal tab.</p>',
+			)
+		},
+	)
+
+	it('offers CLI as an immediate action in a started conversation', () => {
+		const html = render({
+			value: 'desktop',
+			disabled: false,
+			opensImmediately: true,
+			onChange: vi.fn(),
+		})
+		expect(radio(html, 'CLI')).toContain('aria-checked="false"')
+		expect(radio(html, 'CLI')).toContain('aria-disabled="false"')
+		expect(html).toContain(
+			'<p class="surface-caption">CLI opens this engine’s command line in a new terminal tab.</p>',
 		)
 	})
+
+	it.each(['Open a trusted project to run this in a terminal.', 'This Pal runs in Desktop.'])(
+		'disables CLI and shows the reason as text: %s',
+		(reason) => {
+			const html = render({ value: 'desktop', disabled: true, reason, onChange: vi.fn() })
+			expect(radio(html, 'CLI')).toMatch(/aria-disabled="true"| disabled=""/)
+			expect(html).toContain(`<p class="surface-caption">${reason}</p>`)
+		},
+	)
 })

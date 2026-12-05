@@ -86,7 +86,13 @@ it('restores ordered receipts and actual steering ownership without fabricating 
 	])
 	expect(restored.turns).toEqual({
 		1: { turnId: 't1', recordedDurationMs: 4321, reason: 'end_turn', stopReason: 'end_turn' },
-		2: { turnId: 't2', recordedDurationMs: 500, reason: 'error', stopReason: 'error' },
+		2: {
+			turnId: 't2',
+			recordedDurationMs: 500,
+			reason: 'error',
+			stopReason: 'error',
+			error: 'This reply could not finish.',
+		},
 	})
 	expect(restored.tools['1:same']?.view.kind).toBe('diff')
 	expect(restored.tools['2:same']?.view.kind).toBe('terminal')
