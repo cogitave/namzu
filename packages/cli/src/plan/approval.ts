@@ -23,6 +23,8 @@ export type PlanApprovalAnswer =
 	| {
 			readonly kind: 'approve'
 			readonly mode: PermissionMode
+			/** The text approved when the host refreshed a changed plan. */
+			readonly plan?: string
 			readonly feedback?: string
 	  }
 	| { readonly kind: 'new-session'; readonly mode: PermissionMode }

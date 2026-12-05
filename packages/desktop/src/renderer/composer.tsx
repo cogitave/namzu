@@ -62,6 +62,7 @@ import {
 	slashQuery,
 } from './composer-menu-model.js'
 import { defaultPermissionModes } from './composer-permissions.js'
+import { ComposerPlanApproval } from './composer-plan-approval.js'
 import {
 	type ComposerPlugin,
 	type ComposerPluginInventory,
@@ -981,7 +982,15 @@ export function Composer({
 							disabled={approvalDisabled}
 							aria-label="Action approval controls"
 						>
-							{permissions[0].scheduleReview && onAnswerQuestion ? (
+							{permissions[0].planApproval && onAnswerQuestion ? (
+								<ComposerPlanApproval
+									key={permissions[0].id}
+									card={permissions[0].planApproval}
+									onAnswer={(response) =>
+										approvalDisabled ? false : onAnswerQuestion(permissions[0], response)
+									}
+								/>
+							) : permissions[0].scheduleReview && onAnswerQuestion ? (
 								<ComposerScheduleReview
 									key={permissions[0].id}
 									permission={permissions[0]}

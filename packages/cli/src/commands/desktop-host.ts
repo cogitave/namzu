@@ -2267,12 +2267,12 @@ export function createDesktopHostExtensions(
 						)
 							throw new Error('Answering a question accepts only sessionId, requestId and answer.')
 						const sessionId = await ownedSession(params)
-						;(runtime.answerQuestion as NonNullable<CliAcpRuntime['answerQuestion']>)(
+						const result = await runtime.answerQuestion?.(
 							sessionId,
 							text(params, 'requestId'),
 							params.answer,
 						)
-						return { answered: true }
+						return { answered: true, ...result }
 					},
 				}
 			: {}),

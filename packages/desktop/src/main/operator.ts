@@ -184,6 +184,7 @@ import {
 	ANSWER_QUESTION_METHOD,
 	QUESTION_CLOSED_NOTIFICATION,
 	QUESTION_NOTIFICATION,
+	isPlanApprovalMode,
 	readQuestionClosedNotice,
 	readQuestionNotice,
 	readQuestionNoticeIds,
@@ -7831,6 +7832,7 @@ export class Operator {
 			question: { questions: notice.questions },
 			...(notice.skillSave ? { skillSave: notice.skillSave } : {}),
 			...(notice.scheduleReview ? { scheduleReview: notice.scheduleReview } : {}),
+			...(notice.planApproval ? { planApproval: notice.planApproval } : {}),
 		}
 		this.emit({ kind: 'permission', request })
 	}
@@ -7850,7 +7852,8 @@ export class Operator {
 			(!session.running && !question.host)
 		)
 			throw new ExpectedHostAnswer('This question is no longer open.')
-		await session.client.request(
+		const plan = session.projection.permissions.find(({ id }) => id === requestId)?.planApproval
+		const result = (await session.client.request(
 			ANSWER_QUESTION_METHOD,
 			{
 				sessionId: session.runtimeSessionId,
@@ -7861,7 +7864,21 @@ export class Operator {
 						: answer,
 			},
 			8_000,
-		)
+		)) as { permissionMode?: unknown } | undefined
+		const mode = result?.permissionMode
+		if (isPlanApprovalMode(mode) && plan?.modes.some((row) => row.mode === mode)) {
+			session.draftSettings = {
+				...session.draftSettings,
+				options: { ...session.draftSettings?.options, permissionMode: mode },
+			}
+			for (const item of session.queue)
+				item.options = {
+					...resolveComposerSendOptions(item.options),
+					permissionMode: mode,
+				}
+			this.persistDesktop()
+			this.state(session)
+		}
 		this.questionRequests.delete(requestId)
 		if (session.permissions.delete(requestId))
 			this.emit({ kind: 'permission-cleared', sessionId, requestId })

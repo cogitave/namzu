@@ -5953,12 +5953,16 @@ is not a repository show nothing. Clicking it opens the pull request in the brow
 
 ## Tools in Desktop conversations
 
+In **Plan only**, the model can present its plan in a card above the message box. Approve it by choosing how work should continue, or write what should change and choose **No, keep planning**. The permission picker follows an approval immediately. A changed plan needs a fresh approval. See [Approving a plan in Desktop](plan-mode.md#approving-a-plan-in-desktop).
+
+The app advertises `namzu/plan-approval-card` at initialization. The `namzu/session/question` notification carries a `planApproval` payload with the plan text, the name “the plan”, a SHA-256 revision and the offered modes. The answer echoes the revision as its question ID. A successful approval returns the applied `permissionMode`; a refusal sends the feedback to the model while staying in Plan only.
+
 A conversation in the desktop app (`namzu acp --desktop`) offers the same tools the terminal does wherever the app can show what the tool needs. `code_analysis` is on with no setting: the index is built on the model's first call, so a conversation that never asks pays nothing. `codeAnalysis.enabled: false` removes it, here as in the terminal. `open_url` is offered too, because the person is at this machine's screen. Any other ACP client gets the code index and nothing that opens a page.
 
 What the app leaves out, and why:
 
 * the schedule tool waits for the schedule card, which is a separate Desktop change;
-* plan approval, the model switch and the command tool each need a card or a composer to answer on (the app's "Plan only" mode already reads and plans);
+* the model switch and the command tool need a card or composer to answer on;
 * goals are set in the terminal, and only the terminal drives their rounds.
 
 Both hosts read one function, `toolOptionsFromConfig` in `packages/cli/src/config/session-options.ts`, and its table `HOST_TOOL_OFFERS` lists every tool for every entry point, offered or with the reason it is not. A guard test fails when a host or a tool is missing from the table.
