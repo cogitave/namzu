@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.1
+
+### Patch Changes
+
+- Messages on the ChatGPT (Codex) subscription failed with "the endpoint did not return an event stream" since 5.0.0: the provider refused any successful response whose media type was not exactly `text/event-stream`, and that backend sends its working stream under another one. A response is now judged by its body when the media type is anything else: an event stream is read as before, and a sign-in page or a JSON error is still refused before it is parsed, now naming the media type it came with.
+
 ## 5.0.0
 
 ### Major Changes
