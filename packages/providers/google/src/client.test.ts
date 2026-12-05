@@ -271,12 +271,13 @@ describe('native Gemini transport', () => {
 		'handles %s during a pending read',
 		async (mode) => {
 			const caller = new AbortController()
-			const timeout = new AbortController()
-			const timeoutSignal = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal)
+			// The stream timeout is a timer inside the driver: the read stays pending
+			// until the driver's own timeout aborts the request signal.
 			const reason =
 				mode === 'timeout' ? new DOMException('expired', 'TimeoutError') : new Error('stop')
 			const provider = new GoogleProvider({
 				apiKey: 'key',
+				timeoutMs: 20,
 				fetch: async (_url, init) => {
 					const signal = init?.signal as AbortSignal
 					return new Response(
@@ -286,8 +287,7 @@ describe('native Gemini transport', () => {
 									signal.addEventListener('abort', () => controller.error(signal.reason), {
 										once: true,
 									})
-									if (mode === 'timeout') timeout.abort(reason)
-									else caller.abort(reason)
+									if (mode !== 'timeout') caller.abort(reason)
 								},
 							},
 							{ highWaterMark: 0 },
@@ -295,20 +295,16 @@ describe('native Gemini transport', () => {
 					)
 				},
 			})
-			try {
-				const result = provider.chatStream({ model, messages: [], signal: caller.signal })
-				const next = result[Symbol.asyncIterator]().next()
-				if (mode === 'timeout') {
-					await expect(next).rejects.toMatchObject({
-						name: 'ProviderRequestError',
-						kind: 'network',
-						detail: expect.stringMatching(/timed out/),
-					})
-				} else {
-					await expect(next).rejects.toBe(reason)
-				}
-			} finally {
-				timeoutSignal.mockRestore()
+			const result = provider.chatStream({ model, messages: [], signal: caller.signal })
+			const next = result[Symbol.asyncIterator]().next()
+			if (mode === 'timeout') {
+				await expect(next).rejects.toMatchObject({
+					name: 'ProviderRequestError',
+					kind: 'network',
+					detail: expect.stringMatching(/timed out/),
+				})
+			} else {
+				await expect(next).rejects.toBe(reason)
 			}
 		},
 	)

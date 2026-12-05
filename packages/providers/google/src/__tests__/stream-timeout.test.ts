@@ -104,7 +104,7 @@ it('completes a stream with bytes arriving beyond the original deadline', async 
 })
 
 it('times out while waiting for response headers', async () => {
-	const result = expect(start({ headersMs: 1_001 })).rejects.toThrow(/timeout/i)
+	const result = expect(start({ headersMs: 1_001 })).rejects.toThrow(/timed out/i)
 	await vi.advanceTimersByTimeAsync(1_000)
 	await result
 	expect(vi.getTimerCount()).toBe(0)
@@ -116,7 +116,7 @@ it('gives each body read a fresh timeout after headers and after data', async ()
 	void pending.then(settled, settled)
 	await vi.advanceTimersByTimeAsync(1_749)
 	expect(settled).not.toHaveBeenCalled()
-	const result = expect(pending).rejects.toThrow(/timeout/i)
+	const result = expect(pending).rejects.toThrow(/timed out/i)
 	await vi.advanceTimersByTimeAsync(1)
 	await result
 	expect(vi.getTimerCount()).toBe(0)

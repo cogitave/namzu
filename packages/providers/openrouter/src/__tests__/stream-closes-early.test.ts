@@ -50,7 +50,14 @@ describe('a stream that closes before it says it is over', () => {
 			},
 			cancel,
 		})
-		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body)))
+		vi.stubGlobal(
+			'fetch',
+			vi
+				.fn()
+				.mockResolvedValue(
+					new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
+				),
+		)
 		const provider = new OpenRouterProvider({
 			apiKey: 'test-key',
 			baseUrl: 'https://example.test/api/v1',

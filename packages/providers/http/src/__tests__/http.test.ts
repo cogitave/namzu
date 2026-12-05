@@ -744,7 +744,14 @@ describe('@namzu/http — streaming', () => {
 				},
 				cancel,
 			})
-			vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body)))
+			vi.stubGlobal(
+				'fetch',
+				vi
+					.fn()
+					.mockResolvedValue(
+						new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
+					),
+			)
 			const provider = new HttpProvider({
 				baseURL: 'https://example.test/v1',
 				apiKey: 'test-key',

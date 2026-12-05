@@ -77,7 +77,7 @@ function start(
 				clearTimeout(timer)
 			},
 		})
-		return new Response(body)
+		return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
 	})
 	vi.stubGlobal('fetch', fetcher)
 	const provider = new HttpProvider({
