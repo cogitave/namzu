@@ -3065,6 +3065,7 @@ export interface AgentSessionOptions {
 	readonly ephemeral?: boolean
 	/** The session runs inside the desktop application, which shows written files in its Browser and Files panes. */
 	readonly desktop?: boolean
+	readonly hostName?: string
 	/**
 	 * Keep this conversation's failures and unrecovered stops as learning
 	 * observations in the project's own state directory. Default `false`; the
@@ -6967,6 +6968,7 @@ export async function createAgentSession(
 			const systemPrompt = composeSessionSystemPrompt(
 				sessionPromptInput(
 					{
+						hostName: options.hostName,
 						browserDesktopRouting: browserDesktopRouting(),
 						browserWebTask,
 						palBlock: palPromptBlock(),
@@ -8542,6 +8544,7 @@ export async function createAgentSession(
 						const systemPrompt = composeSessionSystemPrompt(
 							sessionPromptInput(
 								{
+									hostName: options.hostName,
 									browserDesktopRouting: browserDesktopRouting(),
 									browserWebTask,
 									palBlock: palPromptBlock(),

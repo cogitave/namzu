@@ -120,6 +120,32 @@ describe('the Worked block draws no clocks of its own', () => {
 		expect(block).toMatch(new RegExp(`aria-label="Ran a command · 8s" title="${observed}`))
 		expect(block).toMatch(new RegExp(`aria-description="a\\. ${observed}`))
 	})
+	it('names the delegated task in the worked summary', () => {
+		const call = {
+			kind: 'tool_call',
+			toolCallId: 'delegate',
+			title: 'Agent',
+		} as const
+		const pending = update(begin(), {
+			...call,
+			status: 'pending',
+			view: { kind: 'generic', label: 'Inspect çığ 🌿 東京' },
+		})
+		const done = update(pending, {
+			...call,
+			status: 'completed',
+			view: { kind: 'terminal', output: 'Found the files.' },
+		})
+		expect(render(finish(done))).toContain('aria-label="Delegated Inspect çığ 🌿 東京 ·')
+
+		const saved = update(begin(), {
+			...call,
+			status: 'completed',
+			view: { kind: 'generic', label: 'Inspect çığ 🌿 東京' },
+		})
+		expect(render(finish(saved))).toContain('aria-label="Delegated Inspect çığ 🌿 東京 ·')
+	})
+
 	it('keeps the whole process in one block, in order', () => {
 		const html = render(finish(answer(worked(), 'All done.', 8000)))
 		expect(html.match(/data-activity-turn/g)).toHaveLength(1)

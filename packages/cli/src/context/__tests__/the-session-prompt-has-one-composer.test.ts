@@ -217,6 +217,11 @@ describe('the session system prompt', () => {
 		expect(compose({ permissionMode: 'plan' })).toContain(NAMZU_PLAN_MODE_DOCTRINE)
 	})
 
+	it('names the conversation host in the identity', () => {
+		expect(fromFacts({ hostName: 'Namzu Desktop' })).toContain('assistant in Namzu Desktop.')
+		expect(compose()).toContain('assistant in the Namzu CLI.')
+	})
+
 	it('offers delegation only with the Agent tool', () => {
 		expect(compose()).toContain(NAMZU_DELEGATION_DOCTRINE)
 		expect(compose({ delegationAvailable: false })).not.toContain(NAMZU_DELEGATION_DOCTRINE)
