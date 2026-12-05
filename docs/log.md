@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [File tools](sdk/file-tool-limits.md#edit-and-write) refuse invalid UTF-8 before editing text files or notebooks, leaving the original bytes untouched.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

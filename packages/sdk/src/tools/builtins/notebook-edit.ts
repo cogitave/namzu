@@ -8,6 +8,7 @@ import { atomicWriteFile } from './atomic-write-file.js'
 import { clip } from './classifier-input.js'
 import { CURRENT_ON_DISK, movedSinceRead, staleFileError } from './content-fingerprint.js'
 import { withFileMutationLock } from './file-mutation-lock.js'
+import { decodeFileText, unreadableFileText } from './file-text.js'
 import { lineDiff } from './line-diff.js'
 import { applyNotebookEdit } from './notebook-cells.js'
 import { isNotebookPath, notebookRefusal } from './notebook-guard.js'
@@ -117,9 +118,9 @@ function record(context: ToolContext, key: string, content: string): void {
 	tracker.recordRead(key, content)
 }
 
-async function readHost(path: string): Promise<string | undefined> {
+async function readHost(path: string): Promise<Buffer | undefined> {
 	try {
-		return await readFile(path, 'utf-8')
+		return await readFile(path)
 	} catch (error) {
 		if ((error as { code?: unknown } | null)?.code === 'ENOENT') return undefined
 		throw error
@@ -141,14 +142,16 @@ async function refuseBeforeReview(
 	if (!isNotebookPath(path)) return { error: NOT_A_NOTEBOOK }
 	if (context.sandbox) return undefined
 	let key: string
-	let current: string | undefined
+	let bytes: Buffer | undefined
 	try {
 		key = await resolveWithinAnyReal(toolRoots(context), path)
-		current = await readHost(key)
+		bytes = await readHost(key)
 	} catch {
 		return undefined
 	}
-	if (current === undefined) return undefined
+	if (bytes === undefined) return undefined
+	const current = decodeFileText(bytes)
+	if (current === undefined) return { error: unreadableFileText(bytes.length) }
 	const problem = freshnessProblem(context, key, current)
 	return problem
 		? { error: problem.error, ...(problem.facts ? { facts: problem.facts } : {}) }
@@ -213,22 +216,24 @@ export const NotebookEditTool = defineTool({
 		const lockKey = context.sandbox ? `sandbox:${key}` : `local:${key}`
 
 		return withFileMutationLock(lockKey, async () => {
-			let before: string | undefined
+			let bytes: Buffer | undefined
 			if (context.sandbox) {
 				try {
-					before = (await context.sandbox.readFile(key)).toString('utf-8')
+					bytes = await context.sandbox.readFile(key)
 				} catch {
-					before = undefined
+					bytes = undefined
 				}
 			} else {
-				before = await readHost(key)
+				bytes = await readHost(key)
 			}
-			if (before === undefined) return failure(`Notebook file does not exist: ${key}.`)
-			if (Buffer.byteLength(before) > NOTEBOOK_MAX_BYTES) {
+			if (bytes === undefined) return failure(`Notebook file does not exist: ${key}.`)
+			if (bytes.length > NOTEBOOK_MAX_BYTES) {
 				return failure(
 					`${key} is larger than this tool reads. Change it with \`edit\` or a shell command. The file was not changed.`,
 				)
 			}
+			const before = decodeFileText(bytes)
+			if (before === undefined) return failure(unreadableFileText(bytes.length))
 			const stale = freshnessProblem(context, key, before)
 			if (stale) return stale
 
