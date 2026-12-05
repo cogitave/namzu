@@ -1,4 +1,4 @@
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -7,6 +7,9 @@ import { removeTempDirs } from '../../../__fixtures__/temp-dir.js'
 
 import { MockLLMProvider } from '../../../provider/mock.js'
 import { testToolset } from '../../../test-support/toolset.js'
+import { BashTool } from '../../../tools/builtins/bash.js'
+import { GlobTool } from '../../../tools/builtins/glob.js'
+import { ReadFileTool } from '../../../tools/builtins/read-file.js'
 import type { SessionId, TenantId } from '../../../types/ids/index.js'
 import { createUserMessage } from '../../../types/message/index.js'
 import type { ProjectId, TopicId } from '../../../types/session/ids.js'
@@ -253,4 +256,58 @@ describe('a step choice is asked of the provider like the loop own forced choice
 
 		expect(provider.requests.at(0)?.toolChoice).toBe('required')
 	})
+})
+
+describe('read recovery hints', () => {
+	it.each(['absent', 'filtered for the turn', 'filtered for the step', 'available'])(
+		'follow-up tools are %s',
+		async (availability) => {
+			const provider = new MockLLMProvider({
+				turns: [
+					{
+						toolCalls: [
+							{
+								id: 'missing',
+								name: 'read',
+								rawArguments: '{"path":"olmayan.txt"}',
+							},
+							{
+								id: 'binary',
+								name: 'read',
+								rawArguments: '{"path":"binary.bin"}',
+							},
+						],
+					},
+					{ text: 'done' },
+				],
+			})
+			const params = await baseParams(
+				provider,
+				availability === 'absent' ? [ReadFileTool] : [ReadFileTool, GlobTool, BashTool],
+			)
+			await writeFile(join(params.workingDirectory, 'binary.bin'), Buffer.alloc(256))
+			const run = await drainQuery({
+				...params,
+				...(availability === 'filtered for the turn' ? { allowedTools: ['read'] } : {}),
+				prepareStep: () =>
+					availability === 'filtered for the step' ? { activeTools: ['read'] } : {},
+			})
+
+			const [missing, binary] = run.messages.filter((message) => message.role === 'tool')
+			expect(missing?.content).toContain('ENOENT')
+			expect(binary?.content).toContain('256 B of binary or non-UTF-8 data')
+			if (availability === 'available') {
+				expect(missing?.content).toContain(
+					'Find the file with `glob` instead of trying another guess.',
+				)
+				expect(binary?.content).toContain(
+					'Inspect it with a shell command such as file or xxd, or use a tool made for its format.',
+				)
+			} else {
+				expect(missing?.content).not.toContain('`glob`')
+				expect(binary?.content).not.toContain('shell command')
+				expect(binary?.content).not.toContain('use a tool')
+			}
+		},
+	)
 })

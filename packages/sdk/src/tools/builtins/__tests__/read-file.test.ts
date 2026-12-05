@@ -5,9 +5,12 @@ import { encode } from 'fast-png'
 import { describe, expect, it } from 'vitest'
 import { findPortableSchemaViolations } from '../../../registry/tool/portable.js'
 import { renderToolSchema } from '../../../registry/tool/schema.js'
+import { testToolset } from '../../../test-support/toolset.js'
+import { ToolManager } from '../../../toolsets/manager.js'
 import type { Sandbox } from '../../../types/sandbox/index.js'
 import type { FileReadTracker, ToolContext } from '../../../types/tool/index.js'
 import { createFileReadTracker } from '../../file-read-tracker.js'
+import { BashTool } from '../bash.js'
 import { fingerprintContent } from '../content-fingerprint.js'
 import { ReadFileTool } from '../read-file.js'
 import { renderNumberedRead } from '../read-render.js'
@@ -23,6 +26,11 @@ function makeContext(workingDirectory: string, extras: Partial<ToolContext> = {}
 		...extras,
 	}
 }
+
+const shellTools = new ToolManager({
+	toolsets: [testToolset(BashTool)],
+	messages: () => [],
+})
 
 /** A sandbox whose only file is `body`, whatever path is asked for. */
 function sandboxOver(body: string): Sandbox {
@@ -170,15 +178,19 @@ describe('ReadFileTool', () => {
 		expect(result.output).toContain('offset: 2001')
 	})
 
-	it('guides binary Office documents through extractor tooling', async () => {
+	it.each([false, true])('reports a binary Office document, with shell: %s', async (withShell) => {
 		const dir = mkdtempSync(join(tmpdir(), 'namzu-read-'))
 		writeFileSync(join(dir, 'transcript.docx'), Buffer.from('PK\x03\x04binary-docx'))
 
-		const result = await ReadFileTool.execute({ path: 'transcript.docx' }, makeContext(dir))
+		const result = await ReadFileTool.execute(
+			{ path: 'transcript.docx' },
+			makeContext(dir, withShell ? { toolRegistry: shellTools } : {}),
+		)
 
 		expect(result.success).toBe(false)
 		expect(result.output).toContain('DOCX document package')
-		expect(result.output).toContain('python-docx')
+		if (withShell) expect(result.output).toContain('python-docx')
+		else expect(result.output).not.toContain('shell/Python')
 		expect(result.data).toMatchObject({ binary: true })
 	})
 
@@ -504,7 +516,10 @@ describe('content that is not text', () => {
 		const dir = mkdtempSync(join(tmpdir(), 'namzu-read-binary-'))
 		writeFileSync(join(dir, 'blob.dat'), Buffer.from([0, 1, 2, 3, 0xff, 0xfe, 0, 9, 0, 0]))
 
-		const out = await ReadFileTool.execute({ path: 'blob.dat' }, makeContext(dir))
+		const out = await ReadFileTool.execute(
+			{ path: 'blob.dat' },
+			makeContext(dir, { toolRegistry: shellTools }),
+		)
 
 		expect(out.success).toBe(false)
 		expect(out.output).toContain('not readable as text')
@@ -514,15 +529,19 @@ describe('content that is not text', () => {
 		expect(out.facts).toMatchObject({ kind: 'read', binary: true, bytes: 10 })
 	})
 
-	it('gets the same note from inside a sandbox', async () => {
+	it.each([false, true])('reports sandbox binary data, with shell: %s', async (withShell) => {
 		const dir = mkdtempSync(join(tmpdir(), 'namzu-read-binary-'))
 		const out = await ReadFileTool.execute(
 			{ path: 'blob.dat' },
-			makeContext(dir, { sandbox: sandboxOver('a\u0000b\u0000c') }),
+			makeContext(dir, {
+				sandbox: sandboxOver('a\u0000b\u0000c'),
+				...(withShell ? { toolRegistry: shellTools } : {}),
+			}),
 		)
 
 		expect(out.success).toBe(false)
 		expect(out.output).toContain('not readable as text')
+		expect(out.output.includes('shell command')).toBe(withShell)
 	})
 })
 
