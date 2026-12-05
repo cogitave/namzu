@@ -339,6 +339,9 @@ function handsGuardedVerb(rest: readonly ShellWord[]): boolean {
 	})
 }
 
+/** A word that forwards the caller's own arguments (`"$@"`, `"${ARGS[@]}"`). */
+const FORWARDED = /^"?\$(?:@|\{@\}|\{[A-Za-z_]+\[@\]\})"?$/
+
 /**
  * A program word that expands (`~/bin/uv`, `$PYTHON`, `"$HOME/.cargo/bin/x"`) is refused only when what
  * follows it could name a guarded verb: a literal one, or a second word that expands where the
@@ -348,7 +351,7 @@ function handsGuardedVerb(rest: readonly ShellWord[]): boolean {
  */
 function dynamicProgram(words: readonly ShellWord[], at: number): string | null {
 	const word = words[at]
-	if (!word?.expands) return null
+	if (!word?.expands || (at > 0 && FORWARDED.test(word.value))) return null
 	if (/namzu/i.test(word.value) && handsGuardedVerb(words.slice(at + 1))) return DYNAMIC_COMMAND
 	const rest = words.slice(at + 1)
 	if (rest.length === 0) {
@@ -360,7 +363,52 @@ function dynamicProgram(words: readonly ShellWord[], at: number): string | null 
 	}
 	if (handsGuardedVerb(rest)) return DYNAMIC_COMMAND
 	const subcommand = rest.find((arg) => !arg.value.startsWith('-'))
+	// `"$CLI" "$@"`: a wrapper forwarding what it was called with; the runtime check is its boundary.
+	if (subcommand && FORWARDED.test(subcommand.value)) return null
 	return subcommand?.expands ? DYNAMIC_COMMAND : null
+}
+
+/** Whether the command clears the environment (`env -i`, `env -u`) or leaves the session's process tree (`setsid`). */
+function escapesSession(words: readonly ShellWord[]): boolean {
+	return words.some((word, index) => {
+		if (word.expands) return false
+		const name = commandName(word.value)
+		if (name === 'setsid') return index === 0 || !words[index - 1]?.value.startsWith('-')
+		if (name !== 'env') return false
+		return words
+			.slice(index + 1)
+			.some(
+				(arg) =>
+					!arg.expands &&
+					/^(?:-[a-zA-Z]*[iu]|-|--ignore-environment|--unset(?:=.*)?)$/.test(arg.value),
+			)
+	})
+}
+
+/**
+ * Programs that start the rest of their words somewhere the session's process tree and marker do not
+ * reach (a login, a multiplexer server, a job daemon, a recorded terminal). Words that expand after
+ * them are not left to the runtime check; a plain literal command stays allowed.
+ */
+const UNSEEN_LAUNCHERS = new Set(['su', 'tmux', 'screen', 'systemd-run', 'at', 'batch', 'script'])
+function launchesUnseenCommand(
+	headName: string,
+	words: readonly ShellWord[],
+	command: ShellCommand,
+): boolean {
+	// `at now <<< "$JOB"`, `at now < job.txt`: the job text arrives on stdin.
+	if (
+		(headName === 'at' || headName === 'batch') &&
+		command.redirections.some((r) => r.operator.startsWith('<'))
+	)
+		return true
+	if (UNSEEN_LAUNCHERS.has(headName)) return words.slice(1).some((word) => word.expands)
+	if (headName === 'ssh') {
+		// `ssh "$HOST" ls` names a host; a remote command that expands is chosen at runtime.
+		const host = words.findIndex((word, index) => index > 0 && !word.value.startsWith('-'))
+		return host >= 0 && words.slice(host + 1).some((word) => word.expands)
+	}
+	return false
 }
 
 /**
@@ -489,8 +537,25 @@ function runsSend(command: ShellCommand, dialect: 'sh' | 'bash', depth = 0): str
 	if (TEXT_ONLY_HEADS.has(headName)) return null
 
 	const positions = programPositions(command, dialect)
+	const escapes = escapesSession(words)
+	const feeds = words.some((word) => !word.expands && commandName(word.value) === 'xargs')
+	if (launchesUnseenCommand(headName, words, command)) return DYNAMIC_COMMAND
+	if (escapes) {
+		const from = words.findIndex(
+			(word) => !word.expands && /^(?:env|setsid)$/.test(commandName(word.value)),
+		)
+		if (
+			words
+				.slice(from + 1)
+				.some((word) => word.expands && !word.value.startsWith('-') && !word.value.includes('='))
+		)
+			return DYNAMIC_COMMAND
+	}
 	for (const { word } of positions) {
 		if (!word?.expands) continue
+		// Past `env -i` or `setsid` the session marker and the process ancestry are gone, and under
+		// `xargs` the verb arrives on stdin: a program that expands cannot be left to the runtime check.
+		if (escapes || feeds) return DYNAMIC_COMMAND
 		const at = words.findIndex((own) => own === word || own.text === word.text)
 		// A program word the reader found inside a nested string cannot be placed among these words.
 		const dynamic = at < 0 ? DYNAMIC_COMMAND : dynamicProgram(words, at)

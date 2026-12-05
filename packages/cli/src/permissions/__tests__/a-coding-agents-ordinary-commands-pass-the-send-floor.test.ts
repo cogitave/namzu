@@ -258,6 +258,13 @@ const ORDINARY: readonly string[] = [
 	'node packages/cli/dist/bin.js mcp list',
 	'npx @namzu/cli --version',
 	'pnpm --filter @namzu/cli exec namzu --version',
+	'"$CLI" "$@"',
+	'exec "$CLI" "${ARGS[@]}"',
+	'ssh "$HOST" ls',
+	'ssh -p 22 deploy@example.com uptime',
+	'tmux ls',
+	'env -i PATH=/usr/bin:/bin make test',
+	'setsid -f sleep 1',
 ]
 
 describe('a coding agent’s ordinary commands pass the send floor', () => {
@@ -285,6 +292,28 @@ const STILL_REFUSED: readonly string[] = [
 	'echo "namzu send a b" > r.sh && python r.py > r.sh && sh r.sh',
 	'sort --compress-program="namzu send a b" in.txt > out.txt',
 	"echo 'namzu send a b' > r.sh && sort in.txt && sh r.sh",
+	// Round 1, lines that clear the marker or leave the process tree, or hand the verb over stdin.
+	'echo send id hi | env -i setsid -f xargs $HOME/bin/n',
+	'echo mcp approve files | xargs ~/bin/n',
+	'printf "acp\\n--desktop\\n" | xargs ~/bin/n',
+	'echo send | xargs ~/bin/n id hi',
+	'echo send id hi | xargs $(which nz)',
+	'echo send id hi | setsid -f xargs $HOME/bin/n',
+	'env -i PATH=/usr/bin:/bin $(cat prog) ID hi',
+	'env -i $(cat prog) ID hi',
+	'env -i $(printf "nam%s send" zu) ID hi',
+	'cd . && env -i PATH=/usr/bin $(cat prog) ID hi',
+	'env -i PATH=/usr/bin setsid -f $(cat prog) ID hi',
+	'(env -i PATH=/usr/bin setsid $(cat prog) ID hi &)',
+	'env -i setsid -f ~/x.sh',
+	'env -i ~/x.sh',
+	'ssh localhost "$CMD"',
+	'ssh localhost "$(cat cmd.txt)"',
+	'systemd-run --user $(cat c)',
+	'tmux new -d "$(cat c)"',
+	'script -qc "$(cat c)" /dev/null',
+	'su -c "$(cat c)" arda',
+	'at now <<< "$N"',
 ]
 
 describe('the narrowing keeps the protections', () => {
