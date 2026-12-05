@@ -178,8 +178,11 @@ substring of the file, so the uniqueness rule still applies to it, and the same 
 `new_string` so the replacement matches the span it lands in. A whitespace or indentation difference is **not**
 recovered, so the error still tells the model to match whitespace and
 indentation exactly. This kernel additionally reconciles CRLF against LF when the file's line endings are
-consistent. A deletion (`new_string` empty) takes the matched line's trailing
-newline with it, so removing a whole line leaves no blank one behind.
+consistent. With an empty `new_string`, a match that starts at the beginning
+of a line and ends just before a line ending also removes that line ending.
+Deleting a substring at the end of a line preserves the line ending.
+`replace_all` checks these boundaries for each occurrence. A single deletion
+requires the matched text to be unique before extending the span.
 
 ### Notebooks
 
