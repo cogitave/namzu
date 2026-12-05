@@ -2854,15 +2854,15 @@ export function deferExceptToolset(ts: Toolset, eager: readonly string[]): reado
 }
 
 const NAMZU_BROWSER_DESKTOP_ROUTING_HEAD =
-	'When the user means a desktop browser window that is already open (their own, not the Namzu-managed profile), look at it with computer_use list_windows and screenshot {window_id}. The browser tool controls a separate Namzu-managed browser profile, where the person has not signed in yet.'
+	'When the user means a desktop browser window that is already open (their own, not the Namzu-managed profile), look at it with computer_use list_windows and screenshot {window_id}. The browser tool controls a separate Namzu-managed browser profile, where the person has not signed in yet. Do not claim to have verified the current Browser windows setting.'
 
 /** What the model is told about a browser window the person already has open, by the setting. */
 export function browserWindowRouting(setting: 'look' | 'ask' | 'act'): string {
 	if (setting === 'look')
 		return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} Look at it only. Act on pages through the browser tool. If the task needs acting in their own window, say you can only look at it and offer three ways forward in plain words: they can change Browser windows in Settings so Namzu may click and type there; continue in the Namzu browser profile, where they sign in once; or they click while you guide them from screenshots.`
 	if (setting === 'act')
-		return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} The person allowed computer_use to click and type in their own browser windows, so you can work in the open window directly. Ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
-	return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} Clicking and typing in their own window needs their yes: the first action aimed at it asks whether Namzu may click and type in that browser for this conversation, and only their answer allows it. If the answer is not now, or nobody can be asked, offer three ways forward in plain words: allow it for this conversation; continue in the Namzu browser profile, where they sign in once; or they click while you guide them from screenshots. Even once allowed, ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
+		return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} You can work in the open window directly when computer_use permits it. Ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
+	return `${NAMZU_BROWSER_DESKTOP_ROUTING_HEAD} Clicking and typing in their own window needs their yes: the first action that needs this access asks whether Namzu may click and type in that browser for this conversation. Tell them to select Allow for this conversation on the browser-window approval card. A message in chat does not grant access. If approval is missing or refused, offer three ways forward in plain words: use the browser-window approval card when it is available; continue in the Namzu browser profile, where they sign in once; or they click while you guide them from screenshots. Even once allowed, ask them before you type into a password field, submit payment or personal data, send or post, delete, accept terms, or change organisation-wide admin settings.`
 }
 
 /**

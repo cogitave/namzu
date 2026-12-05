@@ -8700,7 +8700,7 @@ export class Operator {
 							feedback:
 								answer.feedback ??
 								(appRequest.browser
-									? `The person said not now to clicking and typing in ${appRequest.apps.join(' and ')} in this conversation.`
+									? `The person said not now to clicking and typing in ${appRequest.apps.join(' and ')} for this action.`
 									: `The person did not allow Namzu to use ${appRequest.apps.join(' and ')} in this conversation.`),
 							declined: answer.note ? { note: answer.note } : {},
 						}

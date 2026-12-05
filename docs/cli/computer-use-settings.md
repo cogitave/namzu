@@ -48,6 +48,12 @@ a scheduled task) never gets the grant and stays look-only. *Not now* holds for 
 does not ask twice. The grant is per browser and per conversation (a new conversation asks again) and the tool can
 take it back (`revokeBrowserGrant`). The setting is read at every call: switching *Browser windows* to *Only look* in `/config` or Settings takes every grant back from the next action. A grant covers every window of that browser, private ones and other profiles included, and Desktop asks once per browser: under `ask` the card for the first action in a browser is the browser card (*Let Namzu click and type in Brave in this conversation?*, *Allow for this conversation* / *Not now*, no *Allow once* because the grant is for the conversation), and its yes is both Desktop's per-app allowance and the engine's browser grant, so the app card (*Allow Namzu to use Brave*) is not drawn as well. The engine names the browsers it will ask about on the permission request (`computer.browserAsk`); a yes to the engine's own question (a browser nobody allowed through the first card) also allows the app in Desktop. Under `look` Desktop's ordinary app card is the only card, under `act` too. *Not now* refuses the action and grants neither side; taking the browser back in Desktop (conversation details) asks again on both sides: Desktop sends the engine `namzu/session/revoke-browser` (`{ sessionId, app }`, optional group `browserRevoke`, answered `{ revoked }`) so the engine drops its own grant too. Cards still open when a reply is stopped are forgotten with it. There is no other revoke row yet; the grant ends with the conversation. With nobody to ask when the conversation starts (no question channel), the tool and the prompt say look-only.
 
+**Default - Ask me** prompts for approval when Namzu first tries to click or type in the browser.
+Select *Allow for this conversation* on the browser-window card. After typing “allow” in chat or
+approving the ordinary app card to look at the browser, you still need to answer the browser-window
+card. If Desktop cannot display it, Namzu reports that the question went unanswered. Send a new
+message to try again. A *Not now* answer also allows a fresh request on a later turn.
+
 What still asks, with or without the grant: Namzu is told to ask, and the engine enforces only part of it. The tool refuses `type_text` while the focused control of the latest `ui_snapshot` is a password field, and `ui_act set_value` on one, in a browser; the rest is the model's guidance and the review cards, and `auto` or `bypass` do not add a per-click question. The tool treats a key or control named like deleting, sending,
 posting, publishing, submitting, paying, accepting or agreeing, confirming, or a password, passcode or card number as
 a consequence to answer for, every click is still a change that a review asks about, and the model is told to
@@ -55,8 +61,7 @@ stop and ask before it types into a password field, submits payment or personal 
 accepts terms or changes organisation-wide admin settings. A denied app (`deniedApps`) stays off limits whatever
 this says.
 
-When an action on a browser window is refused or not granted yet, the tool result gives the model three ways forward to
-offer in plain words: allow it for this conversation (or, under `look`, change *Browser windows* in Settings);
+When the tool refuses an action because permission is missing, it can offer three ways forward: allow it for this conversation (or, under `look`, change *Browser windows* in Settings);
 continue in Namzu's own browser, where you sign in once; or you click while Namzu guides from screenshots.
 
 ## What `enabled` does
