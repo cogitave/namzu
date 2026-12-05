@@ -30,11 +30,21 @@ export interface WorkspaceBounds extends WorkspaceSize {
 
 export type WorkspaceWindowBounds = WorkspaceBounds
 
+export const MAX_CLOSED_TABS = 20
+
+export interface ClosedConversationTab {
+	kind: 'conversation'
+	conversationId: string
+	groupId: string
+	index: number
+}
+
 export interface WorkspaceWindowLayout {
 	id: string
 	root: WorkspaceNode | null
 	focusedGroupId: string | null
 	bounds?: WorkspaceBounds
+	closedTabs?: ClosedConversationTab[]
 }
 
 export interface WorkspaceLayoutSnapshot {
@@ -131,6 +141,33 @@ const parseBounds = (value: unknown): WorkspaceBounds | null => {
 	return { x, y, width, height }
 }
 
+function parseClosedTabs(value: unknown): ClosedConversationTab[] {
+	if (!Array.isArray(value)) return []
+	const tabs: ClosedConversationTab[] = []
+	const seen = new Set<string>()
+	for (const entry of value.slice(0, MAX_CLOSED_TABS)) {
+		if (
+			!record(entry) ||
+			entry.kind !== 'conversation' ||
+			!validId(entry.conversationId) ||
+			!validId(entry.groupId) ||
+			typeof entry.index !== 'number' ||
+			!Number.isSafeInteger(entry.index) ||
+			entry.index < 0 ||
+			seen.has(entry.conversationId)
+		)
+			continue
+		seen.add(entry.conversationId)
+		tabs.push({
+			kind: 'conversation',
+			conversationId: entry.conversationId,
+			groupId: entry.groupId,
+			index: entry.index,
+		})
+	}
+	return tabs
+}
+
 /** Reject malformed persisted input rather than silently assigning two writers to a tab. */
 export const parseWorkspaceLayout = (value: unknown): WorkspaceLayoutSnapshot | null => {
 	if (
@@ -204,11 +241,13 @@ export const parseWorkspaceLayout = (value: unknown): WorkspaceLayoutSnapshot | 
 			return null
 		const bounds = input.bounds === undefined ? undefined : parseBounds(input.bounds)
 		if (bounds === null) return null
+		const closedTabs = parseClosedTabs(input.closedTabs)
 		windows.push({
 			id: input.id,
 			root,
 			focusedGroupId: input.focusedGroupId as string | null,
 			...(bounds ? { bounds } : {}),
+			...(closedTabs.length ? { closedTabs } : {}),
 		})
 	}
 	return { version: 1, revision: value.revision, windows }

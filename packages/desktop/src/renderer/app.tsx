@@ -6671,7 +6671,7 @@ export function App({
 			setDiscardingDraft(view)
 			return Promise.resolve()
 		}
-		return onAction({ kind: 'close', groupId: group.id, tabId })
+		return onAction({ kind: 'close', groupId: group.id, tabId, remember: true })
 	}
 	// With the strip hidden the chords step through the conversation in front (and the one behind a
 	// terminal), the terminals, and blank conversations kept for unsent work, which have no sidebar
@@ -6698,6 +6698,9 @@ export function App({
 		const stripIds = chordIds()
 		const at = stripIds.indexOf(frontTabId)
 		switch (chord.kind) {
+			case 'reopen':
+				void onAction({ kind: 'reopen' }).catch((failure) => showError(failure, 'reopen the tab'))
+				return true
 			case 'close':
 				if (!frontTabId) return false
 				void closeConversationTab(frontTabId).catch((failure) =>
@@ -7176,6 +7179,14 @@ export function App({
 			keywords: ['tab', 'close'],
 			disabled: !frontTabId,
 			onAction: () => void runTabChord({ kind: 'close' }),
+		},
+		{
+			id: 'reopen-closed-tab',
+			label: 'Reopen closed tab',
+			group: 'Tabs',
+			shortcut: paletteKeys('reopen-closed-tab'),
+			keywords: ['tab', 'restore'],
+			onAction: () => void runTabChord({ kind: 'reopen' }),
 		},
 		{
 			id: 'toggle-conversation-tabs',
@@ -8309,7 +8320,12 @@ export function App({
 										for (const file of files) await api.removeAttachment(target.id, file.id)
 										if (files.length > 0) await attached.reload(target.id)
 									})
-									await onAction({ kind: 'close', groupId: group.id, tabId: target.id })
+									await onAction({
+										kind: 'close',
+										groupId: group.id,
+										tabId: target.id,
+										remember: true,
+									})
 								}}
 							/>
 						)}

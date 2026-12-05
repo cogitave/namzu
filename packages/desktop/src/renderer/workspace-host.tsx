@@ -162,7 +162,8 @@ export function WorkspaceHost() {
 			if (!api.workspaceAction)
 				throw new Error('Restart the desktop app to move conversation tabs.')
 			// Choosing a tab ends the home-screen start; the choice is the person's.
-			if (value.kind === 'activate' || value.kind === 'open') setStartAtHome(false)
+			if (value.kind === 'activate' || value.kind === 'open' || value.kind === 'reopen')
+				setStartAtHome(false)
 			try {
 				if (value.kind === 'close') {
 					localMoves.current.add(value.groupId)

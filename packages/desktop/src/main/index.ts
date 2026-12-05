@@ -1655,6 +1655,18 @@ function register(): void {
 	})
 	handleWindow('workspaceAction', async ({ id, window }, action: WorkspaceAction) => {
 		if (!action || typeof action !== 'object') throw new Error('Invalid workspace action.')
+		if (action.kind === 'reopen') {
+			const owner = await workspace.reopen(id, (tabId, alreadyOpen) =>
+				operator.admitClosedConversation(tabId, alreadyOpen),
+			)
+			const target = windows.entries().find(([windowId]) => windowId === owner)?.[1]
+			if (target && !target.isDestroyed()) {
+				if (target.isMinimized()) target.restore()
+				if (!target.isVisible()) target.show()
+				target.focus()
+			}
+			return workspace.view(id)
+		}
 		if (action.kind === 'detach') {
 			const bounds = clampWorkspaceBounds(
 				action.bounds ?? {
@@ -3611,7 +3623,10 @@ void app
 		const restorePaths = [
 			...new Set([
 				...operator.restoredProjectPaths(
-					tabs,
+					[
+						...tabs,
+						...saved.flatMap((item) => item.closedTabs?.map((tab) => tab.conversationId) ?? []),
+					],
 					terminals.list().map((tab) => tab.projectId),
 				),
 				...priorPaths,

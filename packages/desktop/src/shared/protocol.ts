@@ -170,7 +170,9 @@ export type WorkspaceAction =
 	| { kind: 'cancel-transfer'; transferId: string }
 	| { kind: 'cancel-close'; closeId: string }
 	| { kind: 'focus'; groupId: string }
-	| { kind: 'close' | 'activate'; groupId: string; tabId: string }
+	| { kind: 'close'; groupId: string; tabId: string; remember?: true }
+	| { kind: 'activate'; groupId: string; tabId: string }
+	| { kind: 'reopen' }
 	| {
 			kind: 'move'
 			tabId: string

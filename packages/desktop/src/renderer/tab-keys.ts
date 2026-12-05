@@ -7,6 +7,7 @@ import {
 
 export type TabChord =
 	| { kind: 'close' }
+	| { kind: 'reopen' }
 	| { kind: 'next' }
 	| { kind: 'previous' }
 	/** One-based tab number; the ninth chord always means the last tab. */
@@ -18,6 +19,7 @@ export type TabKeyEvent = CommandKey & { key: string; code: string }
 
 const TAB_COMMANDS: readonly (readonly [CommandId, TabChord])[] = [
 	['close-tab', { kind: 'close' }],
+	['reopen-closed-tab', { kind: 'reopen' }],
 	['next-tab', { kind: 'next' }],
 	['previous-tab', { kind: 'previous' }],
 	['move-tab-left', { kind: 'move', delta: -1 }],

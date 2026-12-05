@@ -133,7 +133,7 @@ export function conversationActionGroups(
 	const groups: ConversationActionEntry[][] = []
 	if (!input.isPal) {
 		const first: ConversationActionEntry[] = []
-		if (namzu && input.can.rename) first.push({ id: 'rename', label: 'Rename…', icon: 'rename' })
+		if (input.can.rename) first.push({ id: 'rename', label: 'Rename…', icon: 'rename' })
 		if (input.can.pin)
 			first.push({
 				id: 'pin',

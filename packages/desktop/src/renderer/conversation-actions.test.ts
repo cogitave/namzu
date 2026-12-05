@@ -83,13 +83,13 @@ describe('the actions matrix', () => {
 		expect(ids(input({ can: withMarkers, hasReply: false, unread: true }))).toContain('mark-unread')
 		expect(ids(input({ can: withMarkers, isPal: true }))).not.toContain('mark-unread')
 	})
-	it('hides rename, fork and Markdown for the Codex and Claude Code engines', () => {
+	it('offers local rename and hides host-only actions for external engines', () => {
 		for (const harness of ['codex-cli', 'claude-code'] as const) {
 			const result = ids(input({ view: { ...view, harness } }))
 			expect(result).toEqual(
-				expect.arrayContaining(['pin', 'copy-reply', 'copy-id', 'move-right', 'archive']),
+				expect.arrayContaining(['rename', 'pin', 'copy-reply', 'copy-id', 'move-right', 'archive']),
 			)
-			for (const hidden of ['rename', 'side-chat', 'fork', 'copy-markdown'])
+			for (const hidden of ['side-chat', 'fork', 'copy-markdown'])
 				expect(result).not.toContain(hidden)
 		}
 	})

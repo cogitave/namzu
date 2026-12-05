@@ -587,3 +587,24 @@ it('remembers the Recents filter with folds and tolerates unknown filters', () =
 	expect(reopened?.collapsedSections).toEqual(['projects'])
 	expect(reopened?.conversations).toEqual(snapshot().conversations)
 })
+
+it('persists local titles and skips malformed titles without losing the rest of the snapshot', () => {
+	const root = directory()
+	const store = new DesktopConversationStore(root)
+	const active = snapshot()
+	const conversationTitles = { [active.conversations[0]!.view.id]: 'Local title' }
+	store.write({ ...active, conversationTitles })
+	const path = join(root, 'desktop-conversations.json')
+	const metadata = JSON.parse(readFileSync(path, 'utf8'))
+	expect(metadata.version).toBe(3)
+	writeFileSync(
+		path,
+		JSON.stringify({
+			...metadata,
+			conversationTitles: { ...conversationTitles, invalid: false, oversized: 'x'.repeat(201) },
+		}),
+	)
+	expect(store.read()).toEqual({ ...active, conversationTitles })
+	writeFileSync(path, JSON.stringify({ ...metadata, conversationTitles: ['future format'] }))
+	expect(store.read()).toEqual(active)
+})
