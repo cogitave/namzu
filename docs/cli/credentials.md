@@ -251,6 +251,15 @@ the exact file it selected. Subsequent reads and a rotating Claude refresh use
 that same file, preserving its other fields.
 Namzu does not copy borrowed sessions into its own credential store.
 
+## Sign in from Desktop
+
+In **Settings ▸ Models**, choose **Sign in** on a supported provider and follow the
+browser instructions in its row. The CLI host finishes the exchange and writes to the
+same private `credentials.json` used by `namzu auth login`. Desktop receives the sign-in
+instructions and status, and the stored credentials stay on the host. Unfinished
+attempts expire after five minutes. See [Connecting a provider](desktop.md#connecting-a-provider)
+for the steps in the window.
+
 ## A sign-in made in Namzu Desktop on Windows
 
 Namzu Desktop on Windows and a terminal inside WSL are two Namzu homes on one

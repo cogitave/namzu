@@ -1499,6 +1499,9 @@ function register(): void {
 		'conversationMarkdown',
 	])
 	const globalWrites = new Set([
+		'startProviderSignIn',
+		'cancelProviderSignIn',
+		'completeProviderSignIn',
 		'setSettings',
 		'scheduleAction',
 		'removeProject',
@@ -1587,6 +1590,7 @@ function register(): void {
 			),
 		)
 	}
+	const openExternal = (url: unknown) => shell.openExternal(externalSourceUrl(url))
 	const handle = (name: string, action: (...args: never[]) => unknown) =>
 		registerHandler(name, (_context, args) => action(...(args as never[])))
 	const handleWindow = (
@@ -2022,7 +2026,7 @@ function register(): void {
 		})
 	})
 	handle('diagnostics', () => diagnostics.view())
-	handle('openExternal', (url: unknown) => shell.openExternal(externalSourceUrl(url)))
+	handle('openExternal', openExternal)
 	// registerHandler authenticates the exact owned main frame before this
 	// narrow write-only capability; no browser permission or read API is added.
 	handle('copyText', (text: unknown) => clipboardWriter.copy(text))
@@ -2166,6 +2170,14 @@ function register(): void {
 			operator.disablePalSubscription(sessionId, palId, input),
 	)
 	handle('palProviders', () => operator.palProviders())
+	handle('startProviderSignIn', (provider: unknown) =>
+		operator.startProviderSignIn(provider, openExternal),
+	)
+	handle('providerSignInStatus', (attemptId: unknown) => operator.providerSignInStatus(attemptId))
+	handle('cancelProviderSignIn', (attemptId: unknown) => operator.cancelProviderSignIn(attemptId))
+	handle('completeProviderSignIn', (attemptId: unknown, code: unknown) =>
+		operator.completeProviderSignIn(attemptId, code),
+	)
 	handle('providerConnections', () => operator.providerConnections())
 	handle('saveProviderKey', (provider: unknown, apiKey: unknown) =>
 		operator.saveProviderKey(provider, apiKey),

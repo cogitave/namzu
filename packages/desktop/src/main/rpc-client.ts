@@ -202,6 +202,10 @@ export class RuntimeClient extends EventEmitter {
 		return this.conversationSearch
 	}
 	private projectChanges = false
+	private providerSignIn = false
+	supportsProviderSignIn(): boolean {
+		return this.providerSignIn
+	}
 	private providerSetup = false
 	supportsProviderSetup(): boolean {
 		return this.providerSetup
@@ -446,6 +450,7 @@ export class RuntimeClient extends EventEmitter {
 		this.archivedConversations = offers('archivedConversations')
 		this.terminals = offers('terminals')
 		this.providerSetup = offers('providerSetup')
+		this.providerSignIn = offers('providerSignIn')
 		this.projectGit = offers('projectGit')
 		this.limits = offers('limits')
 		this.projectCommit = offers('projectCommit')

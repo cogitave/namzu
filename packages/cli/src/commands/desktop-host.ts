@@ -114,6 +114,7 @@ import { createDesktopPluginActions } from './desktop-host-plugins.js'
 import { projectPr } from './desktop-host-pr.js'
 import { createDesktopScheduleActions } from './desktop-host-schedule-actions.js'
 import { createDesktopScheduleMethods } from './desktop-host-schedule.js'
+import { createProviderSignInMethods } from './desktop-host-signin.js'
 import { createDesktopSkillActions } from './desktop-host-skills.js'
 import { LIMITS_REFRESH_METHOD, type LimitsFeed } from './desktop-limits-feed.js'
 import { type SavedTurnOutcome, savedTurnOutcome } from './desktop-outcome-feed.js'
@@ -2133,6 +2134,7 @@ export function createDesktopHostExtensions(
 			await runtime.selectAuto(await ownedSession(params))
 			return { selected: true }
 		},
+		...(pal() ? {} : createProviderSignInMethods()),
 		'namzu/providers/connections': () => runtime.providerConnections(),
 		'namzu/providers/save_key': async (params: Record<string, unknown>) => {
 			if (Object.keys(params).some((key) => !['provider', 'apiKey'].includes(key)))

@@ -122,3 +122,7 @@
 .models-row-result[data-tone="bad"] {
 	color: var(--error, var(--destructive-foreground));
 }
+.models-sign-in-value {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}

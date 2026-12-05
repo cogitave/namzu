@@ -199,6 +199,27 @@ describe('namzu auth status', () => {
 		expect(lines.every((line) => choiceDisplayWidth(line) <= columns)).toBe(true)
 	})
 
+	it.each([24, 100])('keeps wrapped credential sources in their column at %i cells', (columns) => {
+		const provider = 'İ🧪'
+		const account = '東京 '.repeat(16).trim()
+		const lines = renderAuthStatus(
+			[{ provider, label: provider, account, kind: 'api-key', state: 'usable' }],
+			columns,
+		)
+			.split('\n')
+			.slice(1)
+		expect(lines.length).toBeGreaterThan(1)
+		const first = lines[0] ?? ''
+		expect(first).toContain(provider)
+		expect(first).toMatch(/usable$/)
+		const accountColumn = choiceDisplayWidth(first.slice(0, first.indexOf('東京')))
+		for (const line of lines) {
+			expect(line).toContain('東京')
+			expect(choiceDisplayWidth(line.slice(0, line.indexOf('東京')))).toBe(accountColumn)
+			expect(choiceDisplayWidth(line)).toBeLessThanOrEqual(columns)
+		}
+	})
+
 	it('refuses an unknown action or option', async () => {
 		const h = harness([])
 		expect(await h.run([])).toBe(64)

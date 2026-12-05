@@ -102,6 +102,7 @@ import type {
 } from './settings-protocol.js'
 import type { SidebarSectionId } from './sidebar-sections.js'
 import type { SidebarSnapshot } from './sidebar-snapshot.js'
+import type { SignInStart, SignInStatus } from './sign-in-protocol.js'
 import type { TerminalTabView } from './terminal-tabs.js'
 import type {
 	TerminalAttachOptions,
@@ -489,6 +490,7 @@ export interface ProviderView {
 }
 /** One provider in Settings ▸ Models. Never carries a key. */
 export interface ProviderConnectionView {
+	canSignIn?: boolean
 	id: string
 	label: string
 	/** `free` is the keyless free tier: offered, not a connection. */
@@ -1405,6 +1407,10 @@ export interface DesktopApi {
 	setConversationUnread?(id: string, unread: boolean): Promise<ConversationUnreadView>
 	palProviders(): Promise<ProviderView>
 	/** Settings ▸ Models: every provider Namzu can use and how each is connected. */
+	startProviderSignIn?(provider: string): Promise<SignInStart>
+	providerSignInStatus?(attemptId: string): Promise<SignInStatus>
+	cancelProviderSignIn?(attemptId: string): Promise<SignInStatus>
+	completeProviderSignIn?(attemptId: string, code: string): Promise<void>
 	providerConnections?(): Promise<ProviderConnectionView[]>
 	/** Saves a pasted key in the CLI's private store. The key is never returned or logged. */
 	saveProviderKey?(provider: string, apiKey: string): Promise<ProviderConnectionView[]>

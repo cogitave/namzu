@@ -1,6 +1,7 @@
 # Documentation update log
 
 ## 2026-12-05
+- **Update** [Connecting a provider](cli/desktop.md#connecting-a-provider) and [Provider credentials](cli/credentials.md#sign-in-from-desktop) describe completing a provider sign-in from Desktop and reusing the private credential store. .changeset/desktop-provider-sign-in.md.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 
 ## 2026-12-04

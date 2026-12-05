@@ -266,6 +266,7 @@ import {
 	resolveOutput,
 	saveOutputCopy,
 } from './session-output.js'
+import { SignInAttempts } from './sign-in-attempts.js'
 import { isSignedOutRefusal } from './signed-out.js'
 import {
 	ConversationHostChangedError,
@@ -1370,9 +1371,58 @@ export class Operator {
 			throw new ExpectedHostAnswer('Update Namzu to a version that can connect providers.')
 		return client
 	}
+	private readonly signInAttempts = new SignInAttempts()
+
 	async providerConnections(): Promise<ProviderConnectionView[]> {
+		return this.readProviderRows(await this.providerHost())
+	}
+	private async readProviderRows(client: RuntimeClient): Promise<ProviderConnectionView[]> {
+		const rows = readProviderConnections(await client.request('namzu/providers/connections'))
+		if (!client.supportsProviderSignIn()) return rows
+		const supported = await client
+			.request('namzu/providers/signin/available')
+			.catch(() => undefined)
+		return Array.isArray(supported)
+			? rows.map((row) => (supported.includes(row.id) ? { ...row, canSignIn: true } : row))
+			: rows
+	}
+	async startProviderSignIn(provider: unknown, open: (url: string) => Promise<void>) {
+		if (typeof provider !== 'string' || !provider.trim() || provider.length > 100)
+			throw new ExpectedHostAnswer('Choose a provider.')
 		const client = await this.providerHost()
-		return readProviderConnections(await client.request('namzu/providers/connections'))
+		if (!client.supportsProviderSignIn())
+			throw new ExpectedHostAnswer('This engine does not offer provider sign-in.')
+		return this.signInAttempts.start(
+			provider.trim(),
+			{
+				start: async (providerId) => {
+					try {
+						return await client.request('namzu/providers/signin/start', { providerId })
+					} catch {
+						throw new ExpectedHostAnswer('Could not start sign-in. Try again.')
+					}
+				},
+				status: (attemptId) => client.request('namzu/providers/signin/status', { attemptId }),
+				cancel: (attemptId) =>
+					client.request('namzu/providers/signin/cancel', { attemptId }, 5_000),
+				complete: (attemptId, code) =>
+					client.request('namzu/providers/signin/complete', { attemptId, code }),
+				refresh: async () => {
+					await client.request('namzu/providers/refresh')
+					await this.providersChanged(client)
+				},
+			},
+			open,
+		)
+	}
+	providerSignInStatus(attemptId: unknown) {
+		return this.signInAttempts.status(attemptId)
+	}
+	cancelProviderSignIn(attemptId: unknown) {
+		return this.signInAttempts.cancel(attemptId)
+	}
+	completeProviderSignIn(attemptId: unknown, code: unknown) {
+		return this.signInAttempts.complete(attemptId, code)
 	}
 	/** The key goes straight to the CLI's private store; this process neither keeps nor logs it. */
 	async saveProviderKey(provider: unknown, apiKey: unknown): Promise<ProviderConnectionView[]> {
@@ -2055,7 +2105,7 @@ export class Operator {
 			[...clients].map((client) => client.request('namzu/providers/refresh', {}, 10_000)),
 		)
 		this.emit({ kind: 'providers-changed' })
-		return readProviderConnections(await registry.request('namzu/providers/connections'))
+		return this.readProviderRows(registry)
 	}
 	async palModels(provider: string): Promise<ModelCatalogueView> {
 		if (typeof provider !== 'string' || !provider.trim() || provider.length > 400)
@@ -8201,6 +8251,7 @@ export class Operator {
 		for (const item of this.conversations.values())
 			if (item.running && !item.view.palId) item.view.closedWhileRunning = true
 		this.backgroundWork.close()
+		await this.signInAttempts.close()
 		this.configWatch?.close()
 		this.configWatch = undefined
 		for (const id of this.computerViewers.keys()) this.closePalComputerStream(id)
