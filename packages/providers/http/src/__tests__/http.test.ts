@@ -765,6 +765,53 @@ describe('@namzu/http — streaming', () => {
 		},
 	)
 
+	it.each([
+		{ dialect: 'openai', ending: '\n' },
+		{ dialect: 'anthropic', ending: '\r\n' },
+		{ dialect: 'anthropic', ending: '\r' },
+	] as const)(
+		'reads split SSE events in the $dialect dialect with $ending line endings',
+		async ({ dialect, ending }) => {
+			const frames =
+				dialect === 'openai'
+					? [
+							'data:{"id":"c1",\ndata: "choices":[{"delta":{"content":"Çağrı 🐈 界"},"finish_reason":"stop"}]}',
+							'data:[DONE]',
+							'data: invalid JSON after completion',
+						]
+					: [
+							'event:message_start\ndata:{"type":"message_start","message":{"id":"m1"}}',
+							'data:{"type":"content_block_delta",\ndata: "index":0,"delta":{"type":"text_delta","text":"Çağrı 🐈 界"}}',
+							'data:{"type":"message_stop"}',
+						]
+			const wire = [': keep-alive', 'id:0\nretry:1000', ...frames, ''].join('\n\n')
+			const bytes = new TextEncoder().encode(wire.replaceAll('\n', ending))
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					for (const byte of bytes) controller.enqueue(Uint8Array.of(byte))
+					controller.close()
+				},
+			})
+			vi.stubGlobal(
+				'fetch',
+				vi.fn().mockResolvedValue(
+					new Response(body, {
+						headers: { 'Content-Type': 'text/event-stream' },
+					}),
+				),
+			)
+			const provider = new HttpProvider({
+				baseURL: 'https://example.test/v1',
+				apiKey: 'k',
+				dialect,
+			})
+			const chunks = await collectChatCompletionStream(
+				provider.chatStream({ model: 'm', messages: [{ role: 'user', content: 'hi' }] }),
+			)
+			expect(chunks.map((chunk) => chunk.delta.content ?? '').join('')).toBe('Çağrı 🐈 界')
+		},
+	)
+
 	it('openai dialect: parses SSE data frames into StreamChunks and stops on [DONE]', async () => {
 		vi.stubGlobal(
 			'fetch',

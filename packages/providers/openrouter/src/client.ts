@@ -24,6 +24,7 @@ import {
 import { attributionHeaders } from '@namzu/sdk'
 import type { Logger } from '@namzu/sdk'
 import { NOOP_LOGGER } from '@namzu/sdk'
+import { createParser } from 'eventsource-parser'
 import { parseKeyLimits } from './limits.js'
 import type { OpenRouterConfig } from './types.js'
 
@@ -1092,7 +1093,9 @@ export class OpenRouterProvider implements LLMProvider {
 
 		const reader = response.body.getReader()
 		const decoder = new TextDecoder()
-		let buffer = ''
+		const events: string[] = []
+		const parser = createParser({ onEvent: ({ data }) => events.push(data) })
+		let skipLeadingLF = false
 		// Reasoning blocks this stream has opened and not yet closed, in the
 		// order the wire reported them.
 		const openReasoning = new Set<number>()
@@ -1119,15 +1122,15 @@ export class OpenRouterProvider implements LLMProvider {
 					break
 				}
 
-				buffer += decoder.decode(value, { stream: true })
-				const lines = buffer.split('\n')
-				buffer = lines.pop() ?? ''
+				let text = decoder.decode(value, { stream: true })
+				if (text === '') continue
+				// Complete a bare CR immediately and consume any LF paired with it.
+				if (skipLeadingLF && text.startsWith('\n')) text = text.slice(1)
+				skipLeadingLF = text.endsWith('\r')
+				parser.feed(skipLeadingLF ? `${text}\n` : text)
 
-				for (const line of lines) {
-					const trimmed = line.trim()
-					if (!trimmed || !trimmed.startsWith('data: ')) continue
-					const data = trimmed.slice(6)
-					if (data === '[DONE]') {
+				for (const data of events.splice(0)) {
+					if (data.trim() === '[DONE]') {
 						if (!finished) throw cutShort()
 						return
 					}

@@ -1,7 +1,7 @@
 {
   "name": "@namzu/http",
   "version": "5.3.0",
-  "description": "Zero-dependency LLM provider for any OpenAI- or Anthropic-compatible HTTP endpoint. Use with vLLM, TGI, llama-server, Groq, DeepInfra, Together.ai, or any custom inference server.",
+  "description": "LLM provider for HTTP endpoints that implement the Chat Completions or Messages dialect.",
   "license": "FSL-1.1-MIT",
   "engines": {
     "node": ">=20.0.0"
@@ -56,7 +56,9 @@
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "pnpm lint && pnpm typecheck && pnpm build"
   },
-  "dependencies": {},
+  "dependencies": {
+    "eventsource-parser": "3.1.1"
+  },
   "peerDependencies": {
     "@namzu/sdk": ">=6.0.0"
   },

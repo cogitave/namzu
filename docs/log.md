@@ -50,6 +50,7 @@
 - **Update** [Desktop](cli/desktop.md) keeps streamed reply text visible after Stop, including when the conversation is reopened. `.changeset/desktop-keep-stopped-reply.md`.
 - **Update** [Desktop](cli/desktop.md) labels the retry action for failed provider connections and timeouts and explains what to do when the turn cannot be retried. `.changeset/desktop-network-retry.md`.
 - **Update** [Desktop](cli/desktop.md) documents the 20 MB source image limit, automatic resizing, and the text and per-message attachment limits. `.changeset/desktop-resize-chat-images.md`.
+- **Update** [Provider retry](sdk/provider-retry.md) describes SSE framing in the generic HTTP and routing drivers. Both accept optional spaces after data field names and handle multiline events across chunk boundaries. `.changeset/provider-sse-framing.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.
