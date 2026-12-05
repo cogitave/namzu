@@ -31,6 +31,10 @@ name rather than ignored. With `--output-schema <file>` the settled answer in
 `error` event and exit 0, because the caller can fix it. See
 [Exit codes of `namzu exec`](exec-exit-codes.md#a-structured-answer---output-schema).
 
+An empty or whitespace-only value for `--permission-mode`, `--output-schema`,
+`--resume` (`-r`), `--model`, `--provider`, or `--cwd` emits an `error`
+event followed by `done` and exits 64 before starting a model session.
+
 ## Settings for unattended runs
 
 `namzu exec` and `namzu -p` accept two settings flags in every output mode.
