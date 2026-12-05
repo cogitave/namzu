@@ -38,6 +38,7 @@
 - **Update** [Session log](sdk/session-log.md#a-volume-that-stops-accepting-writes) documents the gap marker that keeps recovered logs readable and appendable after a degraded buffer overflows.
 - **Update** [Tool execution and sandboxing](cli/tool-boundary.md) explains the writable temporary directories used by Seatbelt and bwrap commands.
 - **Update** [Context and compaction](cli/context-and-compaction.md) and [Tool execution](sdk/tool-execution.md) describe the turn-start file change reminder, including on `exec --resume`, and the SDK helper for replaying comparison baselines. `.changeset/notice-external-file-changes.md`.
+- **Update** [Code analysis](sdk/code-analysis.md) uses Unicode simple case folding for case-insensitive literal searches with either substring index setting. `.changeset/unicode-literal-search.md`.
 - **Creation** [Shell completion](cli/completion.md) adds `namzu completion [shell]` to generate tab completion for commands, actions, and flags. `.changeset/cli-shell-completion.md`.
 - **Update** [File discovery](sdk/file-discovery.md), [Project instructions](cli/project-instructions.md), and [Skills](cli/skills.md) use valid Git metadata to identify a checkout, including linked worktrees. An empty or malformed `.git` entry does not create a checkout boundary.
 - **Update** [Desktop](cli/desktop.md#desktop-app-rows) reopens the last conversation from the tray or on relaunch after the window closes.

@@ -148,7 +148,14 @@ export class Store {
 		readonly db: DatabaseSync,
 		readonly persisted: boolean,
 		readonly fts: boolean,
-	) {}
+	) {
+		let matcher = /(?:)/iu
+		db.function('literal_matches_folded', { deterministic: true }, (value, pattern) => {
+			if (matcher.source !== pattern) matcher = new RegExp(String(pattern), 'iu')
+			// Node's SQLite text conversion can stop at NUL. Decode the entire blob.
+			return matcher.test(Buffer.from(value as Uint8Array).toString('utf8')) ? 1 : 0
+		})
+	}
 
 	/**
 	 * Open (or create) the database for `root`.

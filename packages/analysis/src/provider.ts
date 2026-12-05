@@ -410,18 +410,22 @@ export function createCodeAnalysisProvider(
 				if ('error' in scope) return failed(scope.error)
 				const limit = clampLimit(request.limit)
 				const insensitive = request.caseSensitive === false
+				const matcher = insensitive ? foldedLiteralMatcher(request.text) : undefined
 				// The trigram tokenizer needs three CODE POINTS. Counting UTF-16 units
 				// would send "😀😀" (four units, two points) to an index that cannot
 				// match it, and report no hits with complete coverage.
 				const codePoints = Array.from(request.text).length
-				// A NUL cannot go into an FTS query (it ends the string); the scan below
-				// compares the stored text directly and has no such limit.
-				const useFts = o.store.fts && codePoints >= 3 && !request.text.includes('\u0000')
-				const test = insensitive ? 'instr(lower(s.value), lower(?)) > 0' : 'instr(s.value, ?) > 0'
+				// FTS does not implement the same folds (even ASCII needles can match
+				// Unicode variants). A NUL would also end the FTS query prematurely.
+				const useFts =
+					!matcher && o.store.fts && codePoints >= 3 && !request.text.includes('\u0000')
+				const test = matcher
+					? 'literal_matches_folded(CAST(s.value AS BLOB), ?) = 1'
+					: 'instr(s.value, ?) > 0'
 				const prefilter = useFts ? ' AND s.id IN (SELECT rowid FROM lit WHERE lit MATCH ?)' : ''
 				const where = `WHERE ${test}${prefilter}${scope.sql}`
 				const params: unknown[] = [
-					request.text,
+					matcher?.source ?? request.text,
 					...(useFts ? [`"${request.text.replaceAll('"', '""')}"`] : []),
 					...scope.params,
 				]
@@ -436,7 +440,13 @@ export function createCodeAnalysisProvider(
 				let fresh = await checkFreshness(o.store, files, o.root, [])
 				for (let attempt = 0; attempt < 3; attempt++) {
 					generation = Number(o.store.meta('generation') ?? '0')
-					q = fingerprint(['find', o.root, request.text, request.path ?? null, insensitive])
+					q = fingerprint([
+						'find',
+						o.root,
+						request.text,
+						request.path ?? null,
+						matcher?.flags ?? false,
+					])
 					const cursor = decodeCursor(request.cursor, generation, q)
 					if ('error' in cursor) return failed(cursor.error)
 					offset = cursor.offset
@@ -445,7 +455,7 @@ export function createCodeAnalysisProvider(
 							(o.store.get(`SELECT count(*) AS n FROM strings s ${where}`, ...params) as Row).n,
 						)
 						rows = o.store.all(
-							`SELECT s.id, s.file_id, s.fn_id, s.start, s."end", s.kind, s.value FROM strings s ${where} ORDER BY s.id LIMIT ? OFFSET ?`,
+							`SELECT s.id, s.file_id, s.fn_id, s.start, s."end", s.kind, CAST(s.value AS BLOB) AS value FROM strings s ${where} ORDER BY s.id LIMIT ? OFFSET ?`,
 							...params,
 							limit,
 							offset,
@@ -465,7 +475,7 @@ export function createCodeAnalysisProvider(
 					const fileId = Number(r.file_id)
 					const info = files.byIdOrThrow(fileId)
 					const at = position(info.starts, Number(r.start))
-					const value = String(r.value)
+					const value = Buffer.from(r.value as Uint8Array).toString('utf8')
 					let fn: ReturnType<typeof toFunction> | undefined
 					if (r.fn_id !== null && r.fn_id !== undefined) {
 						const id = Number(r.fn_id)
@@ -486,7 +496,7 @@ export function createCodeAnalysisProvider(
 						start: Number(r.start),
 						end: Number(r.end),
 						kind: String(r.kind) as AnalysisLiteralHit['kind'],
-						value: previewOf(value, request.text, insensitive),
+						value: previewOf(value, request.text, matcher),
 						valueTruncated: value.length > PREVIEW_CHARS,
 						...(fn ? { function: fn } : {}),
 						...(mark ? { stale: mark } : {}),
@@ -504,7 +514,7 @@ export function createCodeAnalysisProvider(
 					value: page,
 					evidence: evidence(
 						[
-							`${total} string or template literal(s) contain ${JSON.stringify(request.text)}${insensitive ? ' (ASCII case-insensitive)' : ''}`,
+							`${total} string or template literal(s) contain ${JSON.stringify(request.text)}${insensitive ? ' (Unicode case-insensitive)' : ''}`,
 							'each hit lists the innermost function whose source range contains it',
 						],
 						[
@@ -1032,14 +1042,20 @@ export function createCodeAnalysisProvider(
 	return provider
 }
 
+/** ECMAScript's Unicode ignore-case flag implements simple case folding. */
+function foldedLiteralMatcher(needle: string): RegExp {
+	const pattern = needle.replace(/[.*+?^$(){}[\]\\|]/g, '\\$&').replaceAll('\u0000', '\\x00')
+	return new RegExp(pattern, 'iu')
+}
+
 /**
  * The part of a literal a hit shows: its start when that holds the match, and
  * otherwise the window around it, so a long prompt or bundle is not shown by an
  * unrelated first 200 characters.
  */
-function previewOf(value: string, needle: string, insensitive: boolean): string {
+function previewOf(value: string, needle: string, matcher?: RegExp): string {
 	if (value.length <= PREVIEW_CHARS) return value
-	const at = insensitive ? value.toLowerCase().indexOf(needle.toLowerCase()) : value.indexOf(needle)
+	const at = matcher ? value.search(matcher) : value.indexOf(needle)
 	if (at < 0 || at + needle.length <= PREVIEW_CHARS) return value.slice(0, PREVIEW_CHARS)
 	const from = Math.max(0, Math.min(at - 60, value.length - PREVIEW_CHARS))
 	const first = value.charCodeAt(from)
