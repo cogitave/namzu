@@ -142,6 +142,23 @@ it('writes a project server to .mcp.json, waiting for approval, and removes it',
 	})
 })
 
+it('saves positional HTTP URLs and keeps bare and delimited commands as stdio', async () => {
+	const { home, invoke } = setup()
+	const url = 'http://127.0.0.1:1/mcp'
+	expect((await invoke('add', 'h2', url)).code).toBe(0)
+	expect((await invoke('add', 'delimited', '--', 'node', 'server.js')).code).toBe(0)
+	expect((await invoke('add', 'bare', 'node', 'server.js')).code).toBe(0)
+	expect((await invoke('add', 'explicit', '-t', 'stdio', url)).code).toBe(0)
+	expect((await invoke('add', 'afterDelimiter', '--', url)).code).toBe(0)
+	expect(loadConfig({ cwd: tmpdir(), env: { NAMZU_HOME: home } }).mcpServers).toEqual({
+		h2: { url },
+		delimited: { command: 'node', args: ['server.js'] },
+		bare: { command: 'node', args: ['server.js'] },
+		explicit: { command: url },
+		afterDelimiter: { command: url },
+	})
+})
+
 it('takes the transport, scope, env and header flags in either place', async () => {
 	const { home, invoke } = setup()
 	expect(
@@ -164,6 +181,23 @@ it('takes the transport, scope, env and header flags in either place', async () 
 	expect(loadConfig({ cwd: tmpdir(), env: { NAMZU_HOME: home } }).mcpServers).toMatchObject({
 		remote: { url: 'https://example.test/mcp', headers: { 'X-Api-Key': '${KEY}' } },
 		local: { command: 'node', args: ['run.js'], env: { MODE: 'fast' } },
+	})
+})
+
+it('applies HTTP validation and header options to a positional URL', async () => {
+	const { home, invoke } = setup()
+	const credential = await invoke('add', 'bad', 'https://user:pass@example.test/mcp')
+	expect(credential.code).toBe(64)
+	expect(credential.stderr).toContain('without embedded credentials')
+	const insecure = await invoke('add', 'bad', 'http://example.test/mcp', '-H', 'X-Key: ${KEY}')
+	expect(insecure.code).toBe(64)
+	expect(insecure.stderr).toContain('Credential headers require HTTPS or a loopback endpoint')
+	expect(existsSync(join(home, 'config.yaml'))).toBe(false)
+
+	const url = 'https://example.test/mcp'
+	expect((await invoke('add', 'secure', url, '-H', 'X-Key: ${KEY}')).code).toBe(0)
+	expect(loadConfig({ cwd: tmpdir(), env: { NAMZU_HOME: home } }).mcpServers).toEqual({
+		secure: { url, headers: { 'X-Key': '${KEY}' } },
 	})
 })
 

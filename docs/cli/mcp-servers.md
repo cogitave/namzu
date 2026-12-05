@@ -18,11 +18,14 @@ Add a tool server with `namzu mcp add`. A shared server can also be declared und
 
 | Form | Saves |
 |---|---|
-| `namzu mcp add <name> --url <url>` | an HTTP server |
+| `namzu mcp add <name> <url>` | an HTTP server when the address is an HTTP or HTTPS URL |
+| `namzu mcp add <name> --url <url>` | an HTTP server with an explicit URL flag |
 | `namzu mcp add -t http <name> <url>` | the same, with the address after the name |
-| `namzu mcp add <name> -- <command> [arguments...]` | a local command (`-t stdio` is the default) |
+| `namzu mcp add <name> -- <command> [arguments...]` | a local command |
 | `namzu mcp add json <name> '<json>'` | whatever one `mcpServers` entry says |
 | `namzu mcp add json <name> -` | the same, with that object read from standard input |
+
+Bare commands such as `namzu mcp add files node server.js` also use stdio. Use `--` before the command or `-t stdio` before the command to treat a URL-shaped operand as a command.
 
 Flags: `-s, --scope user|local|project`; `-t, --transport stdio|http` (`sse` is refused: servers that need Server-Sent Events are not supported); `-e, --env NAME=value` for a command server, repeated (`NAME=${OTHER}` reads the value from your environment when the server starts, and a value written literally is saved in the file as written); `-H, --header 'NAME: value'` for an HTTP server, repeated.
 
